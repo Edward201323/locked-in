@@ -1,6 +1,3 @@
-// Films the physics: runs a scene, traces a picture for each frame and writes a video. No window.
-//   physics_film <folder> [drop|slope|stack|push|open] [--size 960x540] [--samples 64] [--picture <seconds>]
-// Without a name it films all five. With --picture it only saves that moment, as a PNG.
 
 #include <chrono>
 #include <cstdio>
@@ -27,7 +24,7 @@ using physics::Motion;
 using physics::Pose;
 
 const double kFramesPerSecond = 60;
-const Vec3 kTableSize{0.8, 0.5, 0.03};  // Its top is at z = 0.
+const Vec3 kTableSize{0.8, 0.5, 0.03};
 
 const Vec3 kRed{0.62, 0.07, 0.05}, kBlue{0.05, 0.16, 0.50}, kYellow{0.75, 0.45, 0.04}, kGreen{0.06, 0.32, 0.12},
     kWhite{0.72, 0.71, 0.68}, kGrey{0.20, 0.21, 0.22};
@@ -60,7 +57,6 @@ struct Film {
                                                    physicsOf(kTableTop), Motion::Still));
         showTable(body, kTableSize, translation({0, 0, kTableSize.z / 2}));
     }
-    // Its middle is in the middle of its top.
     void showTable(int body, Vec3 size, const Mat4& bodyFromMesh) {
         Shown table;
         table.body = body;
@@ -134,7 +130,6 @@ void makeSlope(Film& film) {
     const auto onSlope = [&](double x, double y, double height) {
         return Pose{middle + along * x + across * y + up * (0.01 + height / 2), slope};
     };
-    // tan(20 degrees) is 0.36, so of these the first holds and the others slide, the last one soonest.
     film.add(physics::bodyOf(physics::box(cube(0.05)), onSlope(-0.15, 0.13, 0.05), with(0.4, 0)), kGreen);
     film.add(physics::bodyOf(physics::box(cube(0.05)), onSlope(-0.15, 0.045, 0.05), with(0.27, 0)), kYellow);
     film.add(physics::bodyOf(physics::box(cube(0.05)), onSlope(-0.15, -0.04, 0.05), with(0.08, 0)), kRed);
@@ -173,7 +168,6 @@ void makePush(Film& film) {
     film.add(physics::bodyOf(physics::cylinder({0.04, 0.04, 0.12}), {{0.05, 0.08, 0.02}, turned({1, 0, 0}, 90)}), kWhite);
 }
 
-// The SO-101 opens a drawer, a door and a lid. All of them stand loose, and only its motors' goals are set.
 void makeOpen(Film& film) {
     const auto arm = std::make_shared<ArmOpens>();
     film.seconds = arm->secondsInAll();
@@ -203,7 +197,6 @@ void makeOpen(Film& film) {
     for (size_t i = 0; i < arm->loads.size(); ++i) film.showPieces(arm->loads[i].first, arm->loads[i].second, loads[i % 3]);
 }
 
-// Top row first, three bytes a pixel.
 bool trace(const std::vector<DrawItem>& items, const Film& film, pathtracer::StudioSet& set, const FilmOptions& options,
            bool usesChip, std::vector<unsigned char>& rgb) {
     pathtracer::Settings settings;
@@ -234,7 +227,6 @@ std::vector<unsigned char> bottomUpBgraOf(const std::vector<unsigned char>& rgb,
     return bgra;
 }
 
-// The encoder takes pictures only as fast as it can.
 bool addWhenReady(VideoWriter& video, const std::vector<unsigned char>& bgra, double seconds) {
     for (int tries = 0; tries < 2000; ++tries) {
         if (video.add(bgra.data(), seconds)) return true;

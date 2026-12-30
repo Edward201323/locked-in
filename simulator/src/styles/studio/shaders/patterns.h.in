@@ -2,7 +2,6 @@
 
 namespace studio {
 
-// In GLSL 4.1 what is called const has to be known when it is compiled.
 const char* const kPatterns = R"(
 #define const
 #define inline

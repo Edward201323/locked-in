@@ -38,7 +38,7 @@ struct Programs {
 struct ReusableTextures {
     SplitLight light;
     id<MTLTexture> fineSurfaces, surfaces, guide, historyFrames, shine, fineLampShare;
-    id<MTLTexture> fineLamp;  // On small bits of metal, which need no lamps, all their light.
+    id<MTLTexture> fineLampOrSmallMetalLight;
     simd::uint2 size{0, 0}, tracedFinePixel{0, 0};
     simd::float2 jitter{0, 0};
 };
@@ -163,7 +163,6 @@ simd::int2 maxPrintSize(const View& view) {
                            std::max(2, static_cast<int>(view.height * scale)));
 }
 
-// On screens with coarse pixels the enlarged picture is made twice as wide and shrunk again. That keeps more detail.
 bool isEnlargedToTwice(int maxPrintWidth, int maxPrintHeight) {
     return 4.0 * maxPrintWidth * maxPrintHeight <= kMaxEnlargedPixels;
 }
@@ -210,7 +209,7 @@ std::shared_ptr<PreviewMemory> allocate(int maxPrintWidth, int maxPrintHeight) {
         reusable->light = splitLight();
         reusable->guide = texture(MTLPixelFormatRGBA16Float);
         reusable->shine = texture(MTLPixelFormatRGBA16Float);
-        reusable->fineLamp = texture(MTLPixelFormatRGBA16Float, 2);
+        reusable->fineLampOrSmallMetalLight = texture(MTLPixelFormatRGBA16Float, 2);
         reusable->fineLampShare = texture(MTLPixelFormatRGBA16Float, 2);
         reusable->fineSurfaces = texture(MTLPixelFormatRG32Uint, 2);
         reusable->surfaces = texture(MTLPixelFormatRG32Uint);
@@ -255,7 +254,7 @@ private:
     Chip::Work gatheringLamps() const;
     Chip::Work spreadingReach(int spacing, id<MTLTexture> penumbra, id<MTLTexture> reach, id<MTLTexture> nextPenumbra,
                               id<MTLTexture> nextReach) const;
-    Chip::Work reaching() const;
+    Chip::Work invertingReach() const;
     Chip::Work guiding(int spacing) const;
     Chip::Work reusingLight() const;
     Chip::Work smoothing(int spacing, const LightAndShine& from, const LightAndShine& to) const;
@@ -308,9 +307,7 @@ std::map<int, std::vector<int>> thingsOfParts(const World& world) {
     return things;
 }
 
-// For each thing its number in the world before, or kNotThereBefore. The things of a part always come in the same
-// order.
-std::vector<int> matchThings(const World& world, const World& worldBefore) {
+std::vector<int> thingNumbersInWorldBefore(const World& world, const World& worldBefore) {
     std::vector<int> thingsBefore(world.thingCount(), kNotThereBefore);
     const std::map<int, std::vector<int>> partsBefore = thingsOfParts(worldBefore);
     for (const auto& [part, things] : thingsOfParts(world)) {
@@ -321,15 +318,13 @@ std::vector<int> matchThings(const World& world, const World& worldBefore) {
     return thingsBefore;
 }
 
-// Whether some things went and others came in the same moment. That is another scene.
 bool isAnotherScene(const World& worldBefore, const std::vector<int>& thingsBefore) {
     const auto news = std::count(thingsBefore.begin(), thingsBefore.end(), kNotThereBefore);
     const bool someWent = thingsBefore.size() - news < worldBefore.thingCount();
     return news > 0 && someWent;
 }
 
-// The next two are for worlds with the same things.
-bool anyMoved(const World& world, const World& worldBefore, const std::vector<int>& thingsBefore) {
+bool anyOfSameThingsMoved(const World& world, const World& worldBefore, const std::vector<int>& thingsBefore) {
     for (size_t thing = 0; thing < world.thingCount(); ++thing) {
         const Placement &now = world.placement(thing), &before = worldBefore.placement(thingsBefore[thing]);
         if (std::memcmp(now.toWorld, before.toWorld, sizeof now.toWorld) != 0) return true;
@@ -337,7 +332,7 @@ bool anyMoved(const World& world, const World& worldBefore, const std::vector<in
     return false;
 }
 
-bool lookTheSame(const World& world, const World& worldBefore, const std::vector<int>& thingsBefore) {
+bool sameThingsLookTheSame(const World& world, const World& worldBefore, const std::vector<int>& thingsBefore) {
     for (size_t thing = 0; thing < world.thingCount(); ++thing) {
         const int before = thingsBefore[thing];
         const bool isSameShape =
@@ -366,14 +361,12 @@ PreviewPasses::PreviewPasses(const Programs& programs, const World& world, const
     ReusableTextures& reusable = memory_->reusableOfNextPicture;
     reusable.tracedFinePixel = kFinePixelsInTurn[picturesRendered % 4];
     reusable.size = simd::make_uint2(tracedWidth_, tracedHeight_);
-    const std::vector<int> before = last.world ? matchThings(world, *last.world) : std::vector<int>{};
+    const std::vector<int> before = last.world ? thingNumbersInWorldBefore(world, *last.world) : std::vector<int>{};
     const bool reusesLast = last.memory && last.world && !isAnotherScene(*last.world, before) &&
                             last.world->room.lightRig == world.room.lightRig;
     std::copy_n(before.begin(), std::min<size_t>(before.size(), kMaxFollowedThings), thingsBefore_.begin());
     const bool hasSameThings = reusesLast && world.thingCount() == last.world->thingCount();
-    // The scaler starts anew when a part comes or goes. Two pictures after a part was deleted it would show a pale
-    // image of it, even where it was told to forget.
-    scalerKnowsLast_ = hasSameThings && last.scaler == scaler_ && lookTheSame(world, *last.world, before);
+    scalerKnowsLast_ = hasSameThings && last.scaler == scaler_ && sameThingsLookTheSame(world, *last.world, before);
     const bool gathersFinerDetail = scaler_ && scalerKnowsLast_;
     reusable.jitter = gathersFinerDetail ? jitterInFinePixels(picturesRendered) : simd::make_float2(0, 0);
     now_ = reusable;
@@ -392,7 +385,7 @@ PreviewPasses::PreviewPasses(const Programs& programs, const World& world, const
     preview_.mostBounces = settings.mostBounces;
     preview_.hasPictureBefore = reusesLast;
     preview_.picturesWithTheseThings = hasSameThings ? last.withTheseThings + 1 : 0;
-    preview_.thingsMoved = !hasSameThings || anyMoved(world, *last.world, before);
+    preview_.thingsMoved = !hasSameThings || anyOfSameThingsMoved(world, *last.world, before);
     preview_.maxHistoryFrames = kMaxHistoryFrames;
     preview_.jitter = now_.jitter;
     preview_.jitterBefore = before_.jitter;
@@ -420,22 +413,21 @@ void PreviewPasses::bindScene(id<MTLComputeCommandEncoder> encoder) const {
     [encoder setBuffer:things_.meshes offset:0 atIndex:kMeshesBuffer];
 }
 
-// Steps in one row do not need each other's results, so the chip runs them side by side. Rows follow each other.
 Chip::Work PreviewPasses::tracing() const {
-    std::vector<std::vector<Chip::Work>> rows;
-    rows.push_back({findingSurfaces()});
-    rows.push_back({exposing(), tracingSmallMetal()});
-    if (scaler_) rows.back().push_back(following());
-    rows.push_back({gatheringLamps(), guiding(1)});
+    std::vector<std::vector<Chip::Work>> groupsOfIndependentPasses;
+    groupsOfIndependentPasses.push_back({findingSurfaces()});
+    groupsOfIndependentPasses.push_back({exposing(), tracingSmallMetal()});
+    if (scaler_) groupsOfIndependentPasses.back().push_back(following());
+    groupsOfIndependentPasses.push_back({gatheringLamps(), guiding(1)});
     id<MTLTexture> penumbra = memory_->penumbraB, nextPenumbra = memory_->penumbraA;
     id<MTLTexture> reach = memory_->reachB, nextReach = memory_->reachA;
     for (const int spacing : {1, 2, 4, 8, 16}) {
-        rows.push_back({spreadingReach(spacing, penumbra, reach, nextPenumbra, nextReach)});
-        if (spacing == 1) rows.back().push_back(guiding(2));
+        groupsOfIndependentPasses.push_back({spreadingReach(spacing, penumbra, reach, nextPenumbra, nextReach)});
+        if (spacing == 1) groupsOfIndependentPasses.back().push_back(guiding(2));
         std::swap(penumbra, nextPenumbra);
         std::swap(reach, nextReach);
     }
-    rows.push_back({reusingLight(), reaching()});
+    groupsOfIndependentPasses.push_back({reusingLight(), invertingReach()});
 
     std::vector<Chip::Work> atHalfSize;
     LightAndShine from = {now_.light, now_.shine};
@@ -449,22 +441,23 @@ Chip::Work PreviewPasses::tracing() const {
     atHalfSize.push_back(composing(from));
 
     std::vector<Chip::Work> atFullSize = {tracingMoreLampRays(), reusingFineLamps()};
-    id<MTLTexture> fineFrom = now_.fineLamp, fineTo = memory_->fineLampA, nextFineTarget = memory_->fineLampB;
+    id<MTLTexture> fineFrom = now_.fineLampOrSmallMetalLight, fineTo = memory_->fineLampA,
+                   nextFineTarget = memory_->fineLampB;
     for (const int spacing : {1, 2, 4, 8}) {
         atFullSize.push_back(smoothingFineLamps(spacing, fineFrom, fineTo));
         fineFrom = fineTo;
         std::swap(fineTo, nextFineTarget);
     }
     for (size_t i = 0; i < std::max(atHalfSize.size(), atFullSize.size()); ++i) {
-        rows.push_back({});
-        if (i < atFullSize.size()) rows.back().push_back(atFullSize[i]);
-        if (i < atHalfSize.size()) rows.back().push_back(atHalfSize[i]);
+        groupsOfIndependentPasses.push_back({});
+        if (i < atFullSize.size()) groupsOfIndependentPasses.back().push_back(atFullSize[i]);
+        if (i < atHalfSize.size()) groupsOfIndependentPasses.back().push_back(atHalfSize[i]);
     }
-    rows.push_back({addingFineLamps(fineFrom)});
-    rows.push_back({smoothingSmallMetal(), tracingThinEdges()});
-    return [rows](id<MTLComputeCommandEncoder> encoder) {
-        for (const std::vector<Chip::Work>& row : rows) {
-            for (const Chip::Work& work : row) work(encoder);
+    groupsOfIndependentPasses.push_back({addingFineLamps(fineFrom)});
+    groupsOfIndependentPasses.push_back({smoothingSmallMetal(), tracingThinEdges()});
+    return [groupsOfIndependentPasses](id<MTLComputeCommandEncoder> encoder) {
+        for (const std::vector<Chip::Work>& independentPasses : groupsOfIndependentPasses) {
+            for (const Chip::Work& work : independentPasses) work(encoder);
             [encoder memoryBarrierWithScope:MTLBarrierScopeTextures];
         }
     };
@@ -517,9 +510,9 @@ Chip::Work PreviewPasses::reusingFineLamps() const {
         [encoder setTexture:memory_->fineLampA atIndex:kLampTexture];
         [encoder setTexture:memory_->reachA atIndex:kLampShareTexture];
         [encoder setTexture:memory_->reachB atIndex:kReachTexture];
-        [encoder setTexture:now_.fineLamp atIndex:kLampOutTexture];
+        [encoder setTexture:now_.fineLampOrSmallMetalLight atIndex:kLampOutTexture];
         [encoder setTexture:now_.fineLampShare atIndex:kLampShareOutTexture];
-        [encoder setTexture:before_.fineLamp atIndex:kLampBeforeTexture];
+        [encoder setTexture:before_.fineLampOrSmallMetalLight atIndex:kLampBeforeTexture];
         [encoder setTexture:before_.fineLampShare atIndex:kLampShareBeforeTexture];
         [encoder setTexture:before_.fineSurfaces atIndex:kSurfacesBeforeTexture];
         dispatch(encoder, programs_.reuseFineLamps, 2 * tracedWidth_, 2 * tracedHeight_);
@@ -603,8 +596,8 @@ Chip::Work PreviewPasses::smoothingSmallMetal() const {
         [encoder setTexture:memory_->fineLight atIndex:kFineLightTexture];
         bindPictureBefore(encoder);
         [encoder setTexture:before_.fineSurfaces atIndex:kSurfacesBeforeTexture];
-        [encoder setTexture:before_.fineLamp atIndex:kLampBeforeTexture];
-        [encoder setTexture:now_.fineLamp atIndex:kLampOutTexture];
+        [encoder setTexture:before_.fineLampOrSmallMetalLight atIndex:kLampBeforeTexture];
+        [encoder setTexture:now_.fineLampOrSmallMetalLight atIndex:kLampOutTexture];
         dispatch(encoder, programs_.smoothSmallMetal, 2 * tracedWidth_, 2 * tracedHeight_);
     };
 }
@@ -686,7 +679,7 @@ Chip::Work PreviewPasses::reusingLight() const {
     };
 }
 
-Chip::Work PreviewPasses::reaching() const {
+Chip::Work PreviewPasses::invertingReach() const {
     return [this](id<MTLComputeCommandEncoder> encoder) {
         bind(encoder);
         [encoder setTexture:memory_->penumbraA atIndex:kPenumbraTexture];
@@ -782,7 +775,7 @@ struct MetalPreview::Implementation {
     PreviewSize size;
     RenderedPicture last;
     MotionScaler scaler;
-    bool isTooSmallToEnlarge = false;
+    bool isTooSmallToEnlargeUntilStill = false;
     uint picturesRendered = 0;
     double tracedSamples = 0;
     std::string failure;
@@ -814,16 +807,15 @@ Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>
     if (isBeingResized) {
         scaler = {};
     } else {
-        scaler.startMaking(memory->enlargedWidth(), memory->enlargedHeight());
+        scaler.startMakingInBackground(memory->enlargedWidth(), memory->enlargedHeight());
     }
-    // Once the pictures are too small, that lasts until things stand still. Else the look would change back and forth.
-    if (!isMoving) isTooSmallToEnlarge = false;
+    if (!isMoving) isTooSmallToEnlargeUntilStill = false;
     const id<MTLFXTemporalScaler> madeScaler =
-        isTooSmallToEnlarge || world->thingCount() > kMaxFollowedThings
+        isTooSmallToEnlargeUntilStill || world->thingCount() > kMaxFollowedThings
             ? nil
             : scaler.madeFor(memory->enlargedWidth(), memory->enlargedHeight());
     const PreviewPasses passes(programs, *world, view, settings, scale, picturesRendered, memory, madeScaler, last);
-    isTooSmallToEnlarge = isTooSmallToEnlarge || passes.usedScaler() != madeScaler;
+    isTooSmallToEnlargeUntilStill = isTooSmallToEnlargeUntilStill || passes.usedScaler() != madeScaler;
     const Chip::ThingsOnChip& things = passes.things();
     if (!things.structure) return Outcome::ChipFailed;
     ++picturesRendered;
@@ -858,7 +850,7 @@ MetalPreview::MetalPreview() : implementation_(std::make_unique<Implementation>(
         programs.follow = chip.program(@"previewFollow");
         programs.gatherLamps = chip.program(@"previewGatherLamps");
         programs.spreadReach = chip.program(@"previewSpreadReach");
-        programs.reach = chip.program(@"previewReach");
+        programs.reach = chip.program(@"previewInverseReach");
         programs.guide = chip.program(@"previewGuide");
         programs.reuseLight = chip.program(@"previewReuseLight");
         programs.smooth = chip.program(@"previewSmooth");

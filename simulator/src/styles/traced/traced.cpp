@@ -24,9 +24,7 @@ const double kNegligibleMovementMetres = 0.0006;
 const size_t kMaxMoments = 1000;
 const double kStandstillAfterSeconds = 0.05;
 
-// Some pictures of things that move are ready just before a frame of the window, others just after it.
-// Shown at once they would move unevenly, so all are shown equally long after their request.
-class SteadyDelay {
+class EqualDelayAfterRequest {
 public:
     void startOver() { lastDelays_.fill(0); }
     void addPicture(double secondsFromRequestUntilReady) {
@@ -107,7 +105,7 @@ private:
     Progress progress_;
 
     bool uploading_ = false;
-    SteadyDelay delayWhileMoving_;
+    EqualDelayAfterRequest delayWhileMoving_;
     int requestsInARow_ = 0;
     bool hasWaitedForPicture_ = false;
     int requestsBeforeWaitingAgain_ = 0;
@@ -115,7 +113,7 @@ private:
     Moment uploadedMoment_{};
 
     pathtracer::StudioSet studioSetOfJobsThread_;
-    std::unique_ptr<pathtracer::Job> job_;  // last member: its thread uses the ones above until it is destroyed
+    std::unique_ptr<pathtracer::Job> job_;  // Last member: its thread uses the ones above until it is destroyed
 };
 
 bool isInTracedPicture(const DrawItem& item) { return item.role != Role::Marker; }
@@ -246,8 +244,6 @@ void TracedStyle::takeNewestPicture() {
                                 uploadedMoment_.height);
 }
 
-// While things move, the window waits for each picture. So it draws when the chip is free again, and every picture stays
-// equally long. Looking just before a picture is ready would show it a whole frame later.
 void TracedStyle::waitForMovingPicture() {
     const int kRequestsUntilItIsAMovement = 3;
     const int kRequestsWithoutWaitingAfterALateOne = 8;

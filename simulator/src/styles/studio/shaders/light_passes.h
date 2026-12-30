@@ -29,7 +29,7 @@ const int kSoftboxStage = 1;
 vec4 softboxLightAndBlockerHeight(vec3 position, int quarter) {
     vec4 lightAndHeight = vec4(0.0);
     for (int i = quarter; i < kSoftboxPoints; i += kLightQuarters) {
-        vec3 toLight = uLightPosition[i].xyz - position;
+        vec3 toLight = uLightPositionAndHalfAngle[i].xyz - position;
         float squaredDistance = dot(toLight, toLight);
         float unblocked = unblockedInShadowMap(i, position);
         lightAndHeight.rgb += float(kLightQuarters) * unblocked * toLight.z * inversesqrt(squaredDistance) *
@@ -79,7 +79,7 @@ in vec2 vTexCoord;
 uniform int uStage;
 uniform vec3 uWallLight;
 uniform int uStandBlockCount;
-uniform vec3 uStandMiddle[kMostStandBlocks];  // Of the legs and the frame, in the table's axes. Their heights are above the paper.
+uniform vec3 uStandMiddleAbovePaper[kMostStandBlocks];
 uniform vec3 uStandHalf[kMostStandBlocks];
 out vec4 fragColor;
 
@@ -120,7 +120,6 @@ int nextPointLightingPaper(int i) {
     return i < kSoftboxPoints ? i + 1 : i + kDomePointStep;
 }
 
-// Legs are too thin for the shadow maps, which hold all of the arm and what is around it.
 float unblockedByStand(vec3 from, vec3 toLight, float halfAngle) {
     const float kSharpestMetres = 0.002;
     float unblocked = 1.0;
@@ -131,29 +130,29 @@ float unblockedByStand(vec3 from, vec3 toLight, float halfAngle) {
         vec3 across = toLight - along * dot(toLight, along);
         float squaredAcross = dot(across, across);
         if (squaredAcross < 1e-4) continue;
-        vec3 toMiddle = uStandMiddle[i] - from;
+        vec3 toMiddle = uStandMiddleAbovePaper[i] - from;
         float toBar = dot(toMiddle, across) / squaredAcross;
         if (toBar <= 0.0) continue;
         vec3 beside = cross(along, across) / sqrt(squaredAcross);
         float soft = max(kSharpestMetres, 1.5 * halfAngle * toBar);
-        float covered = coveredByBar(dot(toMiddle, beside), dot(abs(beside), halfSize), soft) *
-                        coveredByBar(dot(toMiddle - toLight * toBar, along), dot(along, halfSize), soft);
+        float covered = shareCoveredByBar(dot(toMiddle, beside), dot(abs(beside), halfSize), soft) *
+                        shareCoveredByBar(dot(toMiddle - toLight * toBar, along), dot(along, halfSize), soft);
         unblocked *= 1.0 - covered;
     }
     return unblocked;
 }
 
 PaperLight paperLightFrom(int i, PaperPoint point) {
-    const float kUndersideOverTop = 0.2;  // It gets its light from the paper.
-    vec3 tableRadiance = uLightOnMiddle * uTableColor * (isTableOpenBelow() ? kUndersideOverTop : 0.35);
+    const float kUndersideLitByPaperOverTop = 0.2;
+    vec3 tableRadiance = uLightOnMiddleOverUsual * uTableColor * (isTableOpenBelow() ? kUndersideLitByPaperOverTop : 0.35);
     bool isDome = i >= kSoftboxPoints;
     float pointsRepresented = isDome ? float(kDomePointStep) : 1.0;
-    vec3 toLight = uLightPosition[i].xyz - (isDome ? uOriginOfDomeDirections : point.position);
+    vec3 toLight = uLightPositionAndHalfAngle[i].xyz - (isDome ? uOriginOfDomeDirections : point.position);
     float squaredDistance = dot(toLight, toLight);
     toLight *= inversesqrt(squaredDistance);
     float cosine = dot(point.normal, toLight);
     float unblocked = 1.0, unblockedByLegs = 1.0;
-    float halfAngle = uLightPosition[i].w * sqrt(pointsRepresented);
+    float halfAngle = uLightPositionAndHalfAngle[i].w * sqrt(pointsRepresented);
     if (point.isNearTable) unblocked = unblockedByTable(point.fromTableCentre, uTableTop - point.position.z, toLight, halfAngle);
     if (point.isNearTable && uStage != kArmAndObjectsStage) {
         vec3 from = vec3(point.fromTableCentre, point.position.z - uPaperHeight);
@@ -227,7 +226,7 @@ const int kMeasureStage = 0;
 float lightWithoutObjects(int i, vec3 toLight, vec2 fromTableCentre) {
     float squaredDistance = dot(toLight, toLight);
     float light = toLight.z * inversesqrt(squaredDistance) * uLightPowerAndSolidAngle[i].g / squaredDistance;
-    return light * unblockedByTable(fromTableCentre, uTableTop - uPaperHeight, normalize(toLight), uLightPosition[i].w);
+    return light * unblockedByTable(fromTableCentre, uTableTop - uPaperHeight, normalize(toLight), uLightPositionAndHalfAngle[i].w);
 }
 
 void measure() {
@@ -239,7 +238,7 @@ void measure() {
     vec2 fromDome = vec2(0.0, 1e-6);
     outBlockerHeight = 0.0;
     for (int i = lightQuarterOf(pixel); i < kSoftboxPoints; i += kLightQuarters) {
-        vec3 toLight = uLightPosition[i].xyz - position;
+        vec3 toLight = uLightPositionAndHalfAngle[i].xyz - position;
         float unblocked = unblockedInShadowMap(i, position);
         float light = lightWithoutObjects(i, toLight, fromTableCentre);
         fromSoftboxes += vec2(unblocked, 1.0) * light;
@@ -248,7 +247,7 @@ void measure() {
     int placeIn4x4 = indexIn4x4(pixel);
     float radius = kSoftenRadiusMetres * sqrt((float(placeIn4x4) + 0.5) / 16.0);
     for (int i = kSoftboxPoints; i < kFirstPointBelow; ++i) {
-        float light = lightWithoutObjects(i, uLightPosition[i].xyz - uOriginOfDomeDirections, fromTableCentre);
+        float light = lightWithoutObjects(i, uLightPositionAndHalfAngle[i].xyz - uOriginOfDomeDirections, fromTableCentre);
         float turn = float(i) + kGoldenAngle * float(placeIn4x4);
         float unblocked = unblockedInShadowMap(i, position + vec3(cos(turn), sin(turn), 0.0) * radius);
         fromDome += vec2(unblocked, 1.0) * light / float(kLightQuarters);
@@ -303,7 +302,7 @@ uniform float uSpotSigma[kMostSoftboxes];
 uniform vec3 uSkyColor;
 uniform float uSkyAtHorizon;
 uniform float uSkyAddedOverhead;
-uniform vec3 uLightOnMiddle;
+uniform vec3 uLightOnMiddleOverUsual;
 uniform float uRoughness;
 uniform int uRays;
 
@@ -320,16 +319,15 @@ float brightnessOfSpot(int i, vec2 onBox) {
     return 2.0 / (PI * variance) * exp(-0.5 * dot(onBox, onBox) / variance);
 }
 
-// Few of the rays off a rough surface find a small lamp.
-bool isSummed(int i, float ggxAlpha) {
+bool isTooSmallForRaysToFind(int i, float ggxAlpha) {
     float halfWidth = length(uBoxHalfAcross[i]) / length(uBoxCentre[i] - kSoftboxAim);
     return uBoxIsAllSpot[i] && halfWidth < 2.0 * ggxAlpha;
 }
 
 vec3 environmentRadiance(vec3 direction, float ggxAlpha) {
-    vec3 radiance = direction.z > 0.0 ? domeRadiance(direction) : uLightOnMiddle * kFloorRadiance;
+    vec3 radiance = direction.z > 0.0 ? domeRadiance(direction) : uLightOnMiddleOverUsual * kFloorRadiance;
     for (int i = 0; i < uBoxCount; ++i) {
-        if (isSummed(i, ggxAlpha)) continue;
+        if (isTooSmallForRaysToFind(i, ggxAlpha)) continue;
         vec3 normal = normalize(cross(uBoxHalfAcross[i], uBoxHalfUp[i]));
         float distance = dot(uBoxCentre[i] - kSoftboxAim, normal) / dot(direction, normal);
         if (distance <= 0.0) continue;
@@ -344,8 +342,7 @@ vec3 environmentRadiance(vec3 direction, float ggxAlpha) {
     return radiance;
 }
 
-// What the mean of all rays would be if there were enough of them to find so small a lamp.
-vec3 summedLamp(int i, vec3 normal, float ggxAlpha) {
+vec3 lampSummedOnGrid(int i, vec3 normal, float ggxAlpha) {
     const int kAcross = 16;
     float sum = 0.0;
     for (int k = 0; k < kAcross * kAcross; ++k) {
@@ -385,7 +382,7 @@ void main() {
         weights += weight;
     }
     for (int i = 0; i < uBoxCount; ++i) {
-        if (isSummed(i, ggxAlpha)) sum += float(uRays) * summedLamp(i, normal, ggxAlpha);
+        if (isTooSmallForRaysToFind(i, ggxAlpha)) sum += float(uRays) * lampSummedOnGrid(i, normal, ggxAlpha);
     }
     fragColor = vec4(sum / weights, 1.0);
 }

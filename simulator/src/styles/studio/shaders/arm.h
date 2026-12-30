@@ -2,9 +2,7 @@
 
 namespace studio {
 
-// "centroid" keeps the values in range at a triangle's edge, where the middle of a pixel can lie outside the triangle.
-// The graphics chip does not shade the pixels on an edge between two triangles the same way in every picture. It does so
-// where a "flat" value reaches the picture. So vSteady goes into alpha, which nothing reads: without it, equal scenes differ.
+// Without the flat vSteady in alpha, the chip shades the edges between triangles differently in equal pictures.
 const char* const kArmVertex = R"(
 layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
@@ -90,7 +88,7 @@ vec4 lightAndUnblockedHighlight(vec3 position, vec3 normal, float spreadShare, v
     float highlightUnblocked = 0.0;
     float highlightTotal = 1e-6;
     for (int i = quarter; i < kLightPoints; i += kLightQuarters) {
-        vec3 toLight = uLightPosition[i].xyz - position;
+        vec3 toLight = uLightPositionAndHalfAngle[i].xyz - position;
         float squaredDistance = dot(toLight, toLight);
         toLight *= inversesqrt(squaredDistance);
         float cosine = dot(normal, toLight);
@@ -101,9 +99,9 @@ vec4 lightAndUnblockedHighlight(vec3 position, vec3 normal, float spreadShare, v
                                              : unblockedInShadowMap(i, from);
         if (isBesideTable && isBelow) arriving *= unblockedByObjectsWhereRayMeetsPaper(position, toLight);
         if (isBesideTable && !isBelow) {
-            unblocked *= unblockedByTable(onTableFromCentre(position.xy), uTableTop - position.z, toLight, uLightPosition[i].w);
+            unblocked *= unblockedByTable(onTableFromCentre(position.xy), uTableTop - position.z, toLight, uLightPositionAndHalfAngle[i].w);
         }
-        light += cosine * mix(uLightOnMiddle * kBlockerRadiance * uLightPowerAndSolidAngle[i].w, arriving, unblocked);
+        light += cosine * mix(uLightOnMiddleOverUsual * kBlockerRadiance * uLightPowerAndSolidAngle[i].w, arriving, unblocked);
         if (isBelow) continue;
         float normalDotHalfway = dot(normal, normalize(toLight + toEye));
         float ggxDenominator = square(normalDotHalfway * normalDotHalfway * (squaredAlpha - 1.0) + 1.0);
@@ -385,10 +383,9 @@ float brightnessOutsideScrewSlot() {
     return mix(0.10, 1.0, smoothstep(-0.5, 0.5, outsideSlot / pixel));
 }
 
-// Where metal is scratched, the normal leans over.
-vec3 colorOfPattern(inout vec3 normal) {
+vec3 colorOfPatternAndLeanNormal(inout vec3 normal) {
     vec3 stretch = vec3(length(uModel[0].xyz), length(uModel[1].xyz), length(uModel[2].xyz));
-    vec3 place = inAxesOfPattern(vLocal * stretch, uPatternAlong);
+    vec3 place = inAxesWithZAlongPattern(vLocal * stretch, uPatternAlong);
     float pixelMetres = length(fwidth(place.xy));
     if (uPattern == kWoodGrain) return woodColor(uColor, place, pixelMetres);
     if (uPattern == kOak) return oakColor(uColor, place, pixelMetres);
@@ -414,7 +411,8 @@ Surface withGrid(Surface surface, vec3 normal) {
         float outside = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - kTableCornerRadiusMetres;
         covered *= normalInThing.z > 0.99 ? smoothstep(0.0, max(pixel.x, pixel.y), -outside - kMarginMetres) : 0.0;
     }
-    float strength = covered * gridStrengthOn(isDark) * (0.9 + 0.1 * smoothBlotches(at / 0.004) * seenInPixel(max(pixel.x, max(pixel.y, pixel.z)), 0.004));
+    float strength = covered * gridStrengthOn(isDark) * (0.9 + 0.1 * signedValueNoise(at / 0.004) *
+                                                                        visibleShareOfDetail(max(pixel.x, max(pixel.y, pixel.z)), 0.004));
     surface.matte = mix(surface.matte, gridInkOn(isDark), strength);
     surface.reflectanceHeadOn = mix(surface.reflectanceHeadOn, vec3(0.04), strength);
     return surface;
@@ -473,7 +471,7 @@ void main() {
     bool isScrew = vHeadPositionAndIsScrew.z > 0.5;
     if (isScrew) unblockedHighlight = 1.0;
     vec3 smoothNormal = normal;
-    vec3 colorOfObject = colorOfPattern(normal);
+    vec3 colorOfObject = colorOfPatternAndLeanNormal(normal);
     Surface surface = surfaceHere(isScrew, extraRoughness, colorOfObject);
     if (uIsObject && uGridOn != kNoGrid) surface = withGrid(surface, smoothNormal);
     float lightReachingIn = smoothstep(0.02, 0.42, vOpenness);

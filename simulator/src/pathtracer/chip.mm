@@ -111,7 +111,8 @@ Chip::Chip() {
     queue_ = [device_ newCommandQueue];
     MTLCompileOptions* options = [MTLCompileOptions new];
     options.languageVersion = MTLLanguageVersion4_0;
-    options.mathMode = MTLMathModeRelaxed;  // not Fast: that assumes nothing is infinite or NaN, and the shaders check
+    // Not Fast: that assumes nothing is infinite or NaN, and drops the shaders' checks.
+    options.mathMode = MTLMathModeRelaxed;
     NSError* error = nil;
     library_ = [device_ newLibraryWithSource:@(kShaderSource) options:options error:&error];
     if (!library_) {
@@ -196,7 +197,7 @@ const Chip::ShapeOnChip& Chip::shapeOnChip(const Shape& shape) {
 }
 
 void Chip::forgetShapesLongUnused(const World& world) {
-    const int kWorldsKept = 200;  // By then the chip has long finished the last picture with the shape in it.
+    const int kWorldsUntilChipIsSurelyDone = 200;
     for (auto& [shape, onChip] : shapes_) ++onChip.worldsSinceUsed;
     for (const std::shared_ptr<const Shape>& shape : world.shapes()) {
         const auto onChip = shapes_.find(shape.get());
@@ -205,7 +206,7 @@ void Chip::forgetShapesLongUnused(const World& world) {
     bool anyForgotten = false;
     for (auto entry = shapes_.begin(); entry != shapes_.end();) {
         const ShapeOnChip& onChip = entry->second;
-        if (onChip.worldsSinceUsed <= kWorldsKept) {
+        if (onChip.worldsSinceUsed <= kWorldsUntilChipIsSurelyDone) {
             ++entry;
             continue;
         }

@@ -1,9 +1,3 @@
-"""The two recordings of the default world "Two arms": one arm brings a block to the middle, and the other takes it from there to its place.
-make_default_worlds.py writes them with the world.
-
-The motions are made up from poses that the kinematics of check_fk.py give, and no arm is involved. Each file says that it was not made on an arm, so
-play_on_arm.py and the simulator's menu keep it on the screen.
-"""
 import math
 import pathlib
 import sys
@@ -29,7 +23,6 @@ PER_SECOND = 100
 
 
 def around(x: float, y: float, side: float, up: float, gap: float, lean: float = 0) -> list[float]:
-    """The pose with the fingers beside a block of that size, along the way outwards from the shoulder."""
     way = math.atan2(y, x - SHOULDER)
 
     def off(turns):
@@ -45,7 +38,6 @@ def around(x: float, y: float, side: float, up: float, gap: float, lean: float =
 
 
 def carry(start: tuple, start_up: float, end: tuple, end_up: float, side: float) -> list[tuple]:
-    """Takes hold of the block at one place and stands it at another. Each is how long it takes, and the pose then."""
     def at(place, up, gap, gripper, lean=0): return [*around(*place, side, up, gap, lean), gripper]
     return [(1.8, at(start, start_up + HIGH, WIDE, OPEN)), (1.2, at(start, start_up + LOW, WIDE, OPEN)), (0.4, at(start, start_up + LOW, NEAR, OPEN)), (1.0, at(start, start_up + LOW, NEAR, SHUT)),
             (0.4, at(start, start_up + LOW, NEAR, SHUT)), (1.2, at(start, start_up + HIGH, NEAR, SHUT)), (1.8, at(end, end_up + HIGH, 0, SHUT)), (1.4, at(end, end_up + LOW, 0, SHUT)), (0.4, at(end, end_up + LOW, 0, SHUT)),

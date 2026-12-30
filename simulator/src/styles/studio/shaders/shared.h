@@ -10,7 +10,7 @@ const float kGoldenAngle = 2.39996323;
 
 uniform vec3 uTableColor;
 uniform float uTableTop;
-uniform float uTableThickness;  // Of its top, if it is open below. A slab reaches down to the paper.
+uniform float uTableThickness;
 uniform float uPaperHeight;
 uniform vec2 uPaperCentre;
 uniform vec2 uTableCentre;
@@ -101,7 +101,7 @@ void main() {}
 const char* const kLights = R"(
 layout(std140) uniform Lights {
     mat4 uToTile[kLightPoints];
-    vec4 uLightPosition[kLightPoints];  // And in w half the angle that each point stands for.
+    vec4 uLightPositionAndHalfAngle[kLightPoints];
     vec4 uLightPowerAndSolidAngle[kLightPoints];
 };
 )";
@@ -183,7 +183,7 @@ const float kBelowConeWidthPerMetre = 0.3;
 const vec3 kBlockerRadiance = vec3(0.120, 0.116, 0.108);
 
 uniform vec3 uOriginOfDomeDirections;
-uniform vec3 uLightOnMiddle;  // 1 in the light that the brightness of the blockers, the table and the floor is for.
+uniform vec3 uLightOnMiddleOverUsual;
 
 vec2 onSoftboxTiles(int i, vec2 inTile) {
     return (vec2(i % kSoftboxTilesX, i / kSoftboxTilesX) + inTile) / vec2(kSoftboxTilesX, kSoftboxTilesY);
@@ -193,13 +193,10 @@ vec2 onDomeTiles(int i, vec2 inTile) {
     return (vec2(i % kDomeTilesX, i / kDomeTilesX) + inTile) / vec2(kDomeTilesX, kDomeTilesY);
 }
 
-// How much of a strip that is 2 * soft wide a bar covers.
-float coveredByBar(float fromMiddle, float halfBar, float soft) {
+float shareCoveredByBar(float fromMiddle, float halfBar, float soft) {
     return clamp((min(fromMiddle + soft, halfBar) - max(fromMiddle - soft, -halfBar)) / (2.0 * soft), 0.0, 1.0);
 }
 
-// A point of light stands for a patch of it. Seen from below the table's top, that patch is a spot on the top, longer the
-// lower the light, and the top covers a share of it. So the shadow of one point runs into that of the next.
 float unblockedByTopAbove(vec2 fromCentre, float depthBelowTop, vec3 toLight, float halfAngle) {
     const float kSharpestMetres = 0.003;
     float z = max(toLight.z, 1e-3);
@@ -209,7 +206,7 @@ float unblockedByTopAbove(vec2 fromCentre, float depthBelowTop, vec3 toLight, fl
     vec2 middle = fromCentre + way * (depthBelowTop - 0.5 * uTableThickness);
     vec2 halfTop = uTableHalf + 0.5 * uTableThickness * abs(way);
     vec2 soft = kSharpestMetres + 1.5 * halfAngle * depthBelowBottom / z * sqrt(1.0 + way * way);
-    return 1.0 - coveredByBar(middle.x, halfTop.x, soft.x) * coveredByBar(middle.y, halfTop.y, soft.y);
+    return 1.0 - shareCoveredByBar(middle.x, halfTop.x, soft.x) * shareCoveredByBar(middle.y, halfTop.y, soft.y);
 }
 
 float unblockedByTable(vec2 fromCentre, float depthBelowTop, vec3 toLight, float halfAngle) {
@@ -241,7 +238,7 @@ vec3 lightArriving(int i, vec3 position, vec3 toLight, float squaredDistance) {
 vec3 collectLight(vec3 position, vec3 normal, int first, int last, float softenRadiusMetres, ivec2 pixel) {
     vec3 light = vec3(0.0);
     for (int i = first; i < last; ++i) {
-        vec3 toLight = uLightPosition[i].xyz - position;
+        vec3 toLight = uLightPositionAndHalfAngle[i].xyz - position;
         float squaredDistance = dot(toLight, toLight);
         toLight *= inversesqrt(squaredDistance);
         float cosine = dot(normal, toLight);
@@ -258,7 +255,7 @@ vec3 collectLight(vec3 position, vec3 normal, int first, int last, float softenR
         } else {
             unblocked = unblockedInShadowMap(i, position);
         }
-        light += cosine * mix(uLightOnMiddle * kBlockerRadiance * uLightPowerAndSolidAngle[i].w, arriving, unblocked);
+        light += cosine * mix(uLightOnMiddleOverUsual * kBlockerRadiance * uLightPowerAndSolidAngle[i].w, arriving, unblocked);
     }
     return light;
 }
@@ -282,7 +279,7 @@ float blockerHeight(int i, vec3 from) {
     float distanceLightToBlocker = depthPerInverseDistance / (depthOfBlocker - depthAtInfinity);
     float distanceLightToHere = projected.w;
     float blockerShareOfWayToLight = 1.0 - distanceLightToBlocker / distanceLightToHere;
-    float heightOfLight = uLightPosition[i].z - from.z;
+    float heightOfLight = uLightPositionAndHalfAngle[i].z - from.z;
     return blockerShareOfWayToLight * heightOfLight;
 }
 

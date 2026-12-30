@@ -37,8 +37,6 @@ struct SeenSurface {
 inline bool isEmpty(SeenSurface surface) { return surface.inverseDepth <= 0.0f; }
 inline uint ownerOf(SeenSurface surface) { return surface.ownerAndFlag & kOwnerMask; }
 
-// What the same surface was called in the picture before, or kNoOwner. Things get other numbers when a part is added or
-// deleted.
 inline uint ownerAndFlagBefore(SeenSurface surface, constant int* thingsBefore) {
     const uint owner = ownerOf(surface);
     if (owner < kFirstThingOwner || owner == kOwnerOfAllFurtherThings) return surface.ownerAndFlag;
@@ -78,7 +76,6 @@ inline float3 directionThroughPixel(constant Preview& preview, constant View& vi
     return directionThroughFinePixel(preview, view, pixel * kFinePixelsAcrossPixel + preview.tracedFinePixel);
 }
 
-// Of the picture that is shown. Its pixels can be finer than the fine pixels, as the enlarger joins several pictures.
 inline float shownPixelWidthAt(constant Preview& preview, constant View& view, float distance) {
     return 2.0f * length(view.up) / float(preview.printSize.y) * distance;
 }
@@ -261,12 +258,10 @@ kernel void previewGuide(uint2 at [[thread_position_in_grid]],
 
 namespace pathtracer {
 
-// The scratches of metal are divided out of its light before that is smoothed, and put back at full size.
 inline float shareMirroredBy(thread const Surface& metal) { return max(luminance(metal.mirror), 0.001f); }
 
 }
 
-// Matte light and shine of each light pixel, each with paths of its own.
 kernel void previewExpose(uint2 at [[thread_position_in_grid]],
                           constant Preview& preview [[buffer(kPreviewBuffer)]],
                           constant Room& room [[buffer(kRoomBuffer)]],
@@ -281,7 +276,7 @@ kernel void previewExpose(uint2 at [[thread_position_in_grid]],
                           texture2d<float, access::write> shineOut [[texture(kShineOutTexture)]],
                           texture2d<float, access::write> reachOut [[texture(kReachOutTexture)]]) {
     const float kPixelsInReachForOnePath = 6.0f;
-    const float kNoiseOfOnePath = 0.7f;
+    const float kGuessedNoiseOfOnePath = 0.7f;
     const uint kLog2OfPathsInPicture = 1u;
     const uint kSeedStepOfShine = 31u;
     const float kScatterReachPixels = 1.6f, kLeastScatterReachMetres = 0.0005f, kMostScatterReachMetres = 0.0015f;
@@ -289,7 +284,6 @@ kernel void previewExpose(uint2 at [[thread_position_in_grid]],
     Ray ray;
     ray.origin = view.eye;
     ray.direction = normalize(directionThroughPixel(preview, view, at));
-    // All paths of a pixel start with the same ray.
     Found first;
     device const Placement* firstPlacement = nullptr;
     const bool hitsThing = tracer.nearestPoint(ray, first, firstPlacement);
@@ -297,7 +291,6 @@ kernel void previewExpose(uint2 at [[thread_position_in_grid]],
     uint samples = preview.samples;
     const bool letsLightIn = hitsThing && firstPlacement->look.scatterDistanceMetres > 0.0f;
     if (preview.hasPictureBefore && !letsLightIn) {
-        // Where light may be smoothed over many pixels, one path in each tells enough.
         const float pixelWidth = pixelWidthOverDistance * (hitsThing ? first.distance : distanceToPaper(room, ray));
         if (reachBefore.read(at).z * pixelWidth * kPixelsInReachForOnePath < 1.0f) samples = 1u;
     }
@@ -307,7 +300,6 @@ kernel void previewExpose(uint2 at [[thread_position_in_grid]],
     float2 lampsFromAfar = float2(0.0f);
     float3 matteColor = float3(0.0f);
     bool isTranslucent = false;
-    // Metal has no matte light, so all its paths show what is mirrored.
     const bool isOfMetal = hitsThing && firstPlacement->look.kind == kBrushedMetal;
     for (uint part = 0; part < 2u * samples; ++part) {
         const bool isMatte = part % 2u == 0u && !isOfMetal;
@@ -342,10 +334,9 @@ kernel void previewExpose(uint2 at [[thread_position_in_grid]],
     }
     const float count = float(samples);
     const float countOfRest = isOfMetal ? 2.0f * count : count;
-    // One path alone cannot tell how much it is off.
     const auto noiseOf = [&](float3 average, float squaredSum, float paths) {
         const float brightness = luminance(average);
-        if (paths == 1.0f) return kNoiseOfOnePath * brightness;
+        if (paths == 1.0f) return kGuessedNoiseOfOnePath * brightness;
         return sqrt(max(squaredSum / paths - square(brightness), 0.0f) / (paths - 1.0f));
     };
     matteColor = max(matteColor, kMinMatteColor);
@@ -359,14 +350,11 @@ kernel void previewExpose(uint2 at [[thread_position_in_grid]],
     restOut.write(toNearestHalf4(float4(rest, noiseOf(rest, squaredRestSum, countOfRest)) / mirrored), at);
     shineOut.write(min(float4(imageNearnessSum / countOfRest, alpha, fromAfar), kLargestInHalf), at);
     const float nearness = min(nearnessSum / count, kLargestInHalf);
-    // Light that left plastic is even over a millimetre or so, but not over a hollow that is seen from near.
     const float scatterReach = clamp(kScatterReachPixels * pixelWidthOverDistance * first.distance,
                                      kLeastScatterReachMetres, kMostScatterReachMetres);
     reachOut.write(toNearestHalf4(float4(nearness, isTranslucent ? 1.0f / scatterReach : 0.0f, 0.0f, 0.0f)), at);
 }
 
-// Averages over the surroundings how wide the half-shadows are there, with ever wider steps. The last step turns that
-// into how far each kind of light may be smoothed: one over metres for lamp 0, lamp 1 and all other light.
 kernel void previewSpreadReach(uint2 at [[thread_position_in_grid]],
                                constant Preview& preview [[buffer(kPreviewBuffer)]],
                                constant int& spacing [[buffer(kSpacingBuffer)]],
@@ -402,25 +390,24 @@ kernel void previewSpreadReach(uint2 at [[thread_position_in_grid]],
     reachOut.write(toNearestHalf4(reach), at);
 }
 
-kernel void previewReach(uint2 at [[thread_position_in_grid]],
-                         texture2d<float, access::read> penumbraIn [[texture(kPenumbraTexture)]],
-                         texture2d<float, access::read> reachIn [[texture(kReachTexture)]],
-                         texture2d<float, access::write> reachOut [[texture(kReachOutTexture)]]) {
+kernel void previewInverseReach(uint2 at [[thread_position_in_grid]],
+                                texture2d<float, access::read> penumbraIn [[texture(kPenumbraTexture)]],
+                                texture2d<float, access::read> reachIn [[texture(kReachTexture)]],
+                                texture2d<float, access::write> reachOut [[texture(kReachOutTexture)]]) {
     const float kReachOverWidthOfHalfShadow = 0.2f;
     const float kReachOverDistanceToNextSurface = 0.15f;
     const float4 penumbra = penumbraIn.read(at), reach = reachIn.read(at);
     const float2 inverseWidth = float2(penumbra.x / max(penumbra.y, 1e-3f), penumbra.z / max(penumbra.w, 1e-3f));
-    const float2 forLamps = inverseWidth / kReachOverWidthOfHalfShadow;
+    const float2 inverseReachForLamps = inverseWidth / kReachOverWidthOfHalfShadow;
     const float2 blocked = penumbra.yw;
     const bool needsSmoothing = any(blocked > 0.0f && blocked < 0.995f);
-    float forOther = reach.x / kReachOverDistanceToNextSurface;
-    if (reach.y > 0.0f) forOther = min(forOther, reach.y);
-    reachOut.write(toNearestHalf4(float4(forLamps, forOther, needsSmoothing ? 1.0f : 0.0f)), at);
+    float inverseReachForOther = reach.x / kReachOverDistanceToNextSurface;
+    if (reach.y > 0.0f) inverseReachForOther = min(inverseReachForOther, reach.y);
+    reachOut.write(toNearestHalf4(float4(inverseReachForLamps, inverseReachForOther, needsSmoothing ? 1.0f : 0.0f)), at);
 }
 
 namespace pathtracer {
 
-// Where the mirror image that a flat, still, polished surface shows here was seen in the picture before.
 inline float2 placeOfMirrorImageBefore(SeenSurface own, float3 direction, float imageNearness, constant View& view,
                                        constant View& viewBefore) {
     const float toSurface = length(direction) / own.inverseDepth;
@@ -553,7 +540,6 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
             fromAfarBefore = fromAfarSum / weightSum;
         }
     }
-    // The sharper the shine, the less it takes to see something else in it.
     float directionChange = place.directionChange * 0.1f / clamp(0.5f * alpha, 0.01f, 0.1f);
     if (reusesMirrorImage) {
         directionChange = 0.0f;
@@ -609,12 +595,10 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
             before.historyFrames.y = 0.0f;
         }
     }
-    // What a deleted part hid has no pictures before. There, a path that finds something bright by chance is a white
-    // dot. So the shine borrows from the pixels around for a few pictures. On bare metal that would blur all there is.
-    const bool isNewHere = float(preview.picturesWithTheseThings) < kFewPictures &&
-                           before.historyFrames.y < kFewPictures &&
-                           directionChange * kFewPictures < kMaxDirectionChangeOverHistory;
-    if (isNewHere && !isEmpty(own) && (own.ownerAndFlag & kBareMetalFlag) == 0u) {
+    const bool wasHiddenUntilLately = float(preview.picturesWithTheseThings) < kFewPictures &&
+                                      before.historyFrames.y < kFewPictures &&
+                                      directionChange * kFewPictures < kMaxDirectionChangeOverHistory;
+    if (wasHiddenUntilLately && !isEmpty(own) && (own.ownerAndFlag & kBareMetalFlag) == 0u) {
         const float3 around = averageShineAround(at, own, int2(preview.width, preview.height), restIn, surfaces);
         light.rest.xyz = mix(around, light.rest.xyz, before.historyFrames.y / kFewPictures);
     }
@@ -622,30 +606,25 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
         float2 usableHistoryFrames = usableHistoryFramesOfMatteAndRest(light.guide, before.guide, before.historyFrames,
                                                                        directionChange, preview.maxHistoryFrames);
         if (!preview.thingsMoved) usableHistoryFrames.x = min(before.historyFrames.x, kMaxHistoryFramesOfStillThings);
-        // Where two surfaces almost touch, the shadow between them is a pixel wide. Averaging over many pictures would
-        // wash it out.
         const float pixelsPerMetre = float(preview.height) * own.inverseDepth / (2.0f * length(view.up));
-        const float pixelsToNextSurface = pixelsPerMetre / max(reachIn.read(at).x, 1e-3f);
-        usableHistoryFrames.x = min(usableHistoryFrames.x, pixelsToNextSurface);
+        const float framesUntilThinShadowWashesOut = pixelsPerMetre / max(reachIn.read(at).x, 1e-3f);
+        usableHistoryFrames.x = min(usableHistoryFrames.x, framesUntilThinShadowWashesOut);
         light = blended(light, before, usableHistoryFrames);
         fromAfar = mix(fromAfarBefore, fromAfar, 1.0f / (usableHistoryFrames.x + 1.0f));
     }
-    // One over how far shine may be smoothed: a share of how far its lobe spreads on the way to what is mirrored.
-    // A mirror image shifts less than the surface under it when the eye is near. That narrows its blur on the surface.
     const float nearnessOfEye = own.inverseDepth / length(direction);
     const uint owner = ownerOf(own);
     const bool isOfMetal = !isEmpty(own) && owner >= kFirstThingOwner && owner < kOwnerOfAllFurtherThings &&
                            placements[owner - kFirstThingOwner].look.kind == kBrushedMetal;
     const float reachOverSpread = isOfMetal ? kReachOverSpreadOfMetal : kReachOverSpreadOfShine;
-    const float shineReach = (imageNearness + nearnessOfEye) / (reachOverSpread * alpha);
+    const float inverseShineReach = (imageNearness + nearnessOfEye) / (reachOverSpread * alpha);
     matteLightOut.write(toNearestHalf4(light.matte), at);
     restOut.write(toNearestHalf4(light.rest), at);
     guideOut.write(toNearestHalf4(withNoises(light.guide)), at);
-    shineReachOut.write(float4(min(shineReach, kLargestInHalf), alpha, fromAfar), at);
+    shineReachOut.write(float4(min(inverseShineReach, kLargestInHalf), alpha, fromAfar), at);
     historyFramesOut.write(float4(light.historyFrames + 1.0f, 0.0f, 0.0f), at);
 }
 
-// Smooths matte light, shine and the lamps' light from afar, each no further than it may be smoothed here.
 kernel void previewSmooth(uint2 at [[thread_position_in_grid]],
                           constant Preview& preview [[buffer(kPreviewBuffer)]],
                           constant int& spacing [[buffer(kSpacingBuffer)]],
@@ -697,15 +676,12 @@ kernel void previewSmooth(uint2 at [[thread_position_in_grid]],
     shineOut.write(float4(ownShine.xy, fromAfar / fromAfarWeightSum), at);
 }
 
-// Lamp shadows at full picture size: a ray to each lamp from every fine pixel. What is stored is the lamp's light that
-// arrives and what would arrive with nothing in the way. Their smoothed ratio times the exact unshadowed light has no
-// noise wherever a lamp is all visible or all hidden.
 namespace pathtracer {
 
-// Exact enough sums over a softbox: 3 by 3 points for the even part of its cloth and 3 by 3 for the bright spot.
-constant float kEvenAt[3] = {-0.7745967f, 0.0f, 0.7745967f}, kEvenWeight[3] = {0.5555556f, 0.8888889f, 0.5555556f};
+constant float kGaussLegendreAt[3] = {-0.7745967f, 0.0f, 0.7745967f},
+               kGaussLegendreWeight[3] = {0.5555556f, 0.8888889f, 0.5555556f};
 
-inline float facingBothWays(constant Softbox& softbox, float3 from, float3 normal, float u, float v) {
+inline float cosinesOverSquaredDistance(constant Softbox& softbox, float3 from, float3 normal, float u, float v) {
     const float3 toLamp = softbox.centre + softbox.halfAcross * u + softbox.halfUp * v - from;
     const float distance2 = dot(toLamp, toLamp);
     const float3 direction = toLamp / sqrt(distance2);
@@ -714,16 +690,16 @@ inline float facingBothWays(constant Softbox& softbox, float3 from, float3 norma
 
 inline float unshadowedLampLight(constant Softbox& softbox, float3 from, float3 normal) {
     float even = 0.0f, spot = 0.0f;
-    // Three points across that sum a glow exactly. The wide one ends at the edge of the cloth, two of its widths out.
     const bool endsAtEdge = softbox.spotSigmaOverHalfSize > 0.3f;
     const float outer = endsAtEdge ? 1.3529f : 1.7320508f, outerWeight = endsAtEdge ? 0.2113f : 0.1666667f;
     const float kSpotAt[3] = {-outer, 0.0f, outer};
     const float kSpotWeight[3] = {outerWeight, 1.0f - 2.0f * outerWeight, outerWeight};
     for (int j = 0; j < 3; ++j) {
         for (int i = 0; i < 3; ++i) {
-            even += kEvenWeight[i] * kEvenWeight[j] * facingBothWays(softbox, from, normal, kEvenAt[i], kEvenAt[j]);
+            even += kGaussLegendreWeight[i] * kGaussLegendreWeight[j] *
+                    cosinesOverSquaredDistance(softbox, from, normal, kGaussLegendreAt[i], kGaussLegendreAt[j]);
             spot += kSpotWeight[i] * kSpotWeight[j] *
-                    facingBothWays(softbox, from, normal, kSpotAt[i] * softbox.spotSigmaOverHalfSize,
+                    cosinesOverSquaredDistance(softbox, from, normal, kSpotAt[i] * softbox.spotSigmaOverHalfSize,
                                    kSpotAt[j] * softbox.spotSigmaOverHalfSize);
         }
     }
@@ -731,8 +707,7 @@ inline float unshadowedLampLight(constant Softbox& softbox, float3 from, float3 
            ((1.0f - softbox.spotShareOfPower) * even + 4.0f * softbox.spotShareOfPower * spot);
 }
 
-// How wide the lamp is for the edge of a shadow, as the standard deviation of its light over the cloth.
-inline float spreadOfLampMetres(constant Softbox& softbox) {
+inline float standardDeviationOfLampLightMetres(constant Softbox& softbox) {
     const float share = softbox.spotShareOfPower;
     return sqrt(quarterAreaOf(softbox) / (share / square(softbox.spotSigmaOverHalfSize) + (1.0f - share) * 3.0f));
 }
@@ -757,8 +732,6 @@ inline bool wasThereFine(ReprojectedPlace place, SeenSurface other, uint2 pixelB
 
 }
 
-// The sum of a lamp's glint on a satin surface, with nothing in the way. Nine points on each part of the lamp are
-// enough there.
 inline float unshadowedLampGlint(constant Softbox& softbox, float3 from, thread const Reflection& reflection,
                                  float3 facetNormal) {
     const bool endsAtEdge = softbox.spotSigmaOverHalfSize > 0.3f;
@@ -781,7 +754,7 @@ inline float unshadowedLampGlint(constant Softbox& softbox, float3 from, thread 
     float even = 0.0f, spot = 0.0f;
     for (int j = 0; j < 3; ++j) {
         for (int i = 0; i < 3; ++i) {
-            even += kEvenWeight[i] * kEvenWeight[j] * glintFrom(kEvenAt[i], kEvenAt[j]);
+            even += kGaussLegendreWeight[i] * kGaussLegendreWeight[j] * glintFrom(kGaussLegendreAt[i], kGaussLegendreAt[j]);
             spot += spotWeight[i] * spotWeight[j] *
                     glintFrom(float(i - 1) * outer * softbox.spotSigmaOverHalfSize,
                               float(j - 1) * outer * softbox.spotSigmaOverHalfSize);
@@ -793,26 +766,25 @@ inline float unshadowedLampGlint(constant Softbox& softbox, float3 from, thread 
 
 namespace pathtracer {
 
-// One ray to each lamp. Adds the light that arrives and what would arrive with nothing in the way, and tells how sharp
-// the edge of the shadow is where something is in the way.
 inline void shootAtLamps(thread const HardwareTracer& tracer, constant Room& room, thread const Surface& seen,
-                         float3 normal, thread Random& random, thread float4& lamps, thread float4& penumbra) {
+                         float3 normal, thread Random& random, thread float4& arrivingAndUnshadowed,
+                         thread float4& penumbra) {
     const float kSharpestPerMetre = 10000.0f;
     for (int i = 0; i < min(room.softboxCount, 2); ++i) {
         const LampLight lamp = sampleSoftbox(room.softboxes[i], seen.rayStart, random);
         if (lamp.probabilityDensity <= 0.0f) continue;
         const float cosine = dot(normal, lamp.direction);
         const float light = luminance(lamp.radiance) / lamp.probabilityDensity * max(cosine, 0.0f);
-        lamps[2 * i + 1] += light;
+        arrivingAndUnshadowed[2 * i + 1] += light;
         if (cosine <= 0.0f || dot(lamp.direction, seen.facetNormal) <= 0.0f) continue;
         Ray toLamp;
         toLamp.origin = seen.rayStart;
         toLamp.direction = lamp.direction;
         const float blocker = tracer.blockerDistance(toLamp, lamp.distance * 0.9999f);
         if (blocker >= kNoHitDistanceMetres) {
-            lamps[2 * i] += light;
+            arrivingAndUnshadowed[2 * i] += light;
         } else if (blocker > 0.0f) {
-            const float lampWidth = spreadOfLampMetres(room.softboxes[i]);
+            const float lampWidth = standardDeviationOfLampLightMetres(room.softboxes[i]);
             const float inverseWidth = (lamp.distance - blocker) / (lampWidth * max(blocker, 1e-4f));
             penumbra[2 * i] = min(inverseWidth, kSharpestPerMetre);
             penumbra[2 * i + 1] = 1.0f;
@@ -871,14 +843,12 @@ kernel void previewSurfaces(uint2 at [[thread_position_in_grid]],
     float2 unshadowed = float2(0.0f), glint = float2(0.0f);
     if (distance < kNoHitDistanceMetres && !isBareMetal) {
         const Reflection reflection = reflectionOf(seen, -ray.direction, coatReflectance);
-        // Light that has spread inside the plastic knows nothing of the print lines where it is seen.
         const float3 lampNormal = seen.isTranslucent ? surface.normal : seen.normal;
         const uint picture = preview.firstSample / preview.samples;
         Random random = zOrderBlueNoiseRandomFor(at.x, at.y, picture, preview.seed + 77u, 0u);
-        // Far from every shadow's edge one ray for four pixels tells enough.
-        const bool isFarFromEdges =
+        const bool isFarFromShadowEdges =
             preview.hasPictureBefore && reachBefore.read(at / kFinePixelsAcrossPixel).w == 0.0f;
-        const bool tracesLamps = !isFarFromEdges || all(at % kFinePixelsAcrossPixel == preview.tracedFinePixel);
+        const bool tracesLamps = !isFarFromShadowEdges || all(at % kFinePixelsAcrossPixel == preview.tracedFinePixel);
         for (int i = 0; i < min(room.softboxCount, 2); ++i) {
             const float3 toMiddle = normalize(room.softboxes[i].centre - seen.rayStart);
             const float cosineOfMiddle = max(dot(lampNormal, toMiddle), 0.05f);
@@ -897,7 +867,6 @@ kernel void previewSurfaces(uint2 at [[thread_position_in_grid]],
     fineSurfaces.write(packedSurface, at);
     matteColorOut.write(float4(max(matteColor, kMinMatteColor), mirrored), at);
     lampOut.write(toNearestHalf4(lamps), at);
-    // The sign tells whether light walks through this surface before it shows.
     const bool isTranslucent = distance < kNoHitDistanceMetres && seen.isTranslucent;
     unshadowedOut.write(toNearestHalf4(float4(unshadowed, glint.x, isTranslucent ? -glint.y - 1e-6f : glint.y)), at);
     penumbraOut.write(toNearestHalf4(penumbra), at);
@@ -905,7 +874,6 @@ kernel void previewSurfaces(uint2 at [[thread_position_in_grid]],
     if (all(at % kFinePixelsAcrossPixel == preview.tracedFinePixel)) surfaces.write(packedSurface, pixel);
 }
 
-// Four fine pixels' lamp rays gathered into one light pixel, for working out at half size how soft the shadows are.
 kernel void previewGatherLamps(uint2 at [[thread_position_in_grid]],
                                texture2d<uint, access::read> fineSurfaces [[texture(kFineSurfacesTexture)]],
                                texture2d<uint, access::read> surfaces [[texture(kSurfacesTexture)]],
@@ -929,7 +897,6 @@ kernel void previewGatherLamps(uint2 at [[thread_position_in_grid]],
     reachOut.write(toNearestHalf4(float4(reach.xy, lamp.x / max(lamp.y, 1e-6f), lamp.z / max(lamp.w, 1e-6f))), at);
 }
 
-// More rays to the lamps where a shadow's soft edge is near.
 kernel void previewMoreLampRays(uint2 at [[thread_position_in_grid]],
                             constant Preview& preview [[buffer(kPreviewBuffer)]],
                             constant Room& room [[buffer(kRoomBuffer)]],
@@ -941,14 +908,13 @@ kernel void previewMoreLampRays(uint2 at [[thread_position_in_grid]],
                             texture2d<uint, access::read> fineSurfaces [[texture(kFineSurfacesTexture)]],
                             texture2d<float, access::read_write> lampOut [[texture(kLampOutTexture)]]) {
     const float kNearPixelWidthMetres = 0.0002f, kNarrowReachInPixels = 4.0f;
-    const float4 reach = reachIn.read(at / kFinePixelsAcrossPixel);
-    if (reach.w <= 0.0f) return;
+    const float4 inverseReach = reachIn.read(at / kFinePixelsAcrossPixel);
+    if (inverseReach.w <= 0.0f) return;
     const SeenSurface own = unpacked(fineSurfaces.read(at).xy);
     if (isEmpty(own) || (own.ownerAndFlag & kBareMetalFlag) != 0u) return;
-    // From near, a shadow's soft edge is many pixels wide, but the smoothing often reaches over only a few of them.
     const float pixelWidth = length(view.up) / float(preview.height) / own.inverseDepth;
     const bool needsMore = pixelWidth < kNearPixelWidthMetres &&
-                           max(reach.x, reach.y) * pixelWidth * kNarrowReachInPixels > 1.0f;
+                           max(inverseReach.x, inverseReach.y) * pixelWidth * kNarrowReachInPixels > 1.0f;
     const uint rays = needsMore ? 6u : 2u, log2OfRays = needsMore ? 3u : 1u;
     const HardwareTracer tracer{things, placements, meshes};
     Ray ray;
@@ -1002,8 +968,6 @@ kernel void previewReuseFineLamps(uint2 at [[thread_position_in_grid]],
     float frames = 0.0f;
     const SeenSurface own = unpacked(surfaces.read(at).xy);
     ReprojectedPlace place = kNoPlaceBefore;
-    // Few rays are blocked far from a shadow's edge, but some are. Averaged they cannot be seen, alone they are dark
-    // specks.
     if (preview.hasPictureBefore) {
         place = reprojectedIntoPictureBefore(own, directionThroughFinePixel(preview, view, at), view, placements,
                                              viewBefore, placementsBefore, thingsBefore);
@@ -1017,7 +981,6 @@ kernel void previewReuseFineLamps(uint2 at [[thread_position_in_grid]],
         float4 lampSum = float4(0.0f), sharpLamp = float4(0.0f);
         float3 shareAndFramesSum = float3(0.0f);
         float weightSum = 0.0f;
-        // Only a shadow's edge needs the sharper look at 16 pixels. Elsewhere the nearest four say the same.
         bool allWereThere = reachIn.read(at / kFinePixelsAcrossPixel).w > 0.0f;
         const int first = allWereThere ? -1 : 0, last = allWereThere ? 2 : 1;
         for (int y = first; y <= last; ++y) {
@@ -1057,8 +1020,6 @@ kernel void previewReuseFineLamps(uint2 at [[thread_position_in_grid]],
             share = mix(shareBefore, share, newShare);
         }
     }
-    // Where no ray went yet, what the pixels around have seen must do. Only those of the same surface can tell: beside
-    // something that has just moved away, the average of the larger pixel may be of the thing instead.
     if (any(lamp.yw <= 0.0f)) {
         float2 shareAround = shareNow;
         float4 around = float4(0.0f);
@@ -1090,10 +1051,10 @@ kernel void previewSmoothFineLamps(uint2 at [[thread_position_in_grid]],
                           texture2d<float, access::write> lampOut [[texture(kLampOutTexture)]]) {
     float4 lamp = lampIn.read(at);
     const SeenSurface own = unpacked(surfaces.read(at).xy);
-    const float4 reachHere = reachIn.read(at / kFinePixelsAcrossPixel);
-    if (!isEmpty(own) && reachHere.w > 0.0f) {
+    const float4 inverseReachHere = reachIn.read(at / kFinePixelsAcrossPixel);
+    if (!isEmpty(own) && inverseReachHere.w > 0.0f) {
         const SurfacePlane plane = finePlaneOf(preview, view, own, directionThroughFinePixel(preview, view, at));
-        const float2 ownReach = reachHere.xy;
+        const float2 ownInverseReach = inverseReachHere.xy;
         const float pictures = max(shareAndFrames.read(at).z, 1.0f);
         const float narrowing = min(sqrt(pictures / (kMostPicturesOfLamps + 1.0f)), 1.0f);
         float2 weightSum = float2(1.0f);
@@ -1106,9 +1067,9 @@ kernel void previewSmoothFineLamps(uint2 at [[thread_position_in_grid]],
             const float3 direction = directionThroughFinePixel(preview, view, pixel);
             const float surfaceWeight = distanceWeight(kNeighbours[i]) * likeness(plane, other, direction);
             if (surfaceWeight < 1e-3f) continue;
-            const float2 otherReach = reachIn.read(pixel / kFinePixelsAcrossPixel).xy;
+            const float2 otherInverseReach = reachIn.read(pixel / kFinePixelsAcrossPixel).xy;
             const float way = length(direction / other.inverseDepth - plane.point);
-            const float2 overReach = way * narrowing * max(ownReach, otherReach);
+            const float2 overReach = way * narrowing * max(ownInverseReach, otherInverseReach);
             const float2 weight = surfaceWeight * exp(-0.5f * overReach * overReach);
             lamp += lampIn.read(pixel) * weight.xxyy;
             weightSum += weight;
@@ -1120,9 +1081,7 @@ kernel void previewSmoothFineLamps(uint2 at [[thread_position_in_grid]],
 
 namespace pathtracer {
 
-// How much of the light that enters the white plastic leaves it again at this distance, for each square metre. Four
-// bells fitted to the walks that plastic.h makes in a flat wall. The rest leaves within a tenth of a millimetre.
-inline float leavingPlasticPerArea(float distance) {
+inline float plasticDiffusionProfilePerSquareMetre(float distance) {
     const float4 kWidthsMetres = float4(0.0002f, 0.00035f, 0.0006f, 0.0012f);
     const float4 kShares = float4(0.28f, 0.20f, 0.16f, 0.09f);
     const float4 inverseSquares = 1.0f / (kWidthsMetres * kWidthsMetres);
@@ -1136,7 +1095,6 @@ inline float2 lampLightAt(texture2d<float, access::read> lampIn, float2 unshadow
 
 }
 
-// Adds the lamps' light, which spreads inside the white plastic, their glints on satin and the paper's glow.
 kernel void previewAddFineLamps(uint2 at [[thread_position_in_grid]],
                                 constant Preview& preview [[buffer(kPreviewBuffer)]],
                                 constant View& view [[buffer(kViewBuffer)]],
@@ -1174,14 +1132,13 @@ kernel void previewAddFineLamps(uint2 at [[thread_position_in_grid]],
                 const float cosine = max(abs(dot(normalize(direction), other.normal)), 0.2f);
                 const float width = pixelWidthOverDepth / other.inverseDepth;
                 const float area = kPixelsForEach[ring] * stretch * stretch * width * width / cosine;
-                const float weight = leavingPlasticPerArea(length(otherPoint - point)) * area;
+                const float weight = plasticDiffusionProfilePerSquareMetre(length(otherPoint - point)) * area;
                 sum += lampLightAt(lampIn, otherUnshadowed, uint2(neighbour)) * weight;
                 weightSum += weight;
             }
         }
         const float share = min(weightSum, kMostThatSpreads);
         if (weightSum > 1e-6f) lamps = mix(lamps, sum / weightSum, share);
-        // The share of its color that a flat wall sends back within 1.5 mm. The traced paths bring the rest.
         const float color = luminance(matteColor.read(at).xyz) - 0.6f;
         lamps *= clamp(1.035f - 0.33f * color - 0.6f * color * color, 0.8f, 1.1f);
     }
@@ -1189,7 +1146,6 @@ kernel void previewAddFineLamps(uint2 at [[thread_position_in_grid]],
     for (int i = 0; i < min(room.softboxCount, 2); ++i) {
         sum += room.softboxes[i].radiance / luminance(room.softboxes[i].radiance) * lamps[i];
     }
-    // The lamps' glints on satin surfaces, as wide as they are, with the same shadows as the light beside them.
     const float4 lampHere = lampIn.read(at);
     const float2 seenShare = saturate(lampHere.xz / max(lampHere.yw, 1e-6f));
     const float2 glints = float2(unshadowedHere.z, abs(unshadowedHere.w)) * seenShare;
@@ -1197,7 +1153,6 @@ kernel void previewAddFineLamps(uint2 at [[thread_position_in_grid]],
     for (int i = 0; i < min(room.softboxCount, 2); ++i) {
         shine += room.softboxes[i].radiance / luminance(room.softboxes[i].radiance) * glints[i];
     }
-    // The paper glows by a formula. Traced at half the size and smoothed, its curve would be flattened.
     float3 glow = float3(0.0f);
     const SeenSurface seen = unpacked(surfaces.read(at).xy);
     if (seen.ownerAndFlag == kPaperOwner && !isEmpty(seen)) {
@@ -1267,7 +1222,6 @@ kernel void previewCompose(uint2 at [[thread_position_in_grid]],
 
 namespace pathtracer {
 
-// The arm's screws and pins, also where they are seen from near, and the thin bits and corners of what else is of metal.
 inline bool isSmallBitOfBareMetal(uint2 at, int2 size, device const Placement* placements,
                                   texture2d<uint, access::read> fineSurfaces) {
     const SeenSurface own = unpacked(fineSurfaces.read(at).xy);
@@ -1285,8 +1239,7 @@ inline bool isSmallBitOfBareMetal(uint2 at, int2 size, device const Placement* p
     return same <= mostOfTheSame;
 }
 
-// The light of small metal where the last picture had this place, and in w how many pictures it is the average of.
-inline float4 smallMetalLightBefore(ReprojectedPlace place, constant Preview& preview, constant View& viewBefore,
+inline float4 smallMetalLightAndFramesBefore(ReprojectedPlace place, constant Preview& preview, constant View& viewBefore,
                                     device const Placement* placementsBefore,
                                     texture2d<uint, access::read> surfacesBefore,
                                     texture2d<float, access::read> lightBefore) {
@@ -1384,9 +1337,7 @@ kernel void previewSmoothSmallMetal(uint2 at [[thread_position_in_grid]],
             reprojectedIntoPictureBefore(own, directionThroughFinePixel(preview, view, at), view, placements, viewBefore,
                                          placementsBefore, thingsBefore);
         const float4 before =
-            smallMetalLightBefore(place, preview, viewBefore, placementsBefore, surfacesBefore, reusableBefore);
-        // What the metal mirrors moves over it when it turns, or when it is seen from elsewhere. And each time that a
-        // picture is shifted, it gets a little blurred.
+            smallMetalLightAndFramesBefore(place, preview, viewBefore, placementsBefore, surfacesBefore, reusableBefore);
         const float turn = place.directionChange + length(place.normal - own.normal);
         const float2 placeBefore = place.inPicture * float2(kFinePixelsAcrossPixel * preview.sizeBefore);
         const float pixelsMoved = length(placeBefore - (float2(at) + 0.5f + preview.jitter));
@@ -1402,7 +1353,6 @@ kernel void previewSmoothSmallMetal(uint2 at [[thread_position_in_grid]],
 
 namespace pathtracer {
 
-// Whether a surface turns so fast here that the mirror image of a lamp may be narrower than a pixel.
 inline bool mirrorsLampInThinLine(uint2 at, constant Preview& preview, constant View& view, constant Room& room,
                                   texture2d<uint, access::read> fineSurfaces) {
     const int2 kBeside[4] = {int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)};
@@ -1436,8 +1386,6 @@ inline bool isPolished(thread const Surface& surface) {
 
 }
 
-// A polished edge that mirrors a lamp may be narrower than a pixel. With one path for four pixels it breaks up into
-// dots, so it gets four in each.
 kernel void previewTraceThinEdges(uint2 at [[thread_position_in_grid]],
                                   constant Preview& preview [[buffer(kPreviewBuffer)]],
                                   constant Room& room [[buffer(kRoomBuffer)]],
@@ -1479,7 +1427,6 @@ namespace pathtracer {
 
 constant uint kOwnerOfEmptiness = ~0u;
 
-// The surfaces at and beside a pixel, and what they were called in the picture before.
 struct SurfacesAround {
     uint ownersAndFlagsBefore[9];
     uint2 nearestPixel;
@@ -1547,12 +1494,10 @@ kernel void previewFollow(uint2 at [[thread_position_in_grid]],
         mustForget = isNew;
         if (!isNew) motion = ownBefore.inPicture * size - (float2(at) + 0.5f + preview.jitter);
 
-        // The scaler looks for a pixel's past where the nearest surface beside it came from. What it finds there may be
-        // something that has moved away since. That would leave a trail.
         const float2 sizeBefore = float2(kFinePixelsAcrossPixel * preview.sizeBefore);
-        const float2 pastOfNearest =
+        const float2 whereScalerLooksForPast =
             nearestBefore.inPicture * sizeBefore + float2(at) - float2(around.nearestPixel);
-        const int2 lowCorner = int2(floor(pastOfNearest - preview.jitterBefore - 0.5f));
+        const int2 lowCorner = int2(floor(whereScalerLooksForPast - preview.jitterBefore - 0.5f));
         for (int i = 0; i < 4; ++i) {
             const int2 pixel = clamp(lowCorner + int2(i & 1, i >> 1), int2(0), int2(sizeBefore) - 1);
             const SeenSurface before = unpacked(fineSurfacesBefore.read(uint2(pixel)).xy);

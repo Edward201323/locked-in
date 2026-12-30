@@ -62,7 +62,7 @@ bool MotionScaler::canEnlarge(int fromWidth, int fromHeight, int toWidth, int to
     return toWidth <= kMaxEnlargement * fromWidth && toHeight <= kMaxEnlargement * fromHeight;
 }
 
-void MotionScaler::startMaking(int width, int height) {
+void MotionScaler::startMakingInBackground(int width, int height) {
     if (making_ && making_->width == width && making_->height == height) return;
     const std::shared_ptr<Making> making(new Making{width, height, {}, nil});
     making_ = making;

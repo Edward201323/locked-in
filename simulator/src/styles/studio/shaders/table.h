@@ -7,7 +7,7 @@ layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
 uniform mat4 uModel;
 uniform mat4 uViewProjection;
-flat out float vSteady;  // As in kArmVertex.
+flat out float vSteady;
 out vec3 cPosition;
 out vec3 cNormal;
 out vec3 cLight;
@@ -43,7 +43,6 @@ uniform vec2 uPatternFromTableCentre;
 flat in float vSteady;
 out vec4 fragColor;
 
-// Taken at the middle of the pixel or, where that is not on the table, of the part of it that the triangle covers.
 vec3 vPosition;
 vec3 vNormal;
 vec3 vLight;
@@ -207,7 +206,7 @@ vec3 withArmReflection(vec3 reflected) {
     return reflected * (1.0 - colorAndCover.a) + colorAndCover.rgb;
 }
 
-void takeValues() {
+void takeValuesAtCentreOrCentroid() {
     const float kOnTableMetres = 1e-5;
     bool middleIsOnTable = distanceOutsideTable(cOnTable.xy) < kOnTableMetres && cPosition.z < uTableTop + kOnTableMetres &&
                            cPosition.z > uTableTop - uTableThickness - kOnTableMetres;
@@ -224,7 +223,7 @@ vec3 withGrid(vec3 color) {
 }
 
 vec3 colorOfBoard() {
-    vec3 place = inAxesOfPattern(vOnTable, uPatternAlong);
+    vec3 place = inAxesWithZAlongPattern(vOnTable, uPatternAlong);
     float pixelMetres = length(fwidth(place.xy));
     if (uPattern == kOak) return oakColor(uTableColor, place, pixelMetres);
     if (uPattern == kWoodGrain) return woodColor(uTableColor, place, pixelMetres);
@@ -232,7 +231,7 @@ vec3 colorOfBoard() {
 }
 
 void main() {
-    takeValues();
+    takeValuesAtCentreOrCentroid();
     vec3 normal = normalize(vNormal);
     vec3 toEye = normalize(uEye - vPosition);
     bool isTop = normal.z > 0.99;

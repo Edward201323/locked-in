@@ -129,7 +129,7 @@ void OpennessBaker::addVisibleFrom(Vec3 toward, const IndexedMesh& mesh, const M
     glDisable(GL_BLEND);
 }
 
-OpennessSums OpennessBaker::begin(const IndexedMesh& mesh, Vec3 low, Vec3 high) const {
+OpennessSums OpennessBaker::beginOverSeveralFrames(const IndexedMesh& mesh, Vec3 low, Vec3 high) const {
     OpennessSums sums;
     glGenTextures(1, &sums.texture);
     glBindTexture(GL_TEXTURE_2D, sums.texture);
@@ -163,7 +163,7 @@ void OpennessBaker::finish(IndexedMesh& mesh, OpennessSums& sums) const {
 }
 
 void OpennessBaker::bakeIntoAttribute(IndexedMesh& mesh, Vec3 low, Vec3 high) const {
-    OpennessSums sums = begin(mesh, low, high);
+    OpennessSums sums = beginOverSeveralFrames(mesh, low, high);
     while (sums.directionsDone < kDirections) addDirection(mesh, sums);
     finish(mesh, sums);
     glEnable(GL_DEPTH_TEST);
@@ -174,7 +174,8 @@ bool OpennessBaker::isDoneWithin(double milliseconds, IndexedMesh& mesh, Opennes
     const Clock::time_point stopAt = Clock::now() + std::chrono::microseconds(static_cast<int>(milliseconds * 1000));
     while (sums.directionsDone < kDirections && Clock::now() < stopAt) {
         addDirection(mesh, sums);
-        glFinish();  // Otherwise the work only queues up, and the window waits for all of it later.
+        // Without it the work only queues up, and the window hangs on all of it later.
+        glFinish();
     }
     const bool isDone = sums.directionsDone == kDirections;
     if (isDone) finish(mesh, sums);

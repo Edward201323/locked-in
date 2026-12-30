@@ -140,7 +140,7 @@ struct OutlinePoint {
 
 std::vector<OutlinePoint> tableOutline(const Mesh& table, double cornerRadius) {
     const int kCornerSteps = 16;
-    const int kSideSteps = 80;
+    const int kSideStepsForLightPerVertex = 80;
     const Vec3 middle = (table.low + table.high) * 0.5;
     const Vec3 half = (table.high - table.low) * 0.5;
     const double signs[4][2] = {{1, 1}, {-1, 1}, {-1, -1}, {1, -1}};
@@ -159,8 +159,8 @@ std::vector<OutlinePoint> tableOutline(const Mesh& table, double cornerRadius) {
         }
         const Vec3 from = outline.back().position;
         const Vec3 to = arcCentre((corner + 1) % 4) + outward * cornerRadius;
-        for (int i = 1; i < kSideSteps; ++i) {
-            outline.push_back({from + (to - from) * (static_cast<double>(i) / kSideSteps), outward});
+        for (int i = 1; i < kSideStepsForLightPerVertex; ++i) {
+            outline.push_back({from + (to - from) * (static_cast<double>(i) / kSideStepsForLightPerVertex), outward});
         }
     }
     return outline;

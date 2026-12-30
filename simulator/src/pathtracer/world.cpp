@@ -35,7 +35,6 @@ struct ShearedRay {
 };
 
 bool intersectWatertight(const ShearedRay& ray, float3 cornerA, float3 cornerB, float3 cornerC, Shape::Hit& hit) {
-    // With fused multiply-adds the two triangles at an edge would disagree about the side on which a ray passes it.
 #pragma clang fp contract(off)
     const float3 a = cornerA - ray.origin;
     const float3 b = cornerB - ray.origin;
