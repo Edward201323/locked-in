@@ -374,12 +374,14 @@ Tally sampledShareOfReflectedLight(const Reflection& reflection) {
     const float2* const coatReflectance = coatReflectanceTable().data();
     std::vector<Tally> parts(32);
     inParallel(32, kThreads, [&](int part) {
+        Tally share;
         for (int i = 0; i < 6000; ++i) {
             Random random = randomFor(static_cast<uint>(i), static_cast<uint>(part), 1, 77);
             const float3 to = randomReflectedDirection(reflection, random);
             const ReflectedLight back = reflectedTowardEye(reflection, to, coatReflectance);
-            parts[part].add(back.probabilityDensity > 0 ? back.all.y / back.probabilityDensity : 0.0);
+            share.add(back.probabilityDensity > 0 ? back.all.y / back.probabilityDensity : 0.0);
         }
+        parts[part] = share;
     });
     Tally all;
     for (const Tally& part : parts) all.add(part);
