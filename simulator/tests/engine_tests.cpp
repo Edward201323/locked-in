@@ -123,43 +123,64 @@ std::vector<Candidate> brokenEngines() {
 bool hitsTheThingItNames(const World& world, const World::Hit& hit, Ray ray, float slack) {
     if (hit.thing < 0 || hit.thing >= static_cast<int>(world.thingCount())) return false;
     const Placement& placement = world.placement(hit.thing);
-    World::Hit named;
-    named.distance = hit.distance + slack;
+    World::Hit onNamedThing;
+    onNamedThing.distance = hit.distance + slack;
     ray.origin = transformPoint(placement.toLocal, ray.origin);
     ray.direction = transformDirection(placement.toLocal, ray.direction);
-    return world.shapes()[world.shapeOf(hit.thing)]->nearestByBruteForce(ray, named);
+    return world.shapes()[world.shapeOf(hit.thing)]->nearestByBruteForce(ray, onNamedThing);
 }
 
-bool agreesWithBruteForce(const World& world, const World::Hit& hit, const Ray& ray, float length, float near) {
-    World::Hit all;
-    world.nearestByBruteForce(ray, all);
-    if (std::min(all.distance, hit.distance) * length < near) return true;
-    if (all.thing < 0 || hit.thing < 0) return all.thing < 0 && hit.thing < 0;
-    const bool isAsFar = std::fabs(all.distance - hit.distance) * length < near;
-    return isAsFar && (all.thing == hit.thing || hitsTheThingItNames(world, hit, ray, near / length));
+bool agreesWithBruteForce(const World& world, const World::Hit& hit, const Ray& ray, float directionLength,
+                          float tolerance) {
+    World::Hit truth;
+    world.nearestByBruteForce(ray, truth);
+    if (std::min(truth.distance, hit.distance) * directionLength < tolerance) return true;
+    if (truth.thing < 0 || hit.thing < 0) return truth.thing < 0 && hit.thing < 0;
+    const bool isAsFar = std::fabs(truth.distance - hit.distance) * directionLength < tolerance;
+    return isAsFar && (truth.thing == hit.thing || hitsTheThingItNames(world, hit, ray, tolerance / directionLength));
+}
+
+const int kMostRaysBeside = 24;
+
+Ray rayBeside(const Ray& ray, float sizeOfWorld, IndependentDice& dice) {
+    const float directionLength = simd::length(ray.direction);
+    Ray beside = ray;
+    beside.origin += dice.direction() * sizeOfWorld * 3e-6f;
+    beside.direction += dice.direction() * directionLength * 3e-6f;
+    return beside;
 }
 
 struct ExpectedShadows {
     std::vector<char> hitsAnything, isTestable;
     std::vector<float> justBefore, justPast;
+
+    explicit ExpectedShadows(size_t rays) : hitsAnything(rays), isTestable(rays), justBefore(rays), justPast(rays) {}
+
+    void set(size_t ray, const World::Hit& truth, float distanceTolerance) {
+        const float kFarBeyondEverything = 1e6f;
+        const bool hits = truth.thing >= 0;
+        const float room = std::max(distanceTolerance, 1e-4f * truth.distance);
+        hitsAnything[ray] = hits;
+        isTestable[ray] = !hits || truth.distance > 2 * room;
+        justBefore[ray] = hits ? truth.distance - room : kFarBeyondEverything;
+        justPast[ray] = hits ? truth.distance + room : kFarBeyondEverything;
+    }
 };
 
 void compareShadowRays(const Candidate& engine, const World& world, const std::vector<Ray>& rays, float size,
                        const ExpectedShadows& expected, const std::string& where) {
-    const std::vector<char> early = engine.blocked(world, rays, expected.justBefore);
-    const std::vector<char> late = engine.blocked(world, rays, expected.justPast);
+    const std::vector<char> blockedBefore = engine.blocked(world, rays, expected.justBefore);
+    const std::vector<char> blockedPast = engine.blocked(world, rays, expected.justPast);
     int differ = 0;
     for (size_t i = 0; i < rays.size(); ++i) {
-        if (!expected.isTestable[i] || (!early[i] && (late[i] != 0) == (expected.hitsAnything[i] != 0))) continue;
-        const float length = simd::length(rays[i].direction);
+        const bool isAsExpected = !blockedBefore[i] && (blockedPast[i] != 0) == (expected.hitsAnything[i] != 0);
+        if (!expected.isTestable[i] || isAsExpected) continue;
         IndependentDice dice(i + 7);
         bool right = false;
-        for (int k = 0; k < 24 && !right; ++k) {
-            Ray beside = rays[i];
-            beside.origin += dice.direction() * size * 3e-6f;
-            beside.direction += dice.direction() * length * 3e-6f;
-            right = world.blockedByBruteForce(beside, expected.justBefore[i]) == (early[i] != 0) &&
-                    world.blockedByBruteForce(beside, expected.justPast[i]) == (late[i] != 0);
+        for (int k = 0; k < kMostRaysBeside && !right; ++k) {
+            const Ray beside = rayBeside(rays[i], size, dice);
+            right = world.blockedByBruteForce(beside, expected.justBefore[i]) == (blockedBefore[i] != 0) &&
+                    world.blockedByBruteForce(beside, expected.justPast[i]) == (blockedPast[i] != 0);
         }
         differ += !right;
     }
@@ -173,88 +194,66 @@ void compareRays(const Candidate& engine, const World& world, const std::vector<
         CHECK_MSG(false, where + "answered " + number(hits.size()) + " of " + number(rays.size()) + " rays");
         return;
     }
-    ExpectedShadows expected;
-    expected.hitsAnything.resize(rays.size());
-    expected.isTestable.resize(rays.size());
-    expected.justBefore.resize(rays.size());
-    expected.justPast.resize(rays.size());
+    ExpectedShadows expectedShadows(rays.size());
     std::atomic<int> wrong{0}, found{0}, atEdges{0};
-    std::string first;
+    std::string firstWrong;
     std::mutex mutex;
-    inParallel(static_cast<int>(rays.size() / 256) + 1, kThreads, [&](int part) {
-        const size_t end = std::min(rays.size(), (part + 1) * size_t(256));
-        for (size_t i = part * size_t(256); i < end; ++i) {
-            const float length = simd::length(rays[i].direction), near = 4e-5f * size;
-            const World::Hit& hit = hits[i];
-            World::Hit all;
-            world.nearestByBruteForce(rays[i], all);
-            const bool hitsAnything = all.thing >= 0;
-            found += hitsAnything;
-            bool right = agreesWithBruteForce(world, hit, rays[i], length, near);
-            IndependentDice dice(i + 1);
-            for (int k = 0; k < 24 && !right; ++k) {
-                Ray beside = rays[i];
-                beside.origin += dice.direction() * size * 3e-6f;
-                beside.direction += dice.direction() * length * 3e-6f;
-                right = agreesWithBruteForce(world, hit, beside, length, near);
-                if (right) ++atEdges;
-            }
-            if (!right) {
-                ++wrong;
-                const std::lock_guard<std::mutex> lock(mutex);
-                if (first.empty()) {
-                    first = "ray " + number(i) + " finds thing " + number(hit.thing) + " at " + number(hit.distance) +
-                            ", there is " + number(all.thing) + " at " + number(all.distance);
-                }
-            }
-            const float room = std::max(near / length, 1e-4f * all.distance);
-            expected.hitsAnything[i] = hitsAnything;
-            expected.isTestable[i] = !hitsAnything || all.distance > 2 * room;
-            expected.justBefore[i] = hitsAnything ? all.distance - room : 1e6f;
-            expected.justPast[i] = hitsAnything ? all.distance + room : 1e6f;
+    const auto compareRay = [&](size_t i) {
+        const float directionLength = simd::length(rays[i].direction), tolerance = 4e-5f * size;
+        const World::Hit& hit = hits[i];
+        World::Hit truth;
+        world.nearestByBruteForce(rays[i], truth);
+        found += truth.thing >= 0;
+        bool right = agreesWithBruteForce(world, hit, rays[i], directionLength, tolerance);
+        IndependentDice dice(i + 1);
+        for (int k = 0; k < kMostRaysBeside && !right; ++k) {
+            right = agreesWithBruteForce(world, hit, rayBeside(rays[i], size, dice), directionLength, tolerance);
+            if (right) ++atEdges;
         }
+        if (!right) {
+            ++wrong;
+            const std::lock_guard<std::mutex> lock(mutex);
+            if (firstWrong.empty()) {
+                firstWrong = "ray " + number(i) + " finds thing " + number(hit.thing) + " at " + number(hit.distance) +
+                             ", there is " + number(truth.thing) + " at " + number(truth.distance);
+            }
+        }
+        expectedShadows.set(i, truth, tolerance / directionLength);
+    };
+    const size_t kRaysPerPart = 256;
+    inParallel(static_cast<int>(rays.size() / kRaysPerPart) + 1, kThreads, [&](int part) {
+        const size_t end = std::min(rays.size(), (part + 1) * kRaysPerPart);
+        for (size_t i = part * kRaysPerPart; i < end; ++i) compareRay(i);
     });
-    const int most = engine.noRaySlipsThroughEdges ? 0 : static_cast<int>(rays.size() / 200);
-    CHECK_MSG(wrong <= most,
-              where + number(wrong) + " of " + number(rays.size()) + " rays are wrong, " + number(atEdges) +
-              " more are matters of rounding; " + first);
-    CHECK_MSG(atEdges <= static_cast<int>(rays.size() / (engine.noRaySlipsThroughEdges ? 50 : 12)) + 1,
-              where + number(atEdges) + " rays right only for a ray beside them");
+    const int mostWrong = engine.noRaySlipsThroughEdges ? 0 : static_cast<int>(rays.size() / 200);
+    const int mostAtEdges = static_cast<int>(rays.size() / (engine.noRaySlipsThroughEdges ? 50 : 12)) + 1;
+    CHECK_MSG(wrong <= mostWrong, where + number(wrong) + " of " + number(rays.size()) + " rays are wrong, " +
+                                      number(atEdges) + " more are matters of rounding; " + firstWrong);
+    CHECK_MSG(atEdges <= mostAtEdges, where + number(atEdges) + " rays right only for a ray beside them");
     CHECK_MSG(found > static_cast<int>(rays.size()) / 20, where + "only " + number(found) + " rays hit anything");
-    if (engine.blocked) compareShadowRays(engine, world, rays, size, expected, where);
+    if (engine.blocked) compareShadowRays(engine, world, rays, size, expectedShadows, where);
 }
 
-void testRays(const Candidate& engine, const std::string& meshes) {
-    if (!engine.nearest) return;
-    const std::string who = engine.name + ": ";
-    auto alone = [](const std::shared_ptr<const Shape>& shape) {
-        World world;
-        world.place(world.add(shape), Mat4(), kGreyPlastic);
-        world.finish();
-        return world;
-    };
-    auto tricky = [](const Shape& shape, int count, uint64_t seed) {
-        IndependentDice dice(seed);
-        std::vector<Ray> rays;
-        for (int i = 0; i < count; ++i) {
-            rays.push_back(trickyRay(shape, dice));
-            rays.back().direction = simd::normalize(rays.back().direction);
-        }
-        return rays;
-    };
-    test(who + "rays find what asking every triangle finds", [&] {
-        TriangleSoup twice, grid;
+World worldOfOne(const std::shared_ptr<const Shape>& shape) {
+    World world;
+    world.place(world.add(shape), Mat4(), kGreyPlastic);
+    world.finish();
+    return world;
+}
+
+std::vector<Ray> trickyRays(const Shape& shape, int count, uint64_t seed) {
+    IndependentDice dice(seed);
+    std::vector<Ray> rays;
+    for (int i = 0; i < count; ++i) {
+        rays.push_back(trickyRay(shape, dice));
+        rays.back().direction = simd::normalize(rays.back().direction);
+    }
+    return rays;
+}
+
+void testRaysAgainstBruteForce(const Candidate& engine, const std::string& meshes) {
+    test(engine.name + ": rays find what asking every triangle finds", [&] {
         IndependentDice dice(5);
-        for (int i = 0; i < 200; ++i) {
-            const float3 a = dice.inBox(1), b = dice.inBox(1), c = dice.inBox(1);
-            twice.addTriangle(a, b, c);
-            twice.addTriangle(c, b, a);
-        }
-        for (int i = 0; i < 20; ++i) {
-            for (int j = 0; j < 20; ++j) {
-                grid.addQuad(vec3(i, j, 0), vec3(i + 1, j, 0), vec3(i + 1, j + 1, 0), vec3(i, j + 1, 0));
-            }
-        }
         const struct {
             const char* name;
             std::shared_ptr<const Shape> shape;
@@ -262,10 +261,12 @@ void testRays(const Candidate& engine, const std::string& meshes) {
         } shapes[] = {{"small triangles: ", randomSoup(3000, 1, 1, 0.08f).shape(), 1},
                       {"big triangles that cut each other: ", randomSoup(300, 2, 1, 1).shape(), 2},
                       {"a ball: ", ball(1, 24).shape(), 1},
-                      {"every triangle twice: ", twice.shape(), 1},
-                      {"a flat grid: ", grid.shape(), 20},
+                      {"every triangle twice: ", trianglesBackToBack(dice).shape(), 1},
+                      {"a flat grid: ", flatGrid().shape(), 20},
                       {"tiny: ", ball(1e-3f, 24).shape(), 1e-3f}};
-        for (const auto& s : shapes) compareRays(engine, alone(s.shape), tricky(*s.shape, 60000, 41), s.size, s.name);
+        for (const auto& [name, shape, size] : shapes) {
+            compareRays(engine, worldOfOne(shape), trickyRays(*shape, 60000, 41), size, name);
+        }
         for (const char* name : {"upper_arm_so101_v1", "sts3215_03a_v1", "moving_jaw_so101_v1"}) {
             if (meshes.empty()) break;
             Mesh mesh;
@@ -273,52 +274,35 @@ void testRays(const Candidate& engine, const std::string& meshes) {
             CHECK_MSG(loadStl(meshes + "/" + name + ".stl", mesh, error), error);
             const auto shape = std::make_shared<Shape>(shapeLike(mesh));
             const float size = brightest(simd::max(abs(shape->box().low), abs(shape->box().high)));
-            compareRays(engine, alone(shape), tricky(*shape, 10000, 42), size, std::string(name) + ": ");
+            compareRays(engine, worldOfOne(shape), trickyRays(*shape, 10000, 42), size, std::string(name) + ": ");
         }
     });
-    test(who + "rays find the right thing among many, turned and moved", [&] {
-        World world;
-        const int round = world.add(ball(0.2f, 6).shape()), soup = world.add(randomSoup(60, 8, 0.2f, 0.16f).shape());
+}
+
+void testRaysAmongManyThings(const Candidate& engine) {
+    test(engine.name + ": rays find the right thing among many, turned and moved", [&] {
         IndependentDice dice(9);
-        for (int i = 0; i < 80; ++i) {
-            const Mat4 where =
-                translation({dice.between(-1, 1), dice.between(-1, 1), dice.between(-1, 1)}) *
-                rotationAboutAxis({dice.next() - 0.5, dice.next() - 0.5, dice.next() + 0.1}, dice.next() * kTwoPi);
-            world.place(i % 2 ? round : soup, where, kGreyPlastic);
-        }
-        world.finish();
+        const World world = worldInManyPlaces(dice);
         std::vector<Ray> rays;
-        for (int i = 0; i < 40000; ++i) {
-            const float3 alongAxis = i % 2 ? vec3(0, 0, -1) : vec3(1, 0, 0);
-            rays.push_back({dice.inBox(1.2f), i % 3 ? dice.direction() : alongAxis});
-        }
+        for (int i = 0; i < 40000; ++i) rays.push_back(rayAmongManyPlaces(i, dice));
         compareRays(engine, world, rays, 1, "");
     });
-    test(who + "no ray gets out of a closed ball", [&] {
+}
+
+void testRaysInClosedBall(const Candidate& engine) {
+    test(engine.name + ": no ray gets out of a closed ball", [&] {
         const auto shape = ball(1, 40).shape();
-        const World world = alone(shape);
+        const World world = worldOfOne(shape);
         IndependentDice dice(700);
         std::vector<Ray> rays;
-        for (int i = 0; i < 1000000; ++i) {
-            const float3 from = dice.inBox(0.5f);
-            const size_t t = 3 * static_cast<size_t>(dice.next() * shape->triangleCount());
-            const float3 a = shape->corners()[shape->indices()[t]].position;
-            const float3 b = shape->corners()[shape->indices()[t + 1]].position;
-            float3 to = a;
-            if (i % 4 == 1) to = (a + b) * 0.5f;
-            if (i % 4 == 2) to = a + (b - a) * static_cast<float>(dice.next());
-            if (i % 4 == 3) to = from + dice.direction();
-            rays.push_back({from, simd::normalize(to - from)});
-        }
+        for (int i = 0; i < 1000000; ++i) rays.push_back(rayFromInsideUnitBall(*shape, aimOfRay(i), dice));
         int escaped = 0, atEdges = 0;
         const std::vector<World::Hit> hits = engine.nearest(world, rays);
         for (size_t i = 0; i < hits.size(); ++i) {
             if (hits[i].thing >= 0) continue;
-            if (i % 4 == 1 || i % 4 == 2) {
-                ++atEdges;
-            } else {
-                ++escaped;
-            }
+            const AimFromInside aim = aimOfRay(i);
+            const bool isAimedAtEdge = aim == AimFromInside::AtMiddleOfEdge || aim == AimFromInside::AtPlaceOnEdge;
+            ++(isAimedAtEdge ? atEdges : escaped);
         }
         CHECK_MSG(hits.size() == rays.size() && escaped == 0, number(escaped) + " of 500000 rays got out");
         CHECK_MSG(atEdges <= (engine.noRaySlipsThroughEdges ? 0 : 5000),
@@ -326,8 +310,15 @@ void testRays(const Candidate& engine, const std::string& meshes) {
     });
 }
 
+void testRays(const Candidate& engine, const std::string& meshes) {
+    if (!engine.nearest) return;
+    testRaysAgainstBruteForce(engine, meshes);
+    testRaysAmongManyThings(engine);
+    testRaysInClosedBall(engine);
+}
+
 struct MeasuredLight {
-    double mean, error, worst;
+    double mean, standardError, worstPixelError;
 };
 
 Pictures picturesOfSeveralSeeds(const Candidate& engine, const std::shared_ptr<const World>& world, const View& view,
@@ -345,93 +336,86 @@ Pictures picturesOfSeveralSeeds(const Candidate& engine, const std::shared_ptr<c
 
 MeasuredLight measureLight(const Pictures& pictures, double wanted, int colour = 1) {
     const size_t pixels = pictures[0].light.size();
-    double sum = 0, variance = 0, worst = 0;
-    std::vector<double> means(pixels), spreads(pixels);
+    double sum = 0, variance = 0, worstPixelError = 0;
+    std::vector<double> means(pixels), variances(pixels);
     for (size_t i = 0; i < pixels; ++i) {
-        Tally one;
-        for (const Picture& picture : pictures) one.add(picture.light[i][colour]);
-        means[i] = one.mean();
-        spreads[i] = one.standardError() * one.standardError();
+        Tally pixel;
+        for (const Picture& picture : pictures) pixel.add(picture.light[i][colour]);
+        means[i] = pixel.mean();
+        variances[i] = pixel.standardError() * pixel.standardError();
         sum += means[i];
-        variance += spreads[i];
+        variance += variances[i];
     }
     for (size_t i = 0; i < pixels; ++i) {
-        const double noise = std::sqrt(std::max(spreads[i], variance / pixels));
-        worst = std::max(worst, std::fabs(means[i] - wanted) - 6 * noise);
+        const double noise = std::sqrt(std::max(variances[i], variance / pixels));
+        worstPixelError = std::max(worstPixelError, std::fabs(means[i] - wanted) - 6 * noise);
     }
-    return {sum / pixels, std::sqrt(variance) / pixels, worst};
+    return {sum / pixels, std::sqrt(variance) / pixels, worstPixelError};
 }
 
 void checkMeanLight(const Candidate& engine, const World& world, const View& view, int samples, int mostBounces,
-                    double wanted, double within, double worst, const std::string& where) {
+                    double wanted, double within, double mostPixelError, const std::string& where) {
     const MeasuredLight got = measureLight(
         picturesOfSeveralSeeds(engine, std::make_shared<World>(world), view, samples, mostBounces), wanted);
-    CHECK_MSG(got.error * 3 <= within,
-              where + "not enough samples: standard error " + number(got.error) + " for a tolerance of " +
-              number(within));
-    CHECK_MSG(std::fabs(got.mean - wanted) <= within + kAllowedStandardErrors * got.error,
-              where + "got " + number(got.mean) + " +- " + number(got.error) + ", wanted " + number(wanted) +
+    CHECK_MSG(got.standardError * 3 <= within, where + "not enough samples: standard error " +
+                                                   number(got.standardError) + " for a tolerance of " + number(within));
+    CHECK_MSG(std::fabs(got.mean - wanted) <= within + kAllowedStandardErrors * got.standardError,
+              where + "got " + number(got.mean) + " +- " + number(got.standardError) + ", wanted " + number(wanted) +
                   " within " + number(within));
-    if (worst > 0) CHECK_MSG(got.worst < worst, where + "one pixel is off by " + number(got.worst));
+    if (mostPixelError > 0)
+        CHECK_MSG(got.worstPixelError < mostPixelError, where + "one pixel is off by " + number(got.worstPixelError));
 }
 
-void testKnownLight(const Candidate& engine) {
-    const std::string who = engine.name + ": ";
-    const double floorBrdf = 0.5 / 3.14159265;
-    test(who + "white things disappear in an even room", [&] {
+void testWhiteThingsInEvenRoom(const Candidate& engine) {
+    test(engine.name + ": white things disappear in an even room", [&] {
         const struct {
             const char* name;
-            float rough;
-            int metal;
+            float roughness, metallic;
         } looks[] = {{"plastic 0.5", 0.5f, 0},
                      {"plastic 0.1", 0.1f, 0},
                      {"metal 0.1", 0.1f, 1},
                      {"metal 0.42", 0.42f, 1},
                      {"metal 1", 1, 1}};
-        for (const auto& look : looks) {
+        for (const auto& [name, roughness, metallic] : looks) {
             World world;
             lightRoomEvenly(world, 1);
-            world.place(world.add(ball(1, 60, 0, true).shape()), Mat4(),
-                        {vec3(1), vec3(0), look.rough, static_cast<float>(look.metal), kPlain});
+            world.place(world.add(ball(1, 60, 0, Normals::Flat).shape()), Mat4(),
+                        {vec3(1), vec3(0), roughness, metallic, kPlain});
             world.finish();
             checkMeanLight(engine, world, viewOf({0, -6, 0}, {0, 0, 0}, 0.36, 40, 40), 400, 24, 1, 0.006, 0.05,
-                           std::string(look.name) + ": ");
+                           std::string(name) + ": ");
         }
-        World hollow;
-        lightRoomEvenly(hollow, 1);
-        hollow.place(hollow.add(ball(1, 60, 0.1, true, true).shape()), Mat4(), {vec3(1), vec3(0), 0.5f, 0, kPlain});
-        hollow.finish();
-        const View inside = viewOf({0, 0, 0}, {0.3, 1, -0.4}, 1.2, 24, 24);
-        const MeasuredLight usual = measureLight(
+        const World hollow = whiteHollowBallInEvenRoom();
+        const View inside = viewFromMiddleOfBall(24);
+        const MeasuredLight byReferenceEngine = measureLight(
             picturesOfSeveralSeeds(reference(), std::make_shared<World>(hollow), inside, 2000, 24, 900), 1);
-        checkMeanLight(engine, hollow, inside, 1600, 24, usual.mean, 0.006, 0, "from inside a hollow ball: ");
+        checkMeanLight(engine, hollow, inside, 1600, 24, byReferenceEngine.mean, 0.006, 0,
+                       "from inside a hollow ball: ");
     });
-    test(who + "a softbox on a matte floor, and its shadow", [&] {
-        auto floor = [&](Vec3 radiance) {
-            World world;
-            addPaperFloor(world, 0.5f);
-            addSoftbox(world, makeSoftbox({0, 0, 1}, {0.5, 0, 0}, {0, 0.3, 0}, radiance, 0, 0.3));
-            return world;
-        };
-        const std::pair<Vec3, double> open[] = {{{0, 0, 0}, 0.4911567},
-                                                {{0.8, 0.2, 0}, 0.2282874},
-                                                {{4, 0, 0}, 0.0021653}};
-        for (const auto& [at, light] : open) {
-            World world = floor({1, 1, 1});
+}
+
+void testSoftboxAndShadow(const Candidate& engine) {
+    test(engine.name + ": a softbox on a matte floor, and its shadow", [&] {
+        const std::pair<Vec3, double> openPlaces[] = {
+            {{0, 0, 0}, kPolygonLightUnderSoftbox}, {{0.8, 0.2, 0}, 0.2282874}, {{4, 0, 0}, 0.0021653}};
+        for (const auto& [at, lambertPolygonLight] : openPlaces) {
+            World world = floorUnderSoftbox(1);
             world.finish();
             const View view = viewOfPoint(at, at + Vec3{0.3, -0.2, 0.5});
-            const std::string where = "open floor at " + number(at.x) + ": ";
-            checkMeanLight(engine, world, view, 20000, 1, floorBrdf * light, 0.004 * floorBrdf * light, 0, where);
+            const double wanted = kFloorBrdf * lambertPolygonLight;
+            checkMeanLight(engine, world, view, 20000, 1, wanted, 0.004 * kFloorBrdf * lambertPolygonLight, 0,
+                           "open floor at " + number(at.x) + ": ");
         }
-        World bright = floor({1e4, 1e4, 1e4});
+        const double kBrightRadiance = 1e4;
+        World bright = floorUnderSoftbox(1, kBrightRadiance);
         bright.finish();
         const View closeUp = viewOf({0.3, -0.2, 0.5}, {0, 0, 0}, 0.0005, 16, 16);
-        const double brightLight = 1e4 * floorBrdf * 0.4911567;
+        const double brightLight = kBrightRadiance * kFloorBrdf * kPolygonLightUnderSoftbox;
         checkMeanLight(engine, bright, closeUp, 4000, 1, brightLight, brightLight * 0.005, 0,
                        "ten thousand times as bright: ");
         const struct {
-            float height;
-            std::vector<std::pair<double, double>> lightAt;
+            float heightMetres;
+            std::vector<std::pair<double, double>> lambertPolygonLightAtX;
         } sheets[] = {{0.4f,
                        {{-0.4, 0},
                         {-0.2, 0.0623402},
@@ -441,48 +425,52 @@ void testKnownLight(const Candidate& engine) {
                         {0.2, 0.4063836},
                         {0.4, 0.4075065}}},
                       {0.95f, {{-1, 0.0392621}, {0, 0.2455783}, {1, 0.1290069}}}};
-        for (const auto& [height, lightAt] : sheets) {
-            World world = floor({1, 1, 1});
-            TriangleSoup sheet;
-            sheet.addQuad(vec3(-20, -20, height), vec3(0, -20, height), vec3(0, 20, height), vec3(-20, 20, height));
-            world.place(world.add(sheet.shape()), Mat4(), kGreyPlastic);
+        for (const auto& [heightMetres, lambertPolygonLightAtX] : sheets) {
+            World world = floorUnderSoftbox(1);
+            coverLeftHalfOfFloor(world, heightMetres);
             world.finish();
-            for (const auto& [x, light] : lightAt) {
+            for (const auto& [x, lambertPolygonLight] : lambertPolygonLightAtX) {
                 const View view = viewOfPoint({x, 0, 0}, {x + 0.02, -0.1, 0.2});
-                const std::string where = "sheet at " + number(height) + ", floor at " + number(x) + ": ";
-                checkMeanLight(engine, world, view, 20000, 1, floorBrdf * light, 0.0003, 0, where);
+                checkMeanLight(engine, world, view, 20000, 1, kFloorBrdf * lambertPolygonLight, 0.0003, 0,
+                               "sheet at " + number(heightMetres) + ", floor at " + number(x) + ": ");
             }
         }
     });
-    test(who + "no light gets into a tiny closed ball", [&] {
-        World world;
-        addPaperFloor(world, 0.5f);
-        addSoftbox(world, makeSoftbox({0, 0, 2}, {0.5, 0, 0}, {0, 0.3, 0}, {1, 1, 1}, 0, 0.3));
-        world.place(world.add(ball(0.002f, 24, 0, false, true).shape()), translation({0, 0, 1}), kGreyPlastic);
-        world.finish();
+}
+
+void testTinyClosedBall(const Candidate& engine) {
+    test(engine.name + ": no light gets into a tiny closed ball", [&] {
         Settings settings = fewThreads();
         settings.samplesPerPixel = 400;
         settings.mostBounces = 8;
+        const Picture seen = engine.unfilteredPicture(std::make_shared<World>(tinyClosedBallUnderSoftbox()),
+                                                      viewFromMiddleOfTinyBall(32), settings);
         double most = 0;
-        const View fromInside = viewOf({0, 0, 1}, {0.001, 0.0005, 0.9992}, 1.2, 32, 32);
-        const Picture seen = engine.unfilteredPicture(std::make_shared<World>(world), fromInside, settings);
         for (const float3& light : seen.light) most = std::max<double>(most, light.y);
         CHECK_MSG(most == 0, "light inside: " + number(most));
     });
 }
 
-TriangleSoup turnedOnLathe(const std::vector<float2>& outlineBottomToTop, int around) {
+void testKnownLight(const Candidate& engine) {
+    testWhiteThingsInEvenRoom(engine);
+    testSoftboxAndShadow(engine);
+    testTinyClosedBall(engine);
+}
+
+TriangleSoup turnedOnLathe(const std::vector<float2>& outlineBottomToTop, int columns) {
     TriangleSoup soup;
-    auto at = [&](float2 p, int j) {
-        const double turn = kTwoPi * (j % around) / around;
-        return vec3(static_cast<float>(p.x * std::cos(turn)), static_cast<float>(p.x * std::sin(turn)), p.y);
+    const auto turned = [&](float2 radiusAndHeight, int column) {
+        const double turn = kTwoPi * (column % columns) / columns, radius = radiusAndHeight.x;
+        return vec3(static_cast<float>(radius * std::cos(turn)), static_cast<float>(radius * std::sin(turn)),
+                    radiusAndHeight.y);
     };
     for (size_t i = 0; i + 1 < outlineBottomToTop.size(); ++i) {
-        for (int j = 0; j < around; ++j) {
-            const float3 a = at(outlineBottomToTop[i], j), b = at(outlineBottomToTop[i], j + 1);
-            const float3 c = at(outlineBottomToTop[i + 1], j + 1), d = at(outlineBottomToTop[i + 1], j);
-            if (outlineBottomToTop[i].x > 0) soup.addTriangle(a, b, d);
-            if (outlineBottomToTop[i + 1].x > 0) soup.addTriangle(b, c, d);
+        const float2 lower = outlineBottomToTop[i], upper = outlineBottomToTop[i + 1];
+        for (int column = 0; column < columns; ++column) {
+            const float3 a = turned(lower, column), b = turned(lower, column + 1);
+            const float3 c = turned(upper, column + 1), d = turned(upper, column);
+            if (lower.x > 0) soup.addTriangle(a, b, d);
+            if (upper.x > 0) soup.addTriangle(b, c, d);
         }
     }
     return soup;
@@ -492,191 +480,248 @@ const float kScatterDistanceMetres = 0.0005f;
 const float3 kScatterAlbedoOfColours = vec3(1.0f, 0.99f, 0.9f);
 
 Look plasticOf(float3 scatterAlbedo, int kind = kPlain) {
-    Look look = {vec3(1), vec3(0, 0, 1), 0.5f, 0, kind};
+    const float3 kAcrossPrintedLayers = vec3(0, 0, 1);
+    Look look = {vec3(1), kAcrossPrintedLayers, 0.5f, 0, kind};
     look.scatterDistanceMetres = kScatterDistanceMetres;
     look.scatterAlbedo = scatterAlbedo;
     return look;
 }
 
 const char* const kColourNames[] = {"all goes on", "99% goes on", "90% goes on"};
+const double kUnknownShare = -1;
 const double kEnergyTolerance = 0.006;
 
 void checkShareThatComesOut(const Candidate& engine, const TriangleSoup& body, const View& view, int kind, int samples,
-                            double straight, const double (&wanted)[3], const std::string& where) {
+                            double unscatteredShare, const double (&wantedShares)[3], const std::string& where) {
     const double kErrorOfStoppingAfterFourTurns = 0.045;
-    Pictures taken[2];
     const auto shape = body.shape();
     CHECK_MSG(shape->closed(), where + "the body is not closed");
-    for (int black = 0; black < 2; ++black) {
+    const auto picturesWithAlbedo = [&](float3 scatterAlbedo, uint32_t firstSeed) {
         auto world = std::make_shared<World>();
         lightRoomEvenly(*world, 1);
-        world->place(world->add(shape), Mat4(), plasticOf(black ? vec3(0.0f) : kScatterAlbedoOfColours, kind));
+        world->place(world->add(shape), Mat4(), plasticOf(scatterAlbedo, kind));
         world->finish();
-        taken[black] = picturesOfSeveralSeeds(engine, world, view, samples, 200, 1 + 100 * black);
-    }
-    const MeasuredLight none = measureLight(taken[1], 0);
-    const double coat = (none.mean - straight) / (1 - straight);
+        return picturesOfSeveralSeeds(engine, world, view, samples, 200, firstSeed);
+    };
+    const Pictures scattering = picturesWithAlbedo(kScatterAlbedoOfColours, 1);
+    const Pictures black = picturesWithAlbedo(vec3(0.0f), 101);
+    const MeasuredLight fromBlack = measureLight(black, 0);
+    const double coat = (fromBlack.mean - unscatteredShare) / (1 - unscatteredShare);
     CHECK_MSG(coat > 0.02 && coat < 0.8, where + "the coat and the empty part come to " + number(coat));
     for (int c = 0; c < 3; ++c) {
-        if (wanted[c] < 0) continue;
-        const MeasuredLight got = measureLight(taken[0], 1, c);
-        const double out = (got.mean - coat) / (1 - coat), error = std::hypot(got.error, none.error) / (1 - coat);
-        const double within = c == 0 ? kEnergyTolerance : kErrorOfStoppingAfterFourTurns;
+        if (wantedShares[c] == kUnknownShare) continue;
+        const MeasuredLight got = measureLight(scattering, 1, c);
+        const double share = (got.mean - coat) / (1 - coat);
+        const double error = std::hypot(got.standardError, fromBlack.standardError) / (1 - coat);
+        const bool isLossless = c == 0;
+        const double within = isLossless ? kEnergyTolerance : kErrorOfStoppingAfterFourTurns;
         CHECK_MSG(error * 3 <= within,
                   where + kColourNames[c] + ": not enough samples: standard error " + number(error));
-        CHECK_MSG(std::fabs(out - wanted[c]) <= within + kAllowedStandardErrors * error,
-                  where + kColourNames[c] + ": " + number(out) + " +- " + number(error) + " comes out again, not " +
-                      number(wanted[c]));
-        if (c == 0) CHECK_MSG(got.worst < 0.05, where + "one pixel is off by " + number(got.worst));
+        CHECK_MSG(std::fabs(share - wantedShares[c]) <= within + kAllowedStandardErrors * error,
+                  where + kColourNames[c] + ": " + number(share) + " +- " + number(error) + " comes out again, not " +
+                      number(wantedShares[c]));
+        if (isLossless) {
+            CHECK_MSG(got.worstPixelError < 0.05, where + "one pixel is off by " + number(got.worstPixelError));
+        }
     }
 }
 
 double lightFromCoat(const Candidate& engine) {
     const auto world = std::make_shared<World>();
     lightRoomEvenly(*world, 1);
-    world->place(world->add(ball(0.05f, 60, 0, true).shape()), translation({0, 0, -0.05}), plasticOf(vec3(0.0f)));
+    world->place(world->add(ball(0.05f, 60, 0, Normals::Flat).shape()), translation({0, 0, -0.05}),
+                 plasticOf(vec3(0.0f)));
     world->finish();
     const View view = viewOfPoint({0, 0, 0}, {0.02, -0.03, 0.08});
     return measureLight(picturesOfSeveralSeeds(engine, world, view, 20000, 1), 0).mean;
 }
 
-void testPlastic(const Candidate& engine) {
-    const std::string who = engine.name + ": light through plastic: ";
-    test(who + "a body in an even room keeps what it absorbs and nothing else", [&] {
-        const double independentBallOf2[] = {1, 0.9739, 0.7817}, independentBallOf10[] = {1, 0.8942, -1};
-        const double chandrasekharThick[] = {1, 0.7946, 0.4780}, lossless[] = {1, -1, -1};
-        auto flies = [](double radius) {
-            return 2 / square(2 * radius) * (1 - std::exp(-2 * radius) * (1 + 2 * radius));
+const int kThickRadiusInSteps = 400;
+
+TriangleSoup ballOfSteps(int radiusInSteps) {
+    return ball(radiusInSteps * kScatterDistanceMetres, 60, 0, Normals::Flat);
+}
+
+View viewOfBallOfSteps(int radiusInSteps) {
+    const double radius = radiusInSteps * kScatterDistanceMetres;
+    return viewOf(Vec3{0, -6, 1} * radius, {0, 0, 0}, 0.36, 32, 32);
+}
+
+double shareThatFliesThroughBall(double radiusInSteps) {
+    const double diameter = 2 * radiusInSteps;
+    return 2 / square(diameter) * (1 - std::exp(-diameter) * (1 + diameter));
+}
+
+void testBodyInEvenRoom(const Candidate& engine) {
+    test(engine.name + ": light through plastic: a body in an even room keeps what it absorbs and nothing else", [&] {
+        const double independentBallOf2[] = {1, 0.9739, 0.7817}, independentBallOf10[] = {1, 0.8942, kUnknownShare};
+        const double chandrasekharThick[] = {1, 0.7946, 0.4780}, lossless[] = {1, kUnknownShare, kUnknownShare};
+        const auto checkBall = [&](int radiusInSteps, double unscatteredShare, const double (&wantedShares)[3]) {
+            checkShareThatComesOut(engine, ballOfSteps(radiusInSteps), viewOfBallOfSteps(radiusInSteps), kPlain, 800,
+                                   unscatteredShare, wantedShares, "a ball of " + number(radiusInSteps) + " steps: ");
         };
-        auto from = [&](double radius) { return viewOf(Vec3{0, -6, 1} * radius, {0, 0, 0}, 0.36, 32, 32); };
-        checkShareThatComesOut(engine, ball(2 * kScatterDistanceMetres, 60, 0, true), from(2 * kScatterDistanceMetres),
-                               kPlain, 800, flies(2), independentBallOf2, "a ball of 2 steps: ");
-        checkShareThatComesOut(engine, ball(10 * kScatterDistanceMetres, 60, 0, true),
-                               from(10 * kScatterDistanceMetres), kPlain, 800, flies(10), independentBallOf10,
-                               "a ball of 10 steps: ");
-        checkShareThatComesOut(engine, ball(400 * kScatterDistanceMetres, 60, 0, true),
-                               from(400 * kScatterDistanceMetres), kPlain, 800, 0, chandrasekharThick,
-                               "a ball of 400 steps: ");
-        const float wall = 6 * kScatterDistanceMetres, r = 0.02f, h = 0.03f;
-        const std::vector<float2> outline = {vec2(0, 0),        vec2(r, 0),           vec2(r, h),
-                                             vec2(r - wall, h), vec2(r - wall, wall), vec2(0, wall)};
+        checkBall(2, shareThatFliesThroughBall(2), independentBallOf2);
+        checkBall(10, shareThatFliesThroughBall(10), independentBallOf10);
+        checkBall(kThickRadiusInSteps, 0, chandrasekharThick);
+        const float wall = 6 * kScatterDistanceMetres, radius = 0.02f, height = 0.03f;
+        const std::vector<float2> outline = {
+            vec2(0, 0),   vec2(radius, 0), vec2(radius, height), vec2(radius - wall, height), vec2(radius - wall, wall),
+            vec2(0, wall)};
         const TriangleSoup cup = turnedOnLathe(outline, 96);
         const View fromAbove = viewOf({0.02, -0.1, 0.11}, {0, 0, 0.015}, 0.5, 32, 32);
         checkShareThatComesOut(engine, cup, fromAbove, kPlain, 1600, 0, lossless, "a cup: ");
         checkShareThatComesOut(engine, cup, fromAbove, kPrinted, 1600, 0, lossless, "a cup with print lines: ");
     });
-    test(who + "as much goes through a plate as should", [&] {
-        const double kBack = 0.03, kThrough = 0.02;
-        const struct {
-            float steps;
-            double back[3], through[3];
-        } independentPlates[] = {{1, {0.4462, 0.4356, 0.3524}, {0.5538, 0.5447, 0.4751}},
-                                 {4, {0.7534, 0.7093, 0.4732}, {0.2466, 0.2172, 0.0909}},
-                                 {10, {0.8829, 0.7850, 0.4777}, {0.1171, 0.0666, 0.0039}}};
-        for (const auto& plate : independentPlates) {
-            const float thick = plate.steps * kScatterDistanceMetres, half = 0.15f;
-            TriangleSoup soup;
-            const float3 low[4] = {vec3(-half, -half, -thick), vec3(half, -half, -thick), vec3(half, half, -thick),
-                                   vec3(-half, half, -thick)};
-            float3 high[4];
-            for (int i = 0; i < 4; ++i) high[i] = low[i] + vec3(0, 0, thick);
-            soup.addQuad(high[0], high[1], high[2], high[3]);
-            soup.addQuad(low[3], low[2], low[1], low[0]);
-            for (int i = 0; i < 4; ++i) soup.addQuad(low[i], low[(i + 1) % 4], high[(i + 1) % 4], high[i]);
-            const auto shape = soup.shape();
+}
+
+struct Plate {
+    float steps;
+    double sharesBack[3], sharesThrough[3];
+};
+
+TriangleSoup slabBelowOrigin(float thickness) {
+    const float half = 0.15f;
+    const float3 low[4] = {vec3(-half, -half, -thickness), vec3(half, -half, -thickness), vec3(half, half, -thickness),
+                           vec3(-half, half, -thickness)};
+    float3 high[4];
+    for (int i = 0; i < 4; ++i) high[i] = low[i] + vec3(0, 0, thickness);
+    TriangleSoup soup;
+    soup.addQuad(high[0], high[1], high[2], high[3]);
+    soup.addQuad(low[3], low[2], low[1], low[0]);
+    for (int i = 0; i < 4; ++i) soup.addQuad(low[i], low[(i + 1) % 4], high[(i + 1) % 4], high[i]);
+    return soup;
+}
+
+double checkPlateAndMeasureLosslessLight(const Candidate& engine, const Plate& plate,
+                                         const std::shared_ptr<const Shape>& shape, bool below) {
+    const double kToleranceBack = 0.03, kToleranceThrough = 0.02;
+    const float thickness = plate.steps * kScatterDistanceMetres;
+    const Vec3 at = {0, 0, below ? -thickness : 0.0};
+    const Vec3 from = at + Vec3{0.02, -0.03, below ? -0.08 : 0.08};
+    const double coat = lightFromCoat(engine);
+    World world;
+    lightRoomEvenly(world, 0);
+    addSoftbox(world, makeSoftbox({0, 0, 0.2}, {40, 0, 0}, {0, 40, 0}, {1, 1, 1}, 0, 0.3));
+    world.place(world.add(shape), Mat4(), plasticOf(kScatterAlbedoOfColours));
+    world.finish();
+    const Pictures taken =
+        picturesOfSeveralSeeds(engine, std::make_shared<World>(world), viewOfPoint(at, from), 20000, 8);
+    for (int c = 0; c < 3; ++c) {
+        const MeasuredLight got = measureLight(taken, 0, c);
+        const double wanted = below ? (1 - coat) * plate.sharesThrough[c] : coat + (1 - coat) * plate.sharesBack[c];
+        const double within = below ? kToleranceThrough : kToleranceBack;
+        CHECK_MSG(got.standardError * 3 <= kEnergyTolerance,
+                  "not enough samples: standard error " + number(got.standardError));
+        CHECK_MSG(std::fabs(got.mean - wanted) <= within + kAllowedStandardErrors * got.standardError,
+                  number(plate.steps) + " steps thick, " + (below ? "through it, " : "from above, ") + kColourNames[c] +
+                      ": got " + number(got.mean) + " +- " + number(got.standardError) + ", wanted " + number(wanted));
+    }
+    return measureLight(taken, 0, 0).mean;
+}
+
+void testLightThroughPlates(const Candidate& engine) {
+    test(engine.name + ": light through plastic: as much goes through a plate as should", [&] {
+        const Plate independentPlates[] = {{1, {0.4462, 0.4356, 0.3524}, {0.5538, 0.5447, 0.4751}},
+                                           {4, {0.7534, 0.7093, 0.4732}, {0.2466, 0.2172, 0.0909}},
+                                           {10, {0.8829, 0.7850, 0.4777}, {0.1171, 0.0666, 0.0039}}};
+        for (const Plate& plate : independentPlates) {
+            const auto shape = slabBelowOrigin(plate.steps * kScatterDistanceMetres).shape();
             CHECK_MSG(shape->closed(), "the plate is not closed");
-            double together = 0;
-            for (bool below : {false, true}) {
-                const Vec3 at = {0, 0, below ? -thick : 0.0};
-                const Vec3 from = at + Vec3{0.02, -0.03, below ? -0.08 : 0.08};
-                const double coat = lightFromCoat(engine);
-                World world;
-                lightRoomEvenly(world, 0);
-                addSoftbox(world, makeSoftbox({0, 0, 0.2}, {40, 0, 0}, {0, 40, 0}, {1, 1, 1}, 0, 0.3));
-                world.place(world.add(shape), Mat4(), plasticOf(kScatterAlbedoOfColours));
-                world.finish();
-                const Pictures taken =
-                    picturesOfSeveralSeeds(engine, std::make_shared<World>(world), viewOfPoint(at, from), 20000, 8);
-                for (int c = 0; c < 3; ++c) {
-                    const MeasuredLight got = measureLight(taken, 0, c);
-                    const double wanted = below ? (1 - coat) * plate.through[c] : coat + (1 - coat) * plate.back[c];
-                    const double within = below ? kThrough : kBack;
-                    if (c == 0) together += got.mean;
-                    CHECK_MSG(got.error * 3 <= kEnergyTolerance,
-                              "not enough samples: standard error " + number(got.error));
-                    CHECK_MSG(std::fabs(got.mean - wanted) <= within + kAllowedStandardErrors * got.error,
-                              number(plate.steps) + " steps thick, " + (below ? "through it, " : "from above, ") +
-                                  kColourNames[c] + ": got " + number(got.mean) + " +- " + number(got.error) +
-                                  ", wanted " + number(wanted));
-                }
-            }
-            CHECK_MSG(
-                std::fabs(together - 1) < kEnergyTolerance,
-                number(plate.steps) + " steps thick: " + number(together) + " of the light comes back or goes through");
-        }
-    });
-    test(who + "a thick piece is as bright as its colour says", [&] {
-        const double kThickColourTolerance = 0.035;
-        for (float colour : {0.8f, 0.5f, 0.2f}) {
-            const TriangleSoup body = ball(400 * kScatterDistanceMetres, 60, 0, true);
-            const View view = viewOf(Vec3{0, -6, 1} * (400 * kScatterDistanceMetres), {0, 0, 0}, 0.36, 32, 32);
-            Pictures taken[2];
-            for (int black = 0; black < 2; ++black) {
-                auto world = std::make_shared<World>();
-                lightRoomEvenly(*world, 1);
-                Look look = plasticOf(black ? vec3(0.0f) : scatterAlbedoFor(vec3(colour)));
-                look.color = vec3(colour);
-                world->place(world->add(body.shape()), Mat4(), look);
-                world->finish();
-                taken[black] = picturesOfSeveralSeeds(engine, world, view, 800, 24, 1 + 100 * black);
-            }
-            const MeasuredLight got = measureLight(taken[0], 1), none = measureLight(taken[1], 0);
-            const double out = (got.mean - none.mean) / (1 - none.mean);
-            CHECK_MSG(std::fabs(out - colour) <= kThickColourTolerance + kAllowedStandardErrors * got.error,
-                      "a colour of " + number(colour) + " comes out as " + number(out));
+            const double back = checkPlateAndMeasureLosslessLight(engine, plate, shape, false);
+            const double through = checkPlateAndMeasureLosslessLight(engine, plate, shape, true);
+            CHECK_MSG(std::fabs(back + through - 1) < kEnergyTolerance, number(plate.steps) +
+                                                                            " steps thick: " + number(back + through) +
+                                                                            " of the light comes back or goes through");
         }
     });
 }
 
-void comparePictures(const Pictures& a, const Pictures& b, const View& view, const std::string& where) {
-    double difference = 0, variance = 0, light = 0, squares = 0;
-    int tiles = 0, far = 0;
-    std::string which;
-    for (int y = 0; y + 8 <= view.height; y += 8) {
-        for (int x = 0; x + 8 <= view.width; x += 8) {
-            double off = 0, spread = 0, bright = 0;
-            for (int i = 0; i < 64; ++i) {
-                const size_t at = static_cast<size_t>(y + i / 8) * view.width + x + i % 8;
-                Tally one, two;
-                for (const Picture& p : a) one.add(luminance(p.light[at]));
-                for (const Picture& p : b) two.add(luminance(p.light[at]));
-                off += one.mean() - two.mean();
-                spread += square(one.standardError()) + square(two.standardError());
-                bright += two.mean();
-            }
-            const double z = off / std::sqrt(std::max(spread, 1e-30));
-            if (std::fabs(off) > 0.01 * bright + kAllowedStandardErrors * std::sqrt(spread)) {
-                ++far;
-                if (which.empty()) {
-                    which = " (first at " + number(x) + ", " + number(y) + ": " + number(100 * off / bright) + "%)";
-                }
-            }
-            squares += z * z;
-            ++tiles;
-            difference += off;
-            variance += spread;
-            light += bright;
+void testColourOfThickPieces(const Candidate& engine) {
+    test(engine.name + ": light through plastic: a thick piece is as bright as its colour says", [&] {
+        const double kThickColourTolerance = 0.035;
+        for (float colour : {0.8f, 0.5f, 0.2f}) {
+            const auto picturesWithAlbedo = [&](float3 scatterAlbedo, uint32_t firstSeed) {
+                auto world = std::make_shared<World>();
+                lightRoomEvenly(*world, 1);
+                Look look = plasticOf(scatterAlbedo);
+                look.color = vec3(colour);
+                world->place(world->add(ballOfSteps(kThickRadiusInSteps).shape()), Mat4(), look);
+                world->finish();
+                return picturesOfSeveralSeeds(engine, world, viewOfBallOfSteps(kThickRadiusInSteps), 800, 24,
+                                              firstSeed);
+            };
+            const Pictures scattering = picturesWithAlbedo(scatterAlbedoFor(vec3(colour)), 1);
+            const Pictures black = picturesWithAlbedo(vec3(0.0f), 101);
+            const MeasuredLight got = measureLight(scattering, 1), fromBlack = measureLight(black, 0);
+            const double share = (got.mean - fromBlack.mean) / (1 - fromBlack.mean);
+            CHECK_MSG(std::fabs(share - colour) <= kThickColourTolerance + kAllowedStandardErrors * got.standardError,
+                      "a colour of " + number(colour) + " comes out as " + number(share));
+        }
+    });
+}
+
+void testPlastic(const Candidate& engine) {
+    testBodyInEvenRoom(engine);
+    testLightThroughPlates(engine);
+    testColourOfThickPieces(engine);
+}
+
+const int kTilePixels = 8;
+
+struct TileDifference {
+    double difference = 0, variance = 0, light = 0;
+};
+
+TileDifference compareTile(const Pictures& a, const Pictures& b, int width, int left, int top) {
+    TileDifference tile;
+    for (int y = top; y < top + kTilePixels; ++y) {
+        for (int x = left; x < left + kTilePixels; ++x) {
+            const size_t pixel = static_cast<size_t>(y) * width + x;
+            Tally one, two;
+            for (const Picture& picture : a) one.add(luminance(picture.light[pixel]));
+            for (const Picture& picture : b) two.add(luminance(picture.light[pixel]));
+            tile.difference += one.mean() - two.mean();
+            tile.variance += square(one.standardError()) + square(two.standardError());
+            tile.light += two.mean();
         }
     }
-    const double off = difference / light, error = std::sqrt(variance) / light;
+    return tile;
+}
+
+void comparePictures(const Pictures& a, const Pictures& b, const View& view, const std::string& where) {
+    TileDifference whole;
+    double sumOfSquaredScores = 0;
+    int tiles = 0, farOff = 0;
+    std::string firstFarOff;
+    for (int y = 0; y + kTilePixels <= view.height; y += kTilePixels) {
+        for (int x = 0; x + kTilePixels <= view.width; x += kTilePixels) {
+            const TileDifference tile = compareTile(a, b, view.width, x, y);
+            const double standardScore = tile.difference / std::sqrt(std::max(tile.variance, 1e-30));
+            const double mostDifference = 0.01 * tile.light + kAllowedStandardErrors * std::sqrt(tile.variance);
+            if (std::fabs(tile.difference) > mostDifference) {
+                ++farOff;
+                if (firstFarOff.empty()) {
+                    firstFarOff = " (first at " + number(x) + ", " + number(y) + ": " +
+                                  number(100 * tile.difference / tile.light) + "%)";
+                }
+            }
+            sumOfSquaredScores += standardScore * standardScore;
+            ++tiles;
+            whole.difference += tile.difference;
+            whole.variance += tile.variance;
+            whole.light += tile.light;
+        }
+    }
+    const double off = whole.difference / whole.light, error = std::sqrt(whole.variance) / whole.light;
     CHECK_MSG(error < 0.001,
               where + "not enough samples: the whole picture is only known to " + number(100 * error) + "%");
     CHECK_MSG(std::fabs(off) < 0.002 + kAllowedStandardErrors * error,
               where + "the picture is " + number(100 * off) + " +- " + number(100 * error) + "% brighter");
-    CHECK_MSG(far == 0,
-              where + number(far) + " of " + number(tiles) + " tiles differ by more than their noise" + which);
-    CHECK_MSG(squares / tiles < 1.5 && squares / tiles > 0.6,
-              where + "the differences are " + number(std::sqrt(squares / tiles)) + " times what the noise explains");
+    CHECK_MSG(farOff == 0,
+              where + number(farOff) + " of " + number(tiles) + " tiles differ by more than their noise" + firstFarOff);
+    const double meanSquaredScore = sumOfSquaredScores / tiles;
+    CHECK_MSG(meanSquaredScore < 1.5 && meanSquaredScore > 0.6,
+              where + "the differences are " + number(std::sqrt(meanSquaredScore)) + " times what the noise explains");
 }
 
 void compareEngines(const Candidate& engine, const Candidate& other, const std::shared_ptr<const World>& world,
@@ -686,14 +731,13 @@ void compareEngines(const Candidate& engine, const Candidate& other, const std::
     comparePictures(one, two, view, where);
 }
 
-void testAgainstReference(const Candidate& engine) {
-    const std::string who = engine.name + ": ";
-    test(who + "another seed gives other noise", [&] {
+void testOtherSeedOtherNoise(const Candidate& engine) {
+    test(engine.name + ": another seed gives other noise", [&] {
         const auto world = smallStudio();
         Settings settings = fewThreads();
         settings.samplesPerPixel = 16;
         settings.seed = 1;
-        const View view = viewOf({0.1, -0.9, 0.45}, {0, 0, 0.09}, 0.6, 96, 64);
+        const View view = viewOfSmallStudio(96, 64);
         const Picture one = engine.unfilteredPicture(world, view, settings);
         const Picture again = engine.unfilteredPicture(world, view, settings);
         settings.seed = 2;
@@ -706,23 +750,32 @@ void testAgainstReference(const Candidate& engine) {
         CHECK_MSG(same < static_cast<int>(one.light.size()) / 50, number(same) + " pixels are the same");
         CHECK_MSG(differ == 0, number(differ) + " pixels differ between two runs with the same seed");
     });
-    test(who + "the same picture as the reference, but for the noise", [&] {
-        const View view = viewOf({0.1, -0.9, 0.45}, {0, 0, 0.09}, 0.6, 96, 64);
-        compareEngines(engine, reference(), smallStudio(), view, 2048,
+}
+
+void testSamePictureAsReference(const Candidate& engine) {
+    test(engine.name + ": the same picture as the reference, but for the noise", [&] {
+        compareEngines(engine, reference(), smallStudio(), viewOfSmallStudio(96, 64), 2048,
                        "balls of plastic and metal, a cup, a softbox: ");
     });
-    test(who + "several lamps together give as much light as each of them alone", [&] {
-        const Softbox lamps[] = {softboxAt({0.8, -0.3, 1.0}, 0.25, 0.2, {30, 30, 30}, 0.8, 0.2),
-                                 softboxAt({-0.5, -0.6, 0.5}, 0.03, 0.03, {900, 800, 700}, 0, 0.3),
-                                 softboxAt({0, -1.2, 0.3}, 0.3, 0.2, {1, 1, 2}, 0.35, 0.5),
-                                 softboxAt({0.1, 0.7, 0.35}, 0.1, 0.05, {150, 100, 60}, 0, 0.3)};
-        auto lit = [&](int which) {
+}
+
+void addLight(Pictures& sum, const Pictures& more) {
+    for (size_t k = 0; k < sum.size(); ++k) {
+        for (size_t pixel = 0; pixel < sum[k].light.size(); ++pixel) sum[k].light[pixel] += more[k].light[pixel];
+    }
+}
+
+void testSumOfLamps(const Candidate& engine) {
+    test(engine.name + ": several lamps together give as much light as each of them alone", [&] {
+        const std::vector<Softbox> lamps = {studioSoftbox(),
+                                            softboxAt({-0.5, -0.6, 0.5}, 0.03, 0.03, {900, 800, 700}, 0, 0.3),
+                                            softboxAt({0, -1.2, 0.3}, 0.3, 0.2, {1, 1, 2}, 0.35, 0.5),
+                                            softboxAt({0.1, 0.7, 0.35}, 0.1, 0.05, {150, 100, 60}, 0, 0.3)};
+        const auto studioLitBy = [](const std::vector<Softbox>& softboxes) {
             auto world = std::make_shared<World>(*smallStudio());
             world->room.softboxCount = 0;
             world->room.skyBrightnessAtHorizon = 0;
-            for (int i = 0; i < 4; ++i) {
-                if (which < 0 || which == i) addSoftbox(*world, lamps[i]);
-            }
+            for (const Softbox& softbox : softboxes) addSoftbox(*world, softbox);
             Look white = plasticOf(vec3(0.99f), kPrinted);
             white.scatterDistanceMetres = 0.005f;
             world->place(world->add(ball(0.06f, 24).shape()), translation({0.05, -0.2, 0.06}), white);
@@ -730,30 +783,29 @@ void testAgainstReference(const Candidate& engine) {
             return world;
         };
         const View view = viewOf({0.1, -0.9, 0.45}, {0, -0.05, 0.08}, 0.6, 96, 64);
-        const Pictures together = picturesOfSeveralSeeds(engine, lit(-1), view, 3072, 24, 1);
-        Pictures sum;
-        for (int i = 0; i < 4; ++i) {
-            const Pictures alone = picturesOfSeveralSeeds(engine, lit(i), view, 3072, 24, 2001 + 100 * i);
-            if (i == 0) {
-                sum = alone;
-                continue;
-            }
-            for (size_t k = 0; k < sum.size(); ++k) {
-                for (size_t p = 0; p < sum[k].light.size(); ++p) sum[k].light[p] += alone[k].light[p];
-            }
+        const Pictures together = picturesOfSeveralSeeds(engine, studioLitBy(lamps), view, 3072, 24, 1);
+        Pictures sum = picturesOfSeveralSeeds(engine, studioLitBy({lamps[0]}), view, 3072, 24, 2001);
+        for (int i = 1; i < 4; ++i) {
+            addLight(sum, picturesOfSeveralSeeds(engine, studioLitBy({lamps[i]}), view, 3072, 24, 2001 + 100 * i));
         }
         comparePictures(together, sum, view, "four lamps: ");
     });
 }
 
-void testChip() {
-    test("metal: the same picture every time, and light wherever the reference has it", [&] {
+void testAgainstReference(const Candidate& engine) {
+    testOtherSeedOtherNoise(engine);
+    testSamePictureAsReference(engine);
+    testSumOfLamps(engine);
+}
+
+void testChipRepeatsItsPicture() {
+    test("metal: the same picture every time, and light wherever the reference has it", [] {
         const auto world = smallStudio();
         Settings settings = fewThreads();
         settings.samplesPerPixel = 8;
         settings.seed = 3;
         settings.skipsNoiseFilter = true;
-        const View view = viewOf({0.1, -0.9, 0.45}, {0, 0, 0.09}, 0.6, 640, 400);
+        const View view = viewOfSmallStudio(640, 400);
         auto take = [&] {
             MetalExposure exposure(world, view, settings);
             while (exposure.expose(1)) {}
@@ -778,7 +830,10 @@ void testChip() {
                   number(worst) + " pixels");
         CHECK_MSG(dark == 0, number(dark) + " pixels have lost all their light");
     });
-    test("metal: the filter hands out numbers, also for black things in bright light", [&] {
+}
+
+void testFilterHandsOutNumbers() {
+    test("metal: the filter hands out numbers, also for black things in bright light", [] {
         auto world = std::make_shared<World>(*smallStudio());
         const Look blackPlastic = {vec3(0.017f), vec3(0), 0.54f, 0, kPlain};
         for (int i = 0; i < 3; ++i) {
@@ -808,7 +863,10 @@ void testChip() {
                       " pixels of 8 pictures have less light than none");
         }
     });
-    test("metal: a stricter setting takes more samples, and the same seed the same picture", [&] {
+}
+
+void testStricterNoiseTakesMoreSamples() {
+    test("metal: a stricter setting takes more samples, and the same seed the same picture", [] {
         const auto world = smallStudio();
         const View view = viewOf({0.1, -0.5, 0.25}, {0, 0, 0.09}, 0.6, 320, 200);
         double before = 0;
@@ -837,7 +895,10 @@ void testChip() {
             }
         }
     });
-    test("metal: whether a ray hits anything, and what it hits, go together", [&] {
+}
+
+void testBlockedAndHitAgree() {
+    test("metal: whether a ray hits anything, and what it hits, go together", [] {
         const auto world = smallStudio();
         IndependentDice dice(31);
         std::vector<Ray> rays;
@@ -850,12 +911,15 @@ void testChip() {
         CHECK_MSG(differ == 0, number(differ) + " rays hit something and nothing");
         CHECK_MSG(hit > 1000 && hit < 199000, number(hit) + " rays hit anything");
     });
-    test("metal: with the same random numbers almost the same picture as the reference", [&] {
+}
+
+void testSameRandomNumbers() {
+    test("metal: with the same random numbers almost the same picture as the reference", [] {
         const auto world = smallStudio();
         Settings settings = fewThreads();
         settings.samplesPerPixel = 64;
         settings.seed = 5;
-        const View view = viewOf({0.1, -0.9, 0.45}, {0, 0, 0.09}, 0.6, 192, 128);
+        const View view = viewOfSmallStudio(192, 128);
         const Picture one = onTheChip().unfilteredPicture(world, view, settings);
         const Picture two = byReference(world, view, settings);
         int differ = 0;
@@ -871,7 +935,10 @@ void testChip() {
         CHECK_MSG(std::fabs(difference / light) < 0.001,
                   "the picture is " + number(100 * difference / light) + "% brighter");
     });
-    test("metal: patterns: wood grain and brushed metal are where the reference has them", [&] {
+}
+
+void testPatternsOnChip() {
+    test("metal: patterns: wood grain and brushed metal are where the reference has them", [] {
         const View view = viewOf({0.02, -0.16, 0.10}, {0, 0, 0.03}, 0.5, 192, 128);
         Settings settings = fewThreads();
         settings.samplesPerPixel = 64;
@@ -891,6 +958,14 @@ void testChip() {
     });
 }
 
+void testChip() {
+    testChipRepeatsItsPicture();
+    testFilterHandsOutNumbers();
+    testStricterNoiseTakesMoreSamples();
+    testBlockedAndHitAgree();
+    testSameRandomNumbers();
+    testPatternsOnChip();
+}
 }
 
 void testEngines(const std::string& meshes, bool broken) {
