@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -10,10 +11,13 @@
 #include "unit_testing.h"
 
 namespace {
+
 using namespace physics;
 
 const double kStep = World::kStepSeconds;
 const double kToleranceMetres = 1e-8;
+const double kHowEverFar = 1e300;
+const Wanted kRough{kHowEverFar, true};
 
 enum class Side { Any, Flat, Edge, Round };
 
@@ -68,7 +72,8 @@ struct Pair {
 
     std::string name() const {
         const char* const kSides[] = {"any", "flat", "edge", "round"};
-        return formA.name + " (" + kSides[static_cast<int>(sideA)] + ") and " + formB.name + " (" + kSides[static_cast<int>(sideB)] + ")";
+        return formA.name + " (" + kSides[static_cast<int>(sideA)] + ") and " + formB.name + " (" +
+               kSides[static_cast<int>(sideB)] + ")";
     }
 };
 
@@ -91,7 +96,9 @@ struct WorstCase {
     double off = 0;
     std::string where;
     void take(double by, const Pair& pair) {
-        if (by > off) off = by, where = pair.name();
+        if (by <= off) return;
+        off = by;
+        where = pair.name();
     }
     std::string text() const { return number(off * 1e9) + " nm, " + where; }
 };
@@ -102,14 +109,15 @@ void testPairsWithKnownGap() {
     WorstCase gapOff, roughOff, roughTooFar, normalOff;
     for (int i = 0; i < 100000; ++i) {
         const Pair pair = randomPair(random);
-        const Nearest found = nearest(pair.a, pair.b, {}), roughly = nearest(pair.a, pair.b, {}, {1e300, true});
+        const Nearest found = nearest(pair.a, pair.b, {}), roughly = nearest(pair.a, pair.b, {}, kRough);
         const double apart = pair.gap + pair.a.shape->margin + pair.b.shape->margin;
         gapOff.take(std::fabs(found.gap - pair.gap), pair);
         roughOff.take((pair.gap - roughly.gap) / apart, pair);
         roughTooFar.take(roughly.gap - pair.gap, pair);
         normalOff.take(length(found.normal - pair.normal), pair);
     }
-    std::printf("      off by at most %s; the normal by %.2g; a rough one by %.2g of the way, and at most %.2g nm too far\n",
+    std::printf("      off by at most %s; the normal by %.2g; a rough one by %.2g of the way, "
+                "and at most %.2g nm too far\n",
                 gapOff.text().c_str(), normalOff.off, roughOff.off, roughTooFar.off * 1e9);
     CHECK_MSG(gapOff.off < kToleranceMetres, gapOff.text());
     CHECK_MSG(normalOff.off < 1e-3, number(normalOff.off) + ", " + normalOff.where);
@@ -118,7 +126,8 @@ void testPairsWithKnownGap() {
 }
 
 Moving thrown(const Placed& placed, Random& random, double speed, double spin) {
-    return {placed, placed.position, random.direction() * random.between(0, speed), random.direction() * random.between(0, spin)};
+    return {placed, placed.position, random.direction() * random.between(0, speed),
+            random.direction() * random.between(0, spin)};
 }
 
 void testReusedCorners() {
@@ -128,12 +137,13 @@ void testReusedCorners() {
     for (int i = 0; i < 100000; ++i) {
         Pair pair = randomPair(random);
         Corners corners;
-        const Nearest before = nearest(pair.a, pair.b, {}, {1e300, i % 2 == 0}, &corners);
+        const Nearest before = nearest(pair.a, pair.b, {}, {kHowEverFar, i % 2 == 0}, &corners);
         const double seconds = kStep * random.next(), speed = i % 3 ? 2 : 20, spin = i % 5 ? 20 : 400;
-        pair.a = thrown(pair.a, random, speed, spin).after(seconds), pair.b = thrown(pair.b, random, speed, spin).after(seconds);
+        pair.a = thrown(pair.a, random, speed, spin).after(seconds);
+        pair.b = thrown(pair.b, random, speed, spin).after(seconds);
         const Nearest fresh = nearest(pair.a, pair.b, before.normal);
         Corners again = corners;
-        const Nearest roughly = nearest(pair.a, pair.b, before.normal, {1e300, true}, &again);
+        const Nearest roughly = nearest(pair.a, pair.b, before.normal, kRough, &again);
         const Nearest found = nearest(pair.a, pair.b, before.normal, {}, &corners);
         gapOff.take(std::fabs(found.gap - fresh.gap), pair);
         if (fresh.isDeep || roughly.isDeep) continue;
@@ -147,49 +157,78 @@ void testReusedCorners() {
     CHECK_MSG(roughOff.off < 1.1e-4, number(roughOff.off) + ", " + roughOff.where);
 }
 
+struct Approaching {
+    NamedShape formA, formB;
+    Moving a, b;
+    double allowedDepth;
+};
+
+Approaching randomApproaching(Random& random, double speed, double spin) {
+    const NamedShape formA = randomShape(random), formB = randomShape(random);
+    const Vec3 way = random.direction();
+    const double reach = formA.shape->coreReach + formB.shape->coreReach;
+    const auto randomTurn = [&] { return mat3Of(turnAlong(random.direction() * 3)); };
+    const Placed placedA{formA.shape.get(), {}, randomTurn()};
+    const Moving a = thrown(placedA, random, speed / 4, spin);
+    const Vec3 atB = way * (reach * random.between(0.2, 1) + speed * kStep * random.next());
+    const Placed placedB{formB.shape.get(), atB, randomTurn()};
+    Moving b = thrown(placedB, random, speed / 4, spin);
+    b.velocity = b.velocity - way * speed;
+    const double smallestSide = std::min(formA.shape->smallestSide, formB.shape->smallestSide);
+    return {formA, formB, a, b, std::min(1e-4, 0.01 * smallestSide)};
+}
+
+template <class GapAt>
+std::optional<double> firstMeetingByHalving(GapAt&& gapAt, double meetingGap) {
+    const int kLooks = 200, kHalvings = 30;
+    int look = 1;
+    while (look <= kLooks && gapAt(kStep * look / kLooks) >= meetingGap) ++look;
+    if (look > kLooks) return {};
+    double before = kStep * (look - 1) / kLooks, after = kStep * look / kLooks;
+    for (int i = 0; i < kHalvings; ++i) {
+        const double middle = (before + after) / 2;
+        (gapAt(middle) >= meetingGap ? before : after) = middle;
+    }
+    return before;
+}
+
 void testMeeting() {
     test("nearest: the time of meeting is never so late that two are deeper in each other than they should be then");
-    const int kPairs = 4000, kLooks = 200;
+    const int kPairs = 4000;
     for (const auto& [speed, spin] : {std::pair(2.0, 30.0), std::pair(20.0, 5.0), std::pair(20.0, 400.0)}) {
         Random random(19);
-        int met = 0, unsettled = 0;
+        int unsettled = 0;
         double deepest = 0;
         std::vector<double> secondsEarly, metresLeft;
         for (int i = 0; i < kPairs;) {
-            const NamedShape formA = randomShape(random), formB = randomShape(random);
-            const Vec3 way = random.direction();
-            const double reach = formA.shape->coreReach + formB.shape->coreReach;
-            const Moving a = thrown({formA.shape.get(), {}, mat3Of(turnAlong(random.direction() * 3))}, random, speed / 4, spin);
-            Moving b = thrown({formB.shape.get(), way * (reach * random.between(0.2, 1) + speed * kStep * random.next()),
-                               mat3Of(turnAlong(random.direction() * 3))}, random, speed / 4, spin);
-            b.velocity = b.velocity - way * speed;
-            const double touching = std::min(1e-4, 0.01 * std::min(formA.shape->smallestSide, formB.shape->smallestSide));
-            const Nearest first = nearest(a.placed, b.placed, {}, {1e300, true});
+            const Approaching pair = randomApproaching(random, speed, spin);
+            const Nearest first = nearest(pair.a.placed, pair.b.placed, {}, kRough);
             if (first.isDeep || first.gap < 0) continue;
             ++i;
-            const auto gapAt = [&](double time) { return nearest(a.after(time), b.after(time), first.normal).gap; };
+            const auto gapAt = [&](double time) {
+                return nearest(pair.a.after(time), pair.b.after(time), first.normal).gap;
+            };
             Corners corners;
-            const double foundSeconds = timeOfMeeting(a, b, -touching, kStep, first, corners);
+            const double foundSeconds = timeOfMeeting(pair.a, pair.b, -pair.allowedDepth, kStep, first, corners);
             const double gap = gapAt(foundSeconds);
-            deepest = std::max(deepest, -touching - gap);
-            for (int k = 1; k <= kLooks; ++k) {
-                if (gapAt(kStep * k / kLooks) >= -touching) continue;
-                double before = kStep * (k - 1) / kLooks, after = kStep * k / kLooks;
-                for (int half = 0; half < 30; ++half) {
-                    const double middle = (before + after) / 2;
-                    (gapAt(middle) >= -touching ? before : after) = middle;
-                }
-                ++met;
-                secondsEarly.push_back(std::max(before - foundSeconds, 0.0)), metresLeft.push_back(gap + touching);
-                unsettled += gap + touching > 0.3 * touching;
-                break;
-            }
+            deepest = std::max(deepest, -pair.allowedDepth - gap);
+            const std::optional<double> meetingSeconds = firstMeetingByHalving(gapAt, -pair.allowedDepth);
+            if (!meetingSeconds) continue;
+            secondsEarly.push_back(std::max(*meetingSeconds - foundSeconds, 0.0));
+            metresLeft.push_back(gap + pair.allowedDepth);
+            unsettled += gap + pair.allowedDepth > 0.3 * pair.allowedDepth;
         }
-        std::sort(secondsEarly.begin(), secondsEarly.end()), std::sort(metresLeft.begin(), metresLeft.end());
-        const auto at = [](const std::vector<double>& sorted, double share) { return sorted[static_cast<size_t>(share * (sorted.size() - 1))] * 1e6; };
-        std::printf("      %g m/s, %g radians/s: %d of %d meet; too early by %.2g us (middle), %.2g (99 of 100), %.2g (most), when they are"
-                    " still %.2g, %.2g and %.2g um apart; %d not settled\n", speed, spin, met, kPairs, at(secondsEarly, 0.5), at(secondsEarly, 0.99),
-                    at(secondsEarly, 1), at(metresLeft, 0.5), at(metresLeft, 0.99), at(metresLeft, 1), unsettled);
+        const int met = static_cast<int>(secondsEarly.size());
+        std::sort(secondsEarly.begin(), secondsEarly.end());
+        std::sort(metresLeft.begin(), metresLeft.end());
+        const auto millionthsAt = [](const std::vector<double>& sorted, double share) {
+            return sorted[static_cast<size_t>(share * (sorted.size() - 1))] * 1e6;
+        };
+        std::printf("      %g m/s, %g radians/s: %d of %d meet; too early by %.2g us (middle), %.2g (99 of 100), "
+                    "%.2g (most), when they are still %.2g, %.2g and %.2g um apart; %d not settled\n",
+                    speed, spin, met, kPairs, millionthsAt(secondsEarly, 0.5), millionthsAt(secondsEarly, 0.99),
+                    millionthsAt(secondsEarly, 1), millionthsAt(metresLeft, 0.5), millionthsAt(metresLeft, 0.99),
+                    millionthsAt(metresLeft, 1), unsettled);
         CHECK(met > kPairs / 10);
         CHECK_MSG(deepest < kToleranceMetres, "deeper by " + number(deepest * 1e6) + " um");
     }
