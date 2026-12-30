@@ -1,5 +1,3 @@
-// Put before the tests by CMakeLists.txt. Windows takes the first and the last quote off a command that has more than two,
-// so one more pair goes around it.
 #pragma once
 #ifdef _WIN32
 #include <cstdio>

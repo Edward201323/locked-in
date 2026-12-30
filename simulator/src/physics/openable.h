@@ -5,17 +5,16 @@
 
 namespace physics {
 
-// Something that opens, as two bodies on a hinge. While it is shut both have the same pose, and the hinge's angle is 0.
 struct Openable {
     BodyPlan frame, moving;
-    HingePlan hinge;  // Without the bodies' numbers.
-    Pose handle;      // The middle of its bar, in the moving body. The bar goes along y, and z points away from what it is on.
+    HingePlan hinge;
+    Pose handle;
 };
 
 Openable openable(const OpenableForm& form, const Material& material, Moves moves = Moves::Normal);
 
 Openable boxWithLid(Vec3 size, double wall, const Material& material);
-Openable cabinetWithDoor(Vec3 size, double wall, const Material& material);  // Its hinge is on the right.
+Openable cabinetWithDoor(Vec3 size, double wall, const Material& material);
 Openable cabinetWithDrawer(Vec3 size, double wall, const Material& material);
 
 struct OpenableInWorld {
