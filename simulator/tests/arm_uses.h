@@ -12,24 +12,24 @@
 class ArmUses {
 public:
     struct Spot {
-        double away, degrees, turnedDegrees;
+        double awayMetres, degrees, turnedDegrees;
     };
     struct Move {
         Vec3 to;
         double yaw = 0;
-        Vec3 with;
+        Vec3 pointInGripper;
         double seconds = 0;
         bool isGripping = false;
         double jaw = -10 * kRadiansPerDegree;
     };
 
     static inline const double kShut = -10 * kRadiansPerDegree;
-    static constexpr Vec3 kTip{-0.0095, -0.0009, -0.1045}, kSideOfFinger{-0.0105, -0.0009, -0.1045};
+    static constexpr Vec3 kFingertip{-0.0095, -0.0009, -0.1045}, kSideOfFinger{-0.0105, -0.0009, -0.1045};
 
     ArmScene scene;
     physics::ControlForm form;
     physics::ControlInWorld thing;
-    physics::Pose stands;
+    physics::Pose basePose;
     std::vector<Move> moves;
     double hardest = 0;
     std::function<void()> watch;
@@ -37,30 +37,30 @@ public:
     ArmUses(const physics::ControlForm& used, const physics::Control& plan, const Spot& spot, double share,
             physics::Motion motionOfBase = physics::Motion::Still, bool letsThingsSleep = true)
         : scene(modelAngles({0, -60, 60, 40, 0, 0}), kArmMotors, letsThingsSleep), form(used),
-          goals_(modelAngles({0, -60, 60, 40, 0, 0})), sag_(goals_.size()) {
+          goals_(modelAngles({0, -60, 60, 40, 0, 0})), sagCorrection_(goals_.size()) {
         const double line = spot.degrees * kRadiansPerDegree;
-        stands = {{kShoulder + spot.away * std::cos(line), spot.away * std::sin(line), form.base.size.z / 2},
+        basePose = {{kShoulder + spot.awayMetres * std::cos(line), spot.awayMetres * std::sin(line), form.base.size.z / 2},
                   physics::turnAlong({0, 0, line + spot.turnedDegrees * kRadiansPerDegree})};
-        thing = addControl(scene.world, plan, stands, motionOfBase, share);
+        thing = addControl(scene.world, plan, basePose, motionOfBase, share);
         line_ = line;
     }
 
     double angle() const { return scene.world.angle(thing.hinge); }
     double topOfBase() const { return form.base.size.z; }
-    Vec3 inRoom(Vec3 place) const { return stands.position + mat3Of(stands.turn) * place; }
-    double misses() const { return misses_; }
+    Vec3 inRoom(Vec3 place) const { return basePose.position + mat3Of(basePose.turn) * place; }
+    double worstPoseError() const { return worstPoseError_; }
 
     void press(double depth) {
         const Vec3 over = inRoom(form.touch.position);
-        go({over + Vec3{0, 0, kAbove}, line_, kTip, 1.6});
-        go({over + Vec3{0, 0, 0.004}, line_, kTip, 0.6});
+        go({over + Vec3{0, 0, kAbove}, line_, kFingertip, 1.6});
+        go({over + Vec3{0, 0, 0.004}, line_, kFingertip, 0.6});
         const Vec3 down = over - Vec3{0, 0, depth + 0.003};
-        go({down, line_, kTip, 0.8});
-        go({down, line_, kTip, 0.6});
+        go({down, line_, kFingertip, 0.8});
+        go({down, line_, kFingertip, 0.6});
     }
     void release() {
         const Vec3 over = inRoom(form.touch.position);
-        go({over + Vec3{0, 0, kAbove}, line_, kTip, 0.8});
+        go({over + Vec3{0, 0, kAbove}, line_, kFingertip, 0.8});
     }
 
     void flip(bool on) {
@@ -82,7 +82,7 @@ public:
         const double radius = form.moving.size.x / 2, low = form.base.size.z / 2 + kOverBase, way = -degrees * kRadiansPerDegree;
         const double from = line_ - way / 2, open = std::min(100.0, 10 + 2 * radius / 0.0018) * kRadiansPerDegree;
         const Vec3 at = inRoom({0, 0, low}), above = at + Vec3{0, 0, kAbove};
-        const Vec3 held{-0.0079 + radius, kTip.y, kTip.z}, wide = held + Vec3{0.004, 0, 0};
+        const Vec3 held{-0.0079 + radius, kFingertip.y, kFingertip.z}, wide = held + Vec3{0.004, 0, 0};
         go({above, from, wide, 1.6, false, open});
         go({at, from, wide, 0.8, false, open});
         go({at, from, held, 0.8, true});
@@ -99,12 +99,12 @@ public:
 private:
     static constexpr double kShoulder = 0.0388, kAbove = 0.03, kOverBase = 0.003, kHalfFinger = 0.004;
 
-    std::vector<double> goals_, sag_;
+    std::vector<double> goals_, sagCorrection_;
     std::optional<Move> last_;
-    double line_ = 0, misses_ = 0, jaw_ = kShut;
+    double line_ = 0, worstPoseError_ = 0, jaw_ = kShut;
 
     double turnedFromLine() const {
-        const Vec3 x = mat3Of(stands.turn).x;
+        const Vec3 x = mat3Of(basePose.turn).x;
         return std::remainder(std::atan2(x.y, x.x) - line_, 2 * M_PI);
     }
     static double smooth(double share) { return share * share * (3 - 2 * share); }
@@ -125,7 +125,7 @@ private:
         const bool isFirst = !last_;
         if (isFirst) {
             to = modelAngles({-line_ / kRadiansPerDegree, 0, 20, 70, 0, 0});
-            misses_ = std::max(misses_, solve(to, move.to, move.yaw, move.with, line_));
+            worstPoseError_ = std::max(worstPoseError_, solve(to, move.to, move.yaw, move.pointInGripper, line_));
         }
         const double jawFrom = jaw_;
         const long steps = stepsIn(move.seconds);
@@ -137,38 +137,38 @@ private:
             } else {
                 const auto mixed = [&](Vec3 a, Vec3 b) { return a + (b - a) * share; };
                 const double yaw = last_->yaw + (move.yaw - last_->yaw) * share;
-                misses_ = std::max(misses_, solve(goals_, mixed(last_->to, move.to), yaw, mixed(last_->with, move.with), line_));
+                worstPoseError_ = std::max(worstPoseError_, solve(goals_, mixed(last_->to, move.to), yaw, mixed(last_->pointInGripper, move.pointInGripper), line_));
             }
             const int jaw = armFiles().arm.jointMaps[kGripper].modelJoint;
             const double squeeze = 8 * kRadiansPerDegree;
             jaw_ = move.isGripping ? std::max(kShut, std::min(jaw_, scene.world.angle(scene.hinge(kGripper)) - squeeze * std::min(1.0, 2 * share + last_->isGripping)))
                                    : jawFrom + (move.jaw - jawFrom) * share;
             goals_[jaw] = jaw_;
-            const double kLearning = 0.1;
-            const bool learns = !move.isGripping && !(last_ && last_->isGripping);
+            const double kSagLearningSeconds = 0.1;
+            const bool learnsSag = !move.isGripping && !(last_ && last_->isGripping);
             for (int k = 0; k < kJointCount; ++k) {
                 const int joint = armFiles().arm.jointMaps[k].modelJoint;
-                if (k != kGripper && learns) sag_[joint] += (before[joint] - scene.world.angle(scene.hinge(k))) * kStep / kLearning;
-                scene.world.setGoal(scene.hinge(k), {goals_[joint] + sag_[joint], k == kGripper ? 0 : (goals_[joint] - before[joint]) / kStep});
+                if (k != kGripper && learnsSag) sagCorrection_[joint] += (before[joint] - scene.world.angle(scene.hinge(k))) * kStep / kSagLearningSeconds;
+                scene.world.setGoal(scene.hinge(k), {goals_[joint] + sagCorrection_[joint], k == kGripper ? 0 : (goals_[joint] - before[joint]) / kStep});
             }
             step();
         }
         last_ = move;
     }
 
-    static double solve(std::vector<double>& joints, Vec3 place, double yaw, Vec3 with, double line) {
+    static double solve(std::vector<double>& joints, Vec3 place, double yaw, Vec3 pointInGripper, double line) {
         const Vec3 outward{std::cos(line), std::sin(line), 0}, across{-std::sin(yaw), std::cos(yaw), 0};
-        const auto miss = [&](const std::vector<double>& at) {
+        const auto errorAt = [&](const std::vector<double>& at) {
             const physics::Pose gripper =
                 armFiles().onFloor * physics::poseOf(forwardKinematics(armFiles().arm.robot, at)[armFiles().arm.gripperLink]);
             const physics::Mat3 turn = mat3Of(gripper.turn);
-            const Vec3 off = gripper.position + turn * with - place;
+            const Vec3 off = gripper.position + turn * pointInGripper - place;
             const double kPerMetre = 10;
             return std::array<double, 5>{off.x * kPerMetre, off.y * kPerMetre, off.z * kPerMetre, dot(turn.z, outward), dot(turn.x, across)};
         };
         double worst = 0;
         for (int round = 0; round < 60; ++round) {
-            const std::array<double, 5> now = miss(joints);
+            const std::array<double, 5> now = errorAt(joints);
             worst = 0;
             for (double each : now) worst = std::max(worst, std::fabs(each));
             if (worst < 1e-6) break;
@@ -177,7 +177,7 @@ private:
             for (int k = 0; k < 5; ++k) {
                 std::vector<double> moved = joints;
                 moved[armFiles().arm.jointMaps[k].modelJoint] += kTiny;
-                const std::array<double, 5> then = miss(moved);
+                const std::array<double, 5> then = errorAt(moved);
                 for (int i = 0; i < 5; ++i) rows[i][k] = (then[i] - now[i]) / kTiny;
             }
             for (int i = 0; i < 5; ++i) rows[i][5] = -now[i];

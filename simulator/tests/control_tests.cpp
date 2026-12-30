@@ -7,15 +7,14 @@
 #include "physics/control.h"
 
 namespace {
-
 using namespace physics;
 using physics::Material;
 using physics::Pose;
 
 const double kDegree = kRadiansPerDegree;
-const double kWithin = 0.05;
+const double kRelativeTolerance = 0.05;
 
-struct Built {
+struct ControlCase {
     const char* name;
     ControlKind kind;
     double size, resistance;
@@ -29,24 +28,24 @@ struct Built {
 const std::pair<const char*, ControlKind> kControlKinds[]{
     {"button", ControlKind::Button}, {"switch", ControlKind::Switch}, {"knob", ControlKind::Knob}};
 
-Built built(ControlKind kind, double size, double resistance, const PartMaterial& material = kPlastic) {
+ControlCase controlCase(ControlKind kind, double size, double resistance, const PartMaterial& material = kPlastic) {
     const char* const name = kControlKinds[static_cast<int>(kind)].first;
     const ControlForm form = formOf(kind, size);
     return {name, kind, size, resistance, form, control(form, physicsOf(material), resistance)};
 }
 
-std::vector<Built> allOf(ControlKind kind, const PartMaterial& material = kPlastic) {
+std::vector<ControlCase> everySizeAndResistance(ControlKind kind, const PartMaterial& material = kPlastic) {
     const ControlRange sizes = sizesOf(kind), resistances = resistancesOf(kind);
-    std::vector<Built> all;
+    std::vector<ControlCase> all;
     for (double size : {sizes.least, sizes.common, sizes.most}) {
         for (double resistance : {resistances.least, resistances.common, resistances.most}) {
-            all.push_back(built(kind, size, resistance, material));
+            all.push_back(controlCase(kind, size, resistance, material));
         }
     }
     return all;
 }
 
-double angleSeen(const World& world, const ControlInWorld& thing, const ControlForm& form) {
+double angleFromPoses(const World& world, const ControlInWorld& thing, const ControlForm& form) {
     const Pose base = world.pose(thing.base) * form.hinge, moving = world.pose(thing.moving) * form.hinge;
     if (form.slides) return dot(moving.position - base.position, mat3Of(base.turn).z);
     const Pose turned = opposite(base) * moving;
@@ -54,7 +53,7 @@ double angleSeen(const World& world, const ControlInWorld& thing, const ControlF
     return angle < form.lowest - 1 ? angle + 2 * M_PI : angle > form.highest + 1 ? angle - 2 * M_PI : angle;
 }
 
-double swung(double mass, double perSpeed, double perWay, double force, double from, double seconds) {
+double positionOnSpring(double mass, double perSpeed, double perWay, double force, double from, double seconds) {
     const std::complex<double> root = std::sqrt(std::complex<double>(perSpeed * perSpeed - 4 * mass * perWay));
     const std::complex<double> a = (-perSpeed + root) / (2 * mass), b = (-perSpeed - root) / (2 * mass);
     const double rest = force / perWay;
@@ -63,7 +62,7 @@ double swung(double mass, double perSpeed, double perWay, double force, double f
 
 const double kFingerKg = 0.4;
 
-Motor constantPush(double force) {
+Motor constantForceMotor(double force) {
     Motor motor;
     motor.volts = std::fabs(force), motor.torquePerVolt = 1, motor.speedPerVolt = 1e9;
     motor.drivePerRadian = 1e6;
@@ -86,7 +85,7 @@ int addFinger(World& world, const Vec3& from, const Vec3& way, double side, doub
     slide.bodyB = world.add(finger);
     slide.inA = opposite(post.pose) * rail;
     slide.slides = true;
-    slide.motor = constantPush(force);
+    slide.motor = constantForceMotor(force);
     const int hinge = world.addHinge(slide);
     world.setGoal(hinge, {force < 0 ? -1.0 : 1.0, 0});
     return hinge;
@@ -120,7 +119,7 @@ void testSprings() {
             double farthestOff = 0, farthest = 0;
             for (long i = stepsIn(run.seconds); i > 0; --i) {
                 world.step();
-                const double said = swung(inertia, perSpeed, perWay, perWay * rest, from, world.seconds());
+                const double said = positionOnSpring(inertia, perSpeed, perWay, perWay * rest, from, world.seconds());
                 farthestOff = std::max(farthestOff, std::fabs(world.angle(hinge) - said));
                 farthest = std::max(farthest, std::fabs(said - rest));
             }
@@ -134,7 +133,7 @@ void testSprings() {
 void testShapesOfControls() {
     test("control: each is as large as asked, its two pieces stay apart from what it stands on, and it says how far it is");
     for (const auto& [name, kind] : kControlKinds) {
-        for (const Built& each : allOf(kind)) {
+        for (const ControlCase& each : everySizeAndResistance(kind)) {
             const ControlForm& form = each.form;
             const double top = form.base.at.position.z + form.base.size.z / 2;
             CHECK(form.moving.size.x >= 0.005 - 1e-12 && form.moving.size.z >= 0.005 - 0.0001);
@@ -142,7 +141,7 @@ void testShapesOfControls() {
                 World world(Settings{{}, false});
                 const ControlInWorld thing = addControl(world, each.plan, {{0.1, 0.2, 0.3}, turnAlong({0, 0, 0.4})}, Motion::Still, share);
                 CHECK_NEAR(world.angle(thing.hinge), angleAt(form, share), 1e-12);
-                CHECK_NEAR(angleSeen(world, thing, form), angleAt(form, share), 1e-9);
+                CHECK_NEAR(angleFromPoses(world, thing, form), angleAt(form, share), 1e-9);
                 CHECK_NEAR(shareOf(form, world.angle(thing.hinge)), share, 1e-9);
                 const Pose said = world.pose(thing.base) * movingAt(form, angleAt(form, share));
                 CHECK(length(said.position - world.pose(thing.moving).position) < 1e-9);
@@ -158,7 +157,7 @@ void testButtonForce() {
     test("control: a finger that presses with a known force pushes a button as deep as its spring says, within 5 %");
     double farthestOff = 0;
     for (const PartMaterial& material : {kPlastic, kMetal}) {
-        for (const Built& each : allOf(ControlKind::Button, material)) {
+        for (const ControlCase& each : everySizeAndResistance(ControlKind::Button, material)) {
             const double preload = each.resistance / 2, stiffness = preload / each.form.onAbove;
             for (double share : {0.45, 0.6, 0.8, 0.97, 1.03, 1.2, 2.0}) {
                 World world(Settings{{0, 0, -kGravity}, false});
@@ -167,9 +166,9 @@ void testButtonForce() {
                 addFinger(world, each.form.touch.position + Vec3{0, 0, side / 2 + 0.0005}, {0, 0, -1}, side, force - own);
                 for (long i = stepsIn(1.5); i > 0; --i) world.step();
                 const double said = std::clamp((force - preload) / stiffness, 0.0, each.form.highest);
-                const double found = angleSeen(world, thing, each.form);
+                const double found = angleFromPoses(world, thing, each.form);
                 farthestOff = std::max(farthestOff, std::fabs(found - said) / each.form.highest);
-                CHECK_MSG(std::fabs(found - said) < kWithin * each.form.highest, each.where() + number(share) + ": " + number(found * 1000) + " mm, not " + number(said * 1000));
+                CHECK_MSG(std::fabs(found - said) < kRelativeTolerance * each.form.highest, each.where() + number(share) + ": " + number(found * 1000) + " mm, not " + number(said * 1000));
                 CHECK_MSG(isOn(each.form, world.angle(thing.hinge)) == (share > 1), each.where() + "on at " + number(share));
             }
         }
@@ -181,7 +180,7 @@ void testButtonSpringsBack() {
     test("control: let go, a button springs back as the formula says, within 5 % of its way at every step");
     double farthestOff = 0;
     for (const PartMaterial& material : {kPlastic, kMetal}) {
-        for (const Built& each : allOf(ControlKind::Button, material)) {
+        for (const ControlCase& each : everySizeAndResistance(ControlKind::Button, material)) {
             World world(Settings{{0, 0, -kGravity}, false});
             const ControlInWorld thing = addControl(world, each.plan, {}, Motion::Still, 1);
             const HingePlan& hinge = each.plan.hinge;
@@ -189,8 +188,8 @@ void testButtonSpringsBack() {
             double off = 0, backAt = -1;
             for (long i = stepsIn(0.5); i > 0; --i) {
                 world.step();
-                const double found = angleSeen(world, thing, each.form);
-                const double said = backAt >= 0 ? 0 : std::max(0.0, swung(mass, hinge.friction.perSpeed, -hinge.spring.perAngle, -up, each.form.highest, world.seconds()));
+                const double found = angleFromPoses(world, thing, each.form);
+                const double said = backAt >= 0 ? 0 : std::max(0.0, positionOnSpring(mass, hinge.friction.perSpeed, -hinge.spring.perAngle, -up, each.form.highest, world.seconds()));
                 if (said == 0 && backAt < 0) backAt = world.seconds();
                 off = std::max(off, std::fabs(found - said) / each.form.highest);
             }
@@ -198,8 +197,8 @@ void testButtonSpringsBack() {
                 std::printf("      %s, %s %.0f ms until it is back, off by %.2f %%\n", material.name, each.where().c_str(), backAt * 1000, off * 100);
             }
             farthestOff = std::max(farthestOff, off);
-            CHECK_MSG(off < kWithin, each.where() + number(off));
-            CHECK_MSG(std::fabs(angleSeen(world, thing, each.form)) < 1e-6, each.where() + "it did not come back");
+            CHECK_MSG(off < kRelativeTolerance, each.where() + number(off));
+            CHECK_MSG(std::fabs(angleFromPoses(world, thing, each.form)) < 1e-6, each.where() + "it did not come back");
         }
     }
     std::printf("      off by at most %.2f %% of the way\n", farthestOff * 100);
@@ -209,7 +208,7 @@ void testSwitchForce() {
     test("control: a switch flips when a finger pushes its lever as hard as it says, within 5 %, and not before");
     double farthestOff = 0;
     for (const PartMaterial& material : {kPlastic, kMetal}) {
-        for (const Built& each : allOf(ControlKind::Switch, material)) {
+        for (const ControlCase& each : everySizeAndResistance(ControlKind::Switch, material)) {
             for (int side : {-1, 1}) {
                 const double kFinger = 0.006, height = each.form.touch.position.z - kFinger / 2;
                 const double angle = each.form.highest, radius = each.form.moving.size.x / 2;
@@ -224,11 +223,11 @@ void testSwitchForce() {
                     const double away = std::sin(angle) * each.form.lever + std::cos(angle) * radius + kFinger / 2;
                     addFinger(world, {side < 0 ? away : -away, 0, height}, {side < 0 ? -1.0 : 1.0, 0, 0}, kFinger, share * said, 0);
                     for (long i = stepsIn(1.5); i > 0; --i) world.step();
-                    const bool hasFlipped = isOn(each.form, angleSeen(world, thing, each.form)) == (side > 0);
+                    const bool hasFlipped = isOn(each.form, angleFromPoses(world, thing, each.form)) == (side > 0);
                     (hasFlipped ? flips : holds) = share;
                 }
                 farthestOff = std::max({farthestOff, std::fabs(flips - 1), std::fabs(holds - 1)});
-                CHECK_MSG(std::fabs(flips - 1) < kWithin && std::fabs(holds - 1) < kWithin,
+                CHECK_MSG(std::fabs(flips - 1) < kRelativeTolerance && std::fabs(holds - 1) < kRelativeTolerance,
                           each.where() + "holds at " + number(holds) + " and flips at " + number(flips));
             }
         }
@@ -240,7 +239,7 @@ void testSwitchSnaps() {
     test("control: past its middle a switch snaps over as the formula says, within 5 % of its way at every step, and stays");
     double farthestOff = 0;
     for (const PartMaterial& material : {kPlastic, kMetal}) {
-        for (const Built& each : allOf(ControlKind::Switch, material)) {
+        for (const ControlCase& each : everySizeAndResistance(ControlKind::Switch, material)) {
             for (int side : {-1, 1}) {
                 World world(Settings{{0, 0, -kGravity}, false});
                 const double from = side * 1.0 * kDegree;
@@ -252,16 +251,16 @@ void testSwitchSnaps() {
                 double off = 0, overAt = -1;
                 for (long i = stepsIn(0.5); i > 0; --i) {
                     world.step();
-                    const double said = overAt >= 0 ? each.form.highest : std::min(each.form.highest, side * swung(inertia, hinge.friction.perSpeed, perAngle, 0, from, world.seconds()));
+                    const double said = overAt >= 0 ? each.form.highest : std::min(each.form.highest, side * positionOnSpring(inertia, hinge.friction.perSpeed, perAngle, 0, from, world.seconds()));
                     if (said == each.form.highest && overAt < 0) overAt = world.seconds();
-                    off = std::max(off, std::fabs(side * angleSeen(world, thing, each.form) - said) / each.form.highest);
+                    off = std::max(off, std::fabs(side * angleFromPoses(world, thing, each.form) - said) / each.form.highest);
                 }
                 if (each.size == sizesOf(each.kind).common && side > 0) {
                     std::printf("      %s, %s %.0f ms from 1 degree past the middle, off by %.2f %%\n", material.name, each.where().c_str(), overAt * 1000, off * 100);
                 }
                 farthestOff = std::max(farthestOff, off);
-                CHECK_MSG(off < kWithin, each.where() + number(off));
-                CHECK_NEAR(angleSeen(world, thing, each.form), side * each.form.highest, 1e-6);
+                CHECK_MSG(off < kRelativeTolerance, each.where() + number(off));
+                CHECK_NEAR(angleFromPoses(world, thing, each.form), side * each.form.highest, 1e-6);
             }
         }
     }
@@ -271,25 +270,25 @@ void testSwitchSnaps() {
 void testKnobFriction() {
     test("control: a knob turns once it is turned harder than it says, within 5 %, and not before");
     double farthestOff = 0;
-    for (const Built& each : allOf(ControlKind::Knob)) {
+    for (const ControlCase& each : everySizeAndResistance(ControlKind::Knob)) {
         double holds = 0, turns = 0;
         for (double share = 0.9; share < 1.1 && turns == 0; share += 0.01) {
             World world(Settings{{0, 0, -kGravity}, false});
             Control plan = each.plan;
-            plan.hinge.motor = constantPush(share * each.resistance);
+            plan.hinge.motor = constantForceMotor(share * each.resistance);
             const ControlInWorld thing = addControl(world, plan, {}, Motion::Still, 0.5);
             world.setGoal(thing.hinge, {1e3, 0});
             for (long i = stepsIn(1); i > 0; --i) world.step();
-            (std::fabs(angleSeen(world, thing, each.form) - angleAt(each.form, 0.5)) > kDegree ? turns : holds) = share;
+            (std::fabs(angleFromPoses(world, thing, each.form) - angleAt(each.form, 0.5)) > kDegree ? turns : holds) = share;
         }
         farthestOff = std::max({farthestOff, std::fabs(turns - 1), std::fabs(holds - 1)});
-        CHECK_MSG(std::fabs(turns - 1) < kWithin && std::fabs(holds - 1) < kWithin, each.where() + "holds at " + number(holds) + " and turns at " + number(turns));
+        CHECK_MSG(std::fabs(turns - 1) < kRelativeTolerance && std::fabs(holds - 1) < kRelativeTolerance, each.where() + "holds at " + number(holds) + " and turns at " + number(turns));
     }
     std::printf("      off by at most %.0f %%\n", farthestOff * 100);
 
     test("control: a knob that is spun with a flywheel on it stops after the angle that its friction allows, within 5 %");
     farthestOff = 0;
-    for (const Built& each : allOf(ControlKind::Knob)) {
+    for (const ControlCase& each : everySizeAndResistance(ControlKind::Knob)) {
         for (double degrees : {20.0, 90.0, 200.0}) {
             World world(Settings{{0, 0, -kGravity}, false});
             Control plan = each.plan;
@@ -304,10 +303,10 @@ void testKnobFriction() {
                 world.step();
                 const double t = std::min(world.seconds(), stopsAfter);
                 const double said = (spin + dry) / slows * (1 - std::exp(-slows * t)) - dry * t;
-                off = std::max(off, std::fabs(angleSeen(world, thing, each.form) - from - said) / (degrees * kDegree));
+                off = std::max(off, std::fabs(angleFromPoses(world, thing, each.form) - from - said) / (degrees * kDegree));
             }
             farthestOff = std::max(farthestOff, off);
-            CHECK_MSG(off < kWithin, each.where() + number(degrees) + " degrees: " + number(off));
+            CHECK_MSG(off < kRelativeTolerance, each.where() + number(degrees) + " degrees: " + number(off));
         }
     }
     std::printf("      off by at most %.2f %% of the angle\n", farthestOff * 100);
@@ -318,7 +317,7 @@ void testControlsStay() {
     double farthest = 0, slowest = 0;
     for (const PartMaterial& material : {kPlastic, kMetal}) {
         for (const auto& [name, kind] : kControlKinds) {
-            for (const Built& each : allOf(kind, material)) {
+            for (const ControlCase& each : everySizeAndResistance(kind, material)) {
                 const std::vector<double> shares = kind == ControlKind::Button ? std::vector<double>{0} : kind == ControlKind::Switch ? std::vector<double>{0, 1} : std::vector<double>{0, 0.3, 1};
                 for (double share : shares) {
                     for (const bool sleeps : {false, true}) {
@@ -348,7 +347,7 @@ void testControlsStay() {
 void testWeightsOnButtons() {
     test("control: a weight dropped onto a button lies still on it, does not turn, falls asleep and presses it as deep as its spring says");
     double mostTurned = 0, slowest = 0, farthestOff = 0;
-    for (const Built& each : allOf(ControlKind::Button)) {
+    for (const ControlCase& each : everySizeAndResistance(ControlKind::Button)) {
         const double top = each.form.touch.position.z, size = each.size;
         const HingeSpring& spring = each.plan.hinge.spring;
         for (const double newtons : {0.3 * each.resistance, 0.8 * each.resistance, 0.5 * kGravity, 3 * each.resistance}) {
@@ -484,7 +483,7 @@ void testJolts() {
     double farthest = 0, slid = 0, hardest = 0;
     for (const PartMaterial& material : {kPlastic, kMetal}) {
         for (const auto& [name, kind] : kControlKinds) {
-            for (const Built& each : allOf(kind, material)) {
+            for (const ControlCase& each : everySizeAndResistance(kind, material)) {
                 for (const Vec3& way : ways) {
                     for (double share : kind == ControlKind::Button ? std::vector<double>{0} : std::vector<double>{0, 1}) {
                         World world(Settings{{0, 0, -kGravity}, false});
@@ -523,7 +522,7 @@ const ArmUses::Spot kSpots[]{{0.20, 0, 0}, {0.15, 35, 30}, {0.17, -50, -60}};
 
 void testArmPresses() {
     test("control: the anchored SO-101 presses each button with its motors alone, at three spots, and lets go of it");
-    for (const Built& each : allOf(ControlKind::Button)) {
+    for (const ControlCase& each : everySizeAndResistance(ControlKind::Button)) {
         std::printf("      %s", each.where().c_str());
         for (const ArmUses::Spot& spot : kSpots) {
             ArmUses arm(each.form, each.plan, spot, 0);
@@ -535,7 +534,7 @@ void testArmPresses() {
             arm.release();
             arm.wait(0.5);
             CHECK_MSG(std::fabs(arm.angle()) < 1e-6, each.where() + "it did not spring back");
-            CHECK(arm.misses() < 1e-5);
+            CHECK(arm.worstPoseError() < 1e-5);
             std::printf(" down by %.2f of %.2f mm with up to %.1f N;", down * 1000, each.form.highest * 1000, arm.hardest);
         }
         std::printf("\n");
@@ -544,7 +543,7 @@ void testArmPresses() {
 
 void testArmFlips() {
     test("control: the anchored SO-101 flips each switch on and off with its motors alone, at three spots, and it stays");
-    for (const Built& each : allOf(ControlKind::Switch)) {
+    for (const ControlCase& each : everySizeAndResistance(ControlKind::Switch)) {
         std::printf("      %s", each.where().c_str());
         for (const ArmUses::Spot& spot : kSpots) {
             ArmUses arm(each.form, each.plan, spot, 0);
@@ -554,7 +553,7 @@ void testArmFlips() {
                 const double now = arm.angle();
                 CHECK_MSG(isOn(each.form, now) == on && std::fabs(now - angleAt(each.form, on)) < 1e-6, each.where() + number(now / kDegree) + " degrees");
             }
-            CHECK(arm.misses() < 1e-5);
+            CHECK(arm.worstPoseError() < 1e-5);
             std::printf(" on and off with up to %.1f N;", arm.hardest);
         }
         std::printf("\n");
@@ -564,7 +563,7 @@ void testArmFlips() {
 void testArmTurns() {
     test("control: the anchored SO-101 turns each knob by 90 degrees and back with its motors alone, at three spots, and it stays");
     const double kTurn = 90, kFrom = 0.3;
-    for (const Built& each : allOf(ControlKind::Knob)) {
+    for (const ControlCase& each : everySizeAndResistance(ControlKind::Knob)) {
         std::printf("      %s", each.where().c_str());
         for (const ArmUses::Spot& spot : kSpots) {
             ArmUses arm(each.form, each.plan, spot, kFrom);
@@ -578,7 +577,7 @@ void testArmTurns() {
                 CHECK_MSG(arm.angle() == left, each.where() + "it did not stay");
                 std::printf(" %.1f", turned);
             }
-            CHECK(arm.misses() < 1e-5);
+            CHECK(arm.worstPoseError() < 1e-5);
             std::printf(" degrees with up to %.1f N;", arm.hardest);
         }
         std::printf("\n");
