@@ -44,6 +44,7 @@ public:
 
     static constexpr double kSearchLimitMetres = 0.03;
 
+    // Positive inside, negative outside: the other way round, the arm would go through things unnoticed.
     using DepthAt = std::function<double(Vec3 point)>;
     double deepestInto(const DepthAt& depthAt, const std::vector<Mat4>& linkPoses, int linkLeftOut,
                        double atLeast) const;

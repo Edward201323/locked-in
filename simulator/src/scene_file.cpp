@@ -344,11 +344,13 @@ const Range kPlaceBeyondMenu{-5, 5};
 const Range kUpBeyondMenu{0, 10};
 
 void readRobot(const tinyxml2::XMLElement& element, Attributes& attributes, const Reading& reading, Part& part) {
-    const size_t jointCount = reading.robot->foldedJoints.size();
+    const auto anglesOfAllJoints = [&](const char* name) {
+        return jointsFrom(attributes, name, reading.robot->foldedJoints.size());
+    };
     part.robot = reading.robot;
     part.followsArm = attributes.flag("follows_arm");
-    if (!part.followsArm || element.Attribute("joints")) part.joints = jointsFrom(attributes, "joints", jointCount);
-    if (element.Attribute("motor_goals")) part.motorGoals = jointsFrom(attributes, "motor_goals", jointCount);
+    if (!part.followsArm || element.Attribute("joints")) part.joints = anglesOfAllJoints("joints");
+    if (element.Attribute("motor_goals")) part.motorGoals = anglesOfAllJoints("motor_goals");
     const bool isFromBeforeLooseRobots = !element.Attribute("anchored");
     part.isAnchored = isFromBeforeLooseRobots || attributes.flag("anchored");
     const bool isFromBeforeColoredRobots = !element.Attribute("painted");

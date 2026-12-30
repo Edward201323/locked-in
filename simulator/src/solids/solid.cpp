@@ -124,9 +124,9 @@ struct PieceSums {
     Bounds bounds;
 };
 
-bool hasLargeHole(const PieceSums& piece) {
-    const double kLargestHole = 0.02;
-    return length(piece.areaVector) > kLargestHole * piece.area;
+bool facesDoNotCancelOut(const PieceSums& piece) {
+    const double kMostLeftOverOfClosedPiece = 0.02;
+    return length(piece.areaVector) > kMostLeftOverOfClosedPiece * piece.area;
 }
 
 std::vector<double> outwardSignsEvenIfTrianglesAreFlipped(const std::vector<PieceSums>& pieces) {
@@ -138,8 +138,8 @@ std::vector<double> outwardSignsEvenIfTrianglesAreFlipped(const std::vector<Piec
     std::vector<double> signs(pieces.size(), signOfFile);
     if (pieces.size() > kMostPiecesLookedAt) return signs;
     for (size_t i = 0; i < pieces.size(); ++i) {
-        const bool isFlippedInFile = pieces[i].volume * signOfFile < 0;
-        if (!isFlippedInFile) continue;
+        const bool facesLikeLargest = pieces[i].volume * signOfFile >= 0;
+        if (facesLikeLargest) continue;
         const bool isWallOfHollow = std::any_of(pieces.begin(), pieces.end(), [&](const PieceSums& other) {
             return other.volume * signOfFile > 0 && other.bounds.holds(pieces[i].bounds);
         });
@@ -243,7 +243,7 @@ void Solid::findPieces(UnstretchedMesh& unstretched, std::vector<double>& outwar
     }
 
     for (size_t i = 0; i < sums.size(); ++i) {
-        unstretched.pieces[i].isOpen = hasLargeHole(sums[i]);
+        unstretched.pieces[i].isOpen = facesDoNotCancelOut(sums[i]);
         unstretched.hasOpenPieces = unstretched.hasOpenPieces || unstretched.pieces[i].isOpen;
     }
     outwardSignOfPiece = outwardSignsEvenIfTrianglesAreFlipped(sums);

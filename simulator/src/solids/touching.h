@@ -8,7 +8,7 @@
 #include "solid.h"
 
 struct PlacedSolid {
-    PlacedSolid(std::shared_ptr<const Solid> solid, const Mat4& worldFromSolid);
+    PlacedSolid(std::shared_ptr<const Solid> solid, const Mat4& worldFromSolidWithoutStretch);
 
     std::shared_ptr<const Solid> solid;
     Mat4 worldFromSolid;
@@ -23,6 +23,7 @@ struct Body {
     Body movedBy(Vec3 way) const;
 };
 
+// Ask about a pair always in the same order: where two just touch, the other order can give the other answer.
 bool areInsideEachOther(const Body& a, const Body& b);
 bool isDeeperThan(double metres, const Body& a, const Body& b);
 
@@ -30,7 +31,7 @@ struct Contact {
     double shareOfWay = 0;
     Vec3 away;
 };
-std::optional<Contact> firstContact(const Body& moving, Vec3 way, const Body& still);
-bool meetsOnTheWay(const Body& moving, Vec3 way, const Body& still);
+std::optional<Contact> firstContact(const Body& movingFromOutside, Vec3 way, const Body& still);
+bool meetsOnTheWay(const Body& movingFromOutside, Vec3 way, const Body& still);
 
 double metresUntilPast(const Body& body, const Body& other, Vec3 unitDirection);

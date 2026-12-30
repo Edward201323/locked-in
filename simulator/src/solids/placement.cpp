@@ -22,16 +22,15 @@ bool isSameThing(const Part& a, const Part& b) {
            isSame(a.sizeMetres, b.sizeMetres) && isSame(a.turnDegrees, b.turnDegrees) && isOpenAlike(a, b);
 }
 
-double heightWhenShut(const Part& part) {
+double heightWithTopShut(const Part& part) {
     Part shut = part;
     shut.opening.share = 0;
     return reachMetres(shut, {0, 0, 1}) + reachMetres(part, {0, 0, -1});
 }
 
-Part movedLevelBy(Part part, Vec3 way) {
+void moveLevelBy(Part& part, Vec3 way) {
     part.xMetres += way.x;
     part.yMetres += way.y;
-    return part;
 }
 
 void keepFrameInPlace(const Part& before, Part& part) {
@@ -346,9 +345,9 @@ std::optional<Part> Placement::steppedTo(const SceneLayout& layout, const Part& 
     const double kSmallestStepMetres = 0.0001;
     const double kSunkAtAnEdgeMetres = 0.005;
     if (rise > 0 && straightWay(layout, part, {0, 0, rise}).stoppedBy) return std::nullopt;
-    Part risen = part;
-    risen.upMetres += rise;
-    Part there = movedLevelBy(risen, levelWay(layout, risen, way));
+    Part there = part;
+    there.upMetres += rise;
+    moveLevelBy(there, levelWay(layout, there, way));
     const StraightWay down = straightWay(layout, there, {0, 0, -there.upMetres});
     const double landedUp = std::max(there.upMetres + down.done.z, 0.0);
     const bool landsOnRobot = down.stoppedBy && layout.find(*down.stoppedBy)->robot;
@@ -365,7 +364,11 @@ std::optional<Part> Placement::steppedTo(const SceneLayout& layout, const Part& 
 
 Part Placement::dragged(const SceneLayout& layout, const Part& part, Vec3 way, const Drag& drag) {
     const double kDraggedOnMetres = 0.02, kClearanceMetres = 0.001;
-    const auto levelOnly = [&] { return movedLevelBy(part, levelWay(layout, part, way)); };
+    const auto levelOnly = [&] {
+        Part there = part;
+        moveLevelBy(there, levelWay(layout, part, way));
+        return there;
+    };
     if (!drag.climbs) return levelOnly();
     const auto left = [&](const Part& there) {
         return std::hypot(part.xMetres + way.x - there.xMetres, part.yMetres + way.y - there.yMetres);
@@ -407,7 +410,7 @@ Placement::Landing Placement::landingInside(const SceneLayout& layout, const Par
     const Landing there = landing(layout, part);
     const Part* const container = there.on ? layout.find(*there.on) : nullptr;
     if (!container || (container->shape != PartShape::Cup && container->shape != PartShape::Bin)) return there;
-    const double halfUp = container->upMetres + heightWhenShut(*container) / 2;
+    const double halfUp = container->upMetres + heightWithTopShut(*container) / 2;
     const auto liesInside = [&](const Landing& landed) { return !landed.inTheWay && landed.part.upMetres < halfUp; };
     if (liesInside(there)) return there;
     for (int step = 1; step <= kSteps; ++step) {
@@ -415,7 +418,7 @@ Placement::Landing Placement::landingInside(const SceneLayout& layout, const Par
         Part nearer = part;
         nearer.xMetres += (container->xMetres - part.xMetres) * share;
         nearer.yMetres += (container->yMetres - part.yMetres) * share;
-        nearer.upMetres = halfUp + heightWhenShut(*container) / 2;
+        nearer.upMetres = halfUp + heightWithTopShut(*container) / 2;
         const Landing landed = landing(layout, nearer);
         if (liesInside(landed)) return landed;
     }
@@ -457,7 +460,7 @@ SceneLayout Placement::withChanged(const SceneLayout& before, const Part& change
         return after;
     }
     const bool isTurned = length(changed.turnDegrees - part.turnDegrees) > 0;
-    double rise = part.shape == PartShape::Robot || isTurned ? 0 : heightWhenShut(changed) - heightWhenShut(part);
+    double rise = part.shape == PartShape::Robot || isTurned ? 0 : heightWithTopShut(changed) - heightWithTopShut(part);
     if (!isTurned) {
         const double sinks = sinkingOfHangingBase(before, part, changed);
         after.find(changed.id)->upMetres -= sinks;
@@ -465,7 +468,7 @@ SceneLayout Placement::withChanged(const SceneLayout& before, const Part& change
     }
     const double kSmallestRiseMetres = 1e-9;
     if (std::fabs(rise) < kSmallestRiseMetres) return after;
-    const double leastUpOfWhatIsNotInside = isOpenable(part) ? part.upMetres + heightWhenShut(part) / 2 : 0;
+    const double leastUpOfWhatIsNotInside = isOpenable(part) ? part.upMetres + heightWithTopShut(part) / 2 : 0;
     const auto standsOnTop = [&](const Part& other) {
         return other.upMetres >= leastUpOfWhatIsNotInside && standsOn(other, part);
     };
@@ -487,7 +490,7 @@ void Placement::openAndTakeAlong(const Part& before, const SceneLayout& layoutBe
     const auto liesInDrawer = [&](const Part& other) { return standsOn(other, drawer); };
     for (const int id : carriedBy(layoutBefore, part.id, false, liesInDrawer)) {
         Part& carried = *after.find(id);
-        carried = movedLevelBy(carried, way);
+        moveLevelBy(carried, way);
         carried.upMetres = std::max(carried.upMetres + way.z, 0.0);
     }
 }

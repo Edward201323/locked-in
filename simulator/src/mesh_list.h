@@ -9,6 +9,7 @@
 #include "stl.h"
 
 // Never reuse an index: the styles keep what they made of a mesh by it, and would draw the old one.
+// The list must outlive every handle: one that is let go later would write into freed memory.
 class MeshList {
 public:
     int add(Mesh mesh);
