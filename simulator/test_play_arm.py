@@ -1,17 +1,5 @@
 #!/usr/bin/env python3
-"""The arm and its motors while physics is on, in the real program. Needs no arm; about two minutes.
 
-    python simulator/test_play_arm.py             # everything
-    python simulator/test_play_arm.py push grip   # only the scenarios whose name contains one of these
-    python simulator/test_play_arm.py -v          # list every check
-
-Works like test_play.py. The arm is moved by the sliders and by recordings made up here. `arm_pose` in a state is where physics has the arm,
-`led_pose` where the sliders or the recording have it, and `last_sample` where the real arm has it.
-
-`the_arm_is_sent_the_same` is the one that keeps the real arm safe: whatever physics does, not one byte that goes to it may differ. It runs the
-real scripts against pretend servos. So does `without_it_nothing_reaches_the_real_arm`: with no arm in the scene no script that could reach the real
-one is started.
-"""
 import math
 import pathlib
 import re
@@ -20,50 +8,67 @@ import sys
 import numpy as np
 from scipy.optimize import least_squares
 
-HERE = pathlib.Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-import check_fk  # noqa: E402
-import test_menu as M  # noqa: E402
-import test_play as Y  # noqa: E402
+import check_fk
+import menu_steps
+import simulator_run
+from camera import camera_in_gripper_axes
+from menu_state import (
+    arms_that_follow, check_tidy, controls, difference, largest_difference, menu_texts, menu_width_points, numbers,
+)
+from menu_steps import (
+    DELETE_ARM, OPEN_REAL_ARM_SECTION, PICK_ARM, REAL_ARM_LABELS, SWITCH_MOTORS_ON, WAIT_FOR_FILES, play_on_real_arm,
+    play_recording, save_as,
+)
+from pictures import png_pixels
+from scene_files import (
+    ARM_XML, MATERIALS, TABLE_TOP_METRES, TABLE_XML, moved_parts, open_and_wait, part_xml, places, write_scene,
+)
+from simulator_run import (
+    ELBOW, GRIPPER, LIFT, PAN, ROLL, STAND_IN_SCRIPTS, STREAMER, STUDIO_STYLE, WRIST, chosen_scenarios, make_folder,
+    move_recordings_to_world, run_in_turns, simulate, wave_samples,
+)
+from menu_tests_tables_and_arms import ArmUse, check_arm_stays_while_in_use
 
-FULL = 10  # degrees behind its goal at which a motor does all it can
-TOP = Y.TABLE_TOP  # metres above the floor, on which the arm stands
-OPEN, SHUT = 0.35, 0.0
-NAMES = ("Shoulder pan", "Shoulder lift", "Elbow", "Wrist flex", "Wrist roll", "Gripper")
-REST = [*(math.degrees(turn) for turn in M.REST[:5]), M.REST[5]]
-# First of all, so that nothing that follows can ever move a real arm. The section with the box is folded again after it.
-ON_SCREEN_ONLY = [*M.OPEN_REAL_ARM, "untick Move the real arm", "state unticked", "click-on Real arm", "click-on Workspace", "wait 0.1"]
+FULL_EFFORT_DEGREES = 10
+ARM_BASE_METRES = TABLE_TOP_METRES
+OPEN_GRIPPER, SHUT_GRIPPER = 0.35, 0.0
+JOINT_FIELDS = ("Shoulder pan", "Shoulder lift", "Elbow", "Wrist flex", "Wrist roll", "Gripper")
+REST_DEGREES = [*(math.degrees(turn) for turn in simulator_run.REST_POSE[:5]), simulator_run.REST_POSE[5]]
+# These steps come first: they keep whatever follows from moving a real arm.
+ON_SCREEN_ONLY = [
+    *OPEN_REAL_ARM_SECTION, "untick Move the real arm", "state unticked",
+    "click-on Real arm", "click-on Workspace", "wait 0.1",
+]
 
 
 def on_screen_only(recording: str) -> list[str]:
-    """Then the arm is given the recording."""
-    return [*ON_SCREEN_ONLY, *M.PICK_ARM, *M.plays(recording)]
+    return [*ON_SCREEN_ONLY, *PICK_ARM, *play_recording(recording)]
 
 
-def reaching(x: float, y: float, up: float, lean: float = 0, gripper: float = OPEN) -> list[float]:
-    """The pose, in degrees, with the fixed finger's tip so high above the table there. The fingers point down, or lean outwards by some degrees."""
+def pose_reaching(x: float, y: float, up: float, lean: float = 0, gripper: float = OPEN_GRIPPER) -> list[float]:
     def off(turns):
         links = check_fk.expected([*turns, -13, gripper])
         tip, ahead = links["gripper_frame_link"][:3, 3], -links["gripper_link"][:3, 2]
-        leans = math.degrees(math.atan2(math.hypot(ahead[0], ahead[1]), -ahead[2])) * math.copysign(1, ahead[0] * x + ahead[1] * y)
+        leans = math.degrees(math.atan2(math.hypot(ahead[0], ahead[1]), -ahead[2])) * math.copysign(
+            1,
+            ahead[0] * x + ahead[1] * y,
+        )
         return [*(100 * (tip - np.array([x, y, up]))), 0.05 * (leans - lean)]
     found = least_squares(off, (0, 20, 20, 60))
     assert found.cost < 0.02 and abs(found.x[3]) < 95, (x, y, up, lean, found)
     return [*found.x, -13, gripper]
 
 
-def beside(x: float, y: float, side: float, up: float, lean: float = 0) -> list[float]:
-    """With a box of that size between the open fingers, three millimetres from the fixed one."""
+def pose_beside_box(x: float, y: float, side: float, up: float, lean: float = 0) -> list[float]:
     nearer = 1 - (side / 2 + 0.003) / math.hypot(x, y)
-    return reaching(x * nearer, y * nearer, up, lean)
+    return pose_reaching(x * nearer, y * nearer, up, lean)
 
 
 def with_gripper(pose: list[float], gripper: float) -> list[float]: return [*pose[:5], gripper]
 
 
-def motion(*keys) -> list:
-    """A recording that begins at rest and goes to each pose in its time, starting and stopping gently."""
-    now, t, samples = REST, 0.0, [(1000.0, REST)]
+def samples_through_poses(*keys) -> list:
+    now, t, samples = REST_DEGREES, 0.0, [(1000.0, REST_DEGREES)]
     for lasts, pose in keys:
         steps = round(lasts * 100)
         for n in range(1, steps + 1):
@@ -73,166 +78,360 @@ def motion(*keys) -> list:
     return [(at, [*(math.radians(turn) for turn in pose[:5]), pose[5]]) for at, pose in samples]
 
 
-def by_sliders(state: dict, now: list[float], pose: list[float]) -> list[str]:
-    """Moves one joint after the other there, from the shoulder on."""
-    low, high = M.numbers(state, "slider_low"), M.numbers(state, "slider_high")
+def set_sliders(state: dict, now: list[float], pose: list[float]) -> list[str]:
+    low, high = numbers(state, "slider_low"), numbers(state, "slider_high")
     wanted = [*(math.radians(turn) for turn in pose[:5]), pose[5]]
-    order = [k for k in (M.LIFT, M.ELBOW, M.WRIST, M.PAN, M.ROLL, M.GRIPPER) if abs(pose[k] - now[k]) > 1e-9]
-    return [step for k in order for step in (f"slide {NAMES[k]} {(wanted[k] - low[k]) / (high[k] - low[k])}", f"wait {0.7 + (abs(pose[k] - now[k]) / 40 if k != M.GRIPPER else 1)}")]
+    order = [k for k in (LIFT, ELBOW, WRIST, PAN, ROLL, GRIPPER) if abs(pose[k] - now[k]) > 1e-9]
+    return [
+        step
+        for k in order
+        for step in (
+            f"slide {JOINT_FIELDS[k]} {(wanted[k] - low[k]) / (high[k] - low[k])}",
+            f"wait {0.7 + (abs(pose[k] - now[k]) / 40 if k != GRIPPER else 1)}",
+        )
+    ]
 
 
-def lasts(samples: list) -> float: return samples[-1][0] - samples[0][0]
+def duration(samples: list) -> float: return samples[-1][0] - samples[0][0]
 
 
-def pose(state: dict, key: str = "arm_pose") -> list[float]:
-    *turns, gripper = M.numbers(state, key)
+def pose_in_degrees(state: dict, key: str = "arm_pose") -> list[float]:
+    *turns, gripper = numbers(state, key)
     return [*(math.degrees(turn) for turn in turns), gripper]
 
 
-def loads(state: dict) -> list[float]: return M.numbers(state, "motor_loads")
+def motor_loads(state: dict) -> list[float]: return numbers(state, "motor_loads")
 
 
-def behind(state: dict, key: str = "led_pose") -> list[float]:
-    """How many degrees each joint but the gripper is from where it is asked to be."""
-    return [abs(a - b) for a, b in zip(pose(state)[:5], pose(state, key)[:5])]
+def degrees_behind_goal(state: dict, key: str = "led_pose") -> list[float]:
+    return [abs(a - b) for a, b in zip(pose_in_degrees(state)[:5], pose_in_degrees(state, key)[:5])]
 
 
-def box(name, size, at, grams=None, friction=0.4, **more) -> str:
-    text = Y.part(name, "box", size, (*at, TOP), **more)
+def box_xml(name, size, at, grams=None, friction=0.4, **more) -> str:
+    text = part_xml(name, "box", size, (*at, ARM_BASE_METRES), **more)
     if grams is None: return text
-    kinds = Y.MATERIALS[more.get("material", "Plastic")]
+    kinds = MATERIALS[more.get("material", "Plastic")]
     density = grams / 1000 / (size[0] * size[1] * size[2])
     return text.replace(f'density="{kinds[0]}" friction="{kinds[1]}"', f'density="{density!r}" friction="{friction}"')
 
 
-def is_red(state: dict, picture: pathlib.Path, text) -> bool:
-    """Whether something in the window is written in the red of an alarm."""
-    wide, _, rows = M.png_pixels(picture)
-    scale = wide / M.numbers(state, "window")[0]
-    return any(rows[y][3 * x] > 220 and rows[y][3 * x + 1] < 140 for y in range(int(text.top * scale), int(text.bottom * scale)) for x in range(int(text.left * scale), int(text.right * scale)))
+def is_text_red(state: dict, picture: pathlib.Path, text) -> bool:
+    wide, _, rows = png_pixels(picture)
+    scale = wide / numbers(state, "window")[0]
+    return any(
+        rows[y][3 * x] > 220 and rows[y][3 * x + 1] < 140
+        for y in range(int(text.top * scale), int(text.bottom * scale))
+        for x in range(int(text.left * scale), int(text.right * scale))
+    )
 
 
-def sags_and_is_put_back(c, root, port):
-    """The sliders give the motors their goals. The arm on screen and the camera on its wrist are where physics has it, and Reset puts it back."""
-    folder = M.make_folder(root, "sliders", {})
-    Y.write_scene(folder, "post", [Y.part("post", "box", (0.04, 0.04, 0.3), (0.2, 0.12, TOP), anchored=True)])
-    run = M.simulate(folder, port, [
-        *ON_SCREEN_ONLY, *Y.open_scene("post"), *M.PICK_ARM, "wait 0.1", "state start", "click-on Play physics", "wait 0.1",
-        "slide Shoulder lift 0.4", "slide Elbow 0.5", "slide Wrist flex 0.7", "wait 4.5", "state held", "wait 0.5", "state held_later", "key 5", "wait 0.8", "state wrist_on", "click-on Reset", "wait 0.2",
-        "state wrist_off", "key 3", "wait 0.8", "state off", "quit"], M.STUDIO)
-    c.ran_clean(run)
-    c("the real arm is out of it from the start", run["unticked"]["edit_real_arm"] == "0", run["unticked"]["edit_real_arm"])
+def sags_and_is_put_back(check, root, port):
+    folder = make_folder(root, "sliders", {})
+    write_scene(folder, "post", [
+        part_xml("post", "box", (0.04, 0.04, 0.3), (0.2, 0.12, ARM_BASE_METRES), anchored=True)
+    ])
+    run = simulate(folder, port, [
+        *ON_SCREEN_ONLY, *open_and_wait("post"), *PICK_ARM, "wait 0.1", "state start",
+        "click-on Play physics", "wait 0.1", "slide Shoulder lift 0.4", "slide Elbow 0.5", "slide Wrist flex 0.7",
+        "wait 4.5", "state held",
+        "wait 0.5", "state held_later",
+        "key 5", "wait 0.8", "state wrist_on",
+        "click-on Reset", "wait 0.2", "state wrist_off",
+        "key 3", "wait 0.8", "state off",
+        "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    check.equal("the real arm is out of it from the start", run["unticked"]["edit_real_arm"], "0")
     held, off = run["held"], run["off"]
-    c("the sliders move it to where they are, but for what it sags", max(behind(held, "slider_goal")) < FULL, behind(held, "slider_goal"))
-    c("... which the shoulder and the elbow do", min(behind(held)[M.LIFT], behind(held)[M.ELBOW]) > 0.3, behind(held))
-    c("what the sliders ask for is not touched by that", max(abs(a - b) for a, b in zip(M.numbers(held, "slider_goal"), M.numbers(held, "led_pose"))) < 1e-9, (held["slider_goal"], held["led_pose"]))
-    c("it stands still, to the last digit", run["held_later"]["arm_pose"] == held["arm_pose"], (held["arm_pose"], run["held_later"]["arm_pose"]))
-    c("each motor's load goes with how far it is behind", all(abs(load - 100 * gap / FULL) < 1 for load, gap in zip(loads(held), behind(held))), (loads(held), behind(held)))
-    words = [text.words for text in M.texts(held)]
-    c("beside the sliders stand the loads", all(f"{round(load)} %" in words for load in loads(held)), (loads(held), words))
-    c("after Reset it is where it stood before Play, to the last digit", run["wrist_off"]["physics"] == "off" and off["arm_pose"] == run["start"]["arm_pose"] and off["slider_goal"] == run["start"]["slider_goal"], (off["arm_pose"], run["start"]["arm_pose"]))
-    c("... and there are no loads", off["motor_loads"] == "" and not any(text.words.endswith(" %") for text in M.texts(off)), off["motor_loads"])
-    on, without = (M.on_gripper(run[name]) for name in ("wrist_on", "wrist_off"))
-    c("the camera on the wrist sits on the gripper where physics has it, as it does without", max(np.abs(a - b).max() for a, b in zip(on, without)) < 1e-5, (on, without))
-    c("... which is somewhere else", math.dist(M.numbers(run["wrist_on"], "eye"), M.numbers(run["wrist_off"], "eye")) > 0.003, (run["wrist_on"]["eye"], run["wrist_off"]["eye"]))
+    check(
+        "the sliders move it to where they are, but for what it sags",
+        max(degrees_behind_goal(held, "slider_goal")) < FULL_EFFORT_DEGREES,
+        degrees_behind_goal(held, "slider_goal"),
+    )
+    check(
+        "... which the shoulder and the elbow do",
+        min(degrees_behind_goal(held)[LIFT], degrees_behind_goal(held)[ELBOW]) > 0.3,
+        degrees_behind_goal(held),
+    )
+    check(
+        "what the sliders ask for is not touched by that",
+        largest_difference(numbers(held, "slider_goal"), numbers(held, "led_pose")) < 1e-9,
+        (held["slider_goal"], held["led_pose"]),
+    )
+    check(
+        "it stands still, to the last digit",
+        run["held_later"]["arm_pose"] == held["arm_pose"],
+        (held["arm_pose"], run["held_later"]["arm_pose"]),
+    )
+    check(
+        "each motor's load goes with how far it is behind",
+        all(
+            abs(load - 100 * gap / FULL_EFFORT_DEGREES) < 1
+            for load, gap in zip(motor_loads(held), degrees_behind_goal(held))
+        ),
+        (motor_loads(held), degrees_behind_goal(held)),
+    )
+    words = [text.words for text in menu_texts(held)]
+    check(
+        "beside the sliders stand the loads",
+        all(f"{round(load)} %" in words for load in motor_loads(held)),
+        (motor_loads(held), words),
+    )
+    check(
+        "after Reset it is where it stood before Play, to the last digit",
+        (
+            run["wrist_off"]["physics"] == "off"
+            and off["arm_pose"] == run["start"]["arm_pose"]
+            and off["slider_goal"] == run["start"]["slider_goal"]
+        ),
+        (off["arm_pose"], run["start"]["arm_pose"]),
+    )
+    check(
+        "... and there are no loads",
+        off["motor_loads"] == "" and not any(text.words.endswith(" %") for text in menu_texts(off)),
+        off["motor_loads"],
+    )
+    on, without = (camera_in_gripper_axes(run[name]) for name in ("wrist_on", "wrist_off"))
+    check(
+        "the camera on the wrist sits on the gripper where physics has it, as it does without",
+        max(np.abs(a - b).max() for a, b in zip(on, without)) < 1e-5,
+        (on, without),
+    )
+    check(
+        "... which is somewhere else",
+        math.dist(numbers(run["wrist_on"], "eye"), numbers(run["wrist_off"], "eye")) > 0.003,
+        (run["wrist_on"]["eye"], run["wrist_off"]["eye"]),
+    )
 
 
-def shows_who_cannot(c, root, port):
-    """A joint that cannot get to its goal has its load in red. The page is tidy in windows of every size."""
+def shows_who_cannot(check, root, port):
     for size in ((400, 300), (900, 600), (1280, 800)):
-        folder = M.make_folder(root, f"blocked-{size[0]}", {})
-        Y.write_scene(folder, "post", [Y.part("post", "box", (0.04, 0.04, 0.3), (0.2, 0.12, TOP), anchored=True)])
-        run = M.simulate(folder, port, [
-            *ON_SCREEN_ONLY, *Y.open_scene("post"), *M.PICK_ARM, "click-on Play physics", "wait 0.1",
-            "slide Shoulder lift 0.4", "slide Elbow 0.5", "slide Wrist flex 0.7", "wait 4.5", "state free", "slide Shoulder pan 0.2", "wait 3", *([f"wheel {size[0] - M.menu_width(size[0]) + 6} 200 -16", "wait 0.1"] if size[0] < 900 else []),
-            "state blocked", "shot blocked", "quit"], M.STUDIO + ["--size", *size])
-        c.ran_clean(run)
+        folder = make_folder(root, f"blocked-{size[0]}", {})
+        write_scene(folder, "post", [
+            part_xml("post", "box", (0.04, 0.04, 0.3), (0.2, 0.12, ARM_BASE_METRES), anchored=True)
+        ])
+        run = simulate(folder, port, [
+            *ON_SCREEN_ONLY, *open_and_wait("post"), *PICK_ARM, "click-on Play physics", "wait 0.1",
+            "slide Shoulder lift 0.4", "slide Elbow 0.5", "slide Wrist flex 0.7", "wait 4.5", "state free",
+            "slide Shoulder pan 0.2", "wait 3",
+            *([f"wheel {size[0] - menu_width_points(size[0]) + 6} 200 -16", "wait 0.1"] if size[0] < 900 else []),
+            "state blocked",
+            "shot blocked", "quit",
+        ], STUDIO_STYLE + ["--size", *size])
+        check.ran_clean(run)
         what, blocked = f"{size[0]} x {size[1]}", run["blocked"]
-        c(f"{what}: the post stops it, and its pan motor does all it can", behind(blocked)[M.PAN] > 20 and loads(blocked)[M.PAN] > 99.5, (behind(blocked), loads(blocked)))
-        c(f"{what}: the sliders know nothing of that", abs(pose(blocked, "led_pose")[M.PAN] - pose(blocked, "slider_goal")[M.PAN]) < 0.01, (blocked["led_pose"], blocked["slider_goal"]))
-        full = [text for text in M.texts(blocked) if text.words == "100 %"]
-        c(f"{what}: its load is written in red", len(full) == 1 and is_red(blocked, folder / "blocked.png", full[0]), full)
-        # In the smallest window the menu lies on top of what is written over the view.
+        check(
+            f"{what}: the post stops it, and its pan motor does all it can",
+            degrees_behind_goal(blocked)[PAN] > 20 and motor_loads(blocked)[PAN] > 99.5,
+            (degrees_behind_goal(blocked), motor_loads(blocked)),
+        )
+        check(
+            f"{what}: the sliders know nothing of that",
+            abs(pose_in_degrees(blocked, "led_pose")[PAN] - pose_in_degrees(blocked, "slider_goal")[PAN]) < 0.01,
+            (blocked["led_pose"], blocked["slider_goal"]),
+        )
+        full = [text for text in menu_texts(blocked) if text.words == "100 %"]
+        check(
+            f"{what}: its load is written in red",
+            len(full) == 1 and is_text_red(blocked, folder / "blocked.png", full[0]),
+            full,
+        )
         of_rows = re.compile(r"Shoulder .*|Elbow|Wrist flex|Wrist roll|Gripper|-?\d+°|\d+ ?%")
-        M.is_tidy(c, f"{what}: blocked", dict(blocked, texts="|".join(words for words in blocked["texts"].split("|") if of_rows.fullmatch(words.split(" ", 4)[-1]))))
+        check_tidy(
+            check,
+            f"{what}: blocked",
+            dict(
+                blocked,
+                texts="|".join(
+                    words
+                    for words in blocked["texts"].split("|")
+                    if of_rows.fullmatch(words.split(" ", 4)[-1])
+                ),
+            ),
+        )
 
 
-def pushes_and_is_stopped(c, root, port):
-    """In a recording the arm sweeps across the table. It pushes a box of 50 g along, and one that is anchored stops it."""
-    away, across = reaching(0.24, 0.0, 0.015), reaching(0.24, 0.0, 0.015)
+def pushes_and_is_stopped(check, root, port):
+    away, across = pose_reaching(0.24, 0.0, 0.015), pose_reaching(0.24, 0.0, 0.015)
     away[0], across[0] = 30, -30
     raised = [30, -40, 60, 40, -13, 0.1]
-    sweep = motion((1.5, raised), (1.5, with_gripper(away, 0.1)), (3, with_gripper(across, 0.1)), (4, with_gripper(across, 0.1)))
+    sweep = samples_through_poses(
+        (1.5, raised),
+        (1.5, with_gripper(away, 0.1)),
+        (3, with_gripper(across, 0.1)),
+        (4, with_gripper(across, 0.1)),
+    )
     for anchored in (False, True):
-        folder = M.make_folder(root, f"push-{anchored}", {"sweep": sweep})
-        Y.write_scene(folder, "box", [box("box", (0.04, 0.04, 0.05), (0.24, 0.0), 50, anchored=anchored)])
-        M.give_recordings_to(folder, "box")
-        run = M.simulate(folder, port, [*Y.open_scene("box"), *on_screen_only("sweep"), "state start", "click-on Play physics", f"wait {lasts(sweep) - 2}", "state swept", "quit"], M.STUDIO)
-        c.ran_clean(run)
-        start, swept = Y.places(run["start"])["box"], Y.places(run["swept"])["box"]
-        gap, load = behind(run["swept"])[M.PAN], loads(run["swept"])[M.PAN]
+        folder = make_folder(root, f"push-{anchored}", {"sweep": sweep})
+        write_scene(folder, "box", [box_xml("box", (0.04, 0.04, 0.05), (0.24, 0.0), 50, anchored=anchored)])
+        move_recordings_to_world(folder, "box")
+        run = simulate(folder, port, [
+            *open_and_wait("box"), *on_screen_only("sweep"), "state start",
+            "click-on Play physics", f"wait {duration(sweep) - 2}", "state swept",
+            "quit",
+        ], STUDIO_STYLE)
+        check.ran_clean(run)
+        start, swept = places(run["start"])["box"], places(run["swept"])["box"]
+        gap, load = degrees_behind_goal(run["swept"])[PAN], motor_loads(run["swept"])[PAN]
         if anchored:
-            c("the anchored box has not moved", swept == start, swept)
-            c("... and stopped the arm, whose motor does all it can", gap > 15 and load > 99.5, (gap, load))
+            check.equal("the anchored box has not moved", swept, start)
+            check("... and stopped the arm, whose motor does all it can", gap > 15 and load > 99.5, (gap, load))
         else:
-            c("it pushed the box along", swept.y - start.y > 0.05, (start, swept))
-            c("... on the table", abs(swept.z - start.z) < 0.001 and swept.upright() < 1, (swept, swept.upright()))
-            c("... and got to where it was going", gap < 1 and load < 40, (gap, load))
+            check("it pushed the box along", swept.y - start.y > 0.05, (start, swept))
+            check(
+                "... on the table",
+                abs(swept.z - start.z) < 0.001 and swept.lean_degrees() < 1,
+                (swept, swept.lean_degrees()),
+            )
+            check("... and got to where it was going", gap < 1 and load < 40, (gap, load))
 
 
-def grips_and_lets_slip(c, root, port):
-    """The gripper lifts a box of 20 g and holds it for 10 s. The same box fifteen times as heavy slips out of it: it is slippery."""
+def grips_and_lets_slip(check, root, port):
     at, side, slippery = (0.24, 0.0), 0.03, 0.008
-    low, high = beside(*at, side, 0.012), beside(*at, side, 0.075, 10)
-    lift = motion((2, high), (1.2, low), (0.3, low), (1, with_gripper(low, SHUT)), (0.4, with_gripper(low, SHUT)), (1.5, with_gripper(high, SHUT)), (13, with_gripper(high, SHUT)))
-    for grams in (20, 300):  # By what its motor and its gears hold, it could bear 230 g.
-        folder = M.make_folder(root, f"grip-{grams}", {"lift": lift})
-        Y.write_scene(folder, "box", [box("box", (side,) * 3, at, grams, slippery)])
-        M.give_recordings_to(folder, "box")
-        run = M.simulate(folder, port, [*Y.open_scene("box"), *on_screen_only("lift"), "state start", "click-on Play physics", "wait 6.9", "state lifted", "shot lifted", "wait 10", "state later", "quit"], M.STUDIO)
-        c.ran_clean(run)
-        start, lifted, later = (Y.places(run[name])["box"] for name in ("start", "lifted", "later"))
+    low, high = pose_beside_box(*at, side, 0.012), pose_beside_box(*at, side, 0.075, 10)
+    lift = samples_through_poses(
+        (2, high),
+        (1.2, low),
+        (0.3, low),
+        (1, with_gripper(low, SHUT_GRIPPER)),
+        (0.4, with_gripper(low, SHUT_GRIPPER)),
+        (1.5, with_gripper(high, SHUT_GRIPPER)),
+        (13, with_gripper(high, SHUT_GRIPPER)),
+    )
+    light_enough, too_heavy = 20, 300
+    for grams in (light_enough, too_heavy):
+        folder = make_folder(root, f"grip-{grams}", {"lift": lift})
+        write_scene(folder, "box", [box_xml("box", (side,) * 3, at, grams, slippery)])
+        move_recordings_to_world(folder, "box")
+        run = simulate(folder, port, [
+            *open_and_wait("box"), *on_screen_only("lift"), "state start",
+            "click-on Play physics", "wait 6.9", "state lifted",
+            "shot lifted", "wait 10", "state later",
+            "quit",
+        ], STUDIO_STYLE)
+        check.ran_clean(run)
+        start, lifted, later = (places(run[name])["box"] for name in ("start", "lifted", "later"))
         if grams == 20:
-            c("the light box is lifted", lifted.z - start.z > 0.04, (start, lifted))
-            c("... and held for 10 s", M.between(run["lifted"], run["later"], "physics_seconds") > 9.9 and later.from_(lifted) < 0.001, (lifted, later))
-            c("the gripper needs all it has for that", loads(run["lifted"])[M.GRIPPER] > 99.5, loads(run["lifted"]))
-            by_hand = M.simulate(folder, port, [
-                *Y.open_scene("box"), *ON_SCREEN_ONLY, "click-on View", "wait 0.1", "click-on Show touches", "wait 0.1", "click-on Home", "wait 0.1", *M.PICK_ARM, "click-on Play physics", "wait 0.1", *by_sliders(run["start"], REST, high), *by_sliders(run["start"], high, low), "state around_it",
-                "slide Gripper 0", "wait 2", "state shut", "click-on View", "wait 0.1", "click-on Show touches", "wait 0.1", "click-on Home", "wait 0.2", "state row", "shot row", "wait 0.2", "quit"], M.STUDIO)
-            c.ran_clean(by_hand)
+            check("the light box is lifted", lifted.z - start.z > 0.04, (start, lifted))
+            check(
+                "... and held for 10 s",
+                difference(run["lifted"], run["later"], "physics_seconds") > 9.9 and later.distance_to(lifted) < 0.001,
+                (lifted, later),
+            )
+            check(
+                "the gripper needs all it has for that",
+                motor_loads(run["lifted"])[GRIPPER] > 99.5,
+                motor_loads(run["lifted"]),
+            )
+            by_hand = simulate(folder, port, [
+                *open_and_wait("box"), *ON_SCREEN_ONLY, "click-on View", "wait 0.1", "click-on Show touches",
+                "wait 0.1", "click-on Home", "wait 0.1", *PICK_ARM, "click-on Play physics", "wait 0.1",
+                *set_sliders(run["start"], REST_DEGREES, high), *set_sliders(run["start"], high, low),
+                "state around_it",
+                "slide Gripper 0", "wait 2", "state shut",
+                "click-on View", "wait 0.1", "click-on Show touches", "wait 0.1", "click-on Home", "wait 0.2",
+                "state row",
+                "shot row", "wait 0.2", "quit",
+            ], STUDIO_STYLE)
+            check.ran_clean(by_hand)
             around, shut = by_hand["around_it"], by_hand["shut"]
-            c("led there by the sliders it stands around the box", max(abs(one - other) for one, other in zip(pose(around)[:5], low)) < 2, (pose(around), low))
-            c("... with its fingers open", abs(pose(around)[M.GRIPPER] - low[M.GRIPPER]) < 0.02, (pose(around)[M.GRIPPER], low[M.GRIPPER]))
-            c("... and grips it with all it has", loads(shut)[M.GRIPPER] > 99.5 and 0.05 < pose(shut)[M.GRIPPER] < pose(around)[M.GRIPPER] - 0.02, (loads(shut), pose(shut)))
-            on_box = {name: [touch for touch in state["touches"].split("|") if touch.startswith(("box+SO-101", "SO-101+box"))] for name, state in (("around", around), ("shut", shut))}
-            c("... which its fingers touch only then", not on_box["around"] and len(on_box["shut"]) >= 1 and sum(float(touch.split(":")[2]) for touch in on_box["shut"]) > 1, (around["touches"], shut["touches"]))
-            row = {text.top for text in M.texts(by_hand["row"]) if text.words == "Gripper"}
-            full = [text for text in M.texts(by_hand["row"]) if text.words == "100 %" and text.top in row]
-            c("... and beside its slider that is as it should be and not red", len(full) == 1 and not is_red(by_hand["row"], folder / "row.png", full[0]), full)
+            check(
+                "led there by the sliders it stands around the box",
+                largest_difference(pose_in_degrees(around)[:5], low) < 2,
+                (pose_in_degrees(around), low),
+            )
+            check(
+                "... with its fingers open",
+                abs(pose_in_degrees(around)[GRIPPER] - low[GRIPPER]) < 0.02,
+                (pose_in_degrees(around)[GRIPPER], low[GRIPPER]),
+            )
+            check(
+                "... and grips it with all it has",
+                (
+                    motor_loads(shut)[GRIPPER] > 99.5
+                    and 0.05 < pose_in_degrees(shut)[GRIPPER] < pose_in_degrees(around)[GRIPPER] - 0.02
+                ),
+                (motor_loads(shut), pose_in_degrees(shut)),
+            )
+            on_box = {
+                name: [touch for touch in state["touches"].split("|") if touch.startswith(("box+SO-101", "SO-101+box"))]
+                for name, state in (("around", around), ("shut", shut))
+            }
+            check(
+                "... which its fingers touch only then",
+                (
+                    not on_box["around"]
+                    and len(on_box["shut"]) >= 1
+                    and sum(float(touch.split(":")[2]) for touch in on_box["shut"]) > 1
+                ),
+                (around["touches"], shut["touches"]),
+            )
+            row = {text.top for text in menu_texts(by_hand["row"]) if text.words == "Gripper"}
+            full = [text for text in menu_texts(by_hand["row"]) if text.words == "100 %" and text.top in row]
+            check(
+                "... and beside its slider that is as it should be and not red",
+                len(full) == 1 and not is_text_red(by_hand["row"], folder / "row.png", full[0]),
+                full,
+            )
         else:
-            c("the heavy one slips out and stays on the table", later.z - start.z < 0.005, (start, lifted, later))
-            c("... though the gripper went up", pose(run["later"])[M.LIFT] < low[M.LIFT] - 5, pose(run["later"]))
+            check("the heavy one slips out and stays on the table", later.z - start.z < 0.005, (start, lifted, later))
+            check(
+                "... though the gripper went up",
+                pose_in_degrees(run["later"])[LIFT] < low[LIFT] - 5,
+                pose_in_degrees(run["later"]),
+            )
 
 
-def follows_the_real_arm(c, root, port):
-    """An arm that follows the real one, here on pretend servos, is where that one is, whatever is in the way, and has no loads."""
-    folder = M.make_folder(root, "live", {})
-    Y.write_scene(folder, "wall", [Y.part("wall", "box", (0.02, 0.1, 0.25), (0.3, 0.0, 0.2), anchored=True)])
-    run = M.simulate(folder, port, [*ON_SCREEN_ONLY, *Y.open_scene("wall"), "click-on Play physics", "wait 0.1", *M.OPEN_REAL_ARM, "click-on Follow live arm", "wait-for source Live 3", "wait 2.5", *(step for n in range(8) for step in ("wait 0.4", f"state live_{n}")),
-                                    "click-on Pause physics", "wait 0.1", "state paused", "wait 0.5", "state paused_later", "quit"], M.STUDIO)
-    c.ran_clean(run)
+def follows_the_real_arm(check, root, port):
+    folder = make_folder(root, "live", {})
+    write_scene(folder, "wall", [part_xml("wall", "box", (0.02, 0.1, 0.25), (0.3, 0.0, 0.2), anchored=True)])
+    run = simulate(folder, port, [
+        *ON_SCREEN_ONLY, *open_and_wait("wall"), "click-on Play physics", "wait 0.1", *OPEN_REAL_ARM_SECTION,
+        "click-on Follow live arm", "wait-for source Live 3", "wait 2.5",
+        *(step for n in range(8) for step in ("wait 0.4", f"state live_{n}")), "click-on Pause physics", "wait 0.1",
+        "state paused",
+        "wait 0.5", "state paused_later",
+        "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
     states = [run[f"live_{n}"] for n in range(8)]
-    off = [behind(state, "last_sample")[M.ELBOW] for state in states]
-    c("it goes with the real arm, a thirtieth of a second later", max(off) < 40 / 30 + 0.7, off)  # The pretend elbow turns by up to 40 degrees a second.
-    c("... which moves", max(pose(state)[M.ELBOW] for state in states) - min(pose(state)[M.ELBOW] for state in states) > 20, [pose(state)[M.ELBOW] for state in states])
-    c("the other joints are just where they are measured", max(gap for state in states for joint, gap in enumerate(behind(state, "last_sample")) if joint != M.ELBOW) < 1e-4, behind(states[0], "last_sample"))
-    c("no motor is worked out", all(state["motor_loads"] == "" for state in states), states[0]["motor_loads"])
+    off = [degrees_behind_goal(state, "last_sample")[ELBOW] for state in states]
+    elbow_degrees_per_second = 40
+    check(
+        "it goes with the real arm, a thirtieth of a second later",
+        max(off) < elbow_degrees_per_second / 30 + 0.7,
+        off,
+    )
+    check(
+        "... which moves",
+        max(pose_in_degrees(state)[ELBOW] for state in states) - min(
+            pose_in_degrees(state)[ELBOW]
+            for state in states
+        ) > 20,
+        [pose_in_degrees(state)[ELBOW] for state in states],
+    )
+    check(
+        "the other joints are just where they are measured",
+        max(
+            gap
+            for state in states
+            for joint, gap in enumerate(degrees_behind_goal(state, "last_sample"))
+            if joint != ELBOW
+        ) < 1e-4,
+        degrees_behind_goal(states[0], "last_sample"),
+    )
+    check("no motor is worked out", all(state["motor_loads"] == "" for state in states), states[0]["motor_loads"])
     paused, later = run["paused"], run["paused_later"]
-    c("while physics is paused it goes on as measured", max(behind(later, "last_sample")) < 1e-3 and pose(later)[M.ELBOW] != pose(paused)[M.ELBOW], (paused["arm_pose"], later["arm_pose"], later["last_sample"]))
+    check(
+        "while physics is paused it goes on as measured",
+        (
+            max(degrees_behind_goal(later, "last_sample")) < 1e-3
+            and pose_in_degrees(later)[ELBOW] != pose_in_degrees(paused)[ELBOW]
+        ),
+        (paused["arm_pose"], later["arm_pose"], later["last_sample"]),
+    )
 
 
-# As test_menu.py's, but its servos' clock goes on by just what the script sleeps. So the same goals always give the same bytes, however busy the Mac
-# is. What comes to the script and all that it sends to the servos is written down.
 PRETEND_SERVOS = """
 import argparse, os, pathlib, select, sys, time
 sys.path.insert(0, {streamer!r})
@@ -290,175 +489,435 @@ sys.exit(code)
 """
 
 
-def the_arm_is_sent_the_same(c, root, port):
-    """On pretend servos: what the program sends to the scripts that move the real arm, and what those send to its motors, is the same byte for byte with
-    physics on and off, with the arm on screen anchored and loose, where a loose one had tipped over before, and wherever the one on screen stood until
-    then."""
-    # On screen only it reaches out until it falls over, and goes back to rest where it lies.
-    tips_over = ["slide Shoulder lift 0.9", "slide Elbow 0.2", "slide Wrist flex 0.5", "wait 5", "click-on Back to rest", "wait 0.3", "wait-for chosen_moving 0 20"]
+def the_arm_is_sent_the_same(check, root, port):
+    tips_over = [
+        "slide Shoulder lift 0.9", "slide Elbow 0.2", "slide Wrist flex 0.5", "wait 5", "click-on Back to rest",
+        "wait 0.3", "wait-for chosen_moving 0 20",
+    ]
 
-    stretched = ["pose 0 0 0 0 0 0", "wait 0.1"]  # As the arm on screen began before it began folded.
+    stretched = ["pose 0 0 0 0 0 0", "wait 0.1"]
 
     def told(name, physics, steps, loose=False, first=()):
-        folder = M.make_folder(root, f"{name}-{physics}-{loose}-{len(first)}", {"wave": M.wave(5)})
+        folder = make_folder(root, f"{name}-{physics}-{loose}-{len(first)}", {"wave": wave_samples(5)})
         for script in ("drive_arm.py", "play_on_arm.py"):
-            (folder / "streamer" / script).write_text(f"#!{sys.executable}\n" + PRETEND_SERVOS.format(streamer=str(M.STREAMER)))
-        # In the way: a tower, a box that the arm cannot move, and one under the gripper.
-        Y.write_scene(folder, "full", [*(box(f"tower-{n}", (0.03,) * 3, (0.2, 0.1)).replace(f'up="{TOP!r}"', f'up="{TOP + 0.03 * n!r}"') for n in range(5)), box("under it", (0.05,) * 3, (0.12, 0.0)),
-                                       Y.part("in the way", "box", (0.04, 0.04, 0.3), (0.2, -0.1, TOP), anchored=True)],
-                      usual=(Y.ARM.replace("/>", ' anchored="false"/>') if loose else Y.ARM, Y.TABLE))
-        M.give_recordings_to(folder, "full")
-        run = M.simulate(folder, port, [*Y.open_scene("full"), "state placed", *M.PICK_ARM, *(["click-on Play physics", "wait 0.2"] if physics else []), *(tips_over if loose else []), *first, "state start", *steps(physics), "quit"], M.STUDIO, timeout=200)
-        c.ran_clean(run)
-        placed, start, end = (Y.places(run[state])["SO-101"] for state in ("placed", "start", "end"))
-        if loose: c(f"{name}: the loose arm had fallen over", start.upright() > 45, start.upright())
-        c(f"{name}: the arm on screen stood where it was placed, to the last digit" + (", though it is loose" if loose else ""), end == placed, (placed, end))
-        c(f"{name}: physics was " + ("on, and the arm pushed things about" if physics else "off"), bool(Y.moved_parts(run["start"], run["end"])) == physics == (run["end"]["physics"] != "off"), run["end"]["places"])
+            (folder / "streamer" / script).write_text(
+                f"#!{sys.executable}\n"
+                + PRETEND_SERVOS.format(streamer=str(STREAMER))
+            )
+        write_scene(
+            folder,
+            "full",
+            [
+                *(
+                    box_xml(f"tower-{n}", (0.03,) * 3, (0.2, 0.1)).replace(
+                        f'up="{ARM_BASE_METRES!r}"',
+                        f'up="{ARM_BASE_METRES + 0.03 * n!r}"',
+                    )
+                    for n in range(5)
+                ),
+                box_xml("under it", (0.05,) * 3, (0.12, 0.0)),
+                part_xml("in the way", "box", (0.04, 0.04, 0.3), (0.2, -0.1, ARM_BASE_METRES), anchored=True),
+            ],
+            usual=(ARM_XML.replace("/>", ' anchored="false"/>') if loose else ARM_XML, TABLE_XML),
+        )
+        move_recordings_to_world(folder, "full")
+        run = simulate(folder, port, [
+            *open_and_wait("full"), "state placed",
+            *PICK_ARM, *(["click-on Play physics", "wait 0.2"] if physics else []), *(tips_over if loose else []),
+            *first, "state start",
+            *steps(physics), "quit",
+        ], STUDIO_STYLE, timeout=200)
+        check.ran_clean(run)
+        placed, start, end = (places(run[state])["SO-101"] for state in ("placed", "start", "end"))
+        if loose: check(f"{name}: the loose arm had fallen over", start.lean_degrees() > 45, start.lean_degrees())
+        check(
+            f"{name}: the arm on screen stood where it was placed, to the last digit"
+            + (", though it is loose" if loose else ""),
+            end == placed,
+            (placed, end),
+        )
+        check(
+            f"{name}: physics was " + ("on, and the arm pushed things about" if physics else "off"),
+            bool(moved_parts(run["start"], run["end"])) == physics == (run["end"]["physics"] != "off"),
+            run["end"]["places"],
+        )
         return run, *((folder / "streamer" / log).read_bytes() for log in ("heard.log", "sent.log"))
 
-    pause = lambda physics: ["click-on Pause physics", "wait 0.3", "click-on Step", "click-on Play physics"] if physics else ["wait 0.3"]
-    slides = [("Elbow", 0.3), ("Shoulder lift", 0.55), ("Shoulder pan", 0.2), ("Wrist flex", 0.8), ("Gripper", 0.05), ("Shoulder pan", 0.8)]
-    drive = lambda physics: [*M.SWITCH_ON, "wait-for have_ranges 1 5", "wait 0.5",
-                             *(step for n, (name, to) in enumerate(slides) for step in (f"slide {name} {to}", "wait 6.5", f"state slid_{n}", *(pause(physics) if n == 2 else []))), "state end", "click-on Stop: back to rest", "wait-for source None 30"]
-    on_arm = lambda physics: [*(["click-on Reset", "wait 0.2"] if physics else []), *M.plays_on_arm("wave"), *(["wait 0.1", "tick Physics", "click-on Play physics"] if physics else []), "wait 6", "state end", "wait-for source None 30"]
+    pause = lambda physics: [
+        "click-on Pause physics", "wait 0.3", "click-on Step", "click-on Play physics",
+    ] if physics else ["wait 0.3"]
+    slides = [
+        ("Elbow", 0.3),
+        ("Shoulder lift", 0.55),
+        ("Shoulder pan", 0.2),
+        ("Wrist flex", 0.8),
+        ("Gripper", 0.05),
+        ("Shoulder pan", 0.8),
+    ]
+    drive = lambda physics: [
+        *SWITCH_MOTORS_ON, "wait-for have_ranges 1 5", "wait 0.5",
+        *(
+            step
+            for n, (name, to) in enumerate(slides)
+            for step in (f"slide {name} {to}", "wait 6.5", f"state slid_{n}", *(pause(physics) if n == 2 else []))
+        ),
+        "state end",
+        "click-on Stop: back to rest", "wait-for source None 30",
+    ]
+    on_arm = lambda physics: [
+        *(["click-on Reset", "wait 0.2"] if physics else []), *play_on_real_arm("wave"),
+        *(["wait 0.1", "tick Physics", "click-on Play physics"] if physics else []), "wait 6", "state end",
+        "wait-for source None 30",
+    ]
 
-    once = lambda log: b"\n".join(line for line, before in zip(log.split(b"\n"), [None, *log.split(b"\n")]) if line != before)
-    (without, heard, sent), (with_it, heard_on, sent_on), (with_loose, heard_loose, sent_loose) = told("sliders", False, drive), told("sliders", True, drive), told("sliders", True, drive, loose=True)
+    def once(log):
+        lines = log.split(b"\n")
+        return b"\n".join(line for line, before in zip(lines, [None, *lines]) if line != before)
+
+    without, heard, sent = told("sliders", False, drive)
+    with_it, heard_on, sent_on = told("sliders", True, drive)
+    with_loose, heard_loose, sent_loose = told("sliders", True, drive, loose=True)
     before, heard_before, sent_before = told("sliders", False, drive, first=stretched)
-    c("sliders: the script was told a pose for each slide, and to finish", heard.count(b"\n") == len(slides) + 1 and heard.endswith(b"q\n"), heard)
-    c("sliders: with physics on it was told the same, byte for byte", heard_on == heard, (heard, heard_on))
-    c("sliders: ... and with a loose arm on screen", heard_loose == heard, (heard, heard_loose))
-    c("sliders: ... and with one that did not begin folded", heard_before == heard and math.dist(pose(before["start"]), pose(without["start"])) > 50, (heard, heard_before))
-    # Else the moment of the next slide, which no two runs share, would decide which goals are sent. The script keeps each joint within its slider's
-    # ends, and the arm at rest is a degree past one.
+    check(
+        "sliders: the script was told a pose for each slide, and to finish",
+        heard.count(b"\n") == len(slides) + 1 and heard.endswith(b"q\n"),
+        heard,
+    )
+    check("sliders: with physics on it was told the same, byte for byte", heard_on == heard, (heard, heard_on))
+    check("sliders: ... and with a loose arm on screen", heard_loose == heard, (heard, heard_loose))
+    check(
+        "sliders: ... and with one that did not begin folded",
+        heard_before == heard and math.dist(pose_in_degrees(before["start"]), pose_in_degrees(without["start"])) > 50,
+        (heard, heard_before),
+    )
     def still_to_go(state):
-        asked = [min(max(goal, low), high) for goal, low, high in zip(*(M.numbers(state, key) for key in ("slider_goal", "slider_low", "slider_high")))]
-        return max(math.degrees(abs(a - b)) for a, b in zip(asked[:5], M.numbers(state, "last_sample")))
+        asked = [
+            min(max(goal, low), high)
+            for goal, low, high in zip(*(numbers(state, key) for key in ("slider_goal", "slider_low", "slider_high")))
+        ]
+        return max(math.degrees(abs(a - b)) for a, b in zip(asked[:5], numbers(state, "last_sample")))
     left = [still_to_go(run[f"slid_{n}"]) for run in (without, with_it, with_loose, before) for n in range(len(slides))]
-    c("sliders: each slide had arrived before the next", max(left) < 0.2, left)
-    # While it waits it sends the last goal again and again, for as long as the program takes to the next slide.
-    c("sliders: the motors were sent many goals", once(sent).count(b"Goal_Position") > 300, once(sent).count(b"Goal_Position"))
-    c("sliders: with physics on they were sent the same, byte for byte", once(sent_on) == once(sent), (len(once(sent)), len(once(sent_on))))
-    c("sliders: ... and with a loose arm on screen", once(sent_loose) == once(sent), (len(once(sent)), len(once(sent_loose))))
-    c("sliders: ... and with one that did not begin folded", once(sent_before) == once(sent), (len(once(sent)), len(once(sent_before))))
-    c("sliders: the arm on screen was where it was measured, with physics on too", max(behind(with_it["end"], "last_sample")) < 0.01 and with_it["end"]["last_sample"] == without["end"]["last_sample"], (with_it["end"]["arm_pose"], without["end"]["last_sample"]))
+    check("sliders: each slide had arrived before the next", max(left) < 0.2, left)
+    check(
+        "sliders: the motors were sent many goals",
+        once(sent).count(b"Goal_Position") > 300,
+        once(sent).count(b"Goal_Position"),
+    )
+    check(
+        "sliders: with physics on they were sent the same, byte for byte",
+        once(sent_on) == once(sent),
+        (len(once(sent)), len(once(sent_on))),
+    )
+    check(
+        "sliders: ... and with a loose arm on screen",
+        once(sent_loose) == once(sent),
+        (len(once(sent)), len(once(sent_loose))),
+    )
+    check(
+        "sliders: ... and with one that did not begin folded",
+        once(sent_before) == once(sent),
+        (len(once(sent)), len(once(sent_before))),
+    )
+    check(
+        "sliders: the arm on screen was where it was measured, with physics on too",
+        (
+            max(degrees_behind_goal(with_it["end"], "last_sample")) < 0.01
+            and with_it["end"]["last_sample"] == without["end"]["last_sample"]
+        ),
+        (with_it["end"]["arm_pose"], without["end"]["last_sample"]),
+    )
 
-    (_, heard, sent), (_, heard_on, sent_on), (_, heard_loose, sent_loose) = told("recording", False, on_arm), told("recording", True, on_arm), told("recording", True, on_arm, loose=True)
+    _, heard, sent = told("recording", False, on_arm)
+    _, heard_on, sent_on = told("recording", True, on_arm)
+    _, heard_loose, sent_loose = told("recording", True, on_arm, loose=True)
     _, heard_before, sent_before = told("recording", False, on_arm, first=stretched)
-    c("recording: the motors were sent many goals", sent.count(b"Goal_Position") > 300, sent.count(b"Goal_Position"))
-    c("recording: with physics on all was the same, byte for byte", (heard_on, sent_on) == (heard, sent), (len(heard), len(heard_on), len(sent), len(sent_on)))
-    c("recording: ... and with a loose arm on screen", (heard_loose, sent_loose) == (heard, sent), (len(heard), len(heard_loose), len(sent), len(sent_loose)))
-    c("recording: ... and with one that did not begin folded", (heard_before, sent_before) == (heard, sent), (len(heard), len(heard_before), len(sent), len(sent_before)))
+    check(
+        "recording: the motors were sent many goals",
+        sent.count(b"Goal_Position") > 300,
+        sent.count(b"Goal_Position"),
+    )
+    check(
+        "recording: with physics on all was the same, byte for byte",
+        (heard_on, sent_on) == (heard, sent),
+        (len(heard), len(heard_on), len(sent), len(sent_on)),
+    )
+    check(
+        "recording: ... and with a loose arm on screen",
+        (heard_loose, sent_loose) == (heard, sent),
+        (len(heard), len(heard_loose), len(sent), len(sent_loose)),
+    )
+    check(
+        "recording: ... and with one that did not begin folded",
+        (heard_before, sent_before) == (heard, sent),
+        (len(heard), len(heard_before), len(sent), len(sent_before)),
+    )
 
 
-def the_ball_sends_the_goal(c, root, port):
-    """The pretend arm tells the program all the time that it still rests. So a pose of the arm on screen that is sent stands out among the goals."""
-    folder = M.make_folder(root, "ball-goal", {})
-    body = PRETEND_SERVOS.format(streamer=str(M.STREAMER))
-    stays = "first = []\nas_it_is = P.format_sample\ndef at_rest(seq, t, values):\n    first.append(values)\n    return as_it_is(seq, t, first[0])\nP.format_sample = at_rest\n"
+def the_ball_sends_the_goal(check, root, port):
+    folder = make_folder(root, "ball-goal", {})
+    body = PRETEND_SERVOS.format(streamer=str(STREAMER))
+    stays = (
+        "first = []\n"
+        "as_it_is = P.format_sample\n"
+        "def at_rest(seq, t, values):\n"
+        "    first.append(values)\n"
+        "    return as_it_is(seq, t, first[0])\n"
+        "P.format_sample = at_rest\n"
+    )
     assert body.count("parser = argparse") == 1
-    (folder / "streamer" / "drive_arm.py").write_text(f"#!{sys.executable}\n" + body.replace("parser = argparse", stays + "parser = argparse"))
-    run = M.simulate(folder, port, [
-        "wait 0.3", *M.PICK_ARM, "click-on Play physics", "wait 0.2", *M.SWITCH_ON, "wait-for have_ranges 1 5", "wait 3", "dragball -40 -110", "state first", "state early", "wait 0.3", "state held", "wait 3", "state there",
-        "click-on Stop: back to rest", "wait-for source None 30", "quit"], M.STUDIO)
-    c.ran_clean(run)
-    there, shown = run["there"], M.numbers(run["there"], "arm_pose")
-    apart = lambda one, other: max(abs(a - b) for a, b in zip(one, other))
-    told = [[float(word) for word in line.split()] for line in (folder / "streamer" / "heard.log").read_text().splitlines() if line != "q"]
-    c("ball: each time it was told all six", len(told) > 10 and all(len(one) == 6 for one in told), told[:2])
+    (folder / "streamer" / "drive_arm.py").write_text(
+        f"#!{sys.executable}\n"
+        + body.replace("parser = argparse", stays + "parser = argparse")
+    )
+    run = simulate(folder, port, [
+        "wait 0.3", *PICK_ARM, "click-on Play physics", "wait 0.2", *SWITCH_MOTORS_ON, "wait-for have_ranges 1 5",
+        "wait 3", "dragball -40 -110", "state first",
+        "state early",
+        "wait 0.3", "state held",
+        "wait 3", "state there",
+        "click-on Stop: back to rest", "wait-for source None 30", "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    there, shown = run["there"], numbers(run["there"], "arm_pose")
+    apart = lambda one, other: largest_difference(one, other)
+    told = [
+        [float(word) for word in line.split()]
+        for line in (folder / "streamer" / "heard.log").read_text().splitlines()
+        if line != "q"
+    ]
+    check("ball: each time it was told all six", len(told) > 10 and all(len(one) == 6 for one in told), told[:2])
     for name in ("first", "early", "held"):
-        state, goal = run[name], M.numbers(run[name], "slider_goal")
-        c(f"ball, {name}: physics is on, and the ball leads the real arm", (state["physics"], state["source"], state["ik_grabbed"]) == ("playing", "Edit", "1"), (state["physics"], state["source"], state["ik_grabbed"]))
-        c(f"ball, {name}: the arm on screen still rests, away from the goal", apart(M.numbers(state, "arm_pose"), shown) < 1e-3 and apart(goal, shown) > 0.03, (state["arm_pose"], goal))
-        c(f"ball, {name}: ... and the goal is what the script is told", any(apart(one, goal) < 1e-4 for one in told), (goal, len(told)))
-    nearest = min((apart(one, shown) for one in told[2:]), default=0)  # The first two goals are still beside it.
-    c("ball: never is it told where the arm on screen is", nearest > 0.005, (nearest, told[:4], shown))
-    c("ball: the last pose the script was told is the goal", bool(told) and apart(told[-1], M.numbers(there, "slider_goal")) < 1e-4, (told[-1:], there["slider_goal"]))
+        state, goal = run[name], numbers(run[name], "slider_goal")
+        check.equal(
+            f"ball, {name}: physics is on, and the ball leads the real arm",
+            (state["physics"], state["source"], state["ik_grabbed"]),
+            ("playing", "Edit", "1"),
+        )
+        check(
+            f"ball, {name}: the arm on screen still rests, away from the goal",
+            apart(numbers(state, "arm_pose"), shown) < 1e-3 and apart(goal, shown) > 0.03,
+            (state["arm_pose"], goal),
+        )
+        check(
+            f"ball, {name}: ... and the goal is what the script is told",
+            any(apart(one, goal) < 1e-4 for one in told),
+            (goal, len(told)),
+        )
+    nearest = min((apart(one, shown) for one in told[2:]), default=0)
+    check("ball: never is it told where the arm on screen is", nearest > 0.005, (nearest, told[:4], shown))
+    check(
+        "ball: the last pose the script was told is the goal",
+        bool(told) and apart(told[-1], numbers(there, "slider_goal")) < 1e-4,
+        (told[-1:], there["slider_goal"]),
+    )
 
 
-def a_recording_is_saved_the_same(c, root, port):
-    """A recording for which the sliders moved the arm can be played on the real arm later. So it has what the sliders asked for, and nothing of where physics had the arm."""
-    folder = M.make_folder(root, "record", {})
-    Y.write_scene(folder, "post", [Y.part("post", "box", (0.04, 0.04, 0.3), (0.2, 0.12, TOP), anchored=True)])
-    run = M.simulate(folder, port, [
-        *ON_SCREEN_ONLY, *Y.open_scene("post"), *M.PICK_ARM, "click-on Play physics", "wait 0.1", "click-on Record the world", "wait 0.1",
-        "slide Shoulder lift 0.4", "slide Elbow 0.5", "slide Wrist flex 0.7", "wait 4.5", "slide Shoulder pan 0.2", "wait 3", "state blocked", "key space", "wait 0.6", "quit"], M.STUDIO)
-    c.ran_clean(run)
+def a_recording_is_saved_the_same(check, root, port):
+    folder = make_folder(root, "record", {})
+    write_scene(folder, "post", [
+        part_xml("post", "box", (0.04, 0.04, 0.3), (0.2, 0.12, ARM_BASE_METRES), anchored=True)
+    ])
+    run = simulate(folder, port, [
+        *ON_SCREEN_ONLY, *open_and_wait("post"), *PICK_ARM, "click-on Play physics", "wait 0.1",
+        "click-on Record the world", "wait 0.1", "slide Shoulder lift 0.4", "slide Elbow 0.5", "slide Wrist flex 0.7",
+        "wait 4.5", "slide Shoulder pan 0.2", "wait 3", "state blocked",
+        "key space", "wait 0.6", "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
     blocked = run["blocked"]
-    c("physics had the arm somewhere else", behind(blocked)[M.PAN] > 20 and behind(blocked)[M.ELBOW] > 0.3, behind(blocked))
+    check(
+        "physics had the arm somewhere else",
+        degrees_behind_goal(blocked)[PAN] > 20 and degrees_behind_goal(blocked)[ELBOW] > 0.3,
+        degrees_behind_goal(blocked),
+    )
     files = list((folder / "scenes" / "post" / "recordings").glob("*.txt"))
-    c("one recording was saved, in the folder of the world that is open", len(files) == 1 and not run.recordings(), files)
-    samples = [[float(word) for word in line.split()[2:8]] for line in files[0].read_text().splitlines() if not line.startswith("#")]
-    goal = M.numbers(blocked, "slider_goal")
-    c("the recording goes to just where the sliders were", min(max(abs(a - b) for a, b in zip(sample, goal)) for sample in samples) < 2e-5, goal)
-    c("... begins at rest", max(abs(a - b) for a, b in zip(samples[0], M.REST)) < 1e-4, samples[0])
-    c("... and ends there, where it was stopped", max(abs(a - b) for a, b in zip(samples[-1], goal)) < 2e-5, samples[-1])
+    check(
+        "one recording was saved, in the folder of the world that is open",
+        len(files) == 1 and not run.recordings(),
+        files,
+    )
+    samples = [
+        [float(word) for word in line.split()[2:8]]
+        for line in files[0].read_text().splitlines()
+        if not line.startswith("#")
+    ]
+    goal = numbers(blocked, "slider_goal")
+    check(
+        "the recording goes to just where the sliders were",
+        min(largest_difference(sample, goal) for sample in samples) < 2e-5,
+        goal,
+    )
+    check("... begins at rest", largest_difference(samples[0], simulator_run.REST_POSE) < 1e-4, samples[0])
+    check("... and ends there, where it was stopped", largest_difference(samples[-1], goal) < 2e-5, samples[-1])
 
 
-def stays_while_its_motors_are_on(c, root, port):
-    """While the sliders or a recording drive the real arm, here a pretend one, the one on screen cannot be taken away."""
-    M.stays_while_in_use(c, root, port, {
-        "driven": ([*M.SWITCH_ON, "wait-for have_ranges 1 5", "slide Elbow 0.2"], "wait 1.5", "Stop: back to rest", 'Press "Stop: back to rest" first.', ("button", "key", "undo")),
-        "played on": (M.plays_on_arm(), "wait 1.5", "Stop: back to rest", 'Press "Stop: back to rest" first.', ("button", "key", "undo")),
+def stays_while_its_motors_are_on(check, root, port):
+    check_arm_stays_while_in_use(check, root, port, {
+        "driven": ArmUse(
+            [*SWITCH_MOTORS_ON, "wait-for have_ranges 1 5", "slide Elbow 0.2"],
+            "wait 1.5",
+            "Stop: back to rest",
+            'Press "Stop: back to rest" first.',
+            ("button", "key", "undo"),
+        ),
+        "played on": ArmUse(
+            play_on_real_arm(),
+            "wait 1.5",
+            "Stop: back to rest",
+            'Press "Stop: back to rest" first.',
+            ("button", "key", "undo"),
+        ),
     })
 
 
-def without_it_nothing_reaches_the_real_arm(c, root, port):
-    """With no arm in the scene no script is started that could reach the real one, and no goal is sent: not by a button, not by a key, and not where
-    `--play` began. Every script here is a stand-in with pretend servos, and writes down that it was started."""
+def without_it_nothing_reaches_the_real_arm(check, root, port):
     def folder_that_tells(name):
-        folder = M.make_folder(root, name, {"wave": M.wave(5)})
-        for script in M.STAND_INS:
+        folder = make_folder(root, name, {"wave": wave_samples(5)})
+        for script in STAND_IN_SCRIPTS:
             file = folder / "streamer" / script
-            body = PRETEND_SERVOS.format(streamer=str(M.STREAMER)) if script in ("drive_arm.py", "play_on_arm.py") else M.STAND_INS[script].format(streamer=str(M.STREAMER))
-            file.write_text(f"#!{sys.executable}\nwith open({str(folder / 'started')!r}, 'a') as started: print({script!r}, file=started)\n" + body)
+            body = (
+                PRETEND_SERVOS.format(streamer=str(STREAMER))
+                if script in ("drive_arm.py", "play_on_arm.py")
+                else STAND_IN_SCRIPTS[script].format(streamer=str(STREAMER))
+            )
+            file.write_text(
+                f"#!{sys.executable}\n"
+                f"with open({str(folder / 'started')!r}, 'a') as started: print({script!r}, file=started)\n"
+                + body
+            )
         return folder
     started = lambda folder: (folder / "started").read_text().split() if (folder / "started").exists() else []
     logs = lambda folder: [log.name for log in (folder / "streamer").glob("*.log") if log.stat().st_size]
-    drive = M.SWITCH_ON[:-2]
-    choose = [*M.OPEN_REAL_ARM, "tick Move the real arm", *M.plays("wave")]
-    try_all = ["untick Physics", "click-on Play physics", "wait 0.2", "key space", "wait 0.3", "key enter", "wait 0.2", "click-on wave", "key space", "key enter", "wait 0.2",
-               "tick Physics", "click-on Play physics", "wait 0.5", "click-on Reset", "wait 0.2"]
+    drive = SWITCH_MOTORS_ON[:-2]
+    choose = [*OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("wave")]
+    try_all = [
+        "untick Physics", "click-on Play physics", "wait 0.2", "key space", "wait 0.3", "key enter", "wait 0.2",
+        "click-on wave", "key space", "key enter", "wait 0.2", "tick Physics", "click-on Play physics", "wait 0.5",
+        "click-on Reset", "wait 0.2",
+    ]
 
-    # First that these stand-ins do tell.
     folder = folder_that_tells("with the arm")
-    run = M.simulate(folder, port, [*drive, "click-on Switch the motors on", "wait-for have_ranges 1 5", "slide Elbow 0.4", "wait 0.5", "state driven", "click-on Stop: back to rest", "wait-for source None 30", "click-on Follow live arm", "wait-for source Live 5", "wait 0.5", "click-on Stop following", "quit"], M.STUDIO)
-    c.ran_clean(run)
-    c("with the arm the same buttons start the scripts and send goals", started(folder) == ["drive_arm.py", "stream_angles.py"] and set(logs(folder)) == {"heard.log", "sent.log"}, (started(folder), logs(folder)))
+    run = simulate(folder, port, [
+        *drive, "click-on Switch the motors on", "wait-for have_ranges 1 5", "slide Elbow 0.4", "wait 0.5",
+        "state driven",
+        "click-on Stop: back to rest", "wait-for source None 30", "click-on Follow live arm", "wait-for source Live 5",
+        "wait 0.5", "click-on Stop following", "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    check(
+        "with the arm the same buttons start the scripts and send goals",
+        started(folder) == ["drive_arm.py", "stream_angles.py"] and set(logs(folder)) == {"heard.log", "sent.log"},
+        (started(folder), logs(folder)),
+    )
 
-    ways = {  # What is open when the arm is deleted, and what is pressed then.
-        "with the box ticked": ([*M.OPEN_REAL_ARM, "tick Move the real arm"], try_all),
-        "the question before the motors go on": ([*drive, "wait 0.1", "state asked", "key delete", "wait 0.1"], try_all),
-        "the question before a recording is played on the arm": ([*choose, "click-on Play physics", "wait 0.1", "state asked", "key delete", "wait 0.1"], try_all),
+    ways = {
+        "with the box ticked": ([*OPEN_REAL_ARM_SECTION, "tick Move the real arm"], try_all),
+        "the question before the motors go on": (
+            [*drive, "wait 0.1", "state asked", "key delete", "wait 0.1"],
+            try_all,
+        ),
+        "the question before a recording is played on the arm": ([
+            *choose, "click-on Play physics", "wait 0.1", "state asked",
+            "key delete", "wait 0.1",
+        ], try_all),
         "a recording that the arm had, with the box ticked": (choose, try_all),
-        "a recording that the arm had, on screen only": ([*M.OPEN_REAL_ARM, "untick Move the real arm", *M.plays("wave")], try_all),
-        "a recording of the world": ([*M.OPEN_REAL_ARM, "tick Move the real arm"], ["click-on Record the world", "wait 0.6", "key space", "wait 0.6", *try_all]),
-        "a scene without it that is opened": ([*M.DELETE_ARM, *M.save_as("no arm"), "click-on Undo", *drive, "wait 0.1", "state asked", "click-on Cancel", "wait 0.1", *M.OPEN, "click-on no arm", "click-on Open", "click-on Do not save", "wait 0.1", M.READ, "click-on Home", "wait 0.2"], try_all),
+        "a recording that the arm had, on screen only": ([
+            *OPEN_REAL_ARM_SECTION,
+            "untick Move the real arm",
+            *play_recording("wave"),
+        ], try_all),
+        "a recording of the world": ([*OPEN_REAL_ARM_SECTION, "tick Move the real arm"], [
+            "click-on Record the world", "wait 0.6", "key space", "wait 0.6", *try_all,
+        ]),
+        "a scene without it that is opened": ([
+            *DELETE_ARM, *save_as("no arm"), "click-on Undo", *drive, "wait 0.1", "state asked",
+            "click-on Cancel", "wait 0.1", *menu_steps.GO_TO_WORLD_PAGE, "click-on no arm", "click-on Open",
+            "click-on Do not save", "wait 0.1", WAIT_FOR_FILES, "click-on Home", "wait 0.2",
+        ], try_all),
     }
     for n, (way, (before, then)) in enumerate(ways.items()):
         folder = folder_that_tells(f"way {n}")
         is_opened = "opened" in way
-        run = M.simulate(folder, port, ["wait 0.3", *before, *([] if is_opened or way.startswith("the question") else M.DELETE_ARM), "state gone", *then, "state tried", "wait 0.5", "quit"], M.STUDIO)
-        c.ran_clean(run)
+        is_deleted_before = is_opened or way.startswith("the question")
+        run = simulate(folder, port, [
+            "wait 0.3", *before, *([] if is_deleted_before else DELETE_ARM), "state gone",
+            *then, "state tried",
+            "wait 0.5", "quit",
+        ], STUDIO_STYLE)
+        check.ran_clean(run)
         gone, tried = run["gone"], run["tried"]
-        c(f"{way}: the arm was not there", M.followers(gone) == [] and M.followers(tried) == [], tried["parts"])
-        if "asked" in run.states: c(f"{way}: ... and the question had been asked", "Switch the motors on" in run["asked"]["controls"], run["asked"]["controls"])
-        c(f"{way}: ... and no button that needs the real one", not set(M.REAL_ARM.split("|")) & set(M.controls(gone)) and not set(M.REAL_ARM.split("|")) & set(M.controls(tried)), M.controls(tried))
-        c(f"{way}: no script was started", started(folder) == [], started(folder))
-        c(f"{way}: ... so no motor heard anything", logs(folder) == [], logs(folder))
-        c(f"{way}: nothing runs, and nothing asks to switch motors on", (tried["source"], tried["motors_on"], tried["countdown_left"]) == ("None", "0", "0") and "Switch the motors on" not in tried["controls"], (tried["source"], tried["controls"]))
+        check(
+            f"{way}: the arm was not there",
+            arms_that_follow(gone) == [] and arms_that_follow(tried) == [],
+            tried["parts"],
+        )
+        if "asked" in run.states:
+            check(
+                f"{way}: ... and the question had been asked",
+                "Switch the motors on" in run["asked"]["controls"],
+                run["asked"]["controls"],
+            )
+        check(
+            f"{way}: ... and no button that needs the real one",
+            (
+                not set(REAL_ARM_LABELS.split("|")) & set(controls(gone))
+                and not set(REAL_ARM_LABELS.split("|")) & set(controls(tried))
+            ),
+            controls(tried),
+        )
+        check.equal(f"{way}: no script was started", started(folder), [])
+        check.equal(f"{way}: ... so no motor heard anything", logs(folder), [])
+        check(
+            f"{way}: nothing runs, and nothing asks to switch motors on",
+            (
+                (tried["source"], tried["motors_on"], tried["countdown_left"]) == ("None", "0", "0")
+                and "Switch the motors on" not in tried["controls"]
+            ),
+            (tried["source"], tried["controls"]),
+        )
 
     folder = folder_that_tells("begun with --play")
-    run = M.simulate(folder, port, ["wait-for source Recording 5", *M.DELETE_ARM, "state not_deleted", "click-on Stop", "wait 0.2", *choose, *M.DELETE_ARM, "state gone", *try_all, "wait 0.5", "state tried", "quit"], M.STUDIO + ["--play", "wave"])
-    c.ran_clean(run)
-    c("--play: while it plays the arm stays", M.followers(run["not_deleted"]) == ["SO-101"] and run["not_deleted"]["source"] == "Recording" and 'Press "Stop" first.' in run["not_deleted"]["status"], run["not_deleted"]["status"])
-    c("--play: once it is stopped the arm can go, and nothing is played any more", M.followers(run["gone"]) == [] and run["tried"]["source"] == "None", run["tried"]["source"])
-    c("--play: the one script that ever ran was the replay on screen", started(folder) == ["stream_angles.py"] and logs(folder) == [], (started(folder), logs(folder)))
+    run = simulate(folder, port, [
+        "wait-for source Recording 5", *DELETE_ARM, "state not_deleted",
+        "click-on Stop", "wait 0.2", *choose, *DELETE_ARM, "state gone",
+        *try_all, "wait 0.5", "state tried",
+        "quit",
+    ], STUDIO_STYLE + ["--play", "wave"])
+    check.ran_clean(run)
+    check(
+        "--play: while it plays the arm stays",
+        (
+            arms_that_follow(run["not_deleted"]) == ["SO-101"]
+            and run["not_deleted"]["source"] == "Recording"
+            and 'Press "Stop" first.' in run["not_deleted"]["status"]
+        ),
+        run["not_deleted"]["status"],
+    )
+    check(
+        "--play: once it is stopped the arm can go, and nothing is played any more",
+        arms_that_follow(run["gone"]) == [] and run["tried"]["source"] == "None",
+        run["tried"]["source"],
+    )
+    check(
+        "--play: the one script that ever ran was the replay on screen",
+        started(folder) == ["stream_angles.py"] and logs(folder) == [],
+        (started(folder), logs(folder)),
+    )
 
 
-SCENARIOS = [sags_and_is_put_back, shows_who_cannot, pushes_and_is_stopped, grips_and_lets_slip, follows_the_real_arm, the_arm_is_sent_the_same, the_ball_sends_the_goal, a_recording_is_saved_the_same, stays_while_its_motors_are_on,
-             without_it_nothing_reaches_the_real_arm]
+SCENARIOS = [
+    sags_and_is_put_back,
+    shows_who_cannot,
+    pushes_and_is_stopped,
+    grips_and_lets_slip,
+    follows_the_real_arm,
+    the_arm_is_sent_the_same,
+    the_ball_sends_the_goal,
+    a_recording_is_saved_the_same,
+    stays_while_its_motors_are_on,
+    without_it_nothing_reaches_the_real_arm,
+]
 
 
 if __name__ == "__main__":
-    sys.exit(M.run_in_turns([M.named_in_the_command(SCENARIOS)], "arm physics"))
+    sys.exit(run_in_turns([chosen_scenarios(SCENARIOS)], "arm physics"))

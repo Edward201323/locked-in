@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-"""Check turn.sh with jobs that only wait, on locks of its own. Takes about five seconds.
-
-    python tests/test_turn.sh
-"""
 
 import os
 import pathlib
@@ -13,31 +9,32 @@ import time
 
 TURN = [str(pathlib.Path(__file__).resolve().parent / "turn.sh")]
 OLD_LOCK = "locked-in-one-at-a-time.lock"
-SOON, LONG_ENOUGH = 10, 0.7  # seconds: until what should start has started, and until what has not started is taken to wait
+SECONDS_TO_START = 10
+SECONDS_THAT_SHOW_IT_WAITS = 0.7
 
 
 class Job:
-    """Runs until it is told to end, and says when it has begun."""
-
     def __init__(self, folder: pathlib.Path, name: str, how: list[str]):
         self.name, self.begun, self.stop = name, folder / f"{name}.begun", folder / f"{name}.stop"
-        self.env = {key: value for key, value in os.environ.items() if key != "SO101_HAS_TURN"} | {"SO101_TURNS": str(folder)}
-        wait = f"touch '{self.begun}'; while [ -e '{self.begun}' -a ! -e '{self.stop}' ]; do sleep 0.05; done; exit 7"  # ends with the folder too
-        self.process = subprocess.Popen([*how, "/bin/sh", "-c", wait], env=self.env, stderr=subprocess.DEVNULL)
+        self.env = {key: value for key, value in os.environ.items() if key != "SO101_HAS_TURN"}
+        self.env["SO101_TURNS"] = str(folder)
+        until_told_or_folder_is_gone = f"while [ -e '{self.begun}' -a ! -e '{self.stop}' ]; do sleep 0.05; done"
+        script = f"touch '{self.begun}'; {until_told_or_folder_is_gone}; exit 7"
+        self.process = subprocess.Popen([*how, "/bin/sh", "-c", script], env=self.env, stderr=subprocess.DEVNULL)
 
     def runs(self) -> None:
-        until = time.time() + SOON
+        until = time.time() + SECONDS_TO_START
         while not self.begun.exists():
             assert time.time() < until, f"{self.name} did not start"
             time.sleep(0.02)
 
     def waits(self) -> None:
-        time.sleep(LONG_ENOUGH)
+        time.sleep(SECONDS_THAT_SHOW_IT_WAITS)
         assert not self.begun.exists(), f"{self.name} started, but it had to wait"
 
     def end(self) -> None:
         self.stop.touch()
-        assert self.process.wait(timeout=SOON) == 7, f"the exit code of {self.name} was lost"
+        assert self.process.wait(timeout=SECONDS_TO_START) == 7, f"the exit code of {self.name} was lost"
 
 
 def main() -> None:
@@ -52,7 +49,8 @@ def main() -> None:
         old_way = ["lockf", "-k", str(folder / OLD_LOCK)]
         try:
             one, two = start("one", TURN), start("two", TURN)
-            one.runs(), two.runs()
+            one.runs()
+            two.runs()
             three = start("three", TURN)
             three.waits()
             one.process.kill()
@@ -70,13 +68,16 @@ def main() -> None:
             also_alone = start("also alone", [*TURN, "--alone"])
             also_alone.waits()
             later, old = start("later", TURN), start("old", old_way)
-            later.waits(), old.waits(), also_alone.waits()
+            later.waits()
+            old.waits()
+            also_alone.waits()
             print("Beside it nothing starts: no job, no other measurement, nobody who takes the old lock with lockf.")
             alone.end()
             for job in (also_alone, later, old):
                 job.stop.touch()
             for job in (also_alone, later, old):
-                job.runs(), job.end()
+                job.runs()
+                job.end()
             print("After it all three get their turn.")
 
             old = start("old again", old_way)
@@ -87,14 +88,18 @@ def main() -> None:
             third.waits()
             old.end()
             third.runs()
-            beside.end(), third.end()
+            beside.end()
+            third.end()
             print("Who holds the old lock counts as one of the two.")
 
             hears = "import signal, sys; sys.exit(signal.getsignal(signal.SIGINT) is not signal.default_int_handler)"
-            in_background = ["/bin/sh", "-c", "trap '' INT; exec \"$@\"", "sh"]  # what & does in a script
+            as_with_ampersand = ["/bin/sh", "-c", "trap '' INT; exec \"$@\"", "sh"]
             env = jobs[0].env
-            assert subprocess.run([*in_background, sys.executable, "-c", hears], env=env).returncode == 1, "this no longer makes a program ignore Ctrl-C"
-            assert subprocess.run([*in_background, *TURN, sys.executable, "-c", hears], env=env, stderr=subprocess.DEVNULL).returncode == 0, "a command started in the background ignores Ctrl-C"
+            without_turn = subprocess.run([*as_with_ampersand, sys.executable, "-c", hears], env=env)
+            assert without_turn.returncode == 1, "this no longer makes a program ignore Ctrl-C"
+            command = [*as_with_ampersand, *TURN, sys.executable, "-c", hears]
+            with_turn = subprocess.run(command, env=env, stderr=subprocess.DEVNULL)
+            assert with_turn.returncode == 0, "a command started in the background ignores Ctrl-C"
             print("A command started in the background can still be ended with Ctrl-C.")
         finally:
             for job in jobs:

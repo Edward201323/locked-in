@@ -1,0 +1,111 @@
+STYLE_LABELS = "Traced|Studio"
+LIGHT_LABELS = "Studio|Daylight|Desk lamp"
+GRID_LABEL = "10 cm grid (G)"
+JOINT_LABELS = "Shoulder pan|Shoulder lift|Elbow|Wrist flex|Wrist roll|Gripper"
+ARM_LABELS = "Hold still|Sliders|Recording|" + JOINT_LABELS + "|Grab a thing|Back to rest|Wrist view (5)"
+ARM_LABELS_WITH_A_RECORDING = "Hold still|Sliders|Recording|RECORDINGS|Loop|Grab a thing|Back to rest|Wrist view (5)"
+REAL_ARM_LABELS = "Follow live arm|Record by hand|Move the real arm"
+RECORDING_LABELS = "Replay|Run again|Save as video|Rename|Delete recording"
+RECORDINGS_SECTION_LABELS = "Recordings of this world|" + RECORDING_LABELS
+PROPERTIES_SECTIONS = (
+    "Touches", "Move", "Appearance", "Opening", "Weight", "Transform", "Real arm", "Recordings of this world", "Lamp",
+)
+VIEW_PAGE_LABELS = (
+    "View|Camera|Home (1)|Front (2)|Side (3)|Top (4)|Wrist (5)|Style|"
+    + STYLE_LABELS
+    + "|Light|"
+    + LIGHT_LABELS
+    + "|Save|Picture (P)|Video (V)|Show touches"
+)
+PHYSICS_BAR_LABELS = "Reset|Play physics|Physics|Speed|Gravity like on|Record the world"
+RAIL_LABELS = "Home|Toolbox|World|View|Keys|Hide menu"
+HOME_PAGE_LABELS = (
+    PHYSICS_BAR_LABELS
+    + "|Select|Move|Scale|Rotate|+ Box|Undo|Save|Explorer|Workspace|SO-101|table|Properties|"
+    + RECORDINGS_SECTION_LABELS
+)
+WAIT_FOR_FILES = "wait-for scene_busy 0 20"
+FOCUS_SCENE_NAME = "focus 200"
+FOCUS_PART_NAME = "focus 201"
+FOCUS_SEARCH = "focus 202"
+FOCUS_TOOLBOX_SEARCH = "focus 203"
+PICK_ARM = ["click-on View", "click-on Home", "click-on Workspace", "click-on SO-101"]
+OPEN_REAL_ARM_SECTION = [*PICK_ARM, "click-on Real arm", "wait 0.1"]
+SWITCH_MOTORS_ON = [
+    *OPEN_REAL_ARM_SECTION, "tick Move the real arm", "slide Elbow 0.45", "wait 0.1", "click-on Switch the motors on",
+    "wait 0.2",
+]
+ADD_BOX = ["click-on + Box", "key enter"]
+WAIT_FOR_CAMERA = "wait-for gliding 0 3"
+
+
+def labels_with_rail(page: str = "") -> str:
+    return page + "|" + RAIL_LABELS if page else RAIL_LABELS
+
+
+def play_recording(name: str) -> list[str]:
+    return ["click-on Recording", f"click-on {name}", "wait 0.1"]
+
+
+def play_on_real_arm(name: str = "wave", again: bool = False) -> list[str]:
+    return [
+        *(PICK_ARM if again else OPEN_REAL_ARM_SECTION), "tick Move the real arm", *play_recording(name),
+        "click-on Play physics", "click-on Switch the motors on and play",
+    ]
+
+
+GO_TO_WORLD_PAGE, NEW_WORLD = ["click-on World"], ["click-on World", "click-on New", "click-on Home"]
+
+
+def type_in(field: str, text: str) -> list[str]:
+    return [f"click-on {field}", f"type ^{text}", "key enter"]
+
+
+def save_as(name: str) -> list[str]:
+    return [
+        "click-on World", FOCUS_SCENE_NAME, "wait 0.1", f"type ^{name}", "click-on Save", "wait 0.1", WAIT_FOR_FILES,
+        "click-on Home",
+    ]
+
+
+def open_world(name: str) -> list[str]:
+    return [
+        *GO_TO_WORLD_PAGE, "wait 0.1", f"click-on {name}", "click-on Open", "wait 0.1", WAIT_FOR_FILES, "click-on Home",
+    ]
+
+
+def add_from_toolbox(*things: str) -> list[str]:
+    return [
+        "click-on Toolbox",
+        *(step for thing in things for step in (f"click-on {thing}", "key enter")),
+        "click-on Home",
+    ]
+
+
+def set_material(material: str) -> list[str]:
+    return ["click-on Material", f"click-on {material}"]
+
+
+def set_table(**fields) -> list[str]:
+    return [
+        "click-on table",
+        *(
+            step
+            for name, value in fields.items()
+            for step in type_in("Part " + (name.upper() if len(name) == 1 else name), str(value))
+        ),
+    ]
+
+
+SMALL_TABLE = dict(x=0, width=14, depth=14, height=30)
+LOW_LEGLESS_TABLE = dict(width=52, depth=40, height=3, x=9)
+LOOK_FROM = {
+    "home": ["key 1", WAIT_FOR_CAMERA],
+    "front": ["key 2", WAIT_FOR_CAMERA],
+    "side": ["key 3", WAIT_FOR_CAMERA],
+    "top": ["key 4", WAIT_FOR_CAMERA],
+    "turned": ["key 1", WAIT_FOR_CAMERA, "drag 400 90 365 110", "wait 1.6"],
+}
+JOINT_NAMES = JOINT_LABELS.split("|")
+DELETE_ARM = [*PICK_ARM, "click-on Delete", "wait 0.1"]
+NO_ARM_MESSAGE = "There is no SO-101 here that follows the arm. "
