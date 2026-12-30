@@ -39,3 +39,11 @@ def highlighted_labels(picture: pathlib.Path, state: dict, labels) -> list[str]:
         x, y = int((text.left - 5) * scale), int((text.top + text.bottom) / 2 * scale)
         if sum(rows[y][3 * x:3 * x + 3]) > 3 * 0x2A: lit.append(text.words)
     return lit
+
+
+def below_frame_rate(height: int) -> int:
+    return height * 50 // 800
+
+
+def between_chips_and_message(height: int) -> slice:
+    return slice(below_frame_rate(height), height * 690 // 800)

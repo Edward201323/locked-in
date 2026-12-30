@@ -1,4 +1,6 @@
 import concurrent.futures
+import contextlib
+import itertools
 import os
 import pathlib
 import shutil
@@ -7,6 +9,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 
@@ -341,3 +344,23 @@ def run_in_turns(turns: list, suite: str) -> int:
     shutil.rmtree(root, ignore_errors=True)
     print(f"\nAll {total} {suite} checks passed in {time.perf_counter() - started:.0f} s.")
     return 0
+
+
+@contextlib.contextmanager
+def streaming(port, values):
+    over = threading.Event()
+
+    def send():
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            for seq in itertools.count():
+                if over.wait(0.01):
+                    return
+                sock.sendto(stream_angles.format_sample(seq, time.time(), values).encode(), ("127.0.0.1", port))
+
+    thread = threading.Thread(target=send)
+    thread.start()
+    try:
+        yield
+    finally:
+        over.set()
+        thread.join()

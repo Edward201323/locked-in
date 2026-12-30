@@ -92,3 +92,8 @@ def open_and_wait(name: str) -> list[str]:
 
 def moved_parts(a: dict, b: dict) -> list:
     return [name for name, place in places(a).items() if place != places(b)[name]]
+
+
+def wedge_triangles(long=60, wide=30, high=20):
+    a, b, c, d, e, f = (0, 0, 0), (long, 0, 0), (long, wide, 0), (0, wide, 0), (0, 0, high), (0, wide, high)
+    return [(a, c, b), (a, d, c), (a, b, e), (d, f, c), (a, e, f), (a, f, d), (b, c, f), (b, f, e)]

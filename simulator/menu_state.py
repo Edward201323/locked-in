@@ -142,3 +142,12 @@ def toolbox_tiles(state: dict) -> list[str]:
 
 def arms_that_follow(state: dict) -> list[str]:
     return [name for name, part in things(state).items() if part.follows_arm]
+
+
+def check_nothing_overlaps(check, run, but=()):
+    seen = {
+        name: state["inside_each_other"]
+        for name, state in run.states.items()
+        if name not in but and state["inside_each_other"]
+    }
+    check("nothing is ever inside anything else", not seen, seen)

@@ -27,7 +27,7 @@ from simulator_run import (
     ELBOW, GRIPPER, LIFT, PAN, ROLL, STAND_IN_SCRIPTS, STREAMER, STUDIO_STYLE, WRIST, chosen_scenarios, make_folder,
     move_recordings_to_world, run_in_turns, simulate, wave_samples,
 )
-from test_menu import ArmUse, check_arm_stays_while_in_use
+from menu_tests_tables_and_arms import ArmUse, check_arm_stays_while_in_use
 
 FULL_EFFORT_DEGREES = 10
 ARM_BASE_METRES = TABLE_TOP_METRES

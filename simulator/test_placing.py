@@ -9,9 +9,8 @@ from camera import Eye, add, dot, turned_axes
 from menu_state import handles_on_screen, number, numbers
 from menu_steps import ADD_BOX
 from pictures import png_pixels
-from scene_files import ARM_XML, open_and_wait, part_xml, places, write_scene
+from scene_files import ARM_XML, open_and_wait, part_xml, places, wedge_triangles, write_scene
 from simulator_run import STUDIO_STYLE, chosen_scenarios, make_folder, run_in_turns, simulate, write_stl
-from test_menu import wedge_triangles
 
 TABLE_TOP_CM = 3.0
 PLACING_TABLE_XML = part_xml(
