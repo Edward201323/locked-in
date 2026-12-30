@@ -78,7 +78,7 @@ def arms_keep_their_colors(c, root, port):
             what = f"{style}, {look}"
             c(f"{what}: without a color neither red nor blue is seen", max(plain["red"], plain["blue"]) < 60, plain)
             c(f"{what}: both arms are seen in their colors", min(painted["red"], painted["blue"]) > 500, painted)
-            c(f"{what}: the motors stay dark", plain["dark"] > 800 and 0.75 < painted["dark"] / plain["dark"] < 1.6, (plain, painted))
+            c(f"{what}: the motors stay dark", plain["dark"] > 950 and 0.75 < painted["dark"] / plain["dark"] < 1.6, (plain, painted))
 
 
 def up_from_below(state: dict, name: str) -> float:

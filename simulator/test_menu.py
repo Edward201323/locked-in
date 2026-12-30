@@ -1791,7 +1791,7 @@ def dock_says_branch(c, root, port):
         program.kill()
         program.wait()
     state = dict(line.split("=", 1) for line in (folder / "states" / "started.txt").read_text().splitlines() if "=" in line)
-    name = re.match(r'(?:"[^"]*"=)?"([^"]*)"', said.strip())
+    name = re.match(r'(?:"LSDisplayName"=)?"([^"]*)"', said.strip())
     c("macOS calls it as the title does", name and name[1] == state["branch"].replace("/", "-"), (said, state["branch"]))
 
 
