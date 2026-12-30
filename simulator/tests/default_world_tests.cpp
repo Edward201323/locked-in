@@ -34,7 +34,8 @@ SavedScene openedWorld(const std::string& name) {
 }
 
 const Part& partCalled(const std::string& name, const SceneLayout& layout) {
-    const auto found = std::find_if(layout.parts.begin(), layout.parts.end(), [&](const Part& part) { return part.name == name; });
+    const auto found =
+        std::find_if(layout.parts.begin(), layout.parts.end(), [&](const Part& part) { return part.name == name; });
     CHECK_MSG(found != layout.parts.end(), name);
     return found != layout.parts.end() ? *found : layout.parts.front();
 }
@@ -51,7 +52,9 @@ public:
     }
 
     void run(double seconds) {
-        for (long picture = std::lround(seconds / kPictureSeconds); picture > 0; --picture) physics_.letTimePass(kPictureSeconds);
+        for (long picture = std::lround(seconds / kPictureSeconds); picture > 0; --picture) {
+            physics_.letTimePass(kPictureSeconds);
+        }
     }
     Vec3 at(const std::string& name) const { return middleOf(physics_.moved().at(partCalled(name, layout).id)); }
     Vec3 began(const std::string& name) const { return middleOf(places_.at(partCalled(name, layout).id)); }
@@ -119,14 +122,15 @@ void testTwoArms() {
     for (int run = 0; run < kRuns; ++run) {
         const bool isAsPlaced = run == 0;
         const double angle = 2 * M_PI * run / (kRuns - 1), off = isAsPlaced ? 0 : kOffMetres;
-        threads.emplace_back([&ends, run, angle, off] { ends[run] = handOver(off * std::cos(angle), off * std::sin(angle)); });
+        threads.emplace_back(
+            [&ends, run, angle, off] { ends[run] = handOver(off * std::cos(angle), off * std::sin(angle)); });
     }
     for (std::thread& thread : threads) thread.join();
     for (int run = 0; run < kRuns; ++run) {
         const HandedOver& end = ends[run];
         const std::string seen = std::to_string(run) + ": " + number(end.fromMiddleMetres) + " m from the middle, " +
-                                 number(end.fromGoalMetres) + " m from the goal, " + number(end.leansDegrees) + " degrees, " +
-                                 number(end.aboveGoalMetres) + " m above";
+                                 number(end.fromGoalMetres) + " m from the goal, " + number(end.leansDegrees) +
+                                 " degrees, " + number(end.aboveGoalMetres) + " m above";
         CHECK_MSG(end.fromMiddleMetres < 0.02, seen);
         CHECK_MSG(end.fromGoalMetres < 0.02 && end.leansDegrees < 1 && std::fabs(end.aboveGoalMetres) < 0.001, seen);
     }
@@ -140,8 +144,9 @@ bool isOverTable(Vec3 at, const SceneLayout& layout) {
 std::vector<std::string> testNames() {
     test("default worlds: there are thirteen, in the order of the page, and no folder is left out of it");
     const std::vector<std::string> names = SceneList("/nowhere", "/nowhere", kFolder).defaultNames;
-    CHECK(names == std::vector<std::string>({"Pick and place", "Stacking", "Open things", "Lifting test", "Slide test", "Sorting", "Big heap",
-                                             "Clear the table", "Cup and balls", "Dominoes", "Over the wall", "Tight spots", "Two arms"}));
+    CHECK(names == std::vector<std::string>({"Pick and place", "Stacking", "Open things", "Lifting test", "Slide test",
+                                             "Sorting", "Big heap", "Clear the table", "Cup and balls", "Dominoes",
+                                             "Over the wall", "Tight spots", "Two arms"}));
     size_t folders = 0;
     for (const auto& entry : std::filesystem::directory_iterator(kFolder)) folders += entry.is_directory();
     CHECK(folders == names.size());
@@ -151,7 +156,8 @@ std::vector<std::string> testNames() {
 
 void testWorldAddedToFolder() {
     test("default worlds: a folder with a world in it is enough to be listed, after those that have their place");
-    const std::filesystem::path folder = std::filesystem::temp_directory_path() / ("so101-default-worlds-" + std::to_string(getpid()));
+    const std::filesystem::path folder =
+        std::filesystem::temp_directory_path() / ("so101-default-worlds-" + std::to_string(getpid()));
     for (const std::string name : {"Zebra", "Sorting", "A new one", "Pick and place"}) {
         std::filesystem::create_directories(folder / name);
         std::filesystem::copy_file(kFolder / "Sorting" / "scene.xml", folder / name / "scene.xml");
@@ -164,7 +170,9 @@ void testWorldAddedToFolder() {
 
 void checkTableAndArm(const std::string& name, const SceneLayout& layout) {
     const Part& table = partCalled("table", layout);
-    CHECK_MSG(length(table.sizeMetres - kNewTableMetres) == 0 && table.isAnchored && std::string(materialOf(table)->name) == "Oak", name);
+    CHECK_MSG(length(table.sizeMetres - kNewTableMetres) == 0 && table.isAnchored &&
+                  std::string(materialOf(table)->name) == "Oak",
+              name);
     const Part& arm = partCalled("SO-101", layout);
     CHECK_MSG(arm.robot && arm.isAnchored && arm.upMetres == kNewTableMetres.z, name);
     CHECK_MSG(std::fabs(layout.floorZ - startScene().layout.floorZ) < 1e-12, number(layout.floorZ));
@@ -193,8 +201,8 @@ void testHowTheyArePlaced(const std::vector<std::string>& names) {
 
 void testStayingInPlace() {
     test("default worlds: all stays where it is after Play, but for the slide and the heap");
-    for (const std::string name : {"Pick and place", "Stacking", "Open things", "Sorting", "Clear the table", "Cup and balls", "Dominoes",
-                                   "Over the wall", "Tight spots"}) {
+    for (const std::string name : {"Pick and place", "Stacking", "Open things", "Sorting", "Clear the table",
+                                   "Cup and balls", "Dominoes", "Over the wall", "Tight spots"}) {
         PlayingWorld world(name);
         world.run(4);
         for (const std::string& thing : world.loose()) {
@@ -235,7 +243,8 @@ void testSlide() {
     world.run(6);
     for (const std::string name : {"wood block", "plastic block", "ice block"}) {
         const Vec3 at = world.at(name);
-        CHECK_MSG(std::fabs(world.metresOverTable(at) - kHalfBlockMetres) < 0.001 && isOverTable(at, world.layout), name + " " + words(at));
+        CHECK_MSG(std::fabs(world.metresOverTable(at) - kHalfBlockMetres) < 0.001 && isOverTable(at, world.layout),
+                  name + " " + words(at));
     }
     CHECK_MSG(world.moved("rubber block") < 0.002, number(world.moved("rubber block")));
 }
@@ -255,7 +264,8 @@ void testHeap() {
         onTable += isOnTable;
         piled += isOnTable && world.metresOverTable(at) > 0.03;
     }
-    CHECK_MSG(onTable >= things.size() * 9 / 10 && piled >= things.size() / 4, std::to_string(onTable) + " " + std::to_string(piled));
+    CHECK_MSG(onTable >= things.size() * 9 / 10 && piled >= things.size() / 4,
+              std::to_string(onTable) + " " + std::to_string(piled));
     world.run(2);
     for (size_t i = 0; i < things.size(); ++i) {
         const auto moved = [&] { return length(world.at(things[i]) - placesAtRest[i]); };
@@ -286,7 +296,8 @@ void printTimesOfDefaultWorlds() {
         const size_t slowest = std::max_element(leastOfRuns.begin(), leastOfRuns.end()) - leastOfRuns.begin();
         std::vector<double> inOrder = leastOfRuns;
         std::sort(inOrder.begin(), inOrder.end());
-        std::printf("%20s  %6zu  %7.3f  %7.3f  %9.2f\n", name.c_str(), things, inOrder[inOrder.size() / 2], leastOfRuns[slowest], slowest * kPictureSeconds);
+        std::printf("%20s  %6zu  %7.3f  %7.3f  %9.2f\n", name.c_str(), things, inOrder[inOrder.size() / 2],
+                    leastOfRuns[slowest], slowest * kPictureSeconds);
     }
 }
 

@@ -19,7 +19,9 @@ Mesh meshFrom(const std::vector<Triangle>& triangles) {
     Mesh mesh;
     for (const Triangle& t : triangles) {
         for (const Vec3& p : t) {
-            for (const double value : {p.x, p.y, p.z, 0.0, 0.0, 0.0}) mesh.vertices.push_back(static_cast<float>(value));
+            for (const double value : {p.x, p.y, p.z, 0.0, 0.0, 0.0}) {
+                mesh.vertices.push_back(static_cast<float>(value));
+            }
         }
     }
     setFacetNormalsAndBounds(mesh);
@@ -69,10 +71,14 @@ std::vector<Triangle> flatRingTriangles(double innerRadius, double outerRadius, 
     };
     const double low = -height / 2, high = height / 2;
     for (int i = 0; i < sides; ++i) {
-        quad(rim(i, outerRadius, low), rim(i + 1, outerRadius, low), rim(i + 1, outerRadius, high), rim(i, outerRadius, high));
-        quad(rim(i + 1, innerRadius, low), rim(i, innerRadius, low), rim(i, innerRadius, high), rim(i + 1, innerRadius, high));
-        quad(rim(i, innerRadius, high), rim(i, outerRadius, high), rim(i + 1, outerRadius, high), rim(i + 1, innerRadius, high));
-        quad(rim(i, outerRadius, low), rim(i, innerRadius, low), rim(i + 1, innerRadius, low), rim(i + 1, outerRadius, low));
+        quad(rim(i, outerRadius, low), rim(i + 1, outerRadius, low), rim(i + 1, outerRadius, high),
+             rim(i, outerRadius, high));
+        quad(rim(i + 1, innerRadius, low), rim(i, innerRadius, low), rim(i, innerRadius, high),
+             rim(i + 1, innerRadius, high));
+        quad(rim(i, innerRadius, high), rim(i, outerRadius, high), rim(i + 1, outerRadius, high),
+             rim(i + 1, innerRadius, high));
+        quad(rim(i, outerRadius, low), rim(i, innerRadius, low), rim(i + 1, innerRadius, low),
+             rim(i + 1, outerRadius, low));
     }
     return triangles;
 }
@@ -90,13 +96,17 @@ struct PlainBox {
 };
 
 Vec3 randomSize(Random& random, double longestMetres) {
-    return {random.between(0.01, longestMetres), random.between(0.01, longestMetres), random.between(0.01, longestMetres)};
+    return {random.between(0.01, longestMetres), random.between(0.01, longestMetres),
+            random.between(0.01, longestMetres)};
 }
 
 double separatingAxisGap(const PlainBox& a, const PlainBox& b) {
-    const auto axis = [](const PlainBox& box, int i) { return turned(box.place, {i == 0 ? 1.0 : 0, i == 1 ? 1.0 : 0, i == 2 ? 1.0 : 0}); };
+    const auto axis = [](const PlainBox& box, int i) {
+        return turned(box.place, {i == 0 ? 1.0 : 0, i == 1 ? 1.0 : 0, i == 2 ? 1.0 : 0});
+    };
     const auto reach = [&](const PlainBox& box, Vec3 along) {
-        const double width = std::fabs(dot(axis(box, 0), along)) * box.size.x + std::fabs(dot(axis(box, 1), along)) * box.size.y +
+        const double width = std::fabs(dot(axis(box, 0), along)) * box.size.x +
+                             std::fabs(dot(axis(box, 1), along)) * box.size.y +
                              std::fabs(dot(axis(box, 2), along)) * box.size.z;
         return width / 2;
     };
@@ -123,15 +133,15 @@ void testTwoBoxes() {
     const SolidPointer box = cubeOf4Centimetres();
 
     test("touching: two boxes may touch, side by side, on top of each other, and edge to edge");
-    for (const Vec3 beside : {Vec3{0.04, 0, 0}, Vec3{-0.04, 0.01, 0}, Vec3{0, 0.04, 0.02}, Vec3{0, 0, 0.04}, Vec3{0.013, 0.007, -0.04},
-                              Vec3{0.04, 0.04, 0}, Vec3{0.04, 0.04, 0.04}}) {
+    for (const Vec3 beside : {Vec3{0.04, 0, 0}, Vec3{-0.04, 0.01, 0}, Vec3{0, 0.04, 0.02}, Vec3{0, 0, 0.04},
+                              Vec3{0.013, 0.007, -0.04}, Vec3{0.04, 0.04, 0}, Vec3{0.04, 0.04, 0.04}}) {
         CHECK_MSG(!areInsideEachOther(placedAt(box, Vec3{}), placedAt(box, beside)), words(beside));
         CHECK_MSG(!areInsideEachOther(placedAt(box, beside), placedAt(box, Vec3{})), words(beside));
     }
 
     test("touching: boxes that go a hundredth of a millimetre and a bit into each other are found, also when all their faces line up");
-    for (const Vec3 beside : {Vec3{0.03998, 0, 0}, Vec3{0.02, 0, 0}, Vec3{0, -0.03998, 0}, Vec3{0, 0, 0.03998}, Vec3{0, 0, 0.01}, Vec3{},
-                              Vec3{0.03998, 0.03998, 0.03998}, Vec3{0.02, 0.02, 0}}) {
+    for (const Vec3 beside : {Vec3{0.03998, 0, 0}, Vec3{0.02, 0, 0}, Vec3{0, -0.03998, 0}, Vec3{0, 0, 0.03998},
+                              Vec3{0, 0, 0.01}, Vec3{}, Vec3{0.03998, 0.03998, 0.03998}, Vec3{0.02, 0.02, 0}}) {
         CHECK_MSG(areInsideEachOther(placedAt(box, Vec3{}), placedAt(box, beside)), words(beside));
         CHECK_MSG(areInsideEachOther(placedAt(box, beside), placedAt(box, Vec3{})), words(beside));
     }
@@ -146,8 +156,9 @@ void testTwoBoxes() {
 void testHollow() {
     test("touching: a thing in the hollow of a hollow one is free, but not in its wall, also if the file has its triangles the wrong way round");
     const SolidPointer small = cubeOf4Millimetres();
-    const std::vector<Triangle> hollow = joined(boxTriangles({-0.03, -0.03, -0.03}, {0.03, 0.03, 0.03}),
-                                                  turnedInsideOut(boxTriangles({-0.02, -0.02, -0.02}, {0.02, 0.02, 0.02})));
+    const std::vector<Triangle> hollow =
+        joined(boxTriangles({-0.03, -0.03, -0.03}, {0.03, 0.03, 0.03}),
+               turnedInsideOut(boxTriangles({-0.02, -0.02, -0.02}, {0.02, 0.02, 0.02})));
     for (const SolidPointer& thing : {solidOf(hollow), solidOf(turnedInsideOut(hollow))}) {
         CHECK(!areInsideEachOther(placedAt(thing, Vec3{}), placedAt(small, Vec3{0.01, 0, 0})));
         CHECK(!areInsideEachOther(placedAt(thing, Vec3{}), placedAt(small, Vec3{0.018, 0, 0})));
@@ -178,8 +189,9 @@ void testRodInRing() {
 void testFlatSheet() {
     test("touching: a flat sheet has no inside, but nothing goes through it");
     const SolidPointer small = cubeOf4Millimetres();
-    const SolidPointer sheet = solidOf(std::vector<Triangle>{{Vec3{-0.05, -0.05, 0}, Vec3{0.05, -0.05, 0}, Vec3{0.05, 0.05, 0}},
-                                                             {Vec3{-0.05, -0.05, 0}, Vec3{0.05, 0.05, 0}, Vec3{-0.05, 0.05, 0}}});
+    const SolidPointer sheet =
+        solidOf(std::vector<Triangle>{{Vec3{-0.05, -0.05, 0}, Vec3{0.05, -0.05, 0}, Vec3{0.05, 0.05, 0}},
+                                      {Vec3{-0.05, -0.05, 0}, Vec3{0.05, 0.05, 0}, Vec3{-0.05, 0.05, 0}}});
     CHECK(!areInsideEachOther(placedAt(sheet, Vec3{}), placedAt(small, Vec3{0, 0, 0.003})));
     CHECK(!areInsideEachOther(placedAt(sheet, Vec3{}), placedAt(small, Vec3{0, 0, 0.002})));
     CHECK(areInsideEachOther(placedAt(sheet, Vec3{}), placedAt(small, Vec3{0, 0, 0.0019})));
@@ -191,7 +203,8 @@ void testRandomBoxes() {
     int inside = 0, unsure = 0;
     for (int i = 0; i < 4000; ++i) {
         PlainBox a{randomSize(random, 0.1), anyTurn(random)};
-        PlainBox b{randomSize(random, 0.1), translation(random.direction() * random.between(0, 0.12)) * anyTurn(random)};
+        PlainBox b{randomSize(random, 0.1),
+                   translation(random.direction() * random.between(0, 0.12)) * anyTurn(random)};
         const double gap = separatingAxisGap(a, b);
         if (gap < 0 && gap > -4 * kTouchingGapMetres) {
             ++unsure;
@@ -201,7 +214,8 @@ void testRandomBoxes() {
         CHECK_MSG(found == (gap < 0), "pair " + std::to_string(i) + ", gap " + number(gap));
         inside += found;
     }
-    CHECK_MSG(inside > 1000 && inside < 3500 && unsure < 40, std::to_string(inside) + " inside, " + std::to_string(unsure) + " unsure");
+    CHECK_MSG(inside > 1000 && inside < 3500 && unsure < 40,
+              std::to_string(inside) + " inside, " + std::to_string(unsure) + " unsure");
 }
 
 void testStretch() {
@@ -249,7 +263,8 @@ void testRodMovingThroughRing() {
     test("moving: a rod goes down through a ring, and stops on it beside the hole");
     const SolidPointer ring = ringSolid(), rod = rodSolid();
     CHECK(!firstContact(placedAt(rod, Vec3{0, 0.002, 0.05}), {0, 0, -0.3}, placedAt(ring, Vec3{})));
-    const std::optional<Contact> onRing = firstContact(placedAt(rod, Vec3{0.02, 0, 0.05}), {0, 0, -0.3}, placedAt(ring, Vec3{}));
+    const std::optional<Contact> onRing =
+        firstContact(placedAt(rod, Vec3{0.02, 0, 0.05}), {0, 0, -0.3}, placedAt(ring, Vec3{}));
     CHECK(onRing.has_value());
     if (onRing) {
         CHECK_NEAR(onRing->shareOfWay * 0.3, 0.045 + kTouchingGapMetres, 1e-6);
@@ -263,19 +278,24 @@ void testRandomMoves() {
     int met = 0;
     for (int i = 0; i < 3000; ++i) {
         const PlainBox a{randomSize(random, 0.08), anyTurn(random)};
-        const PlainBox b{randomSize(random, 0.08), translation(random.direction() * random.between(0.06, 0.2)) * anyTurn(random)};
+        const PlainBox b{randomSize(random, 0.08),
+                         translation(random.direction() * random.between(0.06, 0.2)) * anyTurn(random)};
         if (separatingAxisGap(a, b) < 0.0001) continue;
         const Vec3 toOther = positionOf(b.place) - positionOf(a.place);
         const Vec3 way = toOther * random.between(0.3, 2) + random.direction() * random.between(0, 0.08);
-        const auto gapAt = [&](double share) { return separatingAxisGap({a.size, translation(way * share) * a.place}, b); };
-        const std::optional<Contact> first = firstContact(placedAt(boxSolid(a.size), a.place), way, placedAt(boxSolid(b.size), b.place));
+        const auto gapAt = [&](double share) {
+            return separatingAxisGap({a.size, translation(way * share) * a.place}, b);
+        };
+        const std::optional<Contact> first =
+            firstContact(placedAt(boxSolid(a.size), a.place), way, placedAt(boxSolid(b.size), b.place));
         const double end = first ? first->shareOfWay : 1;
         double narrowest = gapAt(0);
         for (int k = 1; k <= 200; ++k) narrowest = std::min(narrowest, gapAt(end * k / 200));
         CHECK_MSG(narrowest > -2 * kTouchingGapMetres, "pair " + std::to_string(i) + ", " + number(narrowest));
         if (!first) continue;
         ++met;
-        CHECK_MSG(std::fabs(gapAt(end)) < 2 * kTouchingGapMetres, "pair " + std::to_string(i) + ", " + number(gapAt(end)));
+        CHECK_MSG(std::fabs(gapAt(end)) < 2 * kTouchingGapMetres,
+                  "pair " + std::to_string(i) + ", " + number(gapAt(end)));
         CHECK_NEAR(length(first->away), 1, 1e-9);
         CHECK(dot(first->away, way) < 0);
         CHECK_MSG(separatingAxisGap({a.size, translation(way * end + first->away * 0.001) * a.place}, b) > 0.0005,
@@ -313,12 +333,17 @@ void testBigOnes() {
     const double apart = time([&] { CHECK(!areInsideEachOther(placedAt(ball, Vec3{}), beside(0.1001))); });
     const double touching = time([&] { CHECK(!areInsideEachOther(placedAt(ball, Vec3{}), beside(0.1))); });
     const double inside = time([&] { CHECK(areInsideEachOther(placedAt(ball, Vec3{}), beside(0.0995))); });
-    const double meeting = time([&] { CHECK(firstContact(beside(0.12), toward * -0.05, placedAt(ball, Vec3{})).has_value()); });
+    const double meeting =
+        time([&] { CHECK(firstContact(beside(0.12), toward * -0.05, placedAt(ball, Vec3{})).has_value()); });
     const double sliding = time([&] { firstContact(beside(0.1), {0.0128, -0.012, 0}, placedAt(ball, Vec3{})); });
     const double stretching = time([&] { Solid(*ball, {1, 1.1, 1}); });
-    std::printf("      made in %.0f ms, stretched in %.1f ms; apart %.3f, touching %.3f, inside %.3f, meeting %.3f, sliding %.3f ms\n",
-                makingSeconds * 1000, stretching, apart, touching, inside, meeting, sliding);
-    for (const double milliseconds : {apart, touching, inside, meeting, sliding}) CHECK_MSG(milliseconds < 30, number(milliseconds));
+    std::printf(
+        "      made in %.0f ms, stretched in %.1f ms; apart %.3f, touching %.3f, inside %.3f, "
+        "meeting %.3f, sliding %.3f ms\n",
+        makingSeconds * 1000, stretching, apart, touching, inside, meeting, sliding);
+    for (const double milliseconds : {apart, touching, inside, meeting, sliding}) {
+        CHECK_MSG(milliseconds < 30, number(milliseconds));
+    }
 }
 
 }

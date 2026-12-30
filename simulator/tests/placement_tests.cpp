@@ -61,7 +61,8 @@ Part flatRingPart(int id, const std::string& folder, double x, double y, double 
     for (int i = 0; i < kSides; ++i) {
         quad(rim(i, kOuter, 0), rim(i + 1, kOuter, 0), rim(i + 1, kOuter, kHeight), rim(i, kOuter, kHeight));
         quad(rim(i + 1, kInner, 0), rim(i, kInner, 0), rim(i, kInner, kHeight), rim(i + 1, kInner, kHeight));
-        quad(rim(i, kInner, kHeight), rim(i, kOuter, kHeight), rim(i + 1, kOuter, kHeight), rim(i + 1, kInner, kHeight));
+        quad(rim(i, kInner, kHeight), rim(i, kOuter, kHeight), rim(i + 1, kOuter, kHeight),
+             rim(i + 1, kInner, kHeight));
         quad(rim(i, kOuter, 0), rim(i, kInner, 0), rim(i + 1, kInner, 0), rim(i + 1, kOuter, 0));
     }
     const std::string path = folder + "/ring-part.stl";
@@ -123,9 +124,10 @@ void testManySmallDrags(Placement& placement) {
     SceneLayout crowd;
     for (int id = 1; id <= 12; ++id) {
         const PartShape shape = id % 3 == 0 ? PartShape::Ball : id % 3 == 1 ? PartShape::Box : PartShape::Cylinder;
-        Part part = partOf(id, shape, {random.between(0.02, 0.06), random.between(0.02, 0.06), random.between(0.02, 0.06)},
-                           ((id - 1) % 4) * 0.08, ((id - 1) / 4) * 0.08, 0,
-                           {random.between(-90, 90), random.between(-90, 90), random.between(-90, 90)});
+        Part part =
+            partOf(id, shape, {random.between(0.02, 0.06), random.between(0.02, 0.06), random.between(0.02, 0.06)},
+                   ((id - 1) % 4) * 0.08, ((id - 1) / 4) * 0.08, 0,
+                   {random.between(-90, 90), random.between(-90, 90), random.between(-90, 90)});
         crowd.parts.push_back(part);
     }
     int asFarAsAsked = 0, stopped = 0;
@@ -158,8 +160,9 @@ void testPuttingDown(Placement& placement, const std::string& folder) {
     CHECK(!placement.hangsInTheAir(standing, standing.parts[1]));
 
     test("placing: on a slope and on a ball too");
-    const SceneLayout slope = layoutOf({partOf(1, PartShape::Ball, kCube, 0, 0, 0.3), boxOf(2, {0.2, 0.2, 0.02}, 0, 0, 0, {30, 0, 0}),
-                                        partOf(3, PartShape::Ball, {0.1, 0.1, 0.1}, 0.4, 0), boxOf(4, kCube, 0.42, 0, 0.3)});
+    const SceneLayout slope =
+        layoutOf({partOf(1, PartShape::Ball, kCube, 0, 0, 0.3), boxOf(2, {0.2, 0.2, 0.02}, 0, 0, 0, {30, 0, 0}),
+                  partOf(3, PartShape::Ball, {0.1, 0.1, 0.1}, 0.4, 0), boxOf(4, kCube, 0.42, 0, 0.3)});
     for (const size_t i : {size_t(0), size_t(3)}) {
         const Placement::StraightWay way = placement.straightWay(slope, slope.parts[i], {0, 0, -0.3});
         CHECK(way.stoppedBy == slope.parts[i == 0 ? 1 : 2].id);
@@ -192,7 +195,8 @@ void testBallInContainer(Placement& placement) {
         CHECK_NEAR(let.done.z, wall - 0.1, kTouchingGapMetres);
         CHECK(let.stoppedBy == 1);
         const SceneLayout in = with(above, movedBy(above.parts[1], let.done));
-        CHECK(placement.insideEachOther(in).empty() && !placement.hindrance(above, in) && !placement.hangsInTheAir(in, in.parts[1]));
+        CHECK(placement.insideEachOther(in).empty() && !placement.hindrance(above, in) &&
+              !placement.hangsInTheAir(in, in.parts[1]));
         const Vec3 toWall = placement.levelWay(in, in.parts[1], {0.1, 0, 0});
         const double kHalfContainer = 0.035, kBallRadius = 0.015, kBallStartsAt = 0.005;
         CHECK_NEAR(toWall.x, kHalfContainer - wall - kBallRadius - kBallStartsAt, 0.0001);
@@ -242,8 +246,10 @@ void testRefusals(Placement& placement) {
     expect(movedBy(before.parts[2], {-0.5, 0, 0.041}), std::nullopt);
 
     test("placing: a small thing cannot be put into the middle of a big one either");
-    const SceneLayout big = layoutOf({partOf(1, PartShape::Ball, {0.3, 0.3, 0.3}, 0, 0), boxOf(2, kCube, 0.4, 0, 0.13)});
-    const std::optional<Placement::Pair> pair = placement.hindrance(big, with(big, movedBy(big.parts[1], {-0.4, 0, 0})));
+    const SceneLayout big =
+        layoutOf({partOf(1, PartShape::Ball, {0.3, 0.3, 0.3}, 0, 0), boxOf(2, kCube, 0.4, 0, 0.13)});
+    const std::optional<Placement::Pair> pair =
+        placement.hindrance(big, with(big, movedBy(big.parts[1], {-0.4, 0, 0})));
     CHECK(pair && pair->partId == 2 && pair->otherId == 1);
 }
 
@@ -285,8 +291,9 @@ void testFreePlaces(Placement& placement) {
 
 void testOverlaps(Placement& placement) {
     test("placing: things that are inside each other already are found, and stay until they are dragged");
-    const SceneLayout layout = layoutOf({boxOf(1, kCube, 0, 0), boxOf(2, kCube, 0.03, 0), boxOf(3, kCube, 0.2, 0),
-                                         boxOf(4, kCube, 0.35, 0), partOf(5, PartShape::Ball, {0.01, 0.01, 0.01}, 0.35, 0, 0.01)});
+    const SceneLayout layout =
+        layoutOf({boxOf(1, kCube, 0, 0), boxOf(2, kCube, 0.03, 0), boxOf(3, kCube, 0.2, 0), boxOf(4, kCube, 0.35, 0),
+                  partOf(5, PartShape::Ball, {0.01, 0.01, 0.01}, 0.35, 0, 0.01)});
     const std::vector<Placement::Pair> found = placement.insideEachOther(layout);
     CHECK_MSG(found.size() == 2, std::to_string(found.size()));
     if (found.size() == 2) {
@@ -318,8 +325,8 @@ void testFreedInSmallSteps(Placement& placement) {
     Random random(92);
     int freed = 0;
     for (int trial = 0; trial < 60; ++trial) {
-        SceneLayout pair = layoutOf({partOf(1, trial % 2 ? PartShape::Box : PartShape::Cylinder, {0.06, 0.05, 0.04}, 0, 0, 0,
-                                            {0, 0, random.between(0, 90)}),
+        SceneLayout pair = layoutOf({partOf(1, trial % 2 ? PartShape::Box : PartShape::Cylinder, {0.06, 0.05, 0.04}, 0,
+                                            0, 0, {0, 0, random.between(0, 90)}),
                                      partOf(2, trial % 3 ? PartShape::Box : PartShape::Ball, {0.05, 0.04, 0.04},
                                             random.between(-0.03, 0.03), random.between(-0.03, 0.03), 0)});
         if (placement.insideEachOther(pair).empty()) continue;
@@ -378,7 +385,8 @@ void testRobotBesideThings(Placement& placement, const TestArm& testArm) {
     SceneLayout alikeHigh = layout;
     alikeHigh.find(kSecondId)->upMetres = alikeHigh.arm()->upMetres;
     const Vec3 way = placement.levelWay(alikeHigh, *alikeHigh.find(kSecondId), toFirst);
-    CHECK_MSG(length(way) < length(toFirst) - 0.03, "it went " + number(length(way)) + " of " + number(length(toFirst)));
+    CHECK_MSG(length(way) < length(toFirst) - 0.03,
+              "it went " + number(length(way)) + " of " + number(length(toFirst)));
     CHECK(placement.insideEachOther(with(alikeHigh, movedBy(*alikeHigh.find(kSecondId), way))).empty());
 }
 
@@ -390,8 +398,8 @@ void testRaisedArm(Placement& placement, const TestArm& testArm) {
     const std::vector<double> raisedJoints = modelJointsFor(testArm.arm, raised);
     placement.setArmJoints(raisedJoints);
     SceneLayout layout = startingLayout(testArm.robot);
-    const Vec3 gripperTip =
-        transformPoint(worldFromPart(*layout.arm(), 0), tipPosition(testArm.arm, testArm.robot->linkPoses(raisedJoints)));
+    const Vec3 gripperTip = transformPoint(worldFromPart(*layout.arm(), 0),
+                                           tipPosition(testArm.arm, testArm.robot->linkPoses(raisedJoints)));
     layout.parts.push_back(boxOf(kBoxId, {0.03, 0.03, 0.03}, gripperTip.x - 0.03, gripperTip.y + 0.2, 0.03));
     CHECK(placement.insideEachOther(layout).empty());
     CHECK_NEAR(placement.levelWay(layout, *layout.find(kBoxId), {0, -0.2, 0}).y, -0.2, 1e-9);
@@ -448,8 +456,10 @@ void testClimbing(Placement& placement) {
     CHECK_NEAR(inOneGo.upMetres, 0, kTouchingGapMetres);
 
     test("placing: 5 cm are low, and what is higher stops it");
-    CHECK_NEAR(draggedTo(layoutOf({boxOf(1, kCube, 0, 0), boxOf(2, kStep, 0.1, 0)}), 0.1, drag).upMetres, 0.05, kTouchingGapMetres);
-    CHECK_NEAR(draggedTo(layoutOf({boxOf(1, kCube, 0, 0), boxOf(2, kTooHigh, 0.1, 0)}), 0.1, drag).xMetres, 0.06, kTouchingGapMetres);
+    CHECK_NEAR(draggedTo(layoutOf({boxOf(1, kCube, 0, 0), boxOf(2, kStep, 0.1, 0)}), 0.1, drag).upMetres, 0.05,
+               kTouchingGapMetres);
+    CHECK_NEAR(draggedTo(layoutOf({boxOf(1, kCube, 0, 0), boxOf(2, kTooHigh, 0.1, 0)}), 0.1, drag).xMetres, 0.06,
+               kTouchingGapMetres);
 
     test("placing: a thing that hangs stays as high as it is, and a table climbs onto nothing");
     const SceneLayout hanging = layoutOf({boxOf(1, kCube, 0, 0, 0.02), boxOf(2, kCube, 0.1, 0)});
@@ -464,7 +474,8 @@ void testClimbing(Placement& placement) {
 void testDraggedOffTable(Placement& placement) {
     test("placing: a thing that is dragged off a high table keeps the height of its top, however many steps it takes past the rounded edge");
     for (const double step : {0.0005, 0.001, 0.003, 0.02}) {
-        SceneLayout edge = layoutOf({boxOf(1, kCube, 0, -0.3, 0.3), partOf(2, PartShape::Table, {0.9, 0.7, 0.3}, 0, 0)});
+        SceneLayout edge =
+            layoutOf({boxOf(1, kCube, 0, -0.3, 0.3), partOf(2, PartShape::Table, {0.9, 0.7, 0.3}, 0, 0)});
         const Placement::Drag offTheTable = placement.beginDrag(edge, edge.parts[0]);
         CHECK(offTheTable.climbs);
         const double kBeyondTheEdgeY = -0.42;
@@ -480,15 +491,17 @@ void testDraggedOffTable(Placement& placement) {
 
 void testLandingWherePointed(Placement& placement) {
     test("placing: a new thing lands on what is pointed at, and in a cup or a bin also from its wall");
-    const SceneLayout bench = layoutOf({partOf(2, PartShape::Table, {0.6, 0.4, 0.03}, 0, 0), boxOf(3, kCube, 0.1, 0, 0.03),
-                                        partOf(4, PartShape::Bin, {0.14, 0.12, 0.05}, -0.1, 0, 0.03)});
+    const SceneLayout bench =
+        layoutOf({partOf(2, PartShape::Table, {0.6, 0.4, 0.03}, 0, 0), boxOf(3, kCube, 0.1, 0, 0.03),
+                  partOf(4, PartShape::Bin, {0.14, 0.12, 0.05}, -0.1, 0, 0.03)});
     const auto landed = [&](Vec3 at) { return placement.landingInside(bench, boxOf(1, kCube, at.x, at.y, at.z)); };
     CHECK_NEAR(landed({0, 0.1, 0.03}).part.upMetres, 0.03, 0);
     CHECK_NEAR(landed({0.1, 0, 0.07}).part.upMetres, 0.07, kTouchingGapMetres);
     CHECK_NEAR(landed({0.5, 0, 0}).part.upMetres, 0, 0);
     for (const Vec3 at : {Vec3{-0.1, 0, 0.033}, Vec3{-0.1, -0.06, 0.05}, Vec3{-0.031, 0, 0.08}}) {
         const Placement::Landing in = landed(at);
-        CHECK_MSG(!in.inTheWay && in.part.upMetres > 0.03 && in.part.upMetres < 0.04, words({in.part.xMetres, in.part.yMetres, in.part.upMetres}));
+        CHECK_MSG(!in.inTheWay && in.part.upMetres > 0.03 && in.part.upMetres < 0.04,
+                  words({in.part.xMetres, in.part.yMetres, in.part.upMetres}));
         SceneLayout withLanded = bench;
         withLanded.parts.push_back(in.part);
         CHECK(placement.insideEachOther(withLanded).empty());

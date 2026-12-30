@@ -17,12 +17,14 @@ inline std::vector<PlacedShape> placedShapesOf(const std::vector<physics::Piece>
 }
 
 inline double metresOutside(const PlacedShape& boxOrCylinder, Vec3 point) {
-    const Vec3 at = (opposite(boxOrCylinder.pose) * physics::Pose{point, {}}).position, half = boxOrCylinder.shape->half;
+    const Vec3 at = (opposite(boxOrCylinder.pose) * physics::Pose{point, {}}).position,
+               half = boxOrCylinder.shape->half;
     const double x = std::max(std::fabs(at.x) - half.x, 0.0), y = std::max(std::fabs(at.y) - half.y, 0.0);
     const double z = std::max(std::fabs(at.z) - half.z, 0.0);
     if (boxOrCylinder.shape->kind == physics::Shape::Kind::Box) return length({x, y, z});
     return std::hypot(std::max(std::hypot(at.x, at.y) - half.x, 0.0), z);
 }
+
 inline double metresOutside(const std::vector<PlacedShape>& pieces, Vec3 point) {
     double least = 1e300;
     for (const PlacedShape& piece : pieces) least = std::min(least, metresOutside(piece, point));
@@ -36,13 +38,16 @@ struct SurfacePoint {
 inline int stepsOver(double halfSide, double spacing) {
     return std::max(1, static_cast<int>(std::ceil(2 * halfSide / spacing)));
 }
+
 inline double positionOfStep(int step, int steps, double halfSide) { return (2.0 * step / steps - 1) * halfSide; }
 
-inline void addFlatFacesAcross(int axis, const physics::Shape& boxOrCylinder, double spacing, std::vector<SurfacePoint>& points) {
+inline void addFlatFacesAcross(int axis, const physics::Shape& boxOrCylinder, double spacing,
+                               std::vector<SurfacePoint>& points) {
     const Vec3 half = boxOrCylinder.half;
     const bool isBox = boxOrCylinder.kind == physics::Shape::Kind::Box;
     const int u = (axis + 1) % 3, v = (axis + 2) % 3;
-    const int stepsAlongU = stepsOver(alongAxis(half, u), spacing), stepsAlongV = stepsOver(alongAxis(half, v), spacing);
+    const int stepsAlongU = stepsOver(alongAxis(half, u), spacing),
+              stepsAlongV = stepsOver(alongAxis(half, v), spacing);
     for (const double side : {-1.0, 1.0}) {
         for (int i = 0; i <= stepsAlongU; ++i) {
             for (int k = 0; k <= stepsAlongV; ++k) {
@@ -64,7 +69,8 @@ inline void addRoundSide(const physics::Shape& cylinder, double spacing, std::ve
         const double angle = i * M_PI / (kStepsAround / 2);
         const Vec3 outward{std::cos(angle), std::sin(angle), 0};
         for (int k = 0; k <= stepsUp; ++k) {
-            points.push_back({outward * cylinder.half.x + Vec3{0, 0, positionOfStep(k, stepsUp, cylinder.half.z)}, outward});
+            points.push_back(
+                {outward * cylinder.half.x + Vec3{0, 0, positionOfStep(k, stepsUp, cylinder.half.z)}, outward});
         }
     }
 }
@@ -100,11 +106,14 @@ inline double metresFromTriangle(Vec3 point, const Triangle& t) {
         const bool isOverTriangle = shareOfAb >= 0 && shareOfAc >= 0 && shareOfAb + shareOfAc <= 1;
         if (isOverTriangle) return std::fabs(dot(way, normal)) / std::sqrt(normalSquared);
     }
-    return std::min({metresFromSegment(point, t[0], t[1]), metresFromSegment(point, t[1], t[2]), metresFromSegment(point, t[2], t[0])});
+    return std::min({metresFromSegment(point, t[0], t[1]), metresFromSegment(point, t[1], t[2]),
+                     metresFromSegment(point, t[2], t[0])});
 }
+
 struct Mismatch {
     double drawnOutsideShapesMetres = 0, shapesFromDrawnMetres = 0;
 };
+
 inline Mismatch mismatchBetween(const std::vector<physics::Piece>& pieces, const Mesh& mesh) {
     const double kDrawnSpacingMetres = 0.004, kShapeSpacingMetres = 0.012, kJustOutsideMetres = 1e-5;
     Mismatch mismatch;
@@ -117,7 +126,9 @@ inline Mismatch mismatchBetween(const std::vector<physics::Piece>& pieces, const
     for (const PlacedShape& shape : shapes) {
         for (const SurfacePoint& point : surfacePointsOf(shape, kShapeSpacingMetres)) {
             const Vec3 justOutside = point.at + point.outward * kJustOutsideMetres;
-            const auto coversIt = [&](const PlacedShape& other) { return &other != &shape && metresOutside(other, justOutside) == 0; };
+            const auto coversIt = [&](const PlacedShape& other) {
+                return &other != &shape && metresOutside(other, justOutside) == 0;
+            };
             if (std::any_of(shapes.begin(), shapes.end(), coversIt)) continue;
             double least = 1e300;
             for (const Triangle& triangle : drawn) least = std::min(least, metresFromTriangle(point.at, triangle));
@@ -130,11 +141,14 @@ inline Mismatch mismatchBetween(const std::vector<physics::Piece>& pieces, const
 struct MeshFaults {
     long openEdges = 0, wrongNormals = 0;
 };
+
 inline MeshFaults meshFaultsOf(const Mesh& mesh) {
     using Corner = std::array<float, 3>;
     MeshFaults faults;
     std::map<std::array<Corner, 2>, int> timesForthMinusBack;
-    const auto keyOf = [](Vec3 at) { return Corner{static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z)}; };
+    const auto keyOf = [](Vec3 at) {
+        return Corner{static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z)};
+    };
     for (size_t t = 0; t < mesh.triangleCount(); ++t) {
         const Triangle corners = triangleAt(mesh, t);
         const Vec3 faceNormal = cross(corners[1] - corners[0], corners[2] - corners[0]);

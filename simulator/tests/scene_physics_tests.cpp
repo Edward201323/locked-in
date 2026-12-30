@@ -14,7 +14,8 @@ const double kPictureSeconds = 1.0 / 60;
 
 Vec3 cube(double side) { return {side, side, side}; }
 
-Part partOf(int id, PartShape shape, Vec3 sizeMetres, double x, double y, double up, const PartMaterial& material = kPlastic) {
+Part partOf(int id, PartShape shape, Vec3 sizeMetres, double x, double y, double up,
+            const PartMaterial& material = kPlastic) {
     Part part;
     part.id = id;
     part.name = "part " + std::to_string(id);
@@ -40,9 +41,11 @@ Part slopeOf(int id, double degrees, const PartMaterial& material = kPlastic) {
     plate.upMetres = kMiddleUpMetres - reachMetres(plate, {0, 0, -1});
     return plate;
 }
+
 Part onSlope(Part part, const Part& slope, double along, double across) {
     part.turnDegrees = slope.turnDegrees;
-    const Vec3 at = transformPoint(worldFromPart(slope, 0), {along, across, slope.sizeMetres.z / 2 + part.sizeMetres.z / 2});
+    const Vec3 at =
+        transformPoint(worldFromPart(slope, 0), {along, across, slope.sizeMetres.z / 2 + part.sizeMetres.z / 2});
     part.xMetres = at.x;
     part.yMetres = at.y;
     part.upMetres = at.z - reachMetres(part, {0, 0, -1});
@@ -76,7 +79,9 @@ Fallen letFall(const SceneLayout& layout, double seconds) {
     }
     fallen.physics.play(layout);
     for (const Part& part : layout.parts) fallen.placed[part.id] = worldFromPart(part, layout.floorZ);
-    for (long picture = std::lround(seconds / kPictureSeconds); picture > 0; --picture) fallen.physics.letTimePass(kPictureSeconds);
+    for (long picture = std::lround(seconds / kPictureSeconds); picture > 0; --picture) {
+        fallen.physics.letTimePass(kPictureSeconds);
+    }
     return fallen;
 }
 
@@ -85,7 +90,8 @@ void testFalling() {
     for (const GravityOfPlace& place : kGravityOfPlaces) {
         if (place.metresPerSecond2 == 0) continue;
         const double kFloorZ = -0.02, kFallMetres = 0.3, kBallRadius = 0.02;
-        SceneLayout layout{kFloorZ, {partOf(1, PartShape::Ball, cube(0.04), 0.1, 0.2, kFallMetres)}, place.metresPerSecond2};
+        SceneLayout layout{
+            kFloorZ, {partOf(1, PartShape::Ball, cube(0.04), 0.1, 0.2, kFallMetres)}, place.metresPerSecond2};
         layout.parts[0].bounce = 0;
         ScenePhysics physics;
         physics.play(layout);
@@ -97,7 +103,8 @@ void testFalling() {
     }
 
     test("scene physics: with no gravity nothing moves");
-    SceneLayout inSpace{0, {partOf(1, PartShape::Box, cube(0.04), 0, 0, 0.3), partOf(2, PartShape::Ball, cube(0.04), 0, 0, 0)}, 0};
+    SceneLayout inSpace{
+        0, {partOf(1, PartShape::Box, cube(0.04), 0, 0, 0.3), partOf(2, PartShape::Ball, cube(0.04), 0, 0, 0)}, 0};
     const Fallen floating = letFall(inSpace, 3);
     CHECK(floating.movedMetres(1) == 0 && floating.movedMetres(2) < 1e-6);
 
@@ -170,7 +177,8 @@ void testTipping() {
         const Part slope = slopeOf(1, degrees, kRubber);
         const Part tall = onSlope(partOf(2, PartShape::Box, {width, width, height}, 0, 0, 0, kRubber), slope, 0, 0);
         const double turned = letFall({0, {slope, tall}, 9.8}, 3).turnedDegrees(2);
-        CHECK_MSG(degreesPastTipping < 0 ? turned < 0.5 : turned > 45, number(degrees) + " degrees: turned by " + number(turned));
+        CHECK_MSG(degreesPastTipping < 0 ? turned < 0.5 : turned > 45,
+                  number(degrees) + " degrees: turned by " + number(turned));
     }
 }
 
@@ -180,8 +188,8 @@ SceneLayout heap() {
     const PartShape shapes[] = {PartShape::Box, PartShape::Ball, PartShape::Cylinder};
     const PartMaterial materials[] = {kPlastic, kWood, kMetal, kRubber};
     for (int i = 0; i < 9; ++i) {
-        Part part = partOf(3 + i, shapes[i % 3], {0.04, 0.05, 0.06}, 0.03 * (i % 4) - 0.2, 0.02 * (i % 3) - 0.02, 0.5 + 0.07 * i,
-                           materials[i % 4]);
+        Part part = partOf(3 + i, shapes[i % 3], {0.04, 0.05, 0.06}, 0.03 * (i % 4) - 0.2, 0.02 * (i % 3) - 0.02,
+                           0.5 + 0.07 * i, materials[i % 4]);
         if (part.shape == PartShape::Ball) part.sizeMetres = cube(0.05);
         part.turnDegrees = {20.0 * i, 35.0 * i, 10.0 * i};
         layout.parts.push_back(part);
@@ -218,7 +226,9 @@ void testTimeSpeedPauseStepAndReset(const SceneLayout& layout) {
     for (int i = 0; i < 30; ++i) slow.letTimePass(kPictureSeconds);
     CHECK_NEAR(slow.seconds(), 0.25, 1e-9);
     const Fallen quarter = letFall(layout, 0.25);
-    for (const auto& [id, place] : slow.moved()) CHECK_VEC(middleOf(place), middleOf(quarter.physics.moved().at(id)), 1e-9);
+    for (const auto& [id, place] : slow.moved()) {
+        CHECK_VEC(middleOf(place), middleOf(quarter.physics.moved().at(id)), 1e-9);
+    }
     slow.pause();
     const PartPlaces paused = slow.moved();
     const double clock = slow.seconds();
@@ -234,7 +244,9 @@ void testTimeSpeedPauseStepAndReset(const SceneLayout& layout) {
         CHECK(stepped.isOn() && !stepped.isPlaying());
         CHECK_NEAR(stepped.seconds(), i * kPictureSeconds, 1e-12);
     }
-    for (const auto& [id, place] : stepped.moved()) CHECK_VEC(middleOf(place), middleOf(quarter.physics.moved().at(id)), 1e-9);
+    for (const auto& [id, place] : stepped.moved()) {
+        CHECK_VEC(middleOf(place), middleOf(quarter.physics.moved().at(id)), 1e-9);
+    }
 
     test("scene physics: after Reset nothing of the run is left, and the layout is as it was placed");
     stepped.reset();
@@ -254,7 +266,8 @@ void testPartsInsideEachOther() {
     test("scene physics: parts that are inside each other are not thrown about");
     SceneLayout inside{0, {}, 9.8};
     for (int i = 0; i < 6; ++i) {
-        inside.parts.push_back(partOf(i + 1, i % 2 ? PartShape::Cylinder : PartShape::Box, cube(0.05), 0.005 * i, 0.003 * i, 0.002 * i));
+        inside.parts.push_back(
+            partOf(i + 1, i % 2 ? PartShape::Cylinder : PartShape::Box, cube(0.05), 0.005 * i, 0.003 * i, 0.002 * i));
     }
     inside.parts.push_back(partOf(7, PartShape::Table, {0.3, 0.3, 0.03}, 0, 0, 0.01, kTableTop));
     inside.parts.back().isAnchored = true;
@@ -317,7 +330,8 @@ void testBoxFromFile(const std::string& folder) {
         const physics::ShapePtr plain = physics::box(stretched.sizeMetres);
         CHECK_NEAR(mass.kg / plain->volume, 1, 1e-6);
         CHECK_MSG(length(mass.centre) < 1e-8, words(mass.centre));
-        const double off = differenceBetween(mass.inertia, plain->inertiaPerDensity) / length(plain->inertiaPerDensity.x);
+        const double off =
+            differenceBetween(mass.inertia, plain->inertiaPerDensity) / length(plain->inertiaPerDensity.x);
         CHECK_MSG(off < 1e-5, number(off));
         CHECK_NEAR(massKg(stretched) / (plain->volume * kPlastic.densityKgPerM3), 1, 1e-6);
     }
@@ -343,7 +357,8 @@ void testWeightOfFiles(const std::string& folder) {
         const Vec3 middleOfL{0.04, 0.015, 0.04};
         return physics::movedBy({arm->volume, {}, arm->inertiaPerDensity}, {(low + high) * 0.5 - middleOfL, {}});
     };
-    const physics::Mass wanted = physics::together(armOf({0, 0, 0}, {0.08, 0.03, 0.02}), armOf({0, 0, 0.02}, {0.02, 0.03, 0.08}));
+    const physics::Mass wanted =
+        physics::together(armOf({0, 0, 0}, {0.08, 0.03, 0.02}), armOf({0, 0, 0.02}, {0.02, 0.03, 0.08}));
     const StlBody& body = l.stl->body.get();
     CHECK_NEAR(body.massPerDensity.kg / wanted.kg, 1, 1e-6);
     CHECK_MSG(length(body.massPerDensity.centre - wanted.centre) < 1e-8, words(body.massPerDensity.centre));
@@ -368,18 +383,22 @@ void testWeightOfFiles(const std::string& folder) {
     const int kTrianglesOfTwoOppositeSides = 4;
     tube.erase(tube.begin(), tube.begin() + kTrianglesOfTwoOppositeSides);
     CHECK_NEAR(massShareOfHull(partOfFile(1, tube, folder)), 1, 1e-12);
-    const std::vector<Triangle> sheet = {{Vec3{0, 0, 0}, Vec3{50, 0, 0}, Vec3{50, 50, 0}}, {Vec3{0, 0, 0}, Vec3{50, 50, 0}, Vec3{0, 50, 0}}};
+    const std::vector<Triangle> sheet = {{Vec3{0, 0, 0}, Vec3{50, 0, 0}, Vec3{50, 50, 0}},
+                                         {Vec3{0, 0, 0}, Vec3{50, 50, 0}, Vec3{0, 50, 0}}};
     const Part flat = partOfFile(1, sheet, folder);
     CHECK_NEAR(massKg(flat), 0.05 * 0.05 * 0.001 * kPlastic.densityKgPerM3, 1e-9);
     const Fallen landed = letFall({0, {flat}, 9.8}, 2);
-    CHECK_MSG(landed.movedMetres(1) < 0.001 && landed.turnedDegrees(1) < 0.5, words(middleOf(landed.physics.moved().at(1))));
+    CHECK_MSG(landed.movedMetres(1) < 0.001 && landed.turnedDegrees(1) < 0.5,
+              words(middleOf(landed.physics.moved().at(1))));
 }
 
 const int kSidesOfCup = 64;
 
 std::vector<Triangle> cupTrianglesInMillimetres() {
     const double kRadius = 35, kInnerRadius = 32.5, kHeight = 80, kFloor = 3;
-    return turnedRound({{0, 0}, {kRadius, 0}, {kRadius, kHeight}, {kInnerRadius, kHeight}, {kInnerRadius, kFloor}, {0, kFloor}}, kSidesOfCup);
+    return turnedRound(
+        {{0, 0}, {kRadius, 0}, {kRadius, kHeight}, {kInnerRadius, kHeight}, {kInnerRadius, kFloor}, {0, kFloor}},
+        kSidesOfCup);
 }
 
 const Part& cupFromFile(const std::string& folder) {
@@ -413,7 +432,8 @@ void testBallInCup(const std::string& folder) {
             const Fallen dropped = letFall({-0.2, {container, ball}, 9.8}, 3);
             const Vec3 inside = middleOf(dropped.physics.moved().at(2)) - Vec3{0.1, -0.05, -0.2};
             CHECK_NEAR(inside.z, wallMetres(container) + 0.015, 0.0005);
-            CHECK_MSG(std::fabs(inside.x) < size.x / 2 - 0.017 && std::fabs(inside.y) < size.y / 2 - 0.017, words(inside));
+            CHECK_MSG(std::fabs(inside.x) < size.x / 2 - 0.017 && std::fabs(inside.y) < size.y / 2 - 0.017,
+                      words(inside));
             CHECK_MSG(dropped.movedMetres(1) < 0.0005, number(dropped.movedMetres(1)));
         }
     }
@@ -545,10 +565,12 @@ Sweep sweepAcrossTable(const std::optional<Part>& box) {
         const std::vector<double> lead = sweptAcrossTable(i * kPictureSeconds);
         sweep.physics.leadArm({lead, false});
         sweep.physics.letTimePass(kPictureSeconds);
-        sweep.farthestBehindDegrees = std::max(sweep.farthestBehindDegrees, degreesApart(*sweep.physics.armJoints(), lead));
+        sweep.farthestBehindDegrees =
+            std::max(sweep.farthestBehindDegrees, degreesApart(*sweep.physics.armJoints(), lead));
     }
     if (box && !box->isAnchored) {
-        sweep.boxMovedMetres = length(middleOf(sweep.physics.moved().at(kBoxId)) - middleOf(worldFromPart(*box, layout.floorZ)));
+        sweep.boxMovedMetres =
+            length(middleOf(sweep.physics.moved().at(kBoxId)) - middleOf(worldFromPart(*box, layout.floorZ)));
     }
     return sweep;
 }
@@ -651,10 +673,14 @@ void testPickingUp() {
             for (size_t k = 0; k < degrees.size(); ++k) degrees[k] = from[k] * (1 - share) + to[k] * share;
             hand.lead(degrees);
             hand.physics.letTimePass(kPictureSeconds);
-            if (key > kDropped) CHECK_MSG(hand.isBallInCup(), "key " + number(key) + ": " + words(hand.ballInAxesOfCup()));
+            if (key > kDropped) {
+                CHECK_MSG(hand.isBallInCup(), "key " + number(key) + ": " + words(hand.ballInAxesOfCup()));
+            }
         }
         if (key == kPickedUp) CHECK_MSG(hand.ballOverTable() > 0.06, number(hand.ballOverTable()));
-        if (key == kDropped) CHECK_MSG(hand.isBallInCup() && hand.cupOverTable() < 0.0005, words(hand.ballInAxesOfCup()));
+        if (key == kDropped) {
+            CHECK_MSG(hand.isBallInCup() && hand.cupOverTable() < 0.0005, words(hand.ballInAxesOfCup()));
+        }
         if (key == kLifted || key == kCarried) CHECK_MSG(hand.cupOverTable() > 0.03, number(hand.cupOverTable()));
     }
     const Vec3 end = hand.cup();
@@ -667,7 +693,8 @@ void testSameMotionAgain(const Sweep& pushing) {
     test("scene physics: the same start and the same lead give the arm and the box the same motion, to the last bit");
     const Sweep again = sweepAcrossTable(boxOf50Grams());
     CHECK(isSame(*again.physics.armJoints(), *pushing.physics.armJoints()));
-    CHECK(isSamePlace(again.physics.moved().at(kBoxId), pushing.physics.moved().at(kBoxId)) && again.boxMovedMetres == pushing.boxMovedMetres);
+    CHECK(isSamePlace(again.physics.moved().at(kBoxId), pushing.physics.moved().at(kBoxId)) &&
+          again.boxMovedMetres == pushing.boxMovedMetres);
 }
 
 void testMeasuredArm() {
@@ -675,7 +702,8 @@ void testMeasuredArm() {
     test("scene physics: an arm that is measured is where it is measured, has no loads, and pushes all the same");
     SceneLayout layout = scene.layout;
     layout.parts.push_back(boxInTheWay());
-    layout.parts.push_back(anchored(partOf(78, PartShape::Box, {0.04, 0.04, 0.05}, 0.27, 0.05, layout.arm()->upMetres)));
+    layout.parts.push_back(
+        anchored(partOf(78, PartShape::Box, {0.04, 0.04, 0.05}, 0.27, 0.05, layout.arm()->upMetres)));
     ScenePhysics physics;
     physics.leadArm({sweptAcrossTable(0), true});
     physics.play(layout);

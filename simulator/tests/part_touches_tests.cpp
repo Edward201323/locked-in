@@ -37,6 +37,7 @@ Part anchored(Part part) {
 struct BlockOnSlope {
     Part plate, block;
 };
+
 BlockOnSlope blockOnSlopeOf(double degrees, const PartMaterial& plateMaterial, const PartMaterial& blockMaterial) {
     BlockOnSlope slope{anchored(partOf(kSlopeId, PartShape::Box, {0.8, 0.3, 0.04}, {}, plateMaterial)),
                        partOf(kBlockOnSlopeId, PartShape::Box, {0.05, 0.05, 0.03}, {}, blockMaterial)};
@@ -48,8 +49,11 @@ BlockOnSlope blockOnSlopeOf(double degrees, const PartMaterial& plateMaterial, c
     slope.block.upMetres = middleOfBlock.z - reachMetres(slope.block, {0, 0, -1});
     return slope;
 }
+
 void letTimePass(ScenePhysics& physics, double seconds) {
-    for (long picture = std::lround(seconds / kPictureSeconds); picture > 0; --picture) physics.letTimePass(kPictureSeconds);
+    for (long picture = std::lround(seconds / kPictureSeconds); picture > 0; --picture) {
+        physics.letTimePass(kPictureSeconds);
+    }
 }
 
 bool involves(int part, const PartTouch& touch) { return touch.presser == part || touch.pressed == part; }
@@ -80,16 +84,17 @@ std::vector<PartTouch> touchesInvolving(int part, const std::vector<PartTouch>& 
 std::string words(const std::vector<PartTouch>& touches) {
     std::string said;
     for (const PartTouch& touch : touches) {
-        said += "[" + number(touch.presser) + "+" + number(touch.pressed) + " " + number(touch.pressNewtons) + " N, " + number(touch.nearSliding) + " " +
-                wordsFor(touch.hold) + " at " + words(touch.at) + "] ";
+        said += "[" + number(touch.presser) + "+" + number(touch.pressed) + " " + number(touch.pressNewtons) + " N, " +
+                number(touch.nearSliding) + " " + wordsFor(touch.hold) + " at " + words(touch.at) + "] ";
     }
     return said;
 }
 
 bool isSame(const std::vector<PartTouch>& a, const std::vector<PartTouch>& b) {
     const auto same = [](const PartTouch& x, const PartTouch& y) {
-        return x.presser == y.presser && x.pressed == y.pressed && length(x.at - y.at) == 0 && length(x.pushNewtons - y.pushNewtons) == 0 &&
-               x.pressNewtons == y.pressNewtons && x.nearSliding == y.nearSliding && x.hold == y.hold && x.isBehind == y.isBehind;
+        return x.presser == y.presser && x.pressed == y.pressed && length(x.at - y.at) == 0 &&
+               length(x.pushNewtons - y.pushNewtons) == 0 && x.pressNewtons == y.pressNewtons &&
+               x.nearSliding == y.nearSliding && x.hold == y.hold && x.isBehind == y.isBehind;
     };
     return std::equal(a.begin(), a.end(), b.begin(), b.end(), same);
 }
@@ -108,34 +113,37 @@ double weightNewtonsOf(int part, const SceneLayout& layout, const std::vector<do
     return kilograms * layout.gravityMetresPerSecond2;
 }
 
+void checkPushedUpByItsWeight(const SceneLayout& layout) {
+    ScenePhysics physics;
+    physics.play(layout);
+    letTimePass(physics, 2);
+    const std::vector<PartTouch> touches = physics.touchesSeenFrom(kFromAbove);
+    const double weight = weightNewtonsOf(1, layout);
+    const Vec3 force = netForceOn(1, touches);
+    CHECK_MSG(touches.size() == 1, words(touches));
+    CHECK_NEAR(force.z / weight, 1, 0.01);
+    CHECK_NEAR(totalPressingNewtons(1, touches) / weight, 1, 0.01);
+    CHECK_MSG(std::hypot(force.x, force.y) < 0.01 * weight, words(force));
+    const bool handleMovesItsCentre = layout.parts[0].shape == PartShape::CabinetWithDrawer;
+    for (const PartTouch& touch : touches) {
+        CHECK(touch.hold == Hold::Holds && touch.nearSliding < 0.05);
+        if (!handleMovesItsCentre) CHECK_VEC(touch.at, Vec3({0.1, 0.05, 0}), 0.0015);
+    }
+}
+
 void testWeightOfOneThing() {
     test("touches: a thing of any shape that rests is pushed up by just its weight, on Earth and on the Moon, under its middle");
-    const std::pair<PartShape, Vec3> shapes[] = {{PartShape::Box, {0.05, 0.03, 0.04}},      {PartShape::Ball, cube(0.04)},
-                                                 {PartShape::Cylinder, {0.04, 0.04, 0.06}}, {PartShape::Cup, {0.06, 0.06, 0.07}},
-                                                 {PartShape::Bin, {0.12, 0.1, 0.05}},       {PartShape::CabinetWithDrawer, {0.12, 0.12, 0.10}}};
+    const std::pair<PartShape, Vec3> shapes[] = {
+        {PartShape::Box, {0.05, 0.03, 0.04}},      {PartShape::Ball, cube(0.04)},
+        {PartShape::Cylinder, {0.04, 0.04, 0.06}}, {PartShape::Cup, {0.06, 0.06, 0.07}},
+        {PartShape::Bin, {0.12, 0.1, 0.05}},       {PartShape::CabinetWithDrawer, {0.12, 0.12, 0.10}}};
     for (const double gravity : {kEarth.metresPerSecond2, 1.6}) {
         for (const auto& [shape, size] : shapes) {
             for (const PartMaterial& material : {kPlastic, kMetal}) {
-                const SceneLayout layout{0, {partOf(1, shape, size, {0.1, 0.05, 0.001}, material)}, gravity};
-                ScenePhysics physics;
-                physics.play(layout);
-                letTimePass(physics, 2);
-                const std::vector<PartTouch> touches = physics.touchesSeenFrom(kFromAbove);
-                const double weight = weightNewtonsOf(1, layout);
-                const Vec3 force = netForceOn(1, touches);
-                CHECK_MSG(touches.size() == 1, words(touches));
-                CHECK_NEAR(force.z / weight, 1, 0.01);
-                CHECK_NEAR(totalPressingNewtons(1, touches) / weight, 1, 0.01);
-                CHECK_MSG(std::hypot(force.x, force.y) < 0.01 * weight, words(force));
-                const bool handleMovesItsCentre = shape == PartShape::CabinetWithDrawer;
-                for (const PartTouch& touch : touches) {
-                    CHECK(touch.hold == Hold::Holds && touch.nearSliding < 0.05);
-                    if (!handleMovesItsCentre) CHECK_VEC(touch.at, Vec3({0.1, 0.05, 0}), 0.0015);
-                }
+                checkPushedUpByItsWeight({0, {partOf(1, shape, size, {0.1, 0.05, 0.001}, material)}, gravity});
             }
         }
     }
-
 }
 
 void testTower() {
@@ -151,7 +159,9 @@ void testTower() {
     physics.play(tower);
     letTimePass(physics, 3);
     const std::vector<PartTouch> touches = physics.touchesSeenFrom(kFromAbove);
-    for (const PartTouch& touch : touches) CHECK_MSG(touch.pressed == touch.presser - 1 && touch.pushNewtons.z < 0, words(touches));
+    for (const PartTouch& touch : touches) {
+        CHECK_MSG(touch.pressed == touch.presser - 1 && touch.pushNewtons.z < 0, words(touches));
+    }
     double weightAbove = 0;
     for (int i = 3; i >= 0; --i) {
         const double pushedDown = weightAbove, pushedUp = weights[i] + weightAbove;
@@ -210,7 +220,8 @@ void testHeap() {
 
 void testBlockOnSlopes() {
     test("touches: a block on a slope nears sliding as the slope's tangent over the friction, and slides from the angle where that is 1");
-    const std::pair<PartMaterial, PartMaterial> pairs[] = {{kPlastic, kPlastic}, {kWood, kMetal}, {kRubber, kWood}, {kPlastic, kIce}};
+    const std::pair<PartMaterial, PartMaterial> pairs[] = {
+        {kPlastic, kPlastic}, {kWood, kMetal}, {kRubber, kWood}, {kPlastic, kIce}};
     for (const auto& [plate, block] : pairs) {
         const double friction = std::sqrt(plate.friction * block.friction);
         const double slidesAt = std::atan(friction) / kRadiansPerDegree;
@@ -222,7 +233,8 @@ void testBlockOnSlopes() {
             physics.play(layout);
             letTimePass(physics, 0.4);
             const std::vector<PartTouch> touches = physics.touchesSeenFrom(kFromAbove);
-            const std::string which = std::string(block.name) + " on " + plate.name + " at " + number(degrees) + " degrees: " + words(touches);
+            const std::string which = std::string(block.name) + " on " + plate.name + " at " + number(degrees) +
+                                      " degrees: " + words(touches);
             CHECK_MSG(touches.size() == 1, which);
             if (touches.size() != 1) continue;
             const double pressNewtonsByFormula = massKg(slope.block) * kGravity * std::cos(angle);
@@ -238,7 +250,8 @@ void testBlockOnSlopes() {
 std::vector<PartTouch> touchesOfSpinningBlock(const PartMaterial& material) {
     physics::World world({{0, 0, -kGravity}});
     world.add(physics::bodyOf(physics::floorBelow(), {}, physicsOf(material), physics::Motion::Still));
-    physics::BodyPlan plan = physics::bodyOf(physics::box({0.05, 0.05, 0.03}), {{0, 0, 0.015}, {}}, physicsOf(material));
+    physics::BodyPlan plan =
+        physics::bodyOf(physics::box({0.05, 0.05, 0.03}), {{0, 0, 0.015}, {}}, physicsOf(material));
     plan.spin = {0, 0, 40};
     world.add(plan);
     for (int step = 0; step < 24; ++step) world.step();
@@ -270,7 +283,8 @@ struct RaisedBlock {
 
     RaisedBlock(double side, const PartMaterial& material) {
         const Pose kLowFingersDown{0, 0, 20, 70, 0, 0.35}, kHighFingersDown{0, -15, 20, 85, 0, 0.35};
-        const std::vector<double> low = startScene().joints(kLowFingersDown), high = startScene().joints(kHighFingersDown);
+        const std::vector<double> low = startScene().joints(kLowFingersDown),
+                                  high = startScene().joints(kHighFingersDown);
         layout.parts[0].isAnchored = true;
         putOnThinPostBetweenFingers(side, material, low);
         physics.leadArm({low, false});
@@ -282,7 +296,8 @@ struct RaisedBlock {
 private:
     void putOnThinPostBetweenFingers(double side, const PartMaterial& material, const std::vector<double>& joints) {
         const Arm& arm = startScene().arm;
-        const Mat4 gripper = worldFromPart(layout.parts[0], layout.floorZ) * forwardKinematics(arm.robot, joints)[arm.gripperLink];
+        const Mat4 gripper =
+            worldFromPart(layout.parts[0], layout.floorZ) * forwardKinematics(arm.robot, joints)[arm.gripperLink];
         const Vec3 kInnerSideOfFixedFingertip{-0.0085, 0, -0.092};
         const Vec3 middle = transformPoint(gripper, kInnerSideOfFixedFingertip + Vec3{side / 2 + 0.001, 0, 0});
         const double blockUp = middle.z - side / 2 - layout.floorZ;
@@ -291,7 +306,8 @@ private:
         block.turnDegrees.z = std::atan2(acrossFingers.y, acrossFingers.x) / kRadiansPerDegree;
         const Vec3 kPostMetres{0.01, 0.01, block.upMetres - kNewTableMetres.z};
         layout.parts.push_back(block);
-        layout.parts.push_back(anchored(partOf(kBlockId + 1, PartShape::Box, kPostMetres, {middle.x, middle.y, kNewTableMetres.z})));
+        layout.parts.push_back(
+            anchored(partOf(kBlockId + 1, PartShape::Box, kPostMetres, {middle.x, middle.y, kNewTableMetres.z})));
     }
 
     void closeFingersAndRaise(const std::vector<double>& low, const std::vector<double>& high) {
@@ -307,6 +323,7 @@ private:
         }
     }
 };
+
 void checkGrip(double side, const PartMaterial& material) {
     const RaisedBlock raised(side, material);
     const Part& block = raised.block();
@@ -324,7 +341,8 @@ void checkGrip(double side, const PartMaterial& material) {
     CHECK_MSG(std::fabs(length(one.pushNewtons) / length(other.pushNewtons) - 1) < 0.01, which + words(fingers));
     const bool leansOnEdgeOfFinger = side != 0.03;
     const double kAlikeWhenFlat = 0.01, kAlikeWhenLeaning = 0.1;
-    CHECK_MSG(std::fabs(one.pressNewtons / other.pressNewtons - 1) < (leansOnEdgeOfFinger ? kAlikeWhenLeaning : kAlikeWhenFlat),
+    CHECK_MSG(std::fabs(one.pressNewtons / other.pressNewtons - 1) <
+                  (leansOnEdgeOfFinger ? kAlikeWhenLeaning : kAlikeWhenFlat),
               which + words(fingers));
     CHECK_MSG(one.pressNewtons > 5 * weight, which + words(fingers));
     const Vec3 force = netForceOn(RaisedBlock::kBlockId, touches);
@@ -345,6 +363,7 @@ void testGrip() {
         for (const PartMaterial& material : {kWood, kRubber}) checkGrip(side, material);
     }
 }
+
 void testSlippingOut() {
     test("touches: a grip nears slipping as the weight of what it holds over what friction at both fingers could bear, and slips where that is 1");
     const double side = 0.03, slippery = 0.02;
@@ -373,7 +392,8 @@ void testSlippingOut() {
         ++held;
         hardestPressingNewtons = std::max(hardestPressingNewtons, pressingNewtons);
         const double shareBorn = weight / (friction * pressingNewtons);
-        CHECK_MSG(nearSliding > shareBorn - 0.005 && nearSliding < shareBorn + kBornForFingersThatAreNotParallel, which + number(shareBorn));
+        CHECK_MSG(nearSliding > shareBorn - 0.005 && nearSliding < shareBorn + kBornForFingersThatAreNotParallel,
+                  which + number(shareBorn));
     }
     CHECK_MSG(held == 5 && slipped == 2, number(held) + " held, " + number(slipped) + " slipped");
 }
@@ -411,7 +431,9 @@ struct LooseArm {
     }
     double frontEdgeOfBase() const {
         double edge = -1e9;
-        for (const Vec3& corner : layout.parts[0].robot->baseOutline) edge = std::max(edge, transformPoint(placed, corner).x);
+        for (const Vec3& corner : layout.parts[0].robot->baseOutline) {
+            edge = std::max(edge, transformPoint(placed, corner).x);
+        }
         return edge;
     }
     bool isBalanced(const std::vector<PartTouch>& touches) const {
@@ -446,7 +468,8 @@ void testLooseArm() {
         CHECK_MSG(arm.isBalanced(standing), number(arm.weight) + " N: " + words(standing));
         const std::vector<double> saggedJoints = *physics.armJoints();
         const Vec3 pressure = arm.centreOfPressure(standing), mass = arm.centreOfMass(saggedJoints);
-        CHECK_MSG(std::hypot(pressure.x - mass.x, pressure.y - mass.y) < 0.001, words(pressure) + " and " + words(mass));
+        CHECK_MSG(std::hypot(pressure.x - mass.x, pressure.y - mass.y) < 0.001,
+                  words(pressure) + " and " + words(mass));
     }
 
     double farthestPressure = -1e9;
@@ -456,17 +479,20 @@ void testLooseArm() {
         const double kBaseHasLeftTableDegrees = 3;
         return physics.moved().at(arm.id).at(2, 2) < std::cos(kBaseHasLeftTableDegrees * kRadiansPerDegree);
     });
-    CHECK_MSG(std::fabs(farthestPressure - arm.frontEdgeOfBase()) < 0.004, words(Vec3{farthestPressure, arm.frontEdgeOfBase(), 0}));
+    CHECK_MSG(std::fabs(farthestPressure - arm.frontEdgeOfBase()) < 0.004,
+              words(Vec3{farthestPressure, arm.frontEdgeOfBase(), 0}));
     letTimePass(physics, 6);
     CHECK(physics.tippedOver() == std::vector<int>{arm.id});
     const std::vector<PartTouch> lying = physics.touchesSeenFrom(kFromAbove);
     CHECK_MSG(arm.isBalanced(lying), number(arm.weight) + " N: " + words(lying));
 }
+
 void testPlayingAndResetting() {
     test("touches: they stay through Pause, go on with Step, and are gone after Reset");
     const int kFloorId = 0, kBoxId = 3;
     const BlockOnSlope slope = blockOnSlopeOf(35, kPlastic, kPlastic);
-    SceneLayout layout{0, {slope.plate, slope.block, partOf(kBoxId, PartShape::Box, cube(0.04), {0.6, 0, 0})}, kGravity};
+    SceneLayout layout{
+        0, {slope.plate, slope.block, partOf(kBoxId, PartShape::Box, cube(0.04), {0.6, 0, 0})}, kGravity};
     ScenePhysics physics;
     CHECK(physics.touchesSeenFrom(kFromAbove).empty());
     physics.play(layout);
@@ -513,6 +539,7 @@ void testBesideRealArm() {
     CHECK_MSG(touchesInvolving(layout.parts[0].id, paused).empty(), words(paused));
     CHECK_MSG(touchesInvolving(kBoxId, paused).size() == 1, words(paused));
 }
+
 void testOnlyReads() {
     test("touches: all moves the same to the last bit, whether they are asked for in each picture or never");
     SceneLayout layout = heapOf(24);
@@ -521,7 +548,8 @@ void testOnlyReads() {
     robot.upMetres = 0;
     robot.xMetres = -0.8;
     layout.parts.push_back(robot);
-    const std::vector<double> folded = modelJointsFor(startScene().arm, kFoldedPose), ahead = startScene().joints({0, 40, 0, 20, 0, 0.3});
+    const std::vector<double> folded = modelJointsFor(startScene().arm, kFoldedPose),
+                              ahead = startScene().joints({0, 40, 0, 20, 0, 0.3});
     ScenePhysics looked, alone;
     size_t seen = 0;
     for (ScenePhysics* physics : {&looked, &alone}) {
@@ -537,7 +565,9 @@ void testOnlyReads() {
     }
     CHECK_MSG(seen > 300 * 20, number(seen));
     CHECK(looked.moved().size() == 25 && *looked.armJoints() == *alone.armJoints());
-    for (const auto& [id, place] : looked.moved()) CHECK(std::memcmp(place.m, alone.moved().at(id).m, sizeof place.m) == 0);
+    for (const auto& [id, place] : looked.moved()) {
+        CHECK(std::memcmp(place.m, alone.moved().at(id).m, sizeof place.m) == 0);
+    }
 }
 
 bool isInside(const Part& part, Vec3 at) {
@@ -552,7 +582,9 @@ Part randomScreenBetween(Vec3 eye, PartShape shape, Random& random) {
     const Vec3 midway{eye.x / 2 + random.between(-0.15, 0.15), eye.y / 2, eye.z / 2 - 0.1 + random.between(-0.1, 0.1)};
     const double side = random.between(0.05, 0.2);
     Part screen = anchored(partOf(2, shape, cube(side), {midway.x, midway.y, std::max(midway.z, 0.01)}));
-    if (shape == PartShape::Box) screen.sizeMetres = {random.between(0.02, 0.3), random.between(0.02, 0.2), random.between(0.02, 0.3)};
+    if (shape == PartShape::Box) {
+        screen.sizeMetres = {random.between(0.02, 0.3), random.between(0.02, 0.2), random.between(0.02, 0.3)};
+    }
     if (shape == PartShape::Cylinder) screen.sizeMetres.z = random.between(0.02, 0.3);
     screen.turnDegrees = {random.between(-180, 180), random.between(-180, 180), random.between(-180, 180)};
     return screen;
@@ -561,7 +593,9 @@ Part randomScreenBetween(Vec3 eye, PartShape shape, Random& random) {
 int pointsInside(const Part& part, Vec3 from, Vec3 to) {
     const int kPointsOnLine = 4000;
     int inside = 0;
-    for (int i = 0; i < kPointsOnLine; ++i) inside += isInside(part, from + (to - from) * (static_cast<double>(i) / kPointsOnLine));
+    for (int i = 0; i < kPointsOnLine; ++i) {
+        inside += isInside(part, from + (to - from) * (static_cast<double>(i) / kPointsOnLine));
+    }
     return inside;
 }
 
@@ -592,6 +626,7 @@ void testSight() {
 }
 
 }
+
 void testPartTouches() {
     testWeightOfOneThing();
     testTower();
@@ -622,6 +657,8 @@ void printTimeOfTouches() {
         most = std::max(most, touches.size());
     }
     std::sort(milliseconds.begin(), milliseconds.end());
-    std::printf("Touches of a heap of 90 parts, up to %zu: middle %.3f ms, slowest of a hundred %.3f ms, slowest %.3f ms a picture.\n", most,
-                milliseconds[milliseconds.size() / 2], milliseconds[milliseconds.size() * 99 / 100], milliseconds.back());
+    std::printf(
+        "Touches of a heap of 90 parts, up to %zu: middle %.3f ms, slowest of a hundred %.3f ms, "
+        "slowest %.3f ms a picture.\n",
+        most, milliseconds[milliseconds.size() / 2], milliseconds[milliseconds.size() * 99 / 100], milliseconds.back());
 }

@@ -32,6 +32,7 @@ Part partOf(PartShape shape, Vec3 sizeMetres) {
     part.sizeMetres = sizeMetres;
     return part;
 }
+
 Part partOf(PartShape shape, double opened = 0) {
     Part part = partOf(shape, usualSizeOf(shape));
     part.opening.share = opened;
@@ -51,7 +52,8 @@ double reachOfCollisionShapes(const Part& part, Vec3 direction) {
         for (const physics::Piece& piece : pieces) {
             const physics::Pose pose = at * piece.pose;
             const physics::Mat3 turn = mat3Of(pose.turn);
-            farthest = std::max(farthest, dot(pose.position + turn * piece.shape->farthest(intoAxesOf(turn, direction)), direction));
+            farthest = std::max(
+                farthest, dot(pose.position + turn * piece.shape->farthest(intoAxesOf(turn, direction)), direction));
         }
     };
     include(bodies.frame.pieces, {});
@@ -71,7 +73,8 @@ void checkRoomInside(const Part& part, const std::string& which) {
     for (const auto& bin : {std::optional(form.frame), form.drawer}) {
         if (!bin) continue;
         const Vec3 inside{bin->size.x - 2 * kWallMetres, bin->size.y - 2 * kWallMetres, bin->size.z - kWallMetres};
-        CHECK_MSG(std::min({inside.x, inside.y, inside.z}) > kLeastRoomMetres - 1e-12, which + ": inside " + words(inside));
+        CHECK_MSG(std::min({inside.x, inside.y, inside.z}) > kLeastRoomMetres - 1e-12,
+                  which + ": inside " + words(inside));
     }
 }
 
@@ -80,8 +83,10 @@ void checkThatHandleBarFitsOnFront(const Part& part, const std::string& which) {
     const physics::OpenableForm form = formOf(part);
     const Vec3 alongBar = mat3Of(form.handle.turn).y;
     const Vec3 fromMiddleOfFront = form.handle.position - form.front.at.position;
-    const double metresToEdge = std::fabs(dot(form.front.size, alongBar)) / 2 - std::fabs(dot(fromMiddleOfFront, alongBar));
-    CHECK_MSG(metresToEdge > kHalfBarMetres + kFreeBeyondBarMetres, which + ": " + number(metresToEdge) + " along the bar");
+    const double metresToEdge =
+        std::fabs(dot(form.front.size, alongBar)) / 2 - std::fabs(dot(fromMiddleOfFront, alongBar));
+    CHECK_MSG(metresToEdge > kHalfBarMetres + kFreeBeyondBarMetres,
+              which + ": " + number(metresToEdge) + " along the bar");
 }
 
 void testSizes() {
@@ -146,7 +151,8 @@ void testHingeSides() {
         CHECK(handleToTheLeftOfViewer > 0.03);
         door.opening.hingeSide = physics::HingeSide::Left;
         const std::vector<Vec3> left = cornersOf(door);
-        for (const Vec3 way : {Vec3{1, 0, 0}, Vec3{-1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, -1, 0}, Vec3{0.6, 0.8, 0}, Vec3{0, 0, 1}}) {
+        for (const Vec3 way :
+             {Vec3{1, 0, 0}, Vec3{-1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, -1, 0}, Vec3{0.6, 0.8, 0}, Vec3{0, 0, 1}}) {
             CHECK_NEAR(reachOf(left, way), reachOf(right, {way.x, -way.y, way.z}), 1e-12);
         }
     }
@@ -162,8 +168,11 @@ SavedScene sceneWithAllThree() {
             part.name = nameOf(shape) + "-" + std::to_string(part.id);
             part.upMetres = random.next();
             part.color = {random.next(), random.next(), random.next()};
-            part.opening = {random.next(), moves, physics::HingeSide::Right, {random.next(), random.next(), random.next()}};
-            if (shape == PartShape::CabinetWithDoor && moves != physics::Moves::Normal) part.opening.hingeSide = physics::HingeSide::Left;
+            part.opening = {
+                random.next(), moves, physics::HingeSide::Right, {random.next(), random.next(), random.next()}};
+            if (shape == PartShape::CabinetWithDoor && moves != physics::Moves::Normal) {
+                part.opening.hingeSide = physics::HingeSide::Left;
+            }
             saved.layout.parts.push_back(part);
         }
     }
@@ -190,7 +199,9 @@ int timesIn(const std::string& text, const std::string& word) {
 
 void testFileWithNonsense(const std::string& path, const std::string& text) {
     test("openable: a file with nonsense about what opens is not opened, and says why in plain words");
-    const auto replaced = [&](const std::string& from, const std::string& to) { return withFirstReplaced(text, from, to); };
+    const auto replaced = [&](const std::string& from, const std::string& to) {
+        return withFirstReplaced(text, from, to);
+    };
     struct Wrong {
         std::string text, why;
     };
@@ -201,7 +212,8 @@ void testFileWithNonsense(const std::string& path, const std::string& text) {
         {replaced("opening=\"0\"", "opening=\"nan\""), "the opening of lid-1 is missing or wrong"},
         {replaced("opening=\"0\" ", ""), "the opening of lid-1 is missing or wrong"},
         {replaced("opening_hue=\"0", "opening_hue=\"7"), "the opening_hue of lid-1 is missing or wrong"},
-        {replaced("opening_strength=\"0", "opening_strength=\"-0"), "the opening_strength of lid-1 is missing or wrong"},
+        {replaced("opening_strength=\"0", "opening_strength=\"-0"),
+         "the opening_strength of lid-1 is missing or wrong"},
         {replaced("opening_brightness=\"0", "bright=\"0"), "the opening_brightness of lid-1 is missing or wrong"},
         {replaced("moves=\"stiff\"", "moves=\"stuck\""), "the moves of lid-3 is missing or wrong"},
         {replaced("moves=\"light\"", "moves=\"0\""), "the moves of lid-1 is missing or wrong"},
@@ -249,7 +261,8 @@ void testSaving(const std::string& folder) {
 
     test("openable: a file says nothing of opening where nothing opens, and of a hinge only for a door");
     SavedScene others;
-    for (const PartShape shape : {PartShape::Box, PartShape::Ball, PartShape::Cylinder, PartShape::Cup, PartShape::Bin, PartShape::Table}) {
+    for (const PartShape shape :
+         {PartShape::Box, PartShape::Ball, PartShape::Cylinder, PartShape::Cup, PartShape::Bin, PartShape::Table}) {
         others.layout.parts.push_back(partOf(shape, {0.1, 0.1, 0.1}));
     }
     const std::string plain = folder + "/nothing-opens";
@@ -267,7 +280,8 @@ void checkDrawnWhereItTouches(const Part& part) {
         const bool isFrame = which == PieceOfPart::Main;
         const auto [drawnOutsideShapesMetres, shapesFromDrawnMetres] =
             mismatchBetween((isFrame ? bodies.frame : bodies.moving).pieces, makeMeshFor(meshKeyOf(part, which)));
-        const std::string piece = nameOf(part.shape) + " " + words(part.sizeMetres) + (isFrame ? " frame: " : " what opens: ");
+        const std::string piece =
+            nameOf(part.shape) + " " + words(part.sizeMetres) + (isFrame ? " frame: " : " what opens: ");
         CHECK_MSG(drawnOutsideShapesMetres < kMostApartMetres,
                   piece + "drawn " + number(drawnOutsideShapesMetres * 1000) + " mm outside of what touches");
         CHECK_MSG(shapesFromDrawnMetres < kMostApartMetres,
@@ -295,7 +309,8 @@ void testDrawing() {
             const Part part = partOf(shape);
             const Mesh mesh = makeMeshFor(meshKeyOf(part, which));
             const auto [openEdges, wrongNormals] = meshFaultsOf(mesh);
-            CHECK_MSG(openEdges == 0 && wrongNormals == 0, nameOf(shape) + ": " + std::to_string(openEdges) + " " + std::to_string(wrongNormals));
+            CHECK_MSG(openEdges == 0 && wrongNormals == 0,
+                      nameOf(shape) + ": " + std::to_string(openEdges) + " " + std::to_string(wrongNormals));
         }
     }
 
@@ -311,12 +326,18 @@ void testDrawing() {
             if (looks.size() != 2) continue;
             CHECK(length(looks[0].material.color - screenRgbOf(part.color) * kWhitestPaint) < 1e-12);
             CHECK(length(looks[1].material.color - screenRgbOf(part.opening.color) * kWhitestPaint) < 1e-12);
-            for (const PartLook& look : looks) CHECK(look.material.pattern == material.look.pattern && look.material.metallic == material.look.metallic);
+            for (const PartLook& look : looks) {
+                CHECK(look.material.pattern == material.look.pattern &&
+                      look.material.metallic == material.look.metallic);
+            }
             std::vector<Vec3> all;
             for (const PartLook& look : looks) {
-                for (const Vec3 corner : allCorners(makeMeshFor(look.mesh))) all.push_back(transformPoint(look.partFromMesh, corner));
+                for (const Vec3 corner : allCorners(makeMeshFor(look.mesh))) {
+                    all.push_back(transformPoint(look.partFromMesh, corner));
+                }
             }
-            for (const Vec3 way : {Vec3{1, 0, 0}, Vec3{-1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, -1, 0}, Vec3{0, 0, 1}, Vec3{0, 0, -1}}) {
+            for (const Vec3 way :
+                 {Vec3{1, 0, 0}, Vec3{-1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, -1, 0}, Vec3{0, 0, 1}, Vec3{0, 0, -1}}) {
                 CHECK_NEAR(reachOf(all, way), reachOfCollisionShapes(part, way), 0.0005);
             }
         }
@@ -340,12 +361,16 @@ Part withMiddleAt(Part part, Vec3 middle) {
     return part;
 }
 
-Part ballOf(double across, Vec3 middle) { return withMiddleAt(partOf(PartShape::Ball, {across, across, across}), middle); }
+Part ballOf(double across, Vec3 middle) {
+    return withMiddleAt(partOf(PartShape::Ball, {across, across, across}), middle);
+}
+
 Part boxOf(Vec3 size, Vec3 middle) { return withMiddleAt(partOf(PartShape::Box, size), middle); }
 Part turned(Part part, Vec3 degrees) {
     part.turnDegrees = degrees;
     return part;
 }
+
 Part openedTo(Part part, double share) {
     part.opening.share = share;
     return part;
@@ -356,12 +381,16 @@ Vec3 middleOfHollowInRoom(const Part& part) {
     const Vec3 inPart = form.drawer ? (movingPoseOf(part) * form.drawer->at).position : form.frame.at.position;
     return transformPoint(worldFromPart(part, 0), inPart);
 }
+
 Vec3 middleOfHandleBarInRoom(const Part& part) {
-    const physics::Pose bar = movingPoseOf(part) * formOf(part).handle * physics::Pose{{0, 0, physics::kBarHandle.height - 0.005}, {}};
+    const physics::Pose bar =
+        movingPoseOf(part) * formOf(part).handle * physics::Pose{{0, 0, physics::kBarHandle.height - 0.005}, {}};
     return transformPoint(worldFromPart(part, 0), bar.position);
 }
 
-const physics::OpenableForm::Block& binOf(const physics::OpenableForm& form) { return form.drawer ? *form.drawer : form.frame; }
+const physics::OpenableForm::Block& binOf(const physics::OpenableForm& form) {
+    return form.drawer ? *form.drawer : form.frame;
+}
 
 void testThingsInside(Placement& placement) {
     test("openable: what lies in one, shut or open, is not inside it, and what is in a wall, in the lid or in the handle is");
@@ -375,7 +404,8 @@ void testThingsInside(Placement& placement) {
                 };
                 CHECK_MSG(insideEachOtherWithBall(0.03, middleOfHollowInRoom(part)).empty(), which);
                 CHECK_MSG(insideEachOtherWithBall(0.03, middleOfHandleBarInRoom(part)).size() == 1, which + ", handle");
-                const Vec3 inFront = transformPoint(worldFromPart(part, 0), (movingPoseOf(part) * formOf(part).front.at).position);
+                const Vec3 inFront =
+                    transformPoint(worldFromPart(part, 0), (movingPoseOf(part) * formOf(part).front.at).position);
                 CHECK_MSG(insideEachOtherWithBall(0.02, inFront).size() == 1, which + ", front");
             }
         }
@@ -415,9 +445,11 @@ void testDragging(Placement& placement) {
             const double free = front - (-0.4 + 0.01);
             const std::string which = nameOf(shape) + " " + number(share);
             const Vec3 done = placement.levelWay(layout, layout.parts[0], {-0.3, 0, 0});
-            CHECK_MSG(std::fabs(-done.x - free) < kRoundedEdgeMetres, which + ": " + number(-done.x) + " of " + number(free));
+            CHECK_MSG(std::fabs(-done.x - free) < kRoundedEdgeMetres,
+                      which + ": " + number(-done.x) + " of " + number(free));
             const Vec3 doneByBox = placement.levelWay(layout, layout.parts[1], {0.3, 0, 0});
-            CHECK_MSG(std::fabs(doneByBox.x - free) < kRoundedEdgeMetres, which + ": " + number(doneByBox.x) + " of " + number(free));
+            CHECK_MSG(std::fabs(doneByBox.x - free) < kRoundedEdgeMetres,
+                      which + ": " + number(doneByBox.x) + " of " + number(free));
         }
     }
 }
@@ -442,7 +474,8 @@ void testOpeningUntilStopped(Placement& placement) {
 void testDrawerTakesThingsAlong(Placement& placement) {
     test("openable: a drawer takes along what lies in it, and what lies on that, and nothing else");
     for (const double degrees : {0.0, 35.0}) {
-        const Part cabinet = withMiddleAt(turned(openedTo(partOf(PartShape::CabinetWithDrawer), 1), {0, 0, degrees}), {0.2, 0.1, 0.05});
+        const Part cabinet =
+            withMiddleAt(turned(openedTo(partOf(PartShape::CabinetWithDrawer), 1), {0, 0, degrees}), {0.2, 0.1, 0.05});
         const physics::OpenableForm form = formOf(cabinet);
         const Vec3 hollow = middleOfHollowInRoom(cabinet);
         const double floor = hollow.z - form.drawer->size.z / 2 + form.wall;
@@ -454,12 +487,15 @@ void testDrawerTakesThingsAlong(Placement& placement) {
         const SceneLayout shut = placement.withChanged(layout, openedTo(cabinet, 0));
         CHECK(!placement.hindrance(layout, shut));
         const double slidOutMetres = form.highest;
-        const Vec3 wayShut{slidOutMetres * std::cos(degrees * kRadiansPerDegree), slidOutMetres * std::sin(degrees * kRadiansPerDegree), 0};
+        const Vec3 wayShut{slidOutMetres * std::cos(degrees * kRadiansPerDegree),
+                           slidOutMetres * std::sin(degrees * kRadiansPerDegree), 0};
         for (size_t i = 0; i < layout.parts.size(); ++i) {
             const Part &before = layout.parts[i], &after = shut.parts[i];
-            const Vec3 done{after.xMetres - before.xMetres, after.yMetres - before.yMetres, after.upMetres - before.upMetres};
+            const Vec3 done{after.xMetres - before.xMetres, after.yMetres - before.yMetres,
+                            after.upMetres - before.upMetres};
             const bool goesAlong = i == 1 || i == 2;
-            CHECK_MSG(length(done - (goesAlong ? wayShut : Vec3{})) < 1e-12, "part " + std::to_string(i + 1) + ": " + words(done));
+            CHECK_MSG(length(done - (goesAlong ? wayShut : Vec3{})) < 1e-12,
+                      "part " + std::to_string(i + 1) + ": " + words(done));
         }
         const SceneLayout again = placement.withChanged(shut, openedTo(shut.parts[0], 1));
         for (size_t i = 0; i < layout.parts.size(); ++i) {
@@ -563,7 +599,8 @@ void testPlayAndReset() {
                 const SceneMovingPiece& openable = bodies.movingPieces.at(1);
                 CHECK_NEAR(bodies.world.angle(openable.hinge), 0.7 * formOf(part).highest, 1e-12);
                 CHECK(apart(physics::matrixOf(bodies.world.pose(openable.base)), placed) < 1e-9);
-                CHECK(apart(physics::matrixOf(bodies.world.pose(openable.body)), placed * physics::matrixOf(movingPoseOf(part))) < 1e-9);
+                CHECK(apart(physics::matrixOf(bodies.world.pose(openable.body)),
+                            placed * physics::matrixOf(movingPoseOf(part))) < 1e-9);
                 CHECK(bodies.bodyOfPart.count(1) == (isAnchored ? 0 : 1));
 
                 ScenePhysics physics;
@@ -578,6 +615,17 @@ void testPlayAndReset() {
     }
 }
 
+void checkStaysAsFarOpen(const Part& part) {
+    const SceneLayout layout = layoutOf({part});
+    const Played played(layout, 2);
+    const double shareAfterwards = played.physics.opened().at(1).share;
+    CHECK_MSG(std::fabs(shareAfterwards - part.opening.share) < 0.002,
+              nameOf(part.shape) + ": " + number(shareAfterwards));
+    if (!part.isAnchored) {
+        CHECK(apart(played.physics.moved().at(1), worldFromPart(part, layout.floorZ)) < 0.0005);
+    }
+}
+
 void testLeftAlone() {
     test("openable: left alone on a table, anchored or not, it stays as far open as it was placed");
     for (const PartShape shape : kOpenables) {
@@ -585,13 +633,8 @@ void testLeftAlone() {
             for (const physics::Moves moves : {physics::Moves::Normal, physics::Moves::Stiff}) {
                 Part part = withMiddleAt(partOf(shape, share), {0, 0, usualSizeOf(shape).z / 2});
                 part.opening.moves = moves;
-                for (const Part& one : {part, anchored(part)}) {
-                    const SceneLayout layout = layoutOf({one});
-                    const Played played(layout, 2);
-                    const double shareAfterwards = played.physics.opened().at(1).share;
-                    CHECK_MSG(std::fabs(shareAfterwards - share) < 0.002, nameOf(shape) + ": " + number(shareAfterwards));
-                    if (!one.isAnchored) CHECK(apart(played.physics.moved().at(1), worldFromPart(one, layout.floorZ)) < 0.0005);
-                }
+                checkStaysAsFarOpen(part);
+                checkStaysAsFarOpen(anchored(part));
             }
         }
     }
@@ -601,7 +644,8 @@ void testLeftAlone() {
         Part part = withMiddleAt(partOf(PartShape::BoxWithLid, 0.35), {0, 0, 0.04});
         part.opening.moves = moves;
         const double shareAfterwards = Played(layoutOf({part}), 2).physics.opened().at(1).share;
-        CHECK_MSG(moves == physics::Moves::Light ? shareAfterwards < 0.01 : std::fabs(shareAfterwards - 0.35) < 0.002, number(shareAfterwards));
+        CHECK_MSG(moves == physics::Moves::Light ? shareAfterwards < 0.01 : std::fabs(shareAfterwards - 0.35) < 0.002,
+                  number(shareAfterwards));
     }
 }
 
@@ -612,8 +656,8 @@ void testThingsStayInside() {
         for (const double share : {1.0, 0.0}) {
             const bool isDroppedOntoEdge = share == 0;
             const Vec3 turn{isDroppedOntoEdge ? 25.0 : 0, 0, 20};
-            const Part part =
-                withMiddleAt(turned(partOf(shape, share), turn), {0, 0, isDroppedOntoEdge ? 0.3 : usualSizeOf(shape).z / 2});
+            const Part part = withMiddleAt(turned(partOf(shape, share), turn),
+                                           {0, 0, isDroppedOntoEdge ? 0.3 : usualSizeOf(shape).z / 2});
             const physics::OpenableForm form = formOf(part);
             const physics::OpenableForm::Block& bin = binOf(form);
             const Vec3 hollow = middleOfHollowInRoom(part);
@@ -621,9 +665,10 @@ void testThingsStayInside() {
             const Part box = boxOf({0.02, 0.02, 0.02}, hollow + Vec3{-0.02, -0.02, 0});
             const Played played(layoutOf({part, ball, box}), 3);
             for (const int id : {kBallId, kBoxId}) {
-                const Mat4 bodyWithHollow =
-                    form.drawer ? played.physics.opened().at(kContainerId).place : played.physics.moved().at(kContainerId);
-                const Vec3 inside = transformPoint(inverse(bodyWithHollow * physics::matrixOf(bin.at)), played.middleOf(id));
+                const Mat4 bodyWithHollow = form.drawer ? played.physics.opened().at(kContainerId).place
+                                                        : played.physics.moved().at(kContainerId);
+                const Vec3 inside =
+                    transformPoint(inverse(bodyWithHollow * physics::matrixOf(bin.at)), played.middleOf(id));
                 const bool isIn = std::fabs(inside.x) < bin.size.x / 2 && std::fabs(inside.y) < bin.size.y / 2 &&
                                   std::fabs(inside.z) < bin.size.z / 2;
                 CHECK_MSG(isIn, nameOf(shape) + " " + number(share) + ": " + words(inside));
@@ -635,6 +680,7 @@ void testThingsStayInside() {
 }
 
 }
+
 void testOpenableParts(const std::string& folder) {
     testSizes();
     testWeightAndReach();

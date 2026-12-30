@@ -39,13 +39,15 @@ struct Outcome {
 Vec3 shoulderInRoom() {
     const Arm& arm = startScene().arm;
     const std::vector<Mat4> links = forwardKinematics(arm.robot, modelJointsFor(arm, kFoldedPose));
-    const Mat4 at = worldFromPart(*startScene().layout.arm(), startScene().layout.floorZ) * links[arm.robot.joints[arm.jointMaps[0].modelJoint].child];
+    const Mat4 at = worldFromPart(*startScene().layout.arm(), startScene().layout.floorZ) *
+                    links[arm.robot.joints[arm.jointMaps[0].modelJoint].child];
     return {at.at(0, 3), at.at(1, 3), at.at(2, 3)};
 }
 
 struct Reach {
     double nearestMetres = 1, farthestMetres = 0;
 };
+
 bool isWithinSliders(const Pose& pose) {
     const double kMarginRadians = 0.02;
     const Sliders sliders;
@@ -69,12 +71,14 @@ Reach reachPointingDown(double tipsAboveTable) {
             pose[kLift] = lift * kRadiansPerDegree;
             pose[kElbow] = elbow * kRadiansPerDegree;
             std::vector<double> joints = modelJointsFor(arm, pose);
-            const double lowerArmLeans = joints[arm.jointMaps[kLift].modelJoint] + joints[arm.jointMaps[kElbow].modelJoint];
+            const double lowerArmLeans =
+                joints[arm.jointMaps[kLift].modelJoint] + joints[arm.jointMaps[kElbow].modelJoint];
             joints[arm.jointMaps[kFlex].modelJoint] = M_PI / 2 - lowerArmLeans;
             pose[kFlex] = poseValueFor(arm, kFlex, joints);
             if (!isWithinSliders(pose)) continue;
             const Mat4 gripper = base * forwardKinematics(arm.robot, joints)[arm.gripperLink];
-            const double tipsTooHigh = gripper.at(2, 3) - kGripperToTipsMetres - tipsAboveTable - armPart.upMetres - floorZ;
+            const double tipsTooHigh =
+                gripper.at(2, 3) - kGripperToTipsMetres - tipsAboveTable - armPart.upMetres - floorZ;
             if (std::fabs(tipsTooHigh) > kToleranceMetres) continue;
             const double away = std::hypot(gripper.at(0, 3) - shoulder.x, gripper.at(1, 3) - shoulder.y);
             reach.nearestMetres = std::min(reach.nearestMetres, away);
@@ -87,7 +91,9 @@ Reach reachPointingDown(double tipsAboveTable) {
 const Reach& reachOver(double heightMetres) {
     static const std::vector<Reach> byCentimetre = [] {
         std::vector<Reach> all;
-        for (int centimetres = 0; centimetres <= 6; ++centimetres) all.push_back(reachPointingDown(centimetres / 100.0 + 0.01));
+        for (int centimetres = 0; centimetres <= 6; ++centimetres) {
+            all.push_back(reachPointingDown(centimetres / 100.0 + 0.01));
+        }
         return all;
     }();
     return byCentimetre[static_cast<size_t>(std::ceil(heightMetres * 100 - 1e-9))];
@@ -142,15 +148,16 @@ Trial possibleTrial(unsigned seed) {
     const Vec3 shoulder = shoulderInRoom();
     double away = 0, aside = 0;
     do {
-        away = std::sqrt(between(random, reach.nearestMetres * reach.nearestMetres, reach.farthestMetres * reach.farthestMetres));
+        away = std::sqrt(
+            between(random, reach.nearestMetres * reach.nearestMetres, reach.farthestMetres * reach.farthestMetres));
         aside = between(random, -100, 100) * kRadiansPerDegree;
         thing.xMetres = shoulder.x + away * std::cos(aside);
         thing.yMetres = shoulder.y + away * std::sin(aside);
     } while (touchesTheFoldedArm(thing));
     trial.what = thing.name + " " + millimetres(thing.sizeMetres.x) + " x " + millimetres(thing.sizeMetres.y) + " x " +
                  millimetres(thing.sizeMetres.z) + " mm, " + millimetres(away) + " mm away at " +
-                 number(std::round(aside / kRadiansPerDegree)) + " deg, turned " + number(std::round(thing.turnDegrees.x)) + ", " +
-                 number(std::round(thing.turnDegrees.z));
+                 number(std::round(aside / kRadiansPerDegree)) + " deg, turned " +
+                 number(std::round(thing.turnDegrees.x)) + ", " + number(std::round(thing.turnDegrees.z));
     return trial;
 }
 
@@ -220,7 +227,9 @@ void liftAsWithTheBall(ScenePhysics& physics, const ArmCollision& collision, dou
 }
 
 void letTimePass(ScenePhysics& physics, double seconds) {
-    for (long picture = std::lround(seconds / kPictureSeconds); picture > 0; --picture) physics.letTimePass(kPictureSeconds);
+    for (long picture = std::lround(seconds / kPictureSeconds); picture > 0; --picture) {
+        physics.letTimePass(kPictureSeconds);
+    }
 }
 
 double heightOfThing(const ScenePhysics& physics) { return physics.moved().at(kThingId).at(2, 3); }
@@ -239,7 +248,9 @@ Outcome run(const Trial& trial) {
     letTimePass(physics, 0.5);
     const std::vector<double> before = *physics.armJoints();
     const double heightBefore = heightOfThing(physics);
-    const auto selfDepth = [&](const std::vector<Mat4>& links) { return withoutOwnContacts.selfPenetrationWithMarginMetres(links); };
+    const auto selfDepth = [&](const std::vector<Mat4>& links) {
+        return withoutOwnContacts.selfPenetrationWithMarginMetres(links);
+    };
     Outcome outcome;
     outcome.said = physics.grab(*layout.arm(), kThingId, scene.arm, selfDepth);
     const double began = physics.seconds();
@@ -298,9 +309,9 @@ std::pair<Count, Count> runAll(int things, int impossible, unsigned seed) {
         ++count.of;
         count.right += isRight;
         if (isRight) continue;
-        std::printf("NOT  %s | %s: held %d, lifted %.0f mm, %.1f s, arm moved %.1f deg. %s\n", number(static_cast<double>(i)).c_str(),
-                    trial.what.c_str(), outcome.isHeld, 1000 * outcome.liftedMetres, outcome.seconds, outcome.armMovedDegrees,
-                    outcome.said.c_str());
+        std::printf("NOT  %s | %s: held %d, lifted %.0f mm, %.1f s, arm moved %.1f deg. %s\n",
+                    number(static_cast<double>(i)).c_str(), trial.what.c_str(), outcome.isHeld,
+                    1000 * outcome.liftedMetres, outcome.seconds, outcome.armMovedDegrees, outcome.said.c_str());
     }
     return {held, refused};
 }
@@ -320,8 +331,8 @@ int runGrabTrials(int things, int impossible, unsigned seed) {
                     1000 * reachOver(high).nearestMetres, 1000 * reachOver(high).farthestMetres);
     }
     const auto [held, refused] = runAll(things, impossible, seed);
-    std::printf("%d of %d were lifted 10 cm and held. %d of %d others got a no, and the arm stood still.\n", held.right, held.of, refused.right,
-                refused.of);
+    std::printf("%d of %d were lifted 10 cm and held. %d of %d others got a no, and the arm stood still.\n", held.right,
+                held.of, refused.right, refused.of);
     return held.right * 100 >= held.of * 95 && refused.right == refused.of ? 0 : 1;
 }
 

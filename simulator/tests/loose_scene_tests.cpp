@@ -23,6 +23,7 @@ const SceneWithArm& startScene() {
     static const LooseArmOnSmallSlab scene;
     return scene;
 }
+
 std::vector<double> folded() { return modelJointsFor(startScene().arm, kFoldedPose); }
 
 Part anotherArm(const std::vector<double>& joints, double x, double y, double up) {
@@ -63,7 +64,9 @@ bool isSame(const std::vector<double>& a, const std::vector<double>& b) {
 }
 
 void letTimePass(ScenePhysics& physics, double seconds) {
-    for (long picture = std::lround(seconds / kPictureSeconds); picture > 0; --picture) physics.letTimePass(kPictureSeconds);
+    for (long picture = std::lround(seconds / kPictureSeconds); picture > 0; --picture) {
+        physics.letTimePass(kPictureSeconds);
+    }
 }
 
 std::vector<double> between(const std::vector<double>& from, const std::vector<double>& to, double share) {
@@ -121,7 +124,9 @@ void testStanding() {
         physics.play(lifted);
         letTimePass(physics, 3);
         if (isAnchored) CHECK(physics.moved().empty());
-        if (!isAnchored) CHECK_MSG(movedMetres(physics, layout, kArmId) < 0.002, number(movedMetres(physics, layout, kArmId)));
+        if (!isAnchored) {
+            CHECK_MSG(movedMetres(physics, layout, kArmId) < 0.002, number(movedMetres(physics, layout, kArmId)));
+        }
     }
 }
 
@@ -193,7 +198,8 @@ void testHeldByTheRealArm() {
     beside.leadArm({folded(), true});
     beside.play(two);
     letTimePass(beside, 2);
-    CHECK(beside.moved().size() == 1 && middleOf(placeIn(two, kOtherArmId)).z - middleOf(beside.moved().at(kOtherArmId)).z > 0.045);
+    CHECK(beside.moved().size() == 1 &&
+          middleOf(placeIn(two, kOtherArmId)).z - middleOf(beside.moved().at(kOtherArmId)).z > 0.045);
 }
 
 void testTippingOver() {
@@ -234,22 +240,27 @@ void testTippingOver() {
     onItsFeet.leadArm({folded(), false});
     onItsFeet.play(askew);
     letTimePass(onItsFeet, 3);
-    CHECK_MSG(onItsFeet.tippedOver().empty() && leaningDegrees(onItsFeet, askew, kArmId) > 14, number(leaningDegrees(onItsFeet, askew, kArmId)));
+    CHECK_MSG(onItsFeet.tippedOver().empty() && leaningDegrees(onItsFeet, askew, kArmId) > 14,
+              number(leaningDegrees(onItsFeet, askew, kArmId)));
 }
 
 struct MostMotion {
     double wentMetres = 0, degreesPerSecond = 0;
 };
+
 std::string textOf(const MostMotion& motion) {
     return "went " + number(motion.wentMetres) + " m, turned with " + number(motion.degreesPerSecond) + " degrees/s";
 }
+
 MostMotion mostMotionDuring(ScenePhysics& physics, const SceneLayout& layout, double seconds) {
     MostMotion most;
     std::vector<double> armBefore = *physics.armJoints(), otherBefore = physics.robotJoints().at(kOtherArmId);
     for (long i = std::lround(seconds / kPictureSeconds); i > 0; --i) {
         physics.letTimePass(kPictureSeconds);
         for (const int id : {kArmId, kOtherArmId}) {
-            if (physics.moved().count(id)) most.wentMetres = std::max(most.wentMetres, movedMetres(physics, layout, id));
+            if (physics.moved().count(id)) {
+                most.wentMetres = std::max(most.wentMetres, movedMetres(physics, layout, id));
+            }
         }
         const std::vector<double> arm = *physics.armJoints(), other = physics.robotJoints().at(kOtherArmId);
         const double turned = std::max(degreesApart(arm, armBefore), degreesApart(other, otherBefore));
@@ -260,7 +271,8 @@ MostMotion mostMotionDuring(ScenePhysics& physics, const SceneLayout& layout, do
     return most;
 }
 
-void leadAsRealArm(ScenePhysics& physics, const std::vector<double>& from, const std::vector<double>& to, double seconds) {
+void leadAsRealArm(ScenePhysics& physics, const std::vector<double>& from, const std::vector<double>& to,
+                   double seconds) {
     const long pictures = std::lround(seconds / kPictureSeconds);
     for (long i = 1; i <= pictures; ++i) {
         physics.leadArm({between(from, to, static_cast<double>(i) / pictures), true});
@@ -271,6 +283,7 @@ void leadAsRealArm(ScenePhysics& physics, const std::vector<double>& from, const
 struct PosesOfSeed {
     int seed, first, count;
 };
+
 const PosesOfSeed kPoses[] = {{4100, 0, 100}, {4100, 348, 1}, {4300, 21, 1}, {2, 317, 1}, {2, 386, 1}, {1, 222, 1}};
 
 std::vector<std::vector<double>> randomPosesOf(const PosesOfSeed& poses) {
@@ -280,7 +293,9 @@ std::vector<std::vector<double>> randomPosesOf(const PosesOfSeed& poses) {
     for (int pose = 0; pose < poses.first + poses.count; ++pose) {
         std::vector<double> joints(ofModel.size());
         for (size_t i = 0; i < joints.size(); ++i) {
-            if (ofModel[i].type == JointType::Revolute) joints[i] = random.between(0.9 * ofModel[i].lower, 0.9 * ofModel[i].upper);
+            if (ofModel[i].type == JointType::Revolute) {
+                joints[i] = random.between(0.9 * ofModel[i].lower, 0.9 * ofModel[i].upper);
+            }
         }
         all.push_back(joints);
     }
@@ -306,7 +321,8 @@ Fastest fastestDuring(physics::World& world, int base, double seconds) {
         fastest.baseMetresPerSecond = std::max(fastest.baseMetresPerSecond, FINITE(length(world.velocity(base))));
         for (int hinge = 0; hinge < world.hingeCount(); ++hinge) {
             FINITE(world.angle(hinge));
-            fastest.jointRadiansPerSecond = std::max(fastest.jointRadiansPerSecond, FINITE(std::fabs(world.turningSpeed(hinge))));
+            fastest.jointRadiansPerSecond =
+                std::max(fastest.jointRadiansPerSecond, FINITE(std::fabs(world.turningSpeed(hinge))));
         }
     }
     return fastest;
@@ -317,8 +333,8 @@ void testAnyPose() {
     const double kSeconds = 1.5, kThrownRadiansPerSecond = 20, kReachMetres = 0.45;
     const double kFastestFallMetresPerSecond = std::sqrt(2 * 9.81 * kReachMetres);
     const std::vector<Joint>& ofModel = startScene().arm.robot.joints;
-    const auto turningJoints =
-        std::count_if(ofModel.begin(), ofModel.end(), [](const Joint& joint) { return joint.type == JointType::Revolute; });
+    const auto turningJoints = std::count_if(ofModel.begin(), ofModel.end(),
+                                             [](const Joint& joint) { return joint.type == JointType::Revolute; });
     for (const bool isAnchored : {true, false}) {
         SceneLayout layout = startScene().layout;
         layout.parts.resize(1);
@@ -331,13 +347,15 @@ void testAnyPose() {
                 SceneBodies bodies = bodiesOf(layout, joints);
                 CHECK(bodies.world.hingeCount() == turningJoints);
                 deepInFloor += lowestPointOverFloor(bodies.world, layout) < -0.03;
-                const Fastest fastest = fastestDuring(bodies.world, bodies.robots.at(kArmId).arm.inWorld().base, kSeconds);
-                const std::string which = std::string(isAnchored ? "anchored" : "loose") + ", seed " + std::to_string(poses.seed) +
-                                          ", arm " + std::to_string(pose++);
+                const Fastest fastest =
+                    fastestDuring(bodies.world, bodies.robots.at(kArmId).arm.inWorld().base, kSeconds);
+                const std::string which = std::string(isAnchored ? "anchored" : "loose") + ", seed " +
+                                          std::to_string(poses.seed) + ", arm " + std::to_string(pose++);
                 CHECK_MSG(fastest.jointRadiansPerSecond < kThrownRadiansPerSecond,
                           which + ": a joint turned at " + number(fastest.jointRadiansPerSecond) + " radians/s");
                 CHECK_MSG(fastest.baseMetresPerSecond < kFastestFallMetresPerSecond,
-                          which + ": its base went at " + number(fastest.baseMetresPerSecond) + " m/s, faster than it can fall");
+                          which + ": its base went at " + number(fastest.baseMetresPerSecond) +
+                              " m/s, faster than it can fall");
             }
         }
         CHECK_MSG(deepInFloor > 20, std::to_string(deepInFloor) + " began over 3 cm deep in the floor");
@@ -361,20 +379,23 @@ void testInsideEachOther() {
                 farthest = std::max(farthest, std::hypot(gone.x, gone.y));
             }
         }
-        CHECK_MSG(highest < 0.1 && farthest < 0.4, number(off) + ": up " + number(highest) + ", away " + number(farthest));
+        CHECK_MSG(highest < 0.1 && farthest < 0.4,
+                  number(off) + ": up " + number(highest) + ", away " + number(farthest));
     }
 }
 
 bool isCalm(const MostMotion& motion) { return motion.wentMetres < 0.02 && motion.degreesPerSecond < 60; }
 
 void checkGoingThroughAndTouchingAgain(bool isArmAnchored, bool isOtherAnchored) {
-    const std::vector<double> reaching = startScene().joints(kReachingAhead), aside = startScene().joints(kReachingAside);
+    const std::vector<double> reaching = startScene().joints(kReachingAhead),
+                              aside = startScene().joints(kReachingAside);
     const std::vector<double> otherSide = startScene().joints(kReachingToOtherSide);
     SceneLayout layout = startScene().layout;
     layout.parts[0].isAnchored = isArmAnchored;
     layout.parts.push_back(anotherArm(startScene().joints(kRaisedInBalance), 0.18, -0.04, layout.parts[0].upMetres));
     layout.parts.back().isAnchored = isOtherAnchored;
-    const std::string which = std::string(isArmAnchored ? "anchored" : "loose") + " into " + (isOtherAnchored ? "anchored" : "loose");
+    const std::string which =
+        std::string(isArmAnchored ? "anchored" : "loose") + " into " + (isOtherAnchored ? "anchored" : "loose");
     ScenePhysics physics;
     physics.leadArm({reaching, false});
     physics.play(layout);
@@ -393,22 +414,26 @@ void checkGoingThroughAndTouchingAgain(bool isArmAnchored, bool isOtherAnchored)
         lead(physics, between(aside, otherSide, from), between(aside, otherSide, to), 0.25);
         otherTurned = std::max(otherTurned, degreesApart(physics.robotJoints().at(kOtherArmId), otherJointsBefore));
     }
-    const double farthestWent = std::max(std::fabs(went(kArmId) - armBefore), std::fabs(went(kOtherArmId) - otherBefore));
-    CHECK_MSG(farthestWent > 0.01 || otherTurned > 5,
-              which + ": one of them went " + number(farthestWent) + " m, the other's joints turned " + number(otherTurned));
+    const double farthestWent =
+        std::max(std::fabs(went(kArmId) - armBefore), std::fabs(went(kOtherArmId) - otherBefore));
+    CHECK_MSG(farthestWent > 0.01 || otherTurned > 5, which + ": one of them went " + number(farthestWent) +
+                                                          " m, the other's joints turned " + number(otherTurned));
 }
 
 void testReachedIntoAnother() {
     test("loose scene: an arm that reached into another SO-101 before physics began goes through it calmly, and touches it again "
          "once it was apart from it");
     for (const bool isArmAnchored : {false, true}) {
-        for (const bool isOtherAnchored : {false, true}) checkGoingThroughAndTouchingAgain(isArmAnchored, isOtherAnchored);
+        for (const bool isOtherAnchored : {false, true}) {
+            checkGoingThroughAndTouchingAgain(isArmAnchored, isOtherAnchored);
+        }
     }
 }
 
 void testRealArmPushesAnother() {
     test("loose scene: an arm that follows the real one pushes another SO-101 out of its way");
-    const std::vector<double> oneSide = startScene().joints({90, 40, 0, 30, 0, 0.2}), otherSide = startScene().joints({-90, 40, 0, 30, 0, 0.2});
+    const std::vector<double> oneSide = startScene().joints({90, 40, 0, 30, 0, 0.2}),
+                              otherSide = startScene().joints({-90, 40, 0, 30, 0, 0.2});
     SceneLayout layout = startScene().layout;
     layout.parts.push_back(anotherArm(folded(), 0.26, -0.02, layout.parts[0].upMetres));
     ScenePhysics physics;
