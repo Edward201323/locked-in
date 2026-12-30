@@ -118,11 +118,11 @@ std::string motorQuestion(const MenuState& menu, const SceneEditor& editor) {
     if (menu.page == Page::ConfirmDriveArm) {
         return editor.hasUsualSurroundings() ? question : question + surroundingsQuestion(editor.layout());
     }
-    const std::string plays = "The real arm plays " + menu.recordingForRealArm + ". ";
+    const std::string questionWithName = question + " Then it plays " + menu.recordingForRealArm + ".";
     const double intoTable = menu.recordingAndTable ? menu.recordingAndTable->intoTableMetres : 0;
-    if (!isWorthSaying(intoTable)) return plays + question;
-    return plays + "In this recording the arm goes " + centimetres(intoTable, 1) + " cm into the table of this world. " +
-           question;
+    if (!isWorthSaying(intoTable)) return questionWithName;
+    return "In this recording the arm goes " + centimetres(intoTable, 1) + " cm into the table of this world. " +
+           questionWithName;
 }
 
 // Empty if nothing is inside anything else.

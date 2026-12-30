@@ -170,6 +170,10 @@ void letGo(MenuState& menu, SceneControls& controls) {
     }
 }
 
+void saveUnderNameThatWaits(MenuState& menu, SceneControls& controls) {
+    controls.editor.save(*std::exchange(menu.savesWhenArmsAreThereAs, std::nullopt), controls.currentView());
+}
+
 bool armsAreOnTheirWay(const SceneControls& controls) {
     return controls.editor.isAsPlaced() && controls.hand.someArmMoves();
 }
@@ -390,7 +394,7 @@ void saveScene(MenuState& menu, SceneControls& sceneControls) {
 void followSaving(MenuState& menu, SceneControls& sceneControls) {
     const bool isLeaving = menu.leaving.step != LeavingScene::Step::NotLeaving;
     if (!menu.savesWhenArmsAreThereAs || isLeaving || sceneControls.editor.isBusy() || armsAreOnTheirWay(sceneControls)) return;
-    sceneControls.editor.save(*std::exchange(menu.savesWhenArmsAreThereAs, std::nullopt), sceneControls.currentView());
+    saveUnderNameThatWaits(menu, sceneControls);
 }
 
 void leaveScene(MenuState& menu, const SceneEditor& editor, LeavingScene::To to, const std::string& sceneToOpen) {
@@ -413,7 +417,11 @@ void followLeaving(MenuState& menu, const ArmSession& session, SceneControls& sc
     LeavingScene& leaving = menu.leaving;
     const bool mustWait = session.motorsOn() || armsAreOnTheirWay(sceneControls);
     if (leaving.step == LeavingScene::Step::WaitingForArms && !mustWait) {
-        saveScene(menu, sceneControls);
+        if (menu.savesWhenArmsAreThereAs) {
+            saveUnderNameThatWaits(menu, sceneControls);
+        } else {
+            saveScene(menu, sceneControls);
+        }
         leaving.step = LeavingScene::Step::SavingFirst;
     }
     if (leaving.step == LeavingScene::Step::SavingFirst && !editor.isBusy()) {

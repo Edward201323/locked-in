@@ -531,6 +531,12 @@ def cancel_stays_in_its_place(c, root, port):
         buttons = lambda state: [(text.words, text.left, text.top) for text in M.texts(state) if text.words in ("Cancel", "Switch the motors on")]
         c(f"{size[0]} x {size[1]}: it is asked while the world is recorded, and still once that is saved", (asked["world_is_recorded"], saved["world_is_recorded"]) == ("take-01", "") and len(buttons(asked)) == len(buttons(saved)) == 2, (buttons(asked), buttons(saved)))
         c(f"{size[0]} x {size[1]}: both buttons stay where they were", buttons(asked) == buttons(saved), (buttons(asked), buttons(saved)))
+        cancel = next(text for text in M.texts(asked) if text.words == "Cancel")
+        run = M.simulate(M.make_folder(root, f"clicks-{size[0]}", {}), port, [
+            "wait 0.3", *M.OPEN_REAL_ARM, "tick Move the real arm", "click-on Record the world", "wait 0.4", "slide Shoulder pan 0.7", "wait 0.2", "click-on Stop and save the world", "wait 0.6",
+            f"click {(cancel.left + cancel.right) / 2:.0f} {(cancel.top + cancel.bottom) / 2:.0f}", "wait 0.6", "state clicked", "quit"], M.STUDIO + ["--size", *size])
+        c.ran_clean(run)
+        c(f"{size[0]} x {size[1]}: a click where Cancel was cancels", (run["clicked"]["page"], run["clicked"]["source"], run["clicked"]["motors_on"]) == ("Main", "None", "0"), (run["clicked"]["page"], run["clicked"]["source"]))
 
 
 def saves_an_arm_that_is_there(c, root, port):
@@ -549,7 +555,15 @@ def saves_an_arm_that_is_there(c, root, port):
         c(f"{how}: then it is saved", (run["saved"]["scene_unsaved"], run["saved"]["status"]) == ("0", "Saved mine."), (run["saved"]["scene_unsaved"], run["saved"]["status"]))
         opened = M.simulate(folder, port, [*Y.open_scene("mine"), "state opened", "quit"], M.STUDIO)
         c.ran_clean(opened)
-        c(f"{how}: opened again the arm is where the slider sent it", A.apart(R.pose(run["start"]), R.pose(run["saved"])) > 50 and A.apart(R.pose(opened["opened"]), R.pose(run["saved"])) < 0.5, (R.pose(run["saved"]), R.pose(opened["opened"])))
+        c(f"{how}: opened again the arm is where the slider sent it", R.pose(run["saved"])[0] > 90 and A.apart(R.pose(opened["opened"]), R.pose(run["saved"])) < 0.5, (R.pose(run["saved"]), R.pose(opened["opened"])))
+
+    folder = two_worlds("save-as")
+    file = folder / "scenes" / "mine" / "scene.xml"
+    as_it_was = file.read_bytes()
+    run = M.simulate(folder, port, [*Y.open_scene("mine"), *M.PICK_ARM, "wait 0.1", "slide Shoulder pan 0.95", "click-on World", M.SCENE_NAME, "wait 0.1", "type ^copy", "click-on Save", "wait 0.1", "close", "wait 0.1", "click-on Save and quit", "wait 12", "state later", "quit"], M.STUDIO)
+    c.ran_clean(run)
+    c("Save under another name, then Save and quit before the arm is there: it is that name that is saved, and the world of before stays as it was",
+      "later" not in run.states and (folder / "scenes" / "copy" / "scene.xml").exists() and file.read_bytes() == as_it_was, sorted(path.name for path in (folder / "scenes").iterdir()))
 
     folder = two_worlds("save-left")
     files = {name: folder / "scenes" / name / "scene.xml" for name in ("mine", "other")}
@@ -566,13 +580,13 @@ def says_which_and_what(c, root, port):
         "wait 0.3", *M.OPEN_REAL_ARM, "tick Move the real arm", *M.plays("wave"), "click-on Play physics", "wait 0.2", "state asked", "click-on Cancel", *M.plays("gone"), "click-on Workspace", "click-on gone", "click-on Delete recording", "click-on Delete", "wait 0.4",
         "click-on Play physics", "wait 0.3", "state gone", "quit"], M.STUDIO)
     c.ran_clean(run)
-    c("the question names the recording", run["asked"]["page"] == "ConfirmArmPlayback" and "The real arm plays wave." in run["asked"]["status"], run["asked"]["status"])
-    c("one that was deleted is not offered to the real arm", run["gone"]["page"] == "Main" and "Switch the motors on and play" not in M.controls(run["gone"]) and "gone is not there" in run["gone"]["status"], (run["gone"]["page"], run["gone"]["status"]))
+    c("the question names the recording", run["asked"]["page"] == "ConfirmArmPlayback" and "Then it plays wave." in run["asked"]["status"], run["asked"]["status"])
+    c("one that was deleted is not offered to the real arm", (run["gone"]["page"], run["gone"]["source"], run["gone"]["motors_on"]) == ("Main", "None", "0") and "Switch the motors on and play" not in M.controls(run["gone"]) and "gone is not there" in run["gone"]["status"], (run["gone"]["page"], run["gone"]["status"]))
 
     folder = A.world(root, "whose", {A.ONE: ("sliders",), A.TWO: ("sliders",)})
     run = M.simulate(folder, port, [*Y.open_scene("arms"), *M.SWITCH_ON, "wait-for have_ranges 1 10", "wait 0.3", f"click-on {A.TWO}", "wait 0.2", "state other", "quit"], M.STUDIO)
     c.ran_clean(run)
-    c("with two arms it is said whose sliders the real one follows", run["other"]["motors_on"] == "1" and "The real arm follows the sliders of SO-101." in " ".join(text.words for text in M.texts(run["other"])), M.texts(run["other"])[:4])
+    c("with two arms it is said whose sliders the real one follows", (run["other"]["motors_on"], run["other"]["chosen_arm"]) == ("1", A.TWO) and "The real arm follows the sliders of SO-101." in " ".join(text.words for text in M.texts(run["other"])), M.texts(run["other"])[:4])
 
     folder = M.make_folder(root, "typed", {})
     run = M.simulate(folder, port, ["wait 0.3", "click-on Record the world", "wait 0.3", "click-on Toolbox", "wait 0.1", "state before", M.TOOLBOX_SEARCH, "wait 0.1", "type box", "wait 0.1", "state typing", "click-on View", "wait 0.1", "state after", "quit"], M.STUDIO)
