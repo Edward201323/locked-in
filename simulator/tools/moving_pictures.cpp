@@ -118,65 +118,12 @@ class Stage {
 public:
     Stage(const Arm& arm, const MeshFiles& files, const Scene& scene, const Options& options)
         : arm_(arm), light_(options.light), demo_(readDemo()) {
-        std::map<std::string, int> meshOfFile;
-        for (const auto& [path, mesh] : files) meshOfFile[path] = meshes_.add(mesh);
-        const std::vector<Mat4> links = forwardKinematics(arm.robot, modelJointsFor(arm, kFoldedPose));
-        double lowest = 0;
-        for (size_t link = 0; link < arm.robot.links.size(); ++link) {
-            for (const Visual& visual : arm.robot.links[link].visuals) {
-                const int mesh = meshOfFile[visual.meshPath];
-                parts_.push_back({static_cast<int>(link), mesh, visual.linkFromMesh,
-                                  visual.material == "sts3215" ? Role::Servo : Role::Printed});
-                if (link > 0) continue;
-                const Mat4 place = links[link] * visual.linkFromMesh;
-                const std::vector<float>& vertices = meshes_[mesh].vertices;
-                for (size_t i = 0; i < vertices.size(); i += kFloatsPerVertex) {
-                    lowest = std::min(lowest, transformPoint(place, {vertices[i], vertices[i + 1], vertices[i + 2]}).z);
-                }
-            }
-        }
+        const double tableTopZ = addArmAndFindItsLowestPoint(files);
         const Part table = tableOf(options);
-        const double floorZ = lowest - table.sizeMetres.z;
-        const Mat4 place = worldFromPart(table, floorZ);
-        DrawItem top;
-        top.role = Role::Platform;
-        top.meshIndex = meshes_.add(makeMeshFor(meshKeyOf(table)));
-        top.model = place * translation(tableFormOf(table.sizeMetres).top.middle);
-        top.material = materialOfGround(table);
-        still_.push_back(top);
-        for (const PartLook& look : looksOf(table)) {
-            if (look.mesh.piece != PieceOfPart::Stand) continue;
-            DrawItem legs;
-            legs.role = Role::TableStand;
-            legs.meshIndex = meshes_.add(makeMeshFor(look.mesh));
-            legs.model = place * look.partFromMesh;
-            legs.material = look.material;
-            still_.push_back(legs);
-        }
-        const Vec3 half = options.hasSmallTable ? Vec3{0.26, 0.20, 0} : Vec3{std::sqrt(0.5), std::sqrt(0.5), 0};
-        Mesh room;
-        room.low = Vec3{0.09, 0, floorZ} - half;
-        room.high = Vec3{0.09, 0, lowest} + half;
-        DrawItem paper;
-        paper.role = Role::Platform;
-        paper.meshIndex = meshes_.add(room);
-        still_.push_back(paper);
-        const auto addObject = [&](Mesh mesh, Vec3 place, Material material) {
-            DrawItem object;
-            object.role = Role::Object;
-            object.meshIndex = meshes_.add(std::move(mesh));
-            object.model = translation(place);
-            object.material = material;
-            still_.push_back(object);
-        };
-        if (!scene.hasMetalParts) {
-            addObject(makeSlab({0.04, 0.04, 0.04, 0.002, 0.001, 0}), {0.24, 0.03, lowest + 0.04}, {{0.75, 0.13, 0.10}, 0.45, 0});
-            return;
-        }
-        const Material steel{kMetal.look.bareColor, kMetal.look.roughness, kMetal.look.metallic, kMetal.look.pattern, {1, 0, 0}};
-        addObject(makeSlab({0.04, 0.04, 0.04, 0.002, 0.001, 0}), {0.24, 0.03, lowest + 0.04}, steel);
-        addObject(makeSlab({0.008, 0.12, 0.008, 0.001, 0.001, 0}), {0.19, -0.04, lowest + 0.008}, steel);
-        addObject(makeSphere(0.02), {0.13, -0.10, lowest + 0.02}, steel);
+        const double floorZ = tableTopZ - table.sizeMetres.z;
+        addTable(table, floorZ);
+        addPaper(floorZ, tableTopZ, options.hasSmallTable);
+        addObjects(tableTopZ, scene.hasMetalParts);
     }
 
     std::shared_ptr<const pathtracer::World> at(const Scene& scene, double t) {
@@ -204,6 +151,77 @@ private:
         Mat4 linkFromMesh;
         Role role;
     };
+
+    double addArmAndFindItsLowestPoint(const MeshFiles& files) {
+        std::map<std::string, int> meshOfFile;
+        for (const auto& [path, mesh] : files) meshOfFile[path] = meshes_.add(mesh);
+        const std::vector<Mat4> links = forwardKinematics(arm_.robot, modelJointsFor(arm_, kFoldedPose));
+        double lowest = 0;
+        for (size_t link = 0; link < arm_.robot.links.size(); ++link) {
+            for (const Visual& visual : arm_.robot.links[link].visuals) {
+                const int mesh = meshOfFile[visual.meshPath];
+                parts_.push_back({static_cast<int>(link), mesh, visual.linkFromMesh,
+                                  visual.material == "sts3215" ? Role::Servo : Role::Printed});
+                if (link > 0) continue;
+                const Mat4 place = links[link] * visual.linkFromMesh;
+                const std::vector<float>& vertices = meshes_[mesh].vertices;
+                for (size_t i = 0; i < vertices.size(); i += kFloatsPerVertex) {
+                    lowest = std::min(lowest, transformPoint(place, {vertices[i], vertices[i + 1], vertices[i + 2]}).z);
+                }
+            }
+        }
+        return lowest;
+    }
+
+    void addTable(const Part& table, double floorZ) {
+        const Mat4 place = worldFromPart(table, floorZ);
+        DrawItem top;
+        top.role = Role::Platform;
+        top.meshIndex = meshes_.add(makeMeshFor(meshKeyOf(table)));
+        top.model = place * translation(tableFormOf(table.sizeMetres).top.middle);
+        top.material = materialOfGround(table);
+        still_.push_back(top);
+        for (const PartLook& look : looksOf(table)) {
+            if (look.mesh.piece != PieceOfPart::Stand) continue;
+            DrawItem legs;
+            legs.role = Role::TableStand;
+            legs.meshIndex = meshes_.add(makeMeshFor(look.mesh));
+            legs.model = place * look.partFromMesh;
+            legs.material = look.material;
+            still_.push_back(legs);
+        }
+    }
+
+    void addPaper(double floorZ, double tableTopZ, bool isForSmallTable) {
+        const Vec3 half = isForSmallTable ? Vec3{0.26, 0.20, 0} : Vec3{std::sqrt(0.5), std::sqrt(0.5), 0};
+        Mesh room;
+        room.low = Vec3{0.09, 0, floorZ} - half;
+        room.high = Vec3{0.09, 0, tableTopZ} + half;
+        DrawItem paper;
+        paper.role = Role::Platform;
+        paper.meshIndex = meshes_.add(room);
+        still_.push_back(paper);
+    }
+
+    void addObject(Mesh mesh, Vec3 place, Material material) {
+        DrawItem object;
+        object.role = Role::Object;
+        object.meshIndex = meshes_.add(std::move(mesh));
+        object.model = translation(place);
+        object.material = material;
+        still_.push_back(object);
+    }
+
+    void addObjects(double tableTopZ, bool areOfMetal) {
+        if (!areOfMetal) {
+            addObject(makeSlab({0.04, 0.04, 0.04, 0.002, 0.001, 0}), {0.24, 0.03, tableTopZ + 0.04}, {{0.75, 0.13, 0.10}, 0.45, 0});
+            return;
+        }
+        const Material steel{kMetal.look.bareColor, kMetal.look.roughness, kMetal.look.metallic, kMetal.look.pattern, {1, 0, 0}};
+        addObject(makeSlab({0.04, 0.04, 0.04, 0.002, 0.001, 0}), {0.24, 0.03, tableTopZ + 0.04}, steel);
+        addObject(makeSlab({0.008, 0.12, 0.008, 0.001, 0.001, 0}), {0.19, -0.04, tableTopZ + 0.008}, steel);
+        addObject(makeSphere(0.02), {0.13, -0.10, tableTopZ + 0.02}, steel);
+    }
 
     std::vector<Mat4> linksAt(const Scene& scene, double t) const {
         const double second = scene.demoStartSeconds +
@@ -273,6 +291,16 @@ bool saveFinished(const Options& options, const Scene& scene, Stage& stage) {
     return true;
 }
 
+enum class SurfaceKind : unsigned char { Paper = 1, Table, Dark, WhitePlastic, Metal, Other };
+
+SurfaceKind kindOf(const pathtracer::Look& look, int thing) {
+    const int kThingOfTable = 0;
+    if (look.scatterDistanceMetres > 0) return SurfaceKind::WhitePlastic;
+    if (look.metallic > 0.5f) return SurfaceKind::Metal;
+    if (thing == kThingOfTable) return SurfaceKind::Table;
+    return look.kind == pathtracer::kServo ? SurfaceKind::Dark : SurfaceKind::Other;
+}
+
 bool saveSurfaces(const Options& options, const Scene& scene, Stage& stage) {
     for (const int picture : options.kept) {
         const double t = picture / options.rate;
@@ -288,11 +316,10 @@ bool saveSurfaces(const Options& options, const Scene& scene, Stage& stage) {
                 pathtracer::Found found;
                 const pathtracer::Placement* placement = nullptr;
                 unsigned char* const out = &thingAndKind[2 * (static_cast<size_t>(y) * options.width + x)];
-                out[1] = 1;
+                out[1] = static_cast<unsigned char>(SurfaceKind::Paper);
                 if (!world->nearestPoint(ray, found, placement)) continue;
-                const pathtracer::Look& look = placement->look;
                 out[0] = static_cast<unsigned char>(std::min(found.thing + 1, 255));
-                out[1] = look.scatterDistanceMetres > 0 ? 4 : look.metallic > 0.5f ? 5 : found.thing == 0 ? 2 : look.kind == pathtracer::kServo ? 3 : 6;
+                out[1] = static_cast<unsigned char>(kindOf(placement->look, found.thing));
             }
         });
         if (!save(pathOf(options, "m", picture, options.width, options.height, "u8"), thingAndKind.data(), thingAndKind.size())) return false;
@@ -306,9 +333,10 @@ bool saveMoving(const Options& options, const Scene& scene, Stage& stage) {
     pathtracer::Settings settings;
     settings.seed = options.seed;
     const auto viewAt = [&](double t) { return stage.viewAt(scene, t, options.width, options.height); };
+    const std::chrono::milliseconds kTimeToMakeEnlargerInBackground{800};
     for (int i = 0; i < 2; ++i) {
         preview.render(stage.at(scene, 0), viewAt(0), settings, 45, pathtracer::PreviewKind::StandingStill, nullptr);
-        std::this_thread::sleep_for(std::chrono::milliseconds(800));
+        std::this_thread::sleep_for(kTimeToMakeEnlargerInBackground);
     }
     const double kAssumedMsPerPixel = 6e-6;
     const bool sizeIsGiven = options.scale > 0;
