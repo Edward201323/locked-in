@@ -746,7 +746,7 @@ inline bool wasThereFine(ReprojectedPlace place, SeenSurface other, uint2 pixelB
 inline float unshadowedLampGlint(constant Softbox& softbox, float3 from, thread const Reflection& reflection,
                                  float3 facetNormal) {
     const bool endsAtEdge = softbox.spotSigmaOverHalfSize > 0.3f;
-    const float outer = endsAtEdge ? 1.3529f : 1.7320508f, outerWeight = endsAtEdge ? 0.2113f : 0.1666667f;
+    const float outerPointInSigmas = endsAtEdge ? 1.3529f : 1.7320508f, outerWeight = endsAtEdge ? 0.2113f : 0.1666667f;
     const float spotWeight[3] = {outerWeight, 1.0f - 2.0f * outerWeight, outerWeight};
     const float mirror = luminance(reflection.mirror), alpha2 = reflection.alpha * reflection.alpha;
     const auto glintFrom = [&](float u, float v) {
@@ -767,8 +767,8 @@ inline float unshadowedLampGlint(constant Softbox& softbox, float3 from, thread 
         for (int i = 0; i < 3; ++i) {
             even += kGaussLegendreWeight[i] * kGaussLegendreWeight[j] * glintFrom(kGaussLegendreAt[i], kGaussLegendreAt[j]);
             spot += spotWeight[i] * spotWeight[j] *
-                    glintFrom(float(i - 1) * outer * softbox.spotSigmaOverHalfSize,
-                              float(j - 1) * outer * softbox.spotSigmaOverHalfSize);
+                    glintFrom(float(i - 1) * outerPointInSigmas * softbox.spotSigmaOverHalfSize,
+                              float(j - 1) * outerPointInSigmas * softbox.spotSigmaOverHalfSize);
         }
     }
     return luminance(softbox.radiance) * quarterAreaOf(softbox) *
