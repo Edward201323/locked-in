@@ -50,12 +50,12 @@ bool drawAxisField(Column& column, int axis, const AxisField& field) {
 bool drawLengthField(Column& column, int axis, int id, const char* name, double& metres, const Range& allowed,
                      bool canChange) {
     const double kCentimetres = 100;
-    const double kShownStepsPerCentimetre = 100;  // Two decimals. The limits are rounded inwards, so that what is shown is allowed.
+    const double kShownStepsPerCentimetre = 100;
     const double kRounding = 1e-6;
     const double lowestShown = std::ceil(allowed.low * kCentimetres * kShownStepsPerCentimetre - kRounding) / kShownStepsPerCentimetre;
     const double highestShown = std::floor(allowed.high * kCentimetres * kShownStepsPerCentimetre + kRounding) / kShownStepsPerCentimetre;
-    // Of a side far thinner than the others, which has to keep its share of them, no other size may fit.
-    return drawAxisField(column, axis, {id, name, metres, lowestShown, highestShown, 0.1, canChange && lowestShown <= highestShown, kCentimetres});
+    const bool anyShownLengthIsAllowed = lowestShown <= highestShown;
+    return drawAxisField(column, axis, {id, name, metres, lowestShown, highestShown, 0.1, canChange && anyShownLengthIsAllowed, kCentimetres});
 }
 
 HowFar howFarFor(const Ui& ui, int field) {
@@ -341,36 +341,43 @@ void drawOpening(Column& column, SceneEditor& editor) {
 
 std::string stateOfControl(const Part& part, double share) {
     const std::string onOrOff = isOnAt(part, share) ? "On" : "Off";
-    return part.shape == PartShape::Knob ? onOrOff + formatted(", turned %.0f°", angleOf(part, share) / kRadiansPerDegree + 0.0) : onOrOff;
+    return part.shape == PartShape::Knob ? onOrOff + formatted(", turned %.0f°", withoutMinusZero(angleOf(part, share) / kRadiansPerDegree)) : onOrOff;
 }
 
-void drawControl(Column& column, SceneEditor& editor, const ScenePhysics& physics) {
-    const Part part = *editor.selected();
+void drawStateOfControl(Column& column, const Part& part, const ScenePhysics& physics) {
     const auto moved = physics.opened().find(part.id);
     lineLabel(column, "Now");
     column.ui.textEndingAt(column.left + column.width, column.y, kLineHeight,
                            stateOfControl(part, moved != physics.opened().end() ? moved->second.share : part.opening.share), theme::textSize, theme::ink);
     column.y += kLineHeight;
-    if (part.shape == PartShape::Switch) {
-        const int picked = drawChoice(column, "Set to", {"Off", "On"}, isOnAt(part, part.opening.share), !editor.cannotChange());
-        if (picked >= 0) {
-            Part changed = *editor.selected();
-            changed.opening.share = picked;
-            editor.changeSelected(changed, kWholeEdit);
-        }
-    }
-    if (part.shape == PartShape::Knob) {
-        const double degrees = controlFormOf(part).highest / kRadiansPerDegree;
-        drawPartSlider(
-            column, editor, kPartControlTurn, "Turned", [](const Part& part) { return part.opening.share; },
-            [=](Part& part, double fraction) { part.opening.share = std::clamp(std::round(fraction * degrees) / std::round(degrees), 0.0, 1.0); },
-            [=](const Part& part) { return formatted("%.0f°", part.opening.share * degrees); });
-    }
-    const auto shareIn = [](const Range& range, double value) { return (value - range.low) / (range.high - range.low); };
-    const auto valueAt = [](const Range& range, double fraction, double step) {
-        return range.nearestTo(roundedTo(range.low + fraction * (range.high - range.low), step));
-    };
-    const Range sides = sideRangeOf(part, 0), resistances = resistanceRangeOf(part);
+}
+
+void drawSwitchSetting(Column& column, SceneEditor& editor, const Part& part) {
+    const int picked = drawChoice(column, "Set to", {"Off", "On"}, isOnAt(part, part.opening.share), !editor.cannotChange());
+    if (picked < 0) return;
+    Part changed = *editor.selected();
+    changed.opening.share = picked;
+    editor.changeSelected(changed, kWholeEdit);
+}
+
+void drawKnobTurn(Column& column, SceneEditor& editor, const Part& part) {
+    const double degrees = controlFormOf(part).highest / kRadiansPerDegree;
+    drawPartSlider(
+        column, editor, kPartControlTurn, "Turned", [](const Part& part) { return part.opening.share; },
+        [=](Part& part, double fraction) { part.opening.share = std::clamp(std::round(fraction * degrees) / std::round(degrees), 0.0, 1.0); },
+        [=](const Part& part) { return formatted("%.0f°", part.opening.share * degrees); });
+}
+
+double shareIn(const Range& range, double value) {
+    return (value - range.low) / (range.high - range.low);
+}
+
+double valueAt(const Range& range, double share, double step) {
+    return range.nearestTo(roundedTo(range.low + share * (range.high - range.low), step));
+}
+
+void drawControlSize(Column& column, SceneEditor& editor, const Part& part) {
+    const Range sides = sideRangeOf(part, 0);
     const double around = part.sizeMetres.x - controlSizeOf(part), kSizeStep = 0.0005;
     const Range sizes{sides.low - around, sides.high - around};
     const char* const sizeName = part.shape == PartShape::Button ? "Cap width" : part.shape == PartShape::Switch ? "Lever height" : "Knob width";
@@ -378,12 +385,25 @@ void drawControl(Column& column, SceneEditor& editor, const ScenePhysics& physic
         column, editor, kPartControlSize, sizeName, [=](const Part& part) { return shareIn(sizes, controlSizeOf(part)); },
         [=](Part& part, double fraction) { giveControlSize(part, valueAt(sizes, fraction, kSizeStep)); },
         [](const Part& part) { return formatted("%.1f mm", controlSizeOf(part) * 1000); }, HowFar::AsFarAsItFits);
+}
+
+void drawResistance(Column& column, SceneEditor& editor, const Part& part) {
+    const Range resistances = resistanceRangeOf(part);
     const bool turns = part.shape == PartShape::Knob;
     const double shownPerUnit = turns ? 100 : 1, step = turns ? 0.0005 : 0.05;
     drawPartSlider(
         column, editor, kPartResistance, "Resistance", [=](const Part& part) { return shareIn(resistances, part.resistance); },
         [=](Part& part, double fraction) { part.resistance = valueAt(resistances, fraction, step); },
         [=](const Part& part) { return formatted("%.2f", part.resistance * shownPerUnit) + (turns ? " N cm" : " N"); });
+}
+
+void drawControl(Column& column, SceneEditor& editor, const ScenePhysics& physics) {
+    const Part part = *editor.selected();
+    drawStateOfControl(column, part, physics);
+    if (part.shape == PartShape::Switch) drawSwitchSetting(column, editor, part);
+    if (part.shape == PartShape::Knob) drawKnobTurn(column, editor, part);
+    drawControlSize(column, editor, part);
+    drawResistance(column, editor, part);
     if (part.shape == PartShape::Button) column.note("It springs back when nothing presses it.");
 }
 
