@@ -58,7 +58,6 @@ def blur_within(picture, mask, sigma):
 
 
 def zones(finished, surfaces):
-    """Where paper and table, plastic, metal and dark parts are, without their outlines and without small dark holes."""
     thing, kind = surfaces[..., 0], surfaces[..., 1]
     of = lambda number: (kind == number).astype(np.uint8)
     flat = np.maximum(cv2.erode(of(PAPER), disc(3)), cv2.erode(of(TABLE), disc(3))) > 0

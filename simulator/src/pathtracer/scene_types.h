@@ -14,7 +14,7 @@ enum GridOn { kNoGrid, kGridOnTop, kGridOnAllFaces };
 
 struct Look {
     float3 color;
-    float3 patternAlong;  // Across the printed layers, or along the grain of wood and the scratches of brushed metal.
+    float3 patternAlong;
     float roughness;
     float metallic;
     int kind;
@@ -71,7 +71,7 @@ struct Room {
     float paperFlatRadiusMetres, paperCurveRadiusMetres, paperWallHeightMetres;
     float wallLampBrightness;
     float3 wallLight;
-    int lightRig;  // Which one it is, to tell whether light worked out before is still good.
+    int lightRig;
 };
 
 struct View {

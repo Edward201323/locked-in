@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(so101_simulator CXX OBJCXX)  # Objective-C++ for the one file that talks to macOS's video encoder
+project(so101_simulator CXX OBJCXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,15 +16,10 @@ find_package(tinyxml2 REQUIRED)
 find_package(OpenGL REQUIRED)
 
 get_filename_component(STREAMER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../streamer" ABSOLUTE)
-# The Python the streamer's scripts need (the one with LeRobot): whichever
-# "python3" is first when this is configured. The simulator puts its folder on
-# the PATH of the scripts it starts if it is not there already, which it is
-# not when the simulator is started from the Finder as an app.
+# If this Python lacks LeRobot, the arm's scripts fail in an app started from the Finder.
 find_program(SO101_PYTHON python3)
 get_filename_component(PYTHON_DIR "${SO101_PYTHON}" DIRECTORY)
 
-# The parts' smooth normals are worked out here, so that the simulator need not do it when it starts (src/normalstore.h).
-# They carry the version of the code that made them.
 file(GLOB NORMALS_PARTS CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" src/normals/*.cpp src/normals/*.h)
 set(NORMALS_SOURCES src/normals.cpp src/stl.cpp ${NORMALS_PARTS})
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${NORMALS_SOURCES})
@@ -43,8 +38,6 @@ add_custom_command(OUTPUT "${NORMALS_FILE}" COMMAND make_normals "${NORMALS_FILE
   DEPENDS make_normals ${PART_FILES} VERBATIM)
 add_custom_target(part_normals DEPENDS "${NORMALS_FILE}")
 
-# Each folder in src/styles is one graphics style, and all of its .cpp files are built. To build only some of them:
-#   cmake -S simulator -B some/folder -DSO101_STYLES="studio"
 set(SO101_STYLES
   studio
   traced
@@ -53,18 +46,13 @@ set(STYLE_SOURCES)
 foreach(style IN LISTS SO101_STYLES)
   file(GLOB found CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/styles/${style}/*.cpp")
   if(NOT found)
-    # Most likely the build folder remembers the list from when there was such a style.
     message(FATAL_ERROR "There is no graphics style called ${style} in src/styles. To build the ones there are:\n"
       "  cmake -S \"${CMAKE_CURRENT_SOURCE_DIR}\" -B \"${CMAKE_BINARY_DIR}\" -USO101_STYLES")
   endif()
   list(APPEND STYLE_SOURCES ${found})
 endforeach()
 
-# The path tracer. Like a style it draws the scene, but it needs neither a window nor OpenGL, so a test can link it as it
-# is: target_link_libraries(my_test PRIVATE pathtracer), and include "pathtracer/world.h" and its neighbours. It takes
-# its shapes, lamps and materials from the Studio style.
 file(GLOB PATHTRACER_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/*.mm")
-# Its shaders are compiled by Metal when it starts, so the program has their text in it. The headers are in both languages.
 set(SHADER_SOURCE "")
 foreach(name metal_compat.h random.h scene_types.h reflection.h lamps.h paper.h patterns.h surfaces.h plastic.h path.h camera_ray.h
     film_curve.h shader_types.h trace.metal denoise.metal sample_plan.metal develop.metal preview.metal)
@@ -76,7 +64,6 @@ foreach(name metal_compat.h random.h scene_types.h reflection.h lamps.h paper.h 
   string(APPEND SHADER_SOURCE "${text}")
 endforeach()
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/shader_source.h.in" "${CMAKE_CURRENT_BINARY_DIR}/made/shader_source.h" @ONLY)
-# Studio draws the patterns in materials with the same text. GLSL has no namespaces.
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/patterns.h" PATTERNS)
 string(REGEX REPLACE "#pragma once\n|#include \"[^\n]*\n|namespace pathtracer {\n|\n}\n$" "" PATTERNS "${PATTERNS}")
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/styles/studio/shaders/patterns.h.in" "${CMAKE_CURRENT_BINARY_DIR}/made/patterns_source.h" @ONLY)
@@ -224,12 +211,8 @@ target_compile_definitions(simulator PRIVATE
 add_custom_command(TARGET simulator POST_BUILD
   COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tools/name_after_branch.sh" "$<TARGET_FILE:simulator>" VERBATIM)
 
-# The simulator as an app that can be double-clicked:
-#   cmake --build simulator/build --target app
 add_custom_target(app COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_app.sh" DEPENDS simulator VERBATIM)
 
-# The unit tests: everything that needs no window, checked without one.
-#   cmake --build simulator/build --target simulator_tests && simulator/build/simulator_tests
 add_executable(simulator_tests
   tests/unit_tests.cpp
   tests/scene_tests.cpp
@@ -303,7 +286,7 @@ target_include_directories(simulator_tests PRIVATE src)
 target_link_libraries(simulator_tests PRIVATE pathtracer physics glfw tinyxml2::tinyxml2)
 target_compile_options(simulator_tests PRIVATE -Wall -Wextra)
 add_dependencies(simulator_tests part_normals)
-# No test finds the scripts that reach the arm by itself: the session's tests have stand-ins of their own.
+# With the real streamer folder here, a test could move the real arm.
 target_compile_definitions(simulator_tests PRIVATE
   GLFW_INCLUDE_NONE
   TEST_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
@@ -319,8 +302,6 @@ target_compile_definitions(simulator_tests PRIVATE
   DEFAULT_STREAMER_DIR="/nowhere"
 )
 
-# The path tracer held against exact answers, on the processor and on the graphics chip.
-#   cmake --build simulator/build --target pathtracer_tests && simulator/build/pathtracer_tests [words of a test's name]
 add_executable(pathtracer_tests
   tests/pathtracer_tests.cpp
   tests/engine_tests.cpp
@@ -336,15 +317,12 @@ target_link_libraries(pathtracer_tests PRIVATE pathtracer)
 target_compile_options(pathtracer_tests PRIVATE -Wall -Wextra)
 target_compile_definitions(pathtracer_tests PRIVATE TEST_MESHES="${CMAKE_CURRENT_SOURCE_DIR}/model/assets")
 
-# Rigid bodies: falling, hitting, sliding, rolling and resting. It needs nothing but the standard library.
 file(GLOB PHYSICS_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/physics/*.cpp")
 add_library(physics STATIC ${PHYSICS_SOURCES})
 target_include_directories(physics PUBLIC src)
-# The same sums in the same order on every build, or the motion would not be the same to the last bit.
+# Without -ffp-contract=off the same scene moves differently from build to build.
 target_compile_options(physics PRIVATE -Wall -Wextra -ffp-contract=off)
 
-# The physics against formulas, without a window or the graphics chip.
-#   cmake --build simulator/build --target physics_tests && simulator/build/physics_tests [words of a test's name]
 add_executable(physics_tests
   tests/physics_tests.cpp
   tests/arm_tests.cpp
@@ -386,8 +364,6 @@ target_compile_definitions(physics_tests PRIVATE
   TEST_PYTHON="${SO101_PYTHON}"
 )
 
-# Films the physics with the path tracer. Not part of a normal build.
-#   cmake --build simulator/build --target physics_film && simulator/build/physics_film videos
 add_executable(physics_film EXCLUDE_FROM_ALL
   tools/physics_film.cpp
   src/app/arm_model.cpp
@@ -407,7 +383,7 @@ add_executable(physics_film EXCLUDE_FROM_ALL
   src/urdf.cpp
   src/video.mm
 )
-target_include_directories(physics_film PRIVATE tests)  # The arm's motion in "open" is one that the tests check.
+target_include_directories(physics_film PRIVATE tests)
 target_compile_definitions(physics_film PRIVATE
   TEST_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
   TEST_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
@@ -416,8 +392,6 @@ target_link_libraries(physics_film PRIVATE physics pathtracer tinyxml2::tinyxml2
   "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation")
 target_compile_options(physics_film PRIVATE -Wall -Wextra)
 
-# Saves the traced view's pictures of a moving arm beside the finished ones of the same moments. Not part of a normal build.
-#   cmake --build simulator/build --target moving_pictures && python3 simulator/tools/moving_report.py --help
 add_executable(moving_pictures EXCLUDE_FROM_ALL
   tools/moving_pictures.cpp
   src/app/arm_model.cpp

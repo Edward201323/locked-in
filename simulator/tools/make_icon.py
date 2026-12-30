@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""Draw the app's icon, simulator/assets/icon.icns, from a picture the simulator takes of the arm.
-
-    python simulator/tools/make_icon.py
-
-Only needed to change the icon; the one it makes is kept in the project.
-Needs the simulator built, Pillow (pip install pillow), and macOS's own
-iconutil. A simulator window opens for a moment to take the picture.
-"""
-
 import pathlib
 import subprocess
 import sys
