@@ -28,6 +28,22 @@ double heightWhenShut(const Part& part) {
     return reachMetres(shut, {0, 0, 1}) + reachMetres(part, {0, 0, -1});
 }
 
+Part movedLevelBy(Part part, Vec3 way) {
+    part.xMetres += way.x;
+    part.yMetres += way.y;
+    return part;
+}
+
+void keepFrameInPlace(const Part& before, Part& part) {
+    const Vec3 down{0, 0, -1};
+    part.upMetres = before.upMetres + reachMetres(before, down) - reachMetres(part, down);
+    if (std::fabs(part.upMetres) < Solid::kDrawnInMetres) part.upMetres = 0;
+}
+
+void lowerRoomSoThatArmStaysInPlace(SceneLayout& layout, double rise) {
+    layout.floorZ -= rise;
+}
+
 double lowestOf(const Body& body) {
     double lowest = 1e300;
     for (const PlacedSolid& placed : body.solids) {
@@ -80,6 +96,42 @@ AreaSeenFromAbove footprintOf(const Part& part) {
     return AreaSeenFromAbove{-reachMetres(part, {-1, 0, 0}), reachMetres(part, {1, 0, 0}), -reachMetres(part, {0, -1, 0}),
                      reachMetres(part, {0, 1, 0})}
         .movedBy(part.xMetres, part.yMetres);
+}
+
+struct FreePlaceCandidate {
+    double x, y, up, badness;
+};
+
+std::vector<FreePlaceCandidate> freePlaceCandidates(const SceneLayout& layout, PartShape shape, double nearX, double nearY,
+                                                    const Placement::Wishes& wishes) {
+    const int kStepsPerMetre = 100, kStepsToEachSide = 150;
+    std::vector<FreePlaceCandidate> candidates;
+    const auto consider = [&](double x, double y) {
+        const double kRatherOnTable = 10, kRatherGood = 100;
+        if (!kPartXMetres.holds(x) || !kPartYMetres.holds(y)) return;
+        const double up = shape == PartShape::Table ? 0 : groundUpAt(layout, x, y);
+        const bool isGood = !wishes.isGood || wishes.isGood(x, y);
+        const double badness = (up > 0 ? 0 : kRatherOnTable) + (isGood ? 0 : kRatherGood);
+        candidates.push_back({x, y, up, std::hypot(x - nearX, y - nearY) + badness});
+    };
+    consider(nearX, nearY);
+    for (int x = -kStepsToEachSide; x <= kStepsToEachSide; ++x) {
+        for (int y = -kStepsToEachSide; y <= kStepsToEachSide; ++y) {
+            consider(double(x) / kStepsPerMetre, double(y) / kStepsPerMetre);
+        }
+    }
+    std::sort(candidates.begin(), candidates.end(),
+              [](const FreePlaceCandidate& a, const FreePlaceCandidate& b) { return a.badness < b.badness; });
+    return candidates;
+}
+
+bool isGroundLevelUnder(const AreaSeenFromAbove& foot, double up, const SceneLayout& layout) {
+    for (const double x : {foot.lowX, foot.highX}) {
+        for (const double y : {foot.lowY, foot.highY}) {
+            if (groundUpAt(layout, x, y) != up) return false;
+        }
+    }
+    return true;
 }
 
 }
@@ -294,10 +346,9 @@ std::optional<Part> Placement::steppedTo(const SceneLayout& layout, const Part& 
     const double kSmallestStepMetres = 0.0001;
     const double kSunkAtAnEdgeMetres = 0.005;
     if (rise > 0 && straightWay(layout, part, {0, 0, rise}).stoppedBy) return std::nullopt;
-    Part there = part;
-    there.upMetres += rise;
-    const Vec3 done = levelWay(layout, there, way);
-    there.xMetres += done.x, there.yMetres += done.y;
+    Part risen = part;
+    risen.upMetres += rise;
+    Part there = movedLevelBy(risen, levelWay(layout, risen, way));
     const StraightWay down = straightWay(layout, there, {0, 0, -there.upMetres});
     const double landedUp = std::max(there.upMetres + down.done.z, 0.0);
     const bool landsOnRobot = down.stoppedBy && layout.find(*down.stoppedBy)->robot;
@@ -314,12 +365,7 @@ std::optional<Part> Placement::steppedTo(const SceneLayout& layout, const Part& 
 
 Part Placement::dragged(const SceneLayout& layout, const Part& part, Vec3 way, const Drag& drag) {
     const double kDraggedOnMetres = 0.02, kClearanceMetres = 0.001;
-    const auto levelOnly = [&] {
-        const Vec3 done = levelWay(layout, part, way);
-        Part there = part;
-        there.xMetres += done.x, there.yMetres += done.y;
-        return there;
-    };
+    const auto levelOnly = [&] { return movedLevelBy(part, levelWay(layout, part, way)); };
     if (!drag.climbs) return levelOnly();
     const auto left = [&](const Part& there) {
         return std::hypot(part.xMetres + way.x - there.xMetres, part.yMetres + way.y - there.yMetres);
@@ -395,6 +441,13 @@ bool Placement::standsOnAnything(const SceneLayout& layout, const Part& part) {
            std::any_of(layout.parts.begin(), layout.parts.end(), [&](const Part& other) { return other.id != part.id && standsOn(part, other); });
 }
 
+double Placement::sinkingOfHangingBase(const SceneLayout& layout, const Part& before, const Part& after) {
+    const bool isResizedControl = isControl(before) && controlSizeOf(after) != controlSizeOf(before);
+    if (!isResizedControl || standsOnAnything(layout, before)) return 0;
+    const Vec3 down{0, 0, -1};
+    return reachMetres(after, down) - reachMetres(before, down);
+}
+
 SceneLayout Placement::withChanged(const SceneLayout& before, const Part& changed) {
     const Part& part = *before.find(changed.id);
     SceneLayout after = before;
@@ -405,32 +458,28 @@ SceneLayout Placement::withChanged(const SceneLayout& before, const Part& change
     }
     const bool isTurned = length(changed.turnDegrees - part.turnDegrees) > 0;
     double rise = part.shape == PartShape::Robot || isTurned ? 0 : heightWhenShut(changed) - heightWhenShut(part);
-    const bool hangsByItsBase = isControl(part) && !isTurned && controlSizeOf(changed) != controlSizeOf(part) && !standsOnAnything(before, part);
-    if (hangsByItsBase) {
-        const Vec3 down{0, 0, -1};
-        const double sinks = reachMetres(changed, down) - reachMetres(part, down);
+    if (!isTurned) {
+        const double sinks = sinkingOfHangingBase(before, part, changed);
         after.find(changed.id)->upMetres -= sinks;
         rise -= sinks;
     }
     const double kSmallestRiseMetres = 1e-9;
     if (std::fabs(rise) < kSmallestRiseMetres) return after;
-    // What lies in a box or a cabinet stays where it is.
-    const double topHalfUp = isOpenable(part) ? part.upMetres + heightWhenShut(part) / 2 : 0;
-    const auto standsOnTop = [&](const Part& other) { return other.upMetres >= topHalfUp && standsOn(other, part); };
+    const double leastUpOfWhatIsNotInside = isOpenable(part) ? part.upMetres + heightWhenShut(part) / 2 : 0;
+    const auto standsOnTop = [&](const Part& other) {
+        return other.upMetres >= leastUpOfWhatIsNotInside && standsOn(other, part);
+    };
     for (const int id : carriedBy(before, changed.id, rise < 0, standsOnTop)) {
         Part& carried = *after.find(id);
         carried.upMetres += rise;
-        if (carried.followsArm) after.floorZ -= rise;  // The arm stays where it is, and the room goes the other way.
+        if (carried.followsArm) lowerRoomSoThatArmStaysInPlace(after, rise);
     }
     return after;
 }
 
 void Placement::openAndTakeAlong(const Part& before, const SceneLayout& layoutBefore, SceneLayout& after) {
     Part& part = *after.find(before.id);
-    // The frame stays where it is, although the lowest point may be another one now.
-    const Vec3 down{0, 0, -1};
-    part.upMetres = before.upMetres + reachMetres(before, down) - reachMetres(part, down);
-    if (std::fabs(part.upMetres) < Solid::kDrawnInMetres) part.upMetres = 0;
+    keepFrameInPlace(before, part);
     if (part.shape != PartShape::CabinetWithDrawer) return;
     const Mat4 place = worldFromPart(before, 0);
     const Vec3 way = transformPoint(place, movingPoseOf(part).position) - transformPoint(place, movingPoseOf(before).position);
@@ -438,7 +487,8 @@ void Placement::openAndTakeAlong(const Part& before, const SceneLayout& layoutBe
     const auto liesInDrawer = [&](const Part& other) { return standsOn(other, drawer); };
     for (const int id : carriedBy(layoutBefore, part.id, false, liesInDrawer)) {
         Part& carried = *after.find(id);
-        carried.xMetres += way.x, carried.yMetres += way.y, carried.upMetres = std::max(carried.upMetres + way.z, 0.0);
+        carried = movedLevelBy(carried, way);
+        carried.upMetres = std::max(carried.upMetres + way.z, 0.0);
     }
 }
 
@@ -495,8 +545,18 @@ AreaSeenFromAbove Placement::roomWithOpenings(const Part& part) {
     return room;
 }
 
+Placement::TakenAreas Placement::areasTakenIn(const SceneLayout& layout) {
+    TakenAreas taken;
+    for (const Part& part : layout.parts) {
+        const Body body = bodies_.bodyOf(part);
+        const bool isLevelTable = part.shape == PartShape::Table && isTurnedOnlyAboutZ(part);
+        std::vector<AreaSeenFromAbove>& areas = isLevelTable ? taken.levelTables : taken.others;
+        for (const PlacedSolid& solid : body.solids) areas.push_back(areaSeenFromAbove(solid.low, solid.high));
+    }
+    return taken;
+}
+
 std::optional<Part> Placement::onFreePlace(const SceneLayout& layout, Part part, double nearX, double nearY, const Wishes& wishes) {
-    const int kStepsPerMetre = 100;
     const double kGapMetres = 0.01;
     const int kMostTries = 40;
     struct Room {
@@ -510,50 +570,19 @@ std::optional<Part> Placement::onFreePlace(const SceneLayout& layout, Part part,
         return roomWhenTurned.insert({part.turnDegrees.z, room}).first->second;
     };
 
-    std::vector<AreaSeenFromAbove> tables;
-    std::vector<AreaSeenFromAbove> taken;
-    for (const Part& other : layout.parts) {
-        const Body body = bodies_.bodyOf(other);
-        const bool isGround = other.shape == PartShape::Table && isTurnedOnlyAboutZ(other);
-        std::vector<AreaSeenFromAbove>& list = isGround ? tables : taken;
-        for (const PlacedSolid& solid : body.solids) list.push_back(areaSeenFromAbove(solid.low, solid.high));
-    }
-
-    struct Candidate {
-        double x, y, up, badness;
-    };
-    std::vector<Candidate> candidates;
-    const auto consider = [&](double x, double y) {
-        const double kRatherOnTable = 10, kRatherGood = 100;
-        if (!kPartXMetres.holds(x) || !kPartYMetres.holds(y)) return;
-        const double up = part.shape == PartShape::Table ? 0 : groundUpAt(layout, x, y);
-        const double badness = (up > 0 ? 0 : kRatherOnTable) + (!wishes.isGood || wishes.isGood(x, y) ? 0 : kRatherGood);
-        candidates.push_back({x, y, up, std::hypot(x - nearX, y - nearY) + badness});
-    };
-    consider(nearX, nearY);
-    for (int x = -150; x <= 150; ++x) {
-        for (int y = -150; y <= 150; ++y) consider(double(x) / kStepsPerMetre, double(y) / kStepsPerMetre);
-    }
-    std::sort(candidates.begin(), candidates.end(),
-              [](const Candidate& a, const Candidate& b) { return a.badness < b.badness; });
-
+    const TakenAreas taken = areasTakenIn(layout);
     int tries = 0;
-    for (const Candidate& at : candidates) {
+    for (const FreePlaceCandidate& at : freePlaceCandidates(layout, part.shape, nearX, nearY, wishes)) {
         part.xMetres = part.yMetres = part.upMetres = 0;
         if (wishes.turnAt) part.turnDegrees.z = wishes.turnAt(at.x, at.y);
         const Room& needed = roomNeeded();
         const AreaSeenFromAbove wholeThere = needed.whole.movedBy(at.x, at.y), footThere = needed.foot.movedBy(at.x, at.y);
         const auto isInTheWay = [&](const AreaSeenFromAbove& other) { return other.overlaps(wholeThere); };
-        if (std::any_of(taken.begin(), taken.end(), isInTheWay)) continue;
-        const bool standsWhollyThere = [&] {
-            if (at.up == 0) return std::none_of(tables.begin(), tables.end(), isInTheWay);
-            for (const double x : {footThere.lowX, footThere.highX}) {
-                for (const double y : {footThere.lowY, footThere.highY}) {
-                    if (groundUpAt(layout, x, y) != at.up) return false;
-                }
-            }
-            return true;
-        }();
+        if (std::any_of(taken.others.begin(), taken.others.end(), isInTheWay)) continue;
+        const bool isOnFloor = at.up == 0;
+        const bool standsWhollyThere =
+            isOnFloor ? std::none_of(taken.levelTables.begin(), taken.levelTables.end(), isInTheWay)
+                      : isGroundLevelUnder(footThere, at.up, layout);
         if (!standsWhollyThere) continue;
         part.xMetres = at.x;
         part.yMetres = at.y;

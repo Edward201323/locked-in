@@ -91,11 +91,16 @@ private:
     bool standsOn(const Part& part, const Part& other);
     bool standsOn(const Part& part, const Body& other);
     bool standsOnAnything(const SceneLayout& layout, const Part& part);
+    double sinkingOfHangingBase(const SceneLayout& layout, const Part& before, const Part& after);
     using StandsOnIt = std::function<bool(const Part& part)>;
     std::vector<int> carriedBy(const SceneLayout& layout, int partId, bool goesDown, const StandsOnIt& standsOnIt);
     void openAndTakeAlong(const Part& before, const SceneLayout& layoutBefore, SceneLayout& after);
 
     AreaSeenFromAbove roomWithOpenings(const Part& part);
+    struct TakenAreas {
+        std::vector<AreaSeenFromAbove> levelTables, others;
+    };
+    TakenAreas areasTakenIn(const SceneLayout& layout);
 
     std::vector<const Part*> partsInTheWay(const SceneLayout& layout, const Part& part, bool alreadyInside);
     Vec3 slide(const Body& body, const std::vector<const Part*>& inTheWay, Vec3 way);
