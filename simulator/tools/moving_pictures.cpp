@@ -226,7 +226,8 @@ private:
 
     static Camera beside(const Scene& scene, double t) {
         const double turn = scene.cameraSwingDegrees * std::sin(2 * M_PI * t / 2.4) * kRadiansPerDegree;
-        const double azimuth = scene.azimuthDegrees * kRadiansPerDegree, elevation = scene.elevationDegrees * kRadiansPerDegree;
+        const double azimuth = scene.azimuthDegrees * kRadiansPerDegree;
+        const double elevation = scene.elevationDegrees * kRadiansPerDegree;
         const Vec3 middle = scene.distanceMetres < 1 ? Vec3{0.04, 0, 0.04} : Vec3{0.07, 0, 0.12};
         const Vec3 out{std::cos(elevation) * std::cos(azimuth), std::cos(elevation) * std::sin(azimuth), std::sin(elevation)};
         const Vec3 forward{-std::cos(elevation) * std::cos(azimuth + turn), -std::cos(elevation) * std::sin(azimuth + turn),
@@ -343,7 +344,9 @@ bool saveMoving(const Options& options, const Scene& scene, Stage& stage) {
 
 bool parse(int argc, char** argv, Options& options) {
     if (argc < 4) return false;
-    options.what = argv[1], options.folder = argv[2], options.scene = argv[3];
+    options.what = argv[1];
+    options.folder = argv[2];
+    options.scene = argv[3];
     std::string kept = "45+3,75+3,105+3";
     for (int i = 4; i + 1 < argc; i += 2) {
         const std::string name = argv[i], value = argv[i + 1];

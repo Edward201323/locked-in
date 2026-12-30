@@ -421,7 +421,8 @@ void StudioStyle::fitTableLight() {
         const auto pixelsAlong = [&](double metres) {
             return kTableDomeDivisor * std::max(static_cast<int>(std::ceil(metres / pixelMetres / kTableDomeDivisor)), 2);
         };
-        width = pixelsAlong(wide), height = pixelsAlong(deep);
+        width = pixelsAlong(wide);
+        height = pixelsAlong(deep);
     }
     const Target& now = tableLight_.target;
     if (now.width == width && now.height == height) return;

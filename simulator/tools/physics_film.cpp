@@ -180,7 +180,10 @@ void makeOpen(Film& film) {
         for (const Visual& visual : links[link].visuals) {
             Mesh mesh;
             std::string error;
-            if (!loadStl(visual.meshPath, mesh, error)) std::fprintf(stderr, "%s\n", error.c_str()), std::exit(1);
+            if (!loadStl(visual.meshPath, mesh, error)) {
+                std::fprintf(stderr, "%s\n", error.c_str());
+                std::exit(1);
+            }
             Shown part;
             part.body = arm->scene.arm.bodyOfLink[link];
             part.item.role = visual.material == "sts3215" ? Role::Servo : Role::Printed;
@@ -221,7 +224,10 @@ std::vector<unsigned char> bottomUpBgraOf(const std::vector<unsigned char>& rgb,
         for (int x = 0; x < width; ++x) {
             const unsigned char* from = &rgb[(static_cast<size_t>(y) * width + x) * 3];
             unsigned char* to = &bgra[(static_cast<size_t>(height - 1 - y) * width + x) * 4];
-            to[0] = from[2], to[1] = from[1], to[2] = from[0], to[3] = 255;
+            to[0] = from[2];
+            to[1] = from[1];
+            to[2] = from[0];
+            to[3] = 255;
         }
     }
     return bgra;
@@ -279,9 +285,13 @@ bool parse(int argc, char** argv, FilmOptions& options) {
         const std::string word = argv[i];
         const char* const next = i + 1 < argc ? argv[i + 1] : "";
         if (word == "--size" && std::sscanf(next, "%dx%d", &options.width, &options.height) == 2) ++i;
-        else if (word == "--samples" && std::atoi(next) > 0) options.samples = std::atoi(next), ++i;
-        else if (word == "--picture" && *next) options.pictureAt = std::atof(next), ++i;
-        else if (word[0] == '-') return false;
+        else if (word == "--samples" && std::atoi(next) > 0) {
+            options.samples = std::atoi(next);
+            ++i;
+        } else if (word == "--picture" && *next) {
+            options.pictureAt = std::atof(next);
+            ++i;
+        } else if (word[0] == '-') return false;
         else if (options.folder.empty()) options.folder = word;
         else options.only = word;
     }
