@@ -18,12 +18,12 @@ import play_on_arm  # noqa: E402
 import stream_angles  # noqa: E402
 import test_play_on_arm  # noqa: E402
 
-REST = play_on_arm.to_angles(play_on_arm.rest_pose(test_play_on_arm.CAL), test_play_on_arm.CAL)
+REST_POSE = play_on_arm.to_angles(play_on_arm.rest_pose(test_play_on_arm.CAL), test_play_on_arm.CAL)
 PAN, LIFT, ELBOW, WRIST, ROLL, GRIPPER = range(6)
-STUDIO = ["--style", "studio"]
+STUDIO_STYLE = ["--style", "studio"]
 if "--show" not in sys.argv:
-    os.environ["SO101_HIDDEN"] = "1"  # no window, so nothing takes the keyboard from whoever is working
-STAND_INS = {
+    os.environ["SO101_HIDDEN"] = "1"
+STAND_IN_SCRIPTS = {
     "stream_angles.py": """
 import sys
 sys.path.insert(0, {streamer!r})
@@ -113,9 +113,7 @@ def write_recording(path: pathlib.Path, samples) -> None:
     path.write_text("\n".join(lines) + "\n")
 
 
-class OwnDisk:
-    """A small disk in a file, so that what is moved to the Trash goes to that of this disk."""
-
+class TemporaryDisk:
     def __init__(self, folder: pathlib.Path):
         self.image, self.place = folder / "disk.dmg", folder / "disk"
 
@@ -138,17 +136,15 @@ class OwnDisk:
         return sorted(path.name for path in self.trash().iterdir() if path.name != ".DS_Store") if self.trash().exists() else []
 
 
-def wave(seconds: float = 8.0):
-    """A recording that leaves rest, moves every joint and comes back: what the tests play."""
+def wave_samples(seconds: float = 8.0):
     return test_play_on_arm.recording(test_play_on_arm.REST, seconds=seconds, come_back=True)
 
 
 def make_folder(root: pathlib.Path, name: str, recordings: dict) -> pathlib.Path:
-    """A scenario's folder: stand-in scripts and its own recordings, oldest first in `recordings`."""
     folder = root / name
     (folder / "streamer" / "recordings").mkdir(parents=True)
     (folder / "states").mkdir()
-    for script, body in STAND_INS.items():
+    for script, body in STAND_IN_SCRIPTS.items():
         target = folder / "streamer" / script
         target.write_text(f"#!{sys.executable}\n" + body.format(streamer=str(STREAMER)))
         target.chmod(0o755)
@@ -160,8 +156,7 @@ def make_folder(root: pathlib.Path, name: str, recordings: dict) -> pathlib.Path
     return folder
 
 
-def give_recordings_to(folder: pathlib.Path, world: str) -> None:
-    """A world that is saved has its recordings in its own folder."""
+def move_recordings_to_world(folder: pathlib.Path, world: str) -> None:
     (folder / "streamer" / "recordings").rename(folder / "scenes" / world / "recordings")
 
 
@@ -180,14 +175,12 @@ class Run:
 
 
 def free_port() -> int:
-    """A UDP port that nobody listens on, so that tests can run side by side."""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
 
 
 def simulate(folder: pathlib.Path, port: int, steps: list[str], args=(), timeout: float = 120) -> Run:
-    """Run the simulator through `steps`. "state NAME" and "shot NAME" are given this folder's paths."""
     script = []
     for step in steps:
         verb, _, rest = step.partition(" ")
@@ -206,14 +199,15 @@ def simulate(folder: pathlib.Path, port: int, steps: list[str], args=(), timeout
 
 
 class Checks:
-    """The checks one scenario makes: each is a name, whether it held, and what was seen."""
-
     def __init__(self, scenario: str):
         self.scenario, self.results = scenario, []
 
     def __call__(self, what: str, ok: bool, seen="") -> bool:
         self.results.append((what, bool(ok), str(seen)))
         return bool(ok)
+
+    def equal(self, what: str, got, wanted) -> bool:
+        return self(what, got == wanted, got)
 
     def near(self, what: str, got: float, wanted: float, within: float) -> bool:
         return self(what, abs(got - wanted) <= within, f"{got:.4g}, wanted {wanted:.4g} within {within:g}")
@@ -222,19 +216,19 @@ class Checks:
         self("the simulator finished without a failed step", run.code == 0, f"exit {run.code}: {run.err.strip()[-300:]}")
 
 
-def A_rest_of_servos() -> list[float]:
-    """Where the simulated servos rest, in a sample's units (a few ticks from the pretend arm's rest)."""
+def rest_of_pretend_servos() -> list[float]:
     return play_on_arm.to_angles(test_play_on_arm.REST, test_play_on_arm.CAL)
 
 
+STL_HEADER_BYTES, STL_BYTES_PER_TRIANGLE = 84, 50
+
+
 def write_stl(path: pathlib.Path, triangles, count=None, times=1) -> None:
-    """A binary STL file, with all of the triangles in it `times` over. It may say that it has another number of them than it has."""
-    head = b"made by test_menu.py".ljust(80) + struct.pack("<I", len(triangles) * times if count is None else count)
+    head = b"made by test_menu.py".ljust(STL_HEADER_BYTES - 4) + struct.pack("<I", len(triangles) * times if count is None else count)
     path.write_bytes(head + times * b"".join(struct.pack("<12fH", 0, 0, 0, *(v for corner in triangle for v in corner), 0) for triangle in triangles))
 
 
-def named_in_the_command(scenarios) -> list:
-    """Those whose names contain a word of the command line, or all."""
+def chosen_scenarios(scenarios) -> list:
     if not SIMULATOR.exists():
         sys.exit(f"No simulator at {SIMULATOR}. Build it first: cmake -S simulator -B simulator/build && cmake --build simulator/build")
     words = [word for word in sys.argv[1:] if not word.startswith("-")]
@@ -244,8 +238,7 @@ def named_in_the_command(scenarios) -> list:
     return wanted
 
 
-def for_this_turn(wanted: list, alone: tuple) -> list:
-    """With --alone those that need the Mac to themselves, with --shared the others: see tests/turn.sh. Without either all of them."""
+def only_alone_or_only_shared(wanted: list, alone: tuple) -> list:
     if "--alone" in sys.argv or "--shared" in sys.argv:
         wanted = [s for s in wanted if (s in alone) == ("--alone" in sys.argv)]
     if not wanted:
@@ -254,7 +247,6 @@ def for_this_turn(wanted: list, alone: tuple) -> list:
 
 
 def run_in_turns(turns: list, suite: str) -> int:
-    """Runs the scenarios of each turn, up to four at a time, and says what each of them found."""
     root = pathlib.Path(tempfile.mkdtemp(prefix=f"so101-{suite}-test-"))
     started = time.perf_counter()
 

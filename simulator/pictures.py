@@ -2,7 +2,7 @@ import pathlib
 import struct
 import zlib
 
-from menu_state import numbers, texts
+from menu_state import menu_texts, numbers
 
 
 def png_size(path: pathlib.Path) -> tuple[int, int]:
@@ -12,7 +12,6 @@ def png_size(path: pathlib.Path) -> tuple[int, int]:
 
 
 def png_pixels(path: pathlib.Path) -> tuple[int, int, list[bytes]]:
-    """A picture the simulator saved, as its width, its height and its rows of RGB bytes, top row first."""
     data = path.read_bytes()
     width, height = png_size(path)
     packed, at = b"", 8
@@ -27,13 +26,12 @@ def png_pixels(path: pathlib.Path) -> tuple[int, int, list[bytes]]:
     return width, height, [raw[y * row + 1:(y + 1) * row] for y in range(height)]
 
 
-def lit_choices(picture: pathlib.Path, state: dict, labels) -> list[str]:
-    """Which of these choices of the menu have the lighter back of the one that is on."""
+def highlighted_labels(picture: pathlib.Path, state: dict, labels) -> list[str]:
     width, _, rows = png_pixels(picture)
     scale = width / numbers(state, "window")[0]
     lit = []
-    play = next((text for text in texts(state) if text.words == "Play"), None)
-    for text in texts(state):
+    play = next((text for text in menu_texts(state) if text.words == "Play"), None)
+    for text in menu_texts(state):
         if text.words not in labels or play and abs(text.top - play.top) < 10: continue
         x, y = int((text.left - 5) * scale), int((text.top + text.bottom) / 2 * scale)
         if sum(rows[y][3 * x:3 * x + 3]) > 3 * 0x2A: lit.append(text.words)
