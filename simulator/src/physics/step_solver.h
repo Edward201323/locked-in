@@ -9,19 +9,14 @@ namespace physics {
 
 class StepSolver {
 public:
-    StepSolver(World& world, int firstSubstep, std::vector<World::SearchState>& searches);
+    StepSolver(World& world, int firstSubstep, std::vector<World::SearchState>& searches)
+        : StepSolver(world, firstSubstep, searches, reusedBuffers()) {}
 
     int runUntilSearchIsDue();
 
 private:
     using Body = World::Body;
 
-    struct Buffers {
-        std::vector<SolverBody> solverBodies;
-        std::vector<SolverContact> contacts;
-        std::vector<ContactRow> rows;
-        std::vector<BodyPairContacts> groups;
-    };
     struct MotionState {
         Vec3 velocity, spin;
         Quat turn;
@@ -31,7 +26,20 @@ private:
         Vec3 velocity, spin;
         bool getsEnergy = false;
     };
+    struct Buffers {
+        std::vector<SolverBody> solverBodies;
+        std::vector<SolverContact> contacts;
+        std::vector<ContactRow> rows;
+        std::vector<BodyPairContacts> groups;
+        std::vector<char> isSqueezed, isHeldByArm, isFast;
+        std::vector<MotionState> motionBefore;
+        std::vector<const BodyPairContacts*> hits, pressedGroups;
+        std::vector<int> memberOfBody;
+        std::vector<EnergyMember> members;
+        std::vector<double> gainedByLeader;
+    };
 
+    StepSolver(World& world, int firstSubstep, std::vector<World::SearchState>& searches, Buffers& buffers);
     static Buffers& reusedBuffers();
 
     void setUpBodies();
@@ -94,14 +102,13 @@ private:
     std::vector<BodyPairContacts>& groups_;
     std::vector<Linkage> linkages_;
     bool hasUndrivenLinkage_ = false;
-    std::vector<bool> isSqueezed_, isHeldByArm_;
+    std::vector<char>&isSqueezed_, &isHeldByArm_, &isFast_;
 
-    std::vector<MotionState> motionBefore_;
-    std::vector<char> isFast_;
-    std::vector<const BodyPairContacts*> hits_, pressedGroups_;
-    std::vector<int> memberOfBody_;
-    std::vector<EnergyMember> members_;
-    std::vector<double> gainedByLeader_;
+    std::vector<MotionState>& motionBefore_;
+    std::vector<const BodyPairContacts*>&hits_, &pressedGroups_;
+    std::vector<int>& memberOfBody_;
+    std::vector<EnergyMember>& members_;
+    std::vector<double>& gainedByLeader_;
 };
 
 }

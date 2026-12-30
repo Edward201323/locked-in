@@ -81,29 +81,35 @@ StepSolver::Buffers& StepSolver::reusedBuffers() {
     return buffers;
 }
 
-StepSolver::StepSolver(World& world, int firstSubstep, std::vector<World::SearchState>& searches)
+StepSolver::StepSolver(World& world, int firstSubstep, std::vector<World::SearchState>& searches, Buffers& buffers)
     : world_(world),
       bodies_(world.bodies_),
       searches_(searches),
       firstSubstep_(firstSubstep),
       substep_(firstSubstep),
-      solverBodies_(reusedBuffers().solverBodies),
-      contacts_(reusedBuffers().contacts),
-      rows_(reusedBuffers().rows),
-      groups_(reusedBuffers().groups) {
+      solverBodies_(buffers.solverBodies),
+      contacts_(buffers.contacts),
+      rows_(buffers.rows),
+      groups_(buffers.groups),
+      isSqueezed_(buffers.isSqueezed),
+      isHeldByArm_(buffers.isHeldByArm),
+      isFast_(buffers.isFast),
+      motionBefore_(buffers.motionBefore),
+      hits_(buffers.hits),
+      pressedGroups_(buffers.pressedGroups),
+      memberOfBody_(buffers.memberOfBody),
+      members_(buffers.members),
+      gainedByLeader_(buffers.gainedByLeader) {
     setUpBodies();
     setUpLinkages();
     setUpContacts();
     groupContactsByBodies();
     findSqueezedAndHeldBodies();
 
-    motionBefore_.resize(bodies_.size());
-    isFast_.resize(bodies_.size());
+    motionBefore_.assign(bodies_.size(), {});
+    isFast_.assign(bodies_.size(), false);
     memberOfBody_.assign(bodies_.size(), -1);
-    hits_.reserve(groups_.size());
-    pressedGroups_.reserve(groups_.size());
-    members_.reserve(bodies_.size());
-    gainedByLeader_.reserve(bodies_.size());
+    members_.clear();
 }
 
 int StepSolver::runUntilSearchIsDue() {
@@ -280,8 +286,8 @@ void StepSolver::findSqueezedAndHeldBodies() {
     const auto isMuchLighter = [](const SolverBody& body, const SolverBody& other) {
         return body.isFree && other.isFree && body.inverseMass > kSimilarMassRatio * other.inverseMass;
     };
-    isSqueezed_.resize(bodies_.size());
-    isHeldByArm_.resize(bodies_.size());
+    isSqueezed_.assign(bodies_.size(), false);
+    isHeldByArm_.assign(bodies_.size(), false);
     for (const BodyPairContacts& group : groups_) {
         const int bodyA = group.first->bodyA, bodyB = group.first->bodyB;
         if (group.isHinged()) {
