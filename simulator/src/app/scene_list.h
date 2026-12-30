@@ -9,7 +9,7 @@
 
 class SceneList {
 public:
-    SceneList(const std::filesystem::path& directory, const std::filesystem::path& looseRecordings,
+    SceneList(const std::filesystem::path& directory, const std::filesystem::path& unassignedRecordings,
               const std::filesystem::path& defaultWorlds = {});
 
     void rescan();
@@ -28,7 +28,7 @@ public:
 
 private:
     std::filesystem::path directory_;
-    std::filesystem::path looseRecordings_;
+    std::filesystem::path unassignedRecordings_;
     std::filesystem::path defaultWorlds_;
     std::optional<double> scannedAt_;
 };

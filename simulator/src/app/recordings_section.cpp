@@ -79,7 +79,7 @@ void drawUnassignedRecordings(Column& column, PageContext& context) {
     RecordingList& recordings = context.recordings;
     ArmSession& session = context.session;
     const SceneEditor& editor = context.sceneControls.editor;
-    const size_t count = recordings.countOfNoWorld;
+    const size_t count = recordings.unassignedCount;
     if (count == 0) return;
     column.y += kGap;
     column.note(recordingsInWords(count) + (count == 1 ? " belongs" : " belong") + " to no world yet");
@@ -87,7 +87,7 @@ void drawUnassignedRecordings(Column& column, PageContext& context) {
     const bool canMove = !editor.recordingIsGoingOn() && !editor.isBusy();
     if (!column.wideButton(count == 1 ? "Add it to this world" : "Add them to this world", ButtonKind::Plain, canMove)) return;
     std::string error;
-    if (recordings.addThoseOfNoWorld(error)) {
+    if (recordings.addUnassigned(error)) {
         session.notice = {"Added " + recordingsInWords(count) + " to " + editor.sceneName() + ".", false};
     } else {
         session.notice = {"Could not add all of them: " + error, true};

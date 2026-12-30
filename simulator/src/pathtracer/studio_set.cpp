@@ -30,9 +30,9 @@ std::shared_ptr<const Shape> shapeFrom(const studio::MeshData& mesh) {
 
 static_assert(studio::kMostSoftboxes <= kMostSoftboxes);
 
-void addLight(Room& room, int lightRig, const std::optional<Vec3>& lampAt) {
-    const studio::LightRig rig = studio::lightRigWithLampAt(lightRig, lampAt);
-    room.lightRig = lightRig;
+void addLight(Room& room, int lightRigIndex, const std::optional<Vec3>& lampAt) {
+    const studio::LightRig rig = studio::lightRigWithLampAt(lightRigIndex, lampAt);
+    room.lightRigIndex = lightRigIndex;
     for (const studio::Softbox& softbox : rig.softboxes) {
         room.softboxes[room.softboxCount] =
             makeSoftbox(softbox.centre, softbox.halfAcross, softbox.halfUp, softbox.radiance,
@@ -149,12 +149,12 @@ void StudioSet::prepareNewMeshes(const std::vector<DrawItem>& items, const MeshL
 }
 
 std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& items,
-                                                const MeshList& meshes, int lightRig,
+                                                const MeshList& meshes, int lightRigIndex,
                                                 const std::optional<Vec3>& lampAt) {
     forgetMeshesNotIn(meshes);
     prepareNewMeshes(items, meshes);
     auto world = std::make_shared<World>();
-    addLight(world->room, lightRig, lampAt);
+    addLight(world->room, lightRigIndex, lampAt);
     std::map<const Shape*, int> shapeNumbers;
     const auto place = [&](const std::shared_ptr<const Shape>& shape, const DrawItem& item, const Look& look) {
         if (!shape) return;

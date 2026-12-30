@@ -137,7 +137,8 @@ bool isSame(const std::optional<Vec3>& a, const std::optional<Vec3>& b) {
 
 bool isSameView(const SceneView& a, const SceneView& b) {
     return isSame(a.eye, b.eye) && isSame(a.target, b.target) && isSame(a.up, b.up) &&
-           a.verticalFovRadians == b.verticalFovRadians && a.lightRig == b.lightRig && isSame(a.lampAt, b.lampAt);
+           a.verticalFovRadians == b.verticalFovRadians && a.lightRigIndex == b.lightRigIndex &&
+           isSame(a.lampAt, b.lampAt);
 }
 
 bool hasMoved(const DrawItem& item, const DrawItem& before, const Mesh& mesh) {
@@ -172,9 +173,9 @@ pathtracer::Job& TracedStyle::job(const Frame& frame) {
 pathtracer::Job::Setup TracedStyle::setupOf(const Frame& frame) {
     std::vector<DrawItem> tracedItems;
     copyTracedItems(frame, tracedItems);
-    return [this, &meshes = frame.meshes, items = std::move(tracedItems), lightRig = frame.scene.lightRig,
+    return [this, &meshes = frame.meshes, items = std::move(tracedItems), lightRigIndex = frame.scene.lightRigIndex,
             lampAt = frame.scene.lampAt] {
-        return studioSetOfJobsThread_.arrange(items, meshes, lightRig, lampAt);
+        return studioSetOfJobsThread_.arrange(items, meshes, lightRigIndex, lampAt);
     };
 }
 
@@ -396,7 +397,7 @@ void TracedStyle::drawBall(const Frame& frame, const DrawItem& ball) const {
     setVector(ballProgram_, "uToBall", toBall);
     setNumber(ballProgram_, "uRadius", radius);
     setVector(ballProgram_, "uColor", ball.material.color);
-    const studio::LightRig rig = studio::lightRigWithLampAt(scene.lightRig, scene.lampAt);
+    const studio::LightRig rig = studio::lightRigWithLampAt(scene.lightRigIndex, scene.lampAt);
     setVector(ballProgram_, "uTowardLight", normalize(rig.softboxes[0].centre - centre));
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);

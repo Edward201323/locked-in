@@ -185,7 +185,7 @@ void writeView(std::ostream& out, const StateSources& from) {
     out << "grids=";
     for (const Part& part : parts) out << (part.hasGrid ? part.name + "|" : "");
     out << "\n";
-    out << "light=" << studio::lightRigs()[from.controls.lightRig].name << "\n";
+    out << "light=" << studio::lightRigs()[from.controls.lightRigIndex].name << "\n";
     writeViewpoint(out, "", from.controls.camera.viewpoint());
     out << "gliding=" << from.controls.camera.gliding() << "\n";
     out << "from_wrist=" << from.controls.camera.looksFromWrist() << "\n";
@@ -444,7 +444,7 @@ void writeTracing(std::ostream& out, const Progress* progress, const TracedViews
     writeViewpoint(out, "traced_", view->from);
     writePose(out, "traced_joints", view->pose);
     out << "traced_grid=" << view->tableGrid << "\n";
-    out << "traced_light=" << studio::lightRigs()[view->lightRig].name << "\n";
+    out << "traced_light=" << studio::lightRigs()[view->lightRigIndex].name << "\n";
     out << "traced_size=" << view->width << " " << view->height << "\n";
 }
 

@@ -159,9 +159,9 @@ void drawStyleChoice(Column& column, SceneControls& sceneControls, double frameS
 void drawLightChoice(Column& column, SceneControls& controls) {
     std::vector<std::string> names;
     for (const studio::LightRig& rig : studio::lightRigs()) names.push_back(rig.name);
-    const int picked = column.choice(names, controls.lightRig);
+    const int picked = column.choice(names, controls.lightRigIndex);
     if (picked < 0) return;
-    controls.lightRig = picked;
+    controls.lightRigIndex = picked;
     const bool hasLamp = studio::lightRigs()[picked].lampCanBeMoved;
     controls.editor.lampIsLit(hasLamp);
     if (hasLamp) controls.editor.select(SceneEditor::kLamp);
@@ -420,7 +420,7 @@ void drawViewPage(Column& column, PageContext& context) {
 
     column.caption("Light");
     drawLightChoice(column, sceneControls);
-    if (studio::lightRigs()[sceneControls.lightRig].lampCanBeMoved) {
+    if (studio::lightRigs()[sceneControls.lightRigIndex].lampCanBeMoved) {
         column.note("Drag the lamp in the scene to move the light.");
         column.y += kGap;
     }

@@ -364,7 +364,7 @@ PreviewPasses::PreviewPasses(const Programs& programs, const World& world, const
     reusable.size = simd::make_uint2(tracedWidth_, tracedHeight_);
     const std::vector<int> before = last.world ? thingNumbersInWorldBefore(world, *last.world) : std::vector<int>{};
     const bool reusesLast = last.memory && last.world && !isAnotherScene(*last.world, before) &&
-                            last.world->room.lightRig == world.room.lightRig;
+                            last.world->room.lightRigIndex == world.room.lightRigIndex;
     std::copy_n(before.begin(), std::min<size_t>(before.size(), kMaxFollowedThings), thingsBefore_.begin());
     const bool hasSameThings = reusesLast && world.thingCount() == last.world->thingCount();
     scalerKnowsLast_ = hasSameThings && last.scaler == scaler_ && sameThingsLookTheSame(world, *last.world, before);
