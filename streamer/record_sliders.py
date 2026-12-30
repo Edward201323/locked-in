@@ -1,155 +1,121 @@
 #!/usr/bin/env python3
-"""Make a recording without the arm: the simulator's sliders pose a pretend arm, and its motion is saved.
-
-The simulator starts this from "+ New recording" when "Use the real arm" is
-switched off; it is not meant to be run by hand. It reads from standard input,
-one line at a time, exactly what drive_arm.py reads:
-
-    six numbers    the pose wanted: five joint angles in radians and the gripper
-                   as 0-1, the same units as a streamed sample
-    q              finished: save and stop
-
-The pretend arm starts folded at rest and moves towards the pose asked for
-gently: every joint speeds up and slows down at no more than SLIDER_ACCEL and
-never goes faster than SLIDER_SPEED, however far or fast a slider is dragged,
-so the recording is something the real arm can follow. Its pose is sent to the
-streamer's socket and written to streamer/recordings/NAME.txt, or to the whole
-path it is given, in the recorder's own format. When it is told to finish it goes back to rest in the
-same gentle way, so that the recording starts and ends there, as a recording
-made by hand should.
-
-With --exact the pretend arm goes straight to each pose it is sent, with no
-easing of its own and only a cap a quarter above SLIDER_SPEED, which evens out
-poses that arrive in fits and starts. The simulator uses this: it does the
-easing itself, with the same limits, because it also has to stop the arm at
-the table and at its own parts, and only it knows where those are. For the
-same reason it is the simulator that brings the arm back to rest before it
-says q. Told to finish anywhere else, the pretend arm stops at the last pose it
-was sent, because the straight way to rest from there can lead through its base.
-
-With --no-save nothing is written: the sliders just pose the pretend arm,
-as the simulator's "Edit servos" did. It moves the arm on screen by itself now.
-
-Nothing here touches the real arm. It needs the arm's saved calibration only
-to know how far each joint can turn.
-"""
-
 import argparse
 import contextlib
 import json
 import math
+import pathlib
 import socket
 import sys
 import time
 
-import play_on_arm as P
 from drive_arm import Goals
-from stream_angles import CALIBRATION, HOST, JOINTS, PORT, RECORDINGS, format_sample, pace
+from play_on_arm import limits, rest_pose, tell_the_sliders, to_angles
+from stream_angles import (
+    CALIBRATION,
+    GRIPPER_DEGREES,
+    HOST,
+    JOINTS,
+    PORT,
+    RECORDINGS,
+    format_sample,
+    pace,
+    recorded_now,
+    recording_header,
+)
 
 SLIDER_SPEED = 40
 SLIDER_ACCEL = 60
 EXACT_SPEED = 1.25 * SLIDER_SPEED
-GRIPPER_DEGREES = 122
 DEGREE = [math.radians(1)] * 5 + [1 / GRIPPER_DEGREES]
 
 
 def follow(pose: list[float], speed: list[float], wanted: list[float], hz: float) -> tuple[list[float], list[float]]:
-    """One step of the pretend arm towards `wanted`. Returns its new pose and the speed of each joint.
-
-    Each joint heads for its target at up to SLIDER_SPEED, changes speed by at
-    most SLIDER_ACCEL, and begins to slow down in time to stop on the target
-    rather than at it.
-    """
     new_pose, new_speed = [], []
-    for p, v, w, degree in zip(pose, speed, wanted, DEGREE):
-        fastest, change = SLIDER_SPEED * degree, SLIDER_ACCEL * degree / hz
-        left = w - p
-        stopping = math.sqrt(2 * SLIDER_ACCEL * degree * abs(left))
-        aim = math.copysign(min(fastest, stopping), left)
-        v += min(max(aim - v, -change), change)
-        if abs(left) <= abs(v) / hz and abs(v) <= 2 * change:
-            p, v = w, 0.0
+    for position, velocity, goal, degree in zip(pose, speed, wanted, DEGREE):
+        fastest, max_change = SLIDER_SPEED * degree, SLIDER_ACCEL * degree / hz
+        distance = goal - position
+        speed_that_can_stop = math.sqrt(2 * SLIDER_ACCEL * degree * abs(distance))
+        wanted_speed = math.copysign(min(fastest, speed_that_can_stop), distance)
+        velocity += min(max(wanted_speed - velocity, -max_change), max_change)
+        if abs(distance) <= abs(velocity) / hz and abs(velocity) <= 2 * max_change:
+            position, velocity = goal, 0.0
         else:
-            p += v / hz
-        new_pose.append(p)
-        new_speed.append(v)
+            position += velocity / hz
+        new_pose.append(position)
+        new_speed.append(velocity)
     return new_pose, new_speed
 
 
-def limits(calibration: dict) -> tuple[list[float], list[float]]:
-    """How far each slider can go: the arm's calibrated range, less the margin play_on_arm.py keeps."""
-    lows = P.to_angles([calibration[j]["range_min"] + P.MARGIN_TICKS for j in JOINTS], calibration)
-    highs = P.to_angles([calibration[j]["range_max"] - P.MARGIN_TICKS for j in JOINTS], calibration)
-    return lows, highs
+class PretendArm:
+    def __init__(self, calibration: dict, hz: float, exact: bool) -> None:
+        self.hz = hz
+        self.exact = exact
+        self.lows, self.highs = limits(calibration)
+        self.rest = to_angles(rest_pose(calibration), calibration)
+        self.pose = list(self.rest)
+        self.speed = [0.0] * len(JOINTS)
+
+    def within_limits(self, pose: list[float]) -> list[float]:
+        return [min(max(angle, low), high) for angle, low, high in zip(pose, self.lows, self.highs)]
+
+    def move_toward(self, target: list[float]) -> None:
+        if self.exact:
+            self.pose = step_at_most(self.pose, target, [EXACT_SPEED * degree / self.hz for degree in DEGREE])
+            return
+        self.pose, self.speed = follow(self.pose, self.speed, target, self.hz)
+        for joint, (low, high) in enumerate(zip(self.lows, self.highs)):
+            if not low <= self.pose[joint] <= high:
+                self.pose[joint] = min(max(self.pose[joint], low), high)
+                self.speed[joint] = 0.0
 
 
-def record(path, calibration: dict, goals, hz: float, udp_port: int, exact: bool = False) -> int:
-    """Follow `goals` with a pretend arm until they are done, saving and sending every pose. Returns how many.
+def step_at_most(pose: list[float], target: list[float], largest_steps: list[float]) -> list[float]:
+    return [
+        goal if abs(goal - position) <= largest_step else position + math.copysign(largest_step, goal - position)
+        for position, goal, largest_step in zip(pose, target, largest_steps)
+    ]
 
-    With `path` None the poses are sent but not saved. With `exact` the arm
-    goes straight to each pose asked for, a little faster than SLIDER_SPEED at
-    most, and nowhere else: whoever sends them does the easing, and brings it
-    back to rest.
-    """
-    lows, highs = limits(calibration)
-    rest = P.to_angles(P.rest_pose(calibration), calibration)
-    pose, speed = list(rest), [0.0] * len(JOINTS)
-    print("RANGES " + " ".join(f"{low:.5f} {high:.5f}" for low, high in zip(lows, highs)), flush=True)
-    print("POSE " + " ".join(f"{value:.5f}" for value in pose), flush=True)
 
+def record(path: pathlib.Path | None, calibration: dict, goals: Goals, hz: float, udp_port: int, exact: bool = False) -> int:
+    arm = PretendArm(calibration, hz, exact)
+    tell_the_sliders(arm.lows, arm.highs, arm.pose)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    poses = []
-    t = time.time()
+    sent = 0
+    sample_time = time.time()
     with path.open("x") if path else contextlib.nullcontext() as file:
         if file:
-            file.write(
-                "# so101-angles v1\n"
-                f"# columns: seq t_unix_s {' '.join(j + '_rad' for j in JOINTS[:5])} gripper_0to1 read_ms\n"
-                f"# recorded {time.strftime('%Y-%m-%dT%H:%M:%S%z')} at {hz:g} Hz\n"
-                "# made with the simulator's sliders: a pretend arm, not measured on the real one\n"
-                f"# calibration: {json.dumps(calibration)}\n"
-            )
+            how_it_was_made = "# made with the simulator's sliders: a pretend arm, not measured on the real one\n"
+            file.write(recording_header(recorded_now(hz) + how_it_was_made, calibration))
 
-        def step(target: list[float]) -> None:
-            """Move the pretend arm one step towards `target`, never past what the real arm can reach."""
-            nonlocal pose, speed
-            if exact:
-                reach = [EXACT_SPEED * degree / hz for degree in DEGREE]
-                pose = [w if abs(w - p) <= r else p + math.copysign(r, w - p) for p, w, r in zip(pose, target, reach)]
-                return
-            pose, speed = follow(pose, speed, target, hz)
-            for k, (low, high) in enumerate(zip(lows, highs)):
-                if not low <= pose[k] <= high:
-                    pose[k], speed[k] = min(max(pose[k], low), high), 0.0
-
-        def save(values: list[float], t: float) -> None:
-            line = format_sample(len(poses), t, values)
+        def send_and_save_pose() -> None:
+            nonlocal sent
+            line = format_sample(sent, sample_time, arm.pose)
             sock.sendto(line.encode(), (HOST, udp_port))
             if file:
                 file.write(f"{line} 0.000\n")
-            poses.append(values)
+            sent += 1
 
-        wanted = rest
+        wanted = arm.rest
         try:
             for _ in pace(hz):
                 asked = goals.poll()
                 if asked is not None:
-                    wanted = [min(max(w, low), high) for w, low, high in zip(asked, lows, highs)]
+                    wanted = arm.within_limits(asked)
                 if goals.done:
                     break
-                step(wanted)
-                t = time.time()
-                save(pose, t)
+                arm.move_toward(wanted)
+                sample_time = time.time()
+                send_and_save_pose()
         except KeyboardInterrupt:
             pass
-        last = wanted if exact else rest
+        last = wanted if exact else arm.rest
         for _ in pace(hz):
-            if pose == last:
+            if arm.pose == last:
                 break
-            step(last)
-            t += 1 / hz
-            save(pose, t)
-    return len(poses)
+            arm.move_toward(last)
+            sample_time += 1 / hz
+            send_and_save_pose()
+    return sent
 
 
 def main() -> int:

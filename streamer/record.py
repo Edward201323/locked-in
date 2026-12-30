@@ -1,15 +1,4 @@
 #!/usr/bin/env python3
-"""Record the SO-101 leader arm as it is moved by hand.
-
-    streamer/record.py            # saves streamer/recordings/<date>-<time>.txt
-    streamer/record.py wave       # saves streamer/recordings/wave.txt
-    streamer/record.py /a/wave    # saves /a/wave.txt, as the simulator asks for one of a world of its own
-
-Move the arm, then press Ctrl-C to stop and save. Read-only: the arm stays
-free to move. The samples are also sent to the socket while recording, so the
-simulator or `stream_angles.py listen` can watch, but neither is needed.
-"""
-
 import argparse
 import sys
 

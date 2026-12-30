@@ -1,42 +1,4 @@
 #!/usr/bin/env python3
-"""Stream the SO-101 leader arm's joint angles over UDP, record them, replay them.
-
-    python stream_angles.py live                  # arm -> socket
-    python stream_angles.py live --record         # ... and save the session
-    python stream_angles.py replay recordings/X.txt  # saved session -> socket, original timing, then back to rest
-    python stream_angles.py listen                # print what arrives on the socket
-
-One sample is one UDP datagram of plain text, eight space-separated fields:
-
-    seq  t  shoulder_pan  shoulder_lift  elbow_flex  wrist_flex  wrist_roll  gripper
-
-seq counts up from 0, t is Unix time in seconds, the five joint angles are in
-radians and gripper is 0-1 (0 = closed). A recording holds the same lines plus
-a ninth field, the motor read time in milliseconds, under a few '#' comment lines.
-
-An angle of 0 is the middle that MEASURED_WITH, the calibration of 5 December
-2026, gave the joint, and the gripper's 0 and 1 are its ends. REST and
-simulator/joint_map.txt were measured with it. A later calibration may find
-other ends and so another middle, but the same pose of the arm keeps the same
-numbers: a motor counts the same place on the arm alike, less the homing offset
-it stores. Only the turning wrist has no ends, so its 0 is what the last
-calibration made it.
-
-`replay --controls` is how the simulator's menu runs a replay: it then takes
-commands on standard input, one to a line, and says where it has got to on
-standard output about ten times a second.
-
-    pause, resume     stop sending where it is; carry on from there
-    speed N           play N times as fast from here on
-    loop 1, loop 0    start again after the last sample, or do not
-    seek SECONDS      jump to that many seconds into the recording
-
-    AT 7.25 24.80 playing     7.25 s into a 24.80 s recording; the last word is
-                              playing, paused or returning (on the way back to rest)
-
-`live` is read-only: it never enables torque or writes to a servo.
-"""
-
 import argparse
 import bisect
 import glob
@@ -56,9 +18,10 @@ CALIBRATION = pathlib.Path(
     os.environ.get("SO101_CALIBRATION")
     or pathlib.Path.home() / ".cache/huggingface/lerobot/calibration/teleoperators/so_leader/my_leader_arm.json"
 )
+# Never put a newer calibration here: rest and old recordings count from this one, so the real arm would go to other poses.
 MEASURED_WITH = {
-    joint: {"id": number, "drive_mode": 0, "homing_offset": offset, "range_min": least, "range_max": most}
-    for number, (joint, offset, least, most) in enumerate(
+    joint: {"id": servo_id, "drive_mode": 0, "homing_offset": offset, "range_min": range_min, "range_max": range_max}
+    for servo_id, (joint, offset, range_min, range_max) in enumerate(
         (
             ("shoulder_pan", -917, 789, 3333),
             ("shoulder_lift", 1830, 861, 3023),
@@ -70,13 +33,17 @@ MEASURED_WITH = {
         1,
     )
 }
-TURN = 4096
+TICKS_PER_TURN = 4096
+LAST_TICK = TICKS_PER_TURN - 1
+LEROBOT_TICKS_PER_TURN = LAST_TICK
 RECORDINGS = pathlib.Path(__file__).resolve().parent / "recordings"
 READ_RETRIES = 1
-STATUS_PERIOD = 0.5
+STATUS_SECONDS = 0.5
+REPLAY_REPORT_SECONDS = 0.1
+REPLAY_POLL_SECONDS = 0.02
 
 REST = [math.radians(a) for a in (1.6, -94.2, 96.7, 78.7, 86.4)] + [0.13]
-REST_WITHIN = 6
+REST_TOLERANCE_DEGREES = 6
 RETURN_SPEED = 60
 GRIPPER_DEGREES = 122
 
@@ -86,7 +53,6 @@ def format_sample(seq: int, t: float, values: list[float]) -> str:
 
 
 def parse_sample(text: str) -> tuple[int, float, list[float]]:
-    """Read a datagram or a recording line; fields after the eighth are ignored."""
     fields = text.split()
     if len(fields) < 2 + len(JOINTS):
         raise ValueError(f"expected {2 + len(JOINTS)} fields, got {len(fields)}")
@@ -94,14 +60,12 @@ def parse_sample(text: str) -> tuple[int, float, list[float]]:
 
 
 def describe(values: list[float]) -> str:
-    """Latest pose for the status line: joints in degrees, gripper in percent."""
     short = ("pan", "lift", "elbow", "wrist", "roll")
     joints = "  ".join(f"{name} {math.degrees(v):+6.1f}" for name, v in zip(short, values))
     return f"{joints}  grip {values[5] * 100:3.0f}%"
 
 
 def pace(hz: float):
-    """Yield `hz` times a second, without bursting to catch up after a stall."""
     period = 1 / hz
     deadline = time.perf_counter()
     while True:
@@ -123,88 +87,71 @@ def find_port() -> str:
     sys.exit("Several arms are plugged in. Unplug all but one, or pick one with --port:\n  " + "\n  ".join(ports))
 
 
-def moved_by(before: dict, now: dict) -> int:
-    """How much more a motor counts at the same place on the arm when its joint is calibrated as `now` instead of `before`."""
-    more = before["homing_offset"] - now["homing_offset"]
-    apart = (now["range_min"] + now["range_max"] - before["range_min"] - before["range_max"]) / 2
-    return more + TURN * round((apart - more) / TURN)
+def tick_shift(before: dict, now: dict) -> int:
+    offset_shift = before["homing_offset"] - now["homing_offset"]
+    middle_shift = (now["range_min"] + now["range_max"] - before["range_min"] - before["range_max"]) / 2
+    return offset_shift + TICKS_PER_TURN * round((middle_shift - offset_shift) / TICKS_PER_TURN)
 
 
-def scale(name: str, calibration: dict) -> tuple[int, int]:
-    """The two counts of a motor between which the streamed value of its joint is worked out.
-
-    They are the ends that MEASURED_WITH gave the joint, wherever `calibration` found them.
-    """
-    joint = calibration[name]
-    if name == "wrist_roll":
-        return joint["range_min"], joint["range_max"]
-    first = MEASURED_WITH[name]
-    more = moved_by(first, joint)
-    return first["range_min"] + more, first["range_max"] + more
+def reference_ends(joint: str, calibration: dict) -> tuple[int, int]:
+    calibrated = calibration[joint]
+    if joint == "wrist_roll":
+        return calibrated["range_min"], calibrated["range_max"]
+    reference = MEASURED_WITH[joint]
+    shift = tick_shift(reference, calibrated)
+    return reference["range_min"] + shift, reference["range_max"] + shift
 
 
 def connect(port: str, handshake: bool, calibration: dict | None = None):
-    """Connect to an arm without the configure step, so nothing is written to it.
-
-    The handshake pings every servo and raises if one is missing; reading does
-    not need it, driving the arm does. With a calibration the servos' normalized
-    readings are the streamed values, in degrees and percent.
-    """
     from lerobot.motors import Motor, MotorCalibration, MotorNormMode
     from lerobot.motors.feetech import FeetechMotorsBus
 
     motors = {
-        name: Motor(
-            MEASURED_WITH[name]["id"],
+        joint: Motor(
+            MEASURED_WITH[joint]["id"],
             "sts3215",
-            MotorNormMode.RANGE_0_100 if name == "gripper" else MotorNormMode.DEGREES,
+            MotorNormMode.RANGE_0_100 if joint == "gripper" else MotorNormMode.DEGREES,
         )
-        for name in JOINTS
+        for joint in JOINTS
     }
-    read_as = {}
-    for name in JOINTS if calibration else ():
-        low, high = scale(name, calibration)
-        read_as[name] = MotorCalibration(**{**calibration[name], "range_min": low, "range_max": high})
-    bus = FeetechMotorsBus(port=port, motors=motors, calibration=read_as)
+    calibration_for_reading = {}
+    for joint in JOINTS if calibration else ():
+        lowest, highest = reference_ends(joint, calibration)
+        calibration_for_reading[joint] = MotorCalibration(**{**calibration[joint], "range_min": lowest, "range_max": highest})
+    bus = FeetechMotorsBus(port=port, motors=motors, calibration=calibration_for_reading)
     bus.connect(handshake=handshake)
     return bus
 
 
-def stored_in_motors(bus) -> dict:
-    """The calibration that the motors themselves hold, as LeRobot's file has it."""
+def read_stored_calibration(bus) -> dict:
     offsets, lows, highs = (
         bus.sync_read(register, normalize=False, num_retry=3)
         for register in ("Homing_Offset", "Min_Position_Limit", "Max_Position_Limit")
     )
     return {
-        name: {
-            "id": MEASURED_WITH[name]["id"],
+        joint: {
+            "id": MEASURED_WITH[joint]["id"],
             "drive_mode": 0,
-            "homing_offset": int(offsets[name]),
-            "range_min": int(lows[name]),
-            "range_max": int(highs[name]),
+            "homing_offset": int(offsets[joint]),
+            "range_min": int(lows[joint]),
+            "range_max": int(highs[joint]),
         }
-        for name in JOINTS
+        for joint in JOINTS
     }
 
 
 def was_calibrated(calibration: dict) -> bool:
-    return all((calibration[name]["range_min"], calibration[name]["range_max"]) != (0, TURN - 1) for name in JOINTS if name != "wrist_roll")
+    return all((calibration[joint]["range_min"], calibration[joint]["range_max"]) != (0, LAST_TICK) for joint in JOINTS if joint != "wrist_roll")
 
 
 def open_bus(port: str, handshake: bool = False):
-    """Connect to the calibrated arm, to read it or, with the handshake, to drive it.
-
-    An arm is only driven if its motors hold the saved calibration: with that
-    of another arm it would go to other poses than it is told.
-    """
     if not CALIBRATION.exists():
         sys.exit(f"No calibration at {CALIBRATION}. Run streamer/calibrate_leader.py first.")
     saved = json.loads(CALIBRATION.read_text())
     if handshake and not was_calibrated(saved):
         sys.exit("The arm was not moved, because it was never calibrated. Run streamer/calibrate_leader.py first.")
     bus = connect(port, handshake, saved)
-    if handshake and stored_in_motors(bus) != {name: saved[name] for name in JOINTS}:
+    if handshake and read_stored_calibration(bus) != {joint: saved[joint] for joint in JOINTS}:
         bus.disconnect(disable_torque=False)
         sys.exit(
             "The arm was not moved, because its motors don't hold the saved calibration of the leader arm:"
@@ -213,93 +160,106 @@ def open_bus(port: str, handshake: bool = False):
     return bus, saved
 
 
+def recording_header(how_it_was_made: str, calibration: dict) -> str:
+    return (
+        "# so101-angles v1\n"
+        f"# columns: seq t_unix_s {' '.join(joint + '_rad' for joint in JOINTS[:5])} gripper_0to1 read_ms\n"
+        f"{how_it_was_made}"
+        f"# calibration: {json.dumps(calibration)}\n"
+    )
+
+
+def recorded_now(hz: float) -> str:
+    return f"# recorded {time.strftime('%Y-%m-%dT%H:%M:%S%z')} at {hz:g} Hz\n"
+
+
+def new_recording_path(name: str) -> pathlib.Path:
+    path = pathlib.Path(name or RECORDINGS / time.strftime("%Y%m%d-%H%M%S.txt"))
+    if path.exists():
+        sys.exit(f"{path} already exists; pick another name.")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def count_samples(path: pathlib.Path) -> int:
+    with path.open() as file:
+        return sum(not line.startswith("#") for line in file)
+
+
 def live(args: argparse.Namespace) -> int:
     port = args.port or find_port()
-    record_path = None
-    if args.record is not None:
-        record_path = pathlib.Path(args.record or RECORDINGS / time.strftime("%Y%m%d-%H%M%S.txt"))
-        if record_path.exists():
-            sys.exit(f"{record_path} already exists; pick another name.")
-        record_path.parent.mkdir(parents=True, exist_ok=True)
+    record_path = None if args.record is None else new_recording_path(args.record)
 
-    bus, saved_calibration = open_bus(port)
+    bus, calibration = open_bus(port)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     target = (HOST, args.udp_port)
     recording = record_path.open("x") if record_path else None
     if recording:
-        recording.write(
-            "# so101-angles v1\n"
-            f"# columns: seq t_unix_s {' '.join(j + '_rad' for j in JOINTS[:5])} gripper_0to1 read_ms\n"
-            f"# recorded {time.strftime('%Y-%m-%dT%H:%M:%S%z')} at {args.hz:g} Hz\n"
-            f"# calibration: {json.dumps(saved_calibration)}\n"
-        )
+        recording.write(recording_header(recorded_now(args.hz), calibration))
 
     print(f"Reading {port} at {args.hz:g} Hz, sending to {HOST}:{args.udp_port}. Ctrl-C to stop.")
     if recording:
         print(f"Recording to {record_path}")
-    go = Commands() if recording and getattr(args, "armed", False) else None
+    waiting_for_go = Commands() if recording and getattr(args, "armed", False) else None
     show_status = sys.stdout.isatty()
-    seq = failed = saved = 0
+    sent = failed_reads = saved_samples = 0
     read_times = []
     started = status_at = time.perf_counter()
-    status_seq = 0
-    code = 0
+    sent_at_status = 0
+    exit_code = 0
     try:
         for _ in pace(args.hz):
-            t = time.time()
+            sample_time = time.time()
             read_started = time.perf_counter()
             try:
                 reading = bus.sync_read("Present_Position", num_retry=READ_RETRIES)
             except ConnectionError:
-                failed += 1
+                failed_reads += 1
                 continue
             now = time.perf_counter()
             read_ms = (now - read_started) * 1000
-            values = [math.radians(reading[name]) for name in JOINTS[:5]] + [reading["gripper"] / 100]
+            values = [math.radians(reading[joint]) for joint in JOINTS[:5]] + [reading["gripper"] / 100]
 
-            sock.sendto(format_sample(seq, t, values).encode(), target)
-            if go and (go.poll() or go.closed):
-                if go.closed:
+            sock.sendto(format_sample(sent, sample_time, values).encode(), target)
+            if waiting_for_go and (waiting_for_go.poll() or waiting_for_go.closed):
+                if waiting_for_go.closed:
                     break
-                go = None
+                waiting_for_go = None
                 print("Recording started.", flush=True)
-            if recording and not go:
-                recording.write(f"{format_sample(saved, t, values)} {read_ms:.3f}\n")
-                saved += 1
-            seq += 1
+            if recording and not waiting_for_go:
+                recording.write(f"{format_sample(saved_samples, sample_time, values)} {read_ms:.3f}\n")
+                saved_samples += 1
+            sent += 1
             read_times.append(read_ms)
 
-            if show_status and now - status_at >= STATUS_PERIOD:
-                rate = (seq - status_seq) / (now - status_at)
+            if show_status and now - status_at >= STATUS_SECONDS:
+                rate = (sent - sent_at_status) / (now - status_at)
                 sys.stdout.write(f"\r{rate:4.0f} Hz  {describe(values)}\033[K")
                 sys.stdout.flush()
-                status_at, status_seq = now, seq
+                status_at, sent_at_status = now, sent
     except KeyboardInterrupt:
         pass
     except OSError as error:
         print(f"\nLost the serial port ({error}). Was the arm unplugged?", file=sys.stderr)
-        code = 1
+        exit_code = 1
     finally:
         elapsed = time.perf_counter() - started
         if recording:
             recording.close()
-            if not saved:
+            if not saved_samples:
                 record_path.unlink(missing_ok=True)
         try:
+            # The default would also switch the motors off, and an arm that holds itself up would drop.
             bus.disconnect(disable_torque=False)
         except Exception:
             pass
 
-    print(f"\nSent {seq} samples in {elapsed:.1f} s ({seq / elapsed:.1f} Hz), {failed} failed reads.")
+    print(f"\nSent {sent} samples in {elapsed:.1f} s ({sent / elapsed:.1f} Hz), {failed_reads} failed reads.")
     if read_times:
         print(f"Motor read time: median {statistics.median(read_times):.2f} ms, worst {max(read_times):.2f} ms.")
     if recording:
-        # Counted in the file: Ctrl-C can come after a sample is written and before `saved` counts it.
-        if saved:
-            with record_path.open() as file:
-                saved = sum(not line.startswith("#") for line in file)
-        print(f"Saved {record_path} ({saved} samples)" if saved else "Nothing was recorded.")
-    return code
+        print(f"Saved {record_path} ({count_samples(record_path)} samples)" if saved_samples else "Nothing was recorded.")
+    return exit_code
 
 
 def load_session(path: pathlib.Path) -> list[tuple[float, list[float]]]:
@@ -307,144 +267,162 @@ def load_session(path: pathlib.Path) -> list[tuple[float, list[float]]]:
         sys.exit(f"No session file at {path}.")
     samples = []
     with path.open() as file:
-        for number, line in enumerate(file, 1):
+        for line_number, line in enumerate(file, 1):
             if not line.strip() or line.startswith("#"):
                 continue
             try:
-                _, t, values = parse_sample(line)
+                _, sample_time, values = parse_sample(line)
             except ValueError as error:
-                sys.exit(f"{path}:{number}: {error}")
-            samples.append((t, values))
+                sys.exit(f"{path}:{line_number}: {error}")
+            samples.append((sample_time, values))
     if not samples:
         sys.exit(f"{path} has no samples.")
     return samples
 
 
 def way_back(poses: list[list[float]], hz: float) -> list[list[float]]:
-    """Poses that take the arm from where a recording ends back to rest, `hz` of them a second.
-
-    Every joint goes straight there, starting and stopping gently, the one
-    with furthest to go peaking at RETURN_SPEED. A recording that started at
-    rest goes back to its own first pose; any other goes to REST. These poses
-    are worked out here, not measured. Empty if the recording ends at rest.
-    """
     last, home = poses[-1], poses[0]
     lift, elbow = JOINTS.index("shoulder_lift"), JOINTS.index("elbow_flex")
-    if max(abs(math.degrees(home[joint] - REST[joint])) for joint in (lift, elbow)) > REST_WITHIN:
+    if max(abs(math.degrees(home[joint] - REST[joint])) for joint in (lift, elbow)) > REST_TOLERANCE_DEGREES:
         home = REST
-    scale = [math.degrees(1)] * 5 + [GRIPPER_DEGREES]
-    apart = max(abs(a - b) * to_degrees for a, b, to_degrees in zip(last, home, scale))
-    steps = math.ceil(apart / RETURN_SPEED * (math.pi / 2) * hz)
-    track = []
+    degrees_per_unit = [math.degrees(1)] * 5 + [GRIPPER_DEGREES]
+    farthest_degrees = max(abs(a - b) * degrees for a, b, degrees in zip(last, home, degrees_per_unit))
+    steps = math.ceil(farthest_degrees / RETURN_SPEED * (math.pi / 2) * hz)
+    way = []
     for step in range(1, steps):
         eased = (1 - math.cos(math.pi * step / steps)) / 2
-        track.append([a + (b - a) * eased for a, b in zip(last, home)])
-    return track + [list(home)] if steps else []
+        way.append([a + (b - a) * eased for a, b in zip(last, home)])
+    return way + [list(home)] if steps else []
 
 
 class Commands:
-    """Lines arriving on standard input, taken without ever waiting for one."""
-
     def __init__(self, stream=None) -> None:
         self.stream = stream or sys.stdin
-        self.fd = self.stream.fileno()
-        self.unfinished = b""
+        self.descriptor = self.stream.fileno()
+        self.unfinished_line = b""
         self.closed = False
 
-    def poll(self) -> list[list[str]]:
-        while not self.closed and select.select([self.fd], [], [], 0)[0]:
-            data = os.read(self.fd, 4096)
+    def waiting_lines(self) -> list[bytes]:
+        while not self.closed and select.select([self.descriptor], [], [], 0)[0]:
+            data = os.read(self.descriptor, 4096)
             if not data:
                 self.closed = True
                 break
-            self.unfinished += data
-        *lines, self.unfinished = self.unfinished.split(b"\n")
-        return [words for words in (line.decode(errors="replace").split() for line in lines) if words]
+            self.unfinished_line += data
+        *lines, self.unfinished_line = self.unfinished_line.split(b"\n")
+        return lines
+
+    def poll(self) -> list[list[str]]:
+        return [words for words in (line.decode(errors="replace").split() for line in self.waiting_lines()) if words]
 
 
-def replay(args: argparse.Namespace, commands: Commands | None = None) -> int:
+class Playback:
+    def __init__(self, samples: list[tuple[float, list[float]]], args: argparse.Namespace) -> None:
+        started = samples[0][0]
+        recorded_poses = [values for _, values in samples]
+        self.recorded = len(samples)
+        self.recorded_times = [sample_time - started for sample_time, _ in samples]
+        self.duration = self.recorded_times[-1]
+        gaps = [later - earlier for earlier, later in zip(self.recorded_times, self.recorded_times[1:])]
+        self.sample_seconds = statistics.median(gaps) if gaps else 1 / 120
+
+        way_home = [] if args.no_return else way_back(recorded_poses, 1 / self.sample_seconds)
+        self.way_home_seconds = len(way_home) * self.sample_seconds
+        self.poses = recorded_poses + way_home
+        self.times = self.recorded_times + [self.duration + step * self.sample_seconds for step in range(1, len(way_home) + 1)]
+
+        self.speed, self.loop, self.paused = args.speed, args.loop, False
+        self.index = 0
+        self.due = self.reported_at = 0.0
+        self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.simulator_address = (HOST, args.udp_port)
+        self.sent = 0
+
+    def play(self, commands: Commands | None) -> None:
+        self.due = time.perf_counter()
+        playing = True
+        while playing:
+            self.wait_until_due(commands)
+            self.send_pose()
+            playing = self.advance()
+
+    def wait_until_due(self, commands: Commands | None) -> None:
+        while True:
+            now = time.perf_counter()
+            if commands:
+                self.obey_waiting(commands, now)
+            if self.paused:
+                time.sleep(REPLAY_POLL_SECONDS)
+            elif now >= self.due:
+                return
+            else:
+                time.sleep(min(self.due - now, REPLAY_POLL_SECONDS) if commands else self.due - now)
+
+    def obey_waiting(self, commands: Commands, now: float) -> None:
+        waiting = commands.poll()
+        for words in waiting:
+            try:
+                self.obey(words, now)
+            except ValueError:
+                pass
+        if commands.closed:
+            raise KeyboardInterrupt
+        if waiting or now - self.reported_at >= REPLAY_REPORT_SECONDS:
+            self.report()
+            self.reported_at = now
+
+    def obey(self, words: list[str], now: float) -> None:
+        match words:
+            case ["pause", *_]:
+                self.paused = True
+            case ["resume", *_]:
+                self.paused = False
+                self.due = now
+            case ["speed", speed, *_] if float(speed) > 0:
+                self.speed = float(speed)
+            case ["loop", loop, *_]:
+                self.loop = loop == "1"
+            case ["seek", seconds, *_]:
+                self.index = min(bisect.bisect_left(self.recorded_times, float(seconds)), self.recorded - 1)
+                self.due = now
+                if self.paused:
+                    self.send_pose()
+
+    def report(self) -> None:
+        state = "paused" if self.paused else "playing" if self.index < self.recorded else "returning"
+        print(f"AT {min(self.times[self.index], self.duration):.2f} {self.duration:.2f} {state}", flush=True)
+
+    def send_pose(self) -> None:
+        self.socket.sendto(format_sample(self.sent, time.time(), self.poses[self.index]).encode(), self.simulator_address)
+        self.sent += 1
+
+    def advance(self) -> bool:
+        self.index += 1
+        if self.index < len(self.poses):
+            speed = self.speed if self.index < self.recorded else 1
+            self.due += (self.times[self.index] - self.times[self.index - 1]) / speed
+            return True
+        if self.loop:
+            self.index = 0
+            self.due += self.sample_seconds / self.speed
+        return self.loop
+
+
+def replay(args: argparse.Namespace) -> int:
     samples = load_session(pathlib.Path(args.session))
-    first_t = samples[0][0]
-    offsets = [t - first_t for t, _ in samples]
-    duration = offsets[-1]
-    step = statistics.median(b - a for a, b in zip(offsets, offsets[1:])) if len(offsets) > 1 else 1 / 120
-    home = [] if args.no_return else way_back([values for _, values in samples], 1 / step)
-    recorded = len(samples)
-    times = offsets + [duration + number * step for number in range(1, len(home) + 1)]
-    poses = [values for _, values in samples] + home
-    speed, loop, paused = args.speed, args.loop, False
-    if commands is None and args.controls:
-        commands = Commands()
-
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    target = (HOST, args.udp_port)
+    playback = Playback(samples, args)
+    commands = Commands() if args.controls else None
+    then_home = f", then {playback.way_home_seconds:.1f} s back to rest" if playback.way_home_seconds else ""
     print(
-        f"Replaying {len(samples)} samples ({duration:.1f} s) to {HOST}:{args.udp_port} at {args.speed:g}x"
-        f"{f', then {len(home) * step:.1f} s back to rest' if home else ''}{', looping' if args.loop else ''}."
-        " Ctrl-C to stop.",
+        f"Replaying {len(samples)} samples ({playback.duration:.1f} s) to {HOST}:{args.udp_port} at {args.speed:g}x"
+        f"{then_home}{', looping' if args.loop else ''}. Ctrl-C to stop.",
         flush=True,
     )
-    seq = 0
-
-    def send(values: list[float]) -> None:
-        nonlocal seq
-        sock.sendto(format_sample(seq, time.time(), values).encode(), target)
-        seq += 1
-
-    def report(index: int) -> None:
-        state = "paused" if paused else "playing" if index < recorded else "returning"
-        print(f"AT {min(times[index], duration):.2f} {duration:.2f} {state}", flush=True)
-
-    index = 0
-    due = time.perf_counter()
-    reported = 0.0
     try:
-        while True:
-            while True:
-                now = time.perf_counter()
-                if commands:
-                    changed = False
-                    for words in commands.poll():
-                        changed = True
-                        try:
-                            if words[0] == "pause":
-                                paused = True
-                            elif words[0] == "resume":
-                                paused, due = False, now
-                            elif words[0] == "speed" and float(words[1]) > 0:
-                                speed = float(words[1])
-                            elif words[0] == "loop":
-                                loop = words[1] == "1"
-                            elif words[0] == "seek":
-                                index = min(bisect.bisect_left(offsets, float(words[1])), recorded - 1)
-                                due = now
-                                if paused:
-                                    send(poses[index])
-                        except (IndexError, ValueError):
-                            pass
-                    if commands.closed:
-                        raise KeyboardInterrupt
-                    if changed or now - reported >= 0.1:
-                        report(index)
-                        reported = now
-                if not paused and now >= due:
-                    break
-                if paused:
-                    time.sleep(0.02)
-                else:
-                    time.sleep(min(due - now, 0.02) if commands else due - now)
-            send(poses[index])
-            index += 1
-            if index == len(poses):
-                if not loop:
-                    break
-                index = 0
-                due += step / speed
-            else:
-                due += (times[index] - times[index - 1]) / (speed if index < recorded else 1)
+        playback.play(commands)
     except KeyboardInterrupt:
         print()
-    print(f"Sent {seq} samples.")
+    print(f"Sent {playback.sent} samples.")
     return 0
 
 
