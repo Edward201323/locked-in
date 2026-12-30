@@ -26,7 +26,8 @@ public:
         double began = 0, ended = 0;
     };
 
-    static constexpr double kBefore = 0.5, kGo = 1.6, kReach = 1.0, kClose = 0.6, kPull = 2.0, kLetGo = 0.4, kBack = 0.8;
+    static constexpr double kBefore = 0.5, kGo = 1.6, kReach = 1.0, kClose = 0.6;
+    static constexpr double kPull = 2.0, kLetGo = 0.4, kBack = 0.8;
     static constexpr Vec3 kBetweenFingertips{-0.003, 0, -0.092};
 
     ArmScene scene;

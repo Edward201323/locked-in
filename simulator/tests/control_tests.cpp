@@ -288,8 +288,9 @@ void testSwitchForce() {
             for (int side : {-1, 1}) {
                 const Threshold push = pushThatFlips(each, side);
                 farthestOff = std::max(farthestOff, push.farthestFromOne());
-                CHECK_MSG(push.farthestFromOne() < kRelativeTolerance, each.where() + "holds at " + number(push.holdsAt) +
-                                                                           " and flips at " + number(push.givesWayAt));
+                const std::string found =
+                    "holds at " + number(push.holdsAt) + " and flips at " + number(push.givesWayAt);
+                CHECK_MSG(push.farthestFromOne() < kRelativeTolerance, each.where() + found);
             }
         }
     }

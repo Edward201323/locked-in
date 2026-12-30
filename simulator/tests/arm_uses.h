@@ -22,8 +22,8 @@ public:
     double hardestPressNewtons = 0;
 
     ArmUses(const physics::ControlForm& used, const physics::Control& plan, const Spot& spot, double share)
-        : scene(startingJoints(), kArmMotors, true), form(used), goals_(startingJoints()), sagCorrection_(goals_.size()),
-          bearing_(spot.bearingDegrees * kRadiansPerDegree) {
+        : scene(startingJoints(), kArmMotors, true), form(used), goals_(startingJoints()),
+          sagCorrection_(goals_.size()), bearing_(spot.bearingDegrees * kRadiansPerDegree) {
         const double x = kShoulderX + spot.awayMetres * std::cos(bearing_), y = spot.awayMetres * std::sin(bearing_);
         basePose = {{x, y, form.base.size.z / 2},
                     physics::turnAlong({0, 0, bearing_ + spot.turnedDegrees * kRadiansPerDegree})};
