@@ -22,7 +22,7 @@ NOT_FOR_THE_ARM = "#w made_by 0 0 recording"
 PER_SECOND = 100
 
 
-def around(x: float, y: float, side: float, up: float, gap: float, lean: float = 0) -> list[float]:
+def pose_with_fingers_beside_block(x: float, y: float, side: float, up: float, gap: float, lean: float = 0) -> list[float]:
     way = math.atan2(y, x - SHOULDER)
 
     def off(turns):
@@ -37,8 +37,8 @@ def around(x: float, y: float, side: float, up: float, gap: float, lean: float =
     return [float(turn) for turn in found.x]
 
 
-def carry(start: tuple, start_up: float, end: tuple, end_up: float, side: float) -> list[tuple]:
-    def at(place, up, gap, gripper, lean=0): return [*around(*place, side, up, gap, lean), gripper]
+def take_from_and_stand_at(start: tuple, start_up: float, end: tuple, end_up: float, side: float) -> list[tuple]:
+    def at(place, up, gap, gripper, lean=0): return [*pose_with_fingers_beside_block(*place, side, up, gap, lean), gripper]
     return [(1.8, at(start, start_up + HIGH, WIDE, OPEN)), (1.2, at(start, start_up + LOW, WIDE, OPEN)), (0.4, at(start, start_up + LOW, NEAR, OPEN)), (1.0, at(start, start_up + LOW, NEAR, SHUT)),
             (0.4, at(start, start_up + LOW, NEAR, SHUT)), (1.2, at(start, start_up + HIGH, NEAR, SHUT)), (1.8, at(end, end_up + HIGH, 0, SHUT)), (1.4, at(end, end_up + LOW, 0, SHUT)), (0.4, at(end, end_up + LOW, 0, SHUT)),
             (0.8, at(end, end_up + LOW, 0, OPEN)), (0.4, at(end, end_up + LOW, NEAR, OPEN)), (1.2, at(end, end_up + HIGH, NEAR, OPEN))]
@@ -67,8 +67,8 @@ def recordings(world: pathlib.Path) -> dict[str, str]:
     where = lambda part: (float(part.get("x")), float(part.get("y")))
     side = float(block.get("width"))
     from_second = lambda place: (float(second.get("x")) - place[0], float(second.get("y")) - place[1])
-    brings = carry(where(block), 0, MIDDLE, 0, side)
-    takes = carry(from_second(MIDDLE), 0, from_second(where(goal)), float(goal.get("height")), side)
+    brings = take_from_and_stand_at(where(block), 0, MIDDLE, 0, side)
+    takes = take_from_and_stand_at(from_second(MIDDLE), 0, from_second(where(goal)), float(goal.get("height")), side)
     clear = sum(lasts for lasts, _ in brings) + 0.6
     ways = {
         "brings": [*brings, (1.4, BACK), (4, BACK), (2, REST)],

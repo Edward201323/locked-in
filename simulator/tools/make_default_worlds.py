@@ -13,7 +13,7 @@ TABLE = (0.60, 1.40, 0.73)
 TABLE_AT = (0.20, 0.0)
 ARM_ABOVE_ITS_ZERO = -0.0024002597058258218
 FOV_DEGREES = 38
-MATERIALS = {
+MATERIALS_DENSITY_FRICTION_BOUNCE = {
     "Plastic": (620, 0.4, 0.3), "Wood": (700, 0.45, 0.4), "Metal": (7850, 0.35, 0.5), "Rubber": (1100, 0.9, 0.75), "Ice": (917, 0.03, 0.05), "Oak": (720, 0.4, 0)}
 RED, ORANGE, YELLOW, GREEN, BLUE, PURPLE = (0.01, 0.75, 0.85), (0.08, 0.80, 0.95), (0.13, 0.75, 0.95), (0.38, 0.55, 0.65), (0.58, 0.65, 0.80), (0.76, 0.40, 0.70)
 WHITE, BLACK = (0.10, 0.03, 0.95), (0.60, 0.10, 0.22)
@@ -30,7 +30,7 @@ def words(**values) -> str:
 
 
 def part(name, shape, size, at, on_table=0.0, turn=(0, 0, 0), color=WHITE, material="Plastic", anchored=False, density=None, **more) -> str:
-    kilos, friction, bounce = MATERIALS[material]
+    kilos, friction, bounce = MATERIALS_DENSITY_FRICTION_BOUNCE[material]
     x, y, z = turn
     wide, deep, high = size
     return words(name=name, shape=shape, x=at[0], y=at[1], up=TABLE[2] + on_table, turn_x=x, turn_y=y, turn_z=z, width=wide, depth=deep, height=high,
@@ -38,7 +38,7 @@ def part(name, shape, size, at, on_table=0.0, turn=(0, 0, 0), color=WHITE, mater
                  density=kilos if density is None else density, friction=friction, bounce=bounce, look=material, **more)
 
 
-def opens(name, shape, size, at, turn, color, **more) -> str:
+def openable(name, shape, size, at, turn, color, **more) -> str:
     return part(name, shape, size, at, turn=(0, 0, turn), color=WHITE, opening=0, opening_hue=color[0], opening_strength=color[1], opening_brightness=color[2],
                 moves="normal", **more)
 
@@ -68,23 +68,23 @@ def world(eye, looks_at, things, joints=None, recording="") -> str:
 '''
 
 
-def around(distance, degrees) -> tuple[float, float]:
-    kTurnsAt = 0.0388
-    return kTurnsAt + distance * math.cos(math.radians(degrees)), distance * math.sin(math.radians(degrees))
+def beside_shoulder(distance, degrees) -> tuple[float, float]:
+    SHOULDER_X = 0.0388
+    return SHOULDER_X + distance * math.cos(math.radians(degrees)), distance * math.sin(math.radians(degrees))
 
 
 def pick_and_place() -> str:
     blocks = [("red block", RED, 0.20, -38, 10), ("yellow block", YELLOW, 0.24, -20, -25), ("green block", GREEN, 0.18, -4, 35), ("blue block", BLUE, 0.24, 7, 5), ("orange block", ORANGE, 0.21, 24, -15)]
     return world((0.86, -0.62, 0.52), (0.14, 0.03, 0.05), [
-        *(cube(name, 0.03, around(away, degrees), color, turn) for name, color, away, degrees, turn in blocks),
-        part("bin", "bin", (0.13, 0.13, 0.05), around(0.23, 62), turn=(0, 0, 62), color=WHITE)])
+        *(cube(name, 0.03, beside_shoulder(away, degrees), color, turn) for name, color, away, degrees, turn in blocks),
+        part("bin", "bin", (0.13, 0.13, 0.05), beside_shoulder(0.23, 62), turn=(0, 0, 62), color=WHITE)])
 
 
 def stacking() -> str:
     places = [(0.17, -30), (0.24, -18), (0.17, 0), (0.24, 0), (0.17, 30), (0.24, 18)]
     colors = [RED, ORANGE, BLUE, YELLOW, PURPLE, GREEN]
     return world((0.80, -0.62, 0.42), (0.13, 0.0, 0.05), [
-        cube(f"block-{n}", 0.035, around(away, degrees), color, degrees, material="Wood") for n, ((away, degrees), color) in enumerate(zip(places, colors), 1)])
+        cube(f"block-{n}", 0.035, beside_shoulder(away, degrees), color, degrees, material="Wood") for n, ((away, degrees), color) in enumerate(zip(places, colors), 1)])
 
 
 def open_things() -> str:
@@ -96,12 +96,12 @@ def open_things() -> str:
         c, s = math.cos(math.radians(line)), math.sin(math.radians(line))
         return where_handle_is(shape, size, (SHOULDER + away * c - aside * s, away * s + aside * c), turn)
     lid, door, drawer = at("box_with_lid", box, -30, 0.18, -0.18, 60), at("cabinet_with_door", cabinet, 40, 0.32, 0.15, 40), at("cabinet_with_drawer", drawers, 0, 0.31, 0, 0)
-    inside = 0.004
+    box_floor_thickness = 0.004
     return world((-0.36, -0.74, 0.62), (0.22, 0.0, 0.03), [
-        opens("box with lid", "box_with_lid", box, lid, 60, RED),
-        opens("cabinet with door", "cabinet_with_door", cabinet, door, 40, GREEN, hinge="right"),
-        opens("cabinet with drawer", "cabinet_with_drawer", drawers, drawer, 0, BLUE),
-        cube("yellow block", 0.025, lid, YELLOW, 60, on_table=inside)])
+        openable("box with lid", "box_with_lid", box, lid, 60, RED),
+        openable("cabinet with door", "cabinet_with_door", cabinet, door, 40, GREEN, hinge="right"),
+        openable("cabinet with drawer", "cabinet_with_drawer", drawers, drawer, 0, BLUE),
+        cube("yellow block", 0.025, lid, YELLOW, 60, on_table=box_floor_thickness)])
 
 
 def lifting_test() -> str:
@@ -136,10 +136,8 @@ def sorting() -> str:
         ("blue ball", "ball", (0.032,) * 3, blue, "Plastic", 0.17, 11), ("orange block", "box", (0.03, 0.03, 0.04), orange, "Wood", 0.24, 9),
         ("orange brick", "box", (0.03, 0.045, 0.025), orange, "Plastic", 0.17, 33), ("blue brick", "box", (0.028, 0.045, 0.03), blue, "Rubber", 0.24, 27)]
     return world((0.92, -0.42, 0.62), (0.13, 0.0, 0.03), [
-        part("blue bin", "bin", (0.13, 0.13, 0.05), around(0.23, -72), turn=(0, 0, -72), color=blue), part("orange bin", "bin", (0.13, 0.13, 0.05), around(0.23, 72), turn=(0, 0, 72), color=orange),
-        *(part(name, shape, size, around(away, degrees), turn=(0, 0, degrees), color=color, material=material) for name, shape, size, color, material, away, degrees in things)])
-
-
+        part("blue bin", "bin", (0.13, 0.13, 0.05), beside_shoulder(0.23, -72), turn=(0, 0, -72), color=blue), part("orange bin", "bin", (0.13, 0.13, 0.05), beside_shoulder(0.23, 72), turn=(0, 0, 72), color=orange),
+        *(part(name, shape, size, beside_shoulder(away, degrees), turn=(0, 0, degrees), color=color, material=material) for name, shape, size, color, material, away, degrees in things)])
 
 
 def big_heap() -> str:
@@ -151,22 +149,24 @@ def big_heap() -> str:
     colors = [RED, ORANGE, YELLOW, GREEN, BLUE, PURPLE, WHITE]
     places = [(middle[0] + (column - (across - 1) / 2) * apart, middle[1] + (row - (along - 1) / 2) * apart, 0.01 + layer * layer_high)
               for layer, (along, across) in enumerate(layers) for row in range(along) for column in range(across)]
-    chance = random.Random(6)
+    seed_with_the_highest_steady_pile = 6
+    seeded_random = random.Random(seed_with_the_highest_steady_pile)
     things = []
     for n, (x, y, on_table) in enumerate(places):
         shape, size = kinds[n % len(kinds)] if n < len(places) - cups else ("cup", (0.038, 0.038, 0.036))
-        turn = tuple(round(chance.uniform(-most, most), 1) for most in (45, 45, 180))
-        material = chance.choice(materials)
-        if material == "Rubber" and chance.random() > 0.4: material = "Wood"
-        things.append(part(f"thing-{n + 1}", shape, size, (x, y), on_table=on_table, turn=turn, color=chance.choice(colors), material=material))
+        turn = tuple(round(seeded_random.uniform(-most, most), 1) for most in (45, 45, 180))
+        material = seeded_random.choice(materials)
+        would_jump_off_the_table = material == "Rubber" and seeded_random.random() > 0.4
+        if would_jump_off_the_table: material = "Wood"
+        things.append(part(f"thing-{n + 1}", shape, size, (x, y), on_table=on_table, turn=turn, color=seeded_random.choice(colors), material=material))
     return world((0.95, -0.55, 0.60), (0.17, 0.19, 0.07), things)
 
 
 def cup_and_balls() -> str:
     balls = [("red ball", RED, 0.18, -42), ("yellow ball", YELLOW, 0.24, -28), ("green ball", GREEN, 0.18, -14), ("orange ball", ORANGE, 0.24, 0), ("purple ball", PURPLE, 0.18, 14)]
     return world((0.84, -0.50, 0.48), (0.14, 0.04, 0.04), [
-        *(part(name, "ball", (0.032,) * 3, around(away, degrees), color=color) for name, color, away, degrees in balls),
-        part("cup", "cup", (0.10, 0.10, 0.07), around(0.22, 52), color=BLUE)])
+        *(part(name, "ball", (0.032,) * 3, beside_shoulder(away, degrees), color=color) for name, color, away, degrees in balls),
+        part("cup", "cup", (0.10, 0.10, 0.07), beside_shoulder(0.22, 52), color=BLUE)])
 
 
 def clear_the_table() -> str:
@@ -176,8 +176,8 @@ def clear_the_table() -> str:
         ("blue brick", "box", (0.028, 0.045, 0.03), BLUE, "Plastic", 0.24, -28, 25), ("orange block", "box", (0.028,) * 3, ORANGE, "Rubber", 0.24, -11, -30), ("blue can", "cylinder", (0.034, 0.034, 0.03), BLUE, "Wood", 0.24, 6, 0),
         ("red ball", "ball", (0.03,) * 3, RED, "Plastic", 0.24, 24, 0)]
     return world((0.90, -0.52, 0.62), (0.12, 0.01, 0.03), [
-        *(part(name, shape, size, around(away, degrees), turn=(0, 0, degrees + turn), color=color, material=material) for name, shape, size, color, material, away, degrees, turn in things),
-        part("bin", "bin", (0.16, 0.16, 0.06), around(0.22, 78), turn=(0, 0, 78), color=GRAY)])
+        *(part(name, shape, size, beside_shoulder(away, degrees), turn=(0, 0, degrees + turn), color=color, material=material) for name, shape, size, color, material, away, degrees, turn in things),
+        part("bin", "bin", (0.16, 0.16, 0.06), beside_shoulder(0.22, 78), turn=(0, 0, 78), color=GRAY)])
 
 
 def dominoes() -> str:
@@ -185,22 +185,22 @@ def dominoes() -> str:
     colors = [RED, ORANGE, YELLOW, GREEN, BLUE, PURPLE]
     turns = [first + (last - first) * n / (count - 1) for n in range(count)]
     return world((0.80, -0.48, 0.44), (0.14, 0.02, 0.03), [
-        part(f"domino-{n + 1}", "box", size, around(away, degrees), turn=(0, 0, degrees), color=colors[n % len(colors)], material="Wood") for n, degrees in enumerate(turns)])
+        part(f"domino-{n + 1}", "box", size, beside_shoulder(away, degrees), turn=(0, 0, degrees), color=colors[n % len(colors)], material="Wood") for n, degrees in enumerate(turns)])
 
 
 def over_the_wall() -> str:
     blocks = [("red block", RED, 0.19, -52), ("yellow block", YELLOW, 0.23, -36), ("blue block", BLUE, 0.18, -26)]
     return world((0.92, -0.42, 0.52), (0.14, 0.0, 0.04), [
-        part("wall", "box", (0.20, 0.02, 0.08), around(0.22, 0), color=WHITE, anchored=True),
-        part("goal", "box", (0.12, 0.12, 0.004), around(0.20, 38), turn=(0, 0, 38), color=GREEN, anchored=True),
-        *(cube(name, 0.03, around(away, degrees), color, degrees) for name, color, away, degrees in blocks)])
+        part("wall", "box", (0.20, 0.02, 0.08), beside_shoulder(0.22, 0), color=WHITE, anchored=True),
+        part("goal", "box", (0.12, 0.12, 0.004), beside_shoulder(0.20, 38), turn=(0, 0, 38), color=GREEN, anchored=True),
+        *(cube(name, 0.03, beside_shoulder(away, degrees), color, degrees) for name, color, away, degrees in blocks)])
 
 
 def tight_spots() -> str:
     side, gap, thick, high = 0.03, 0.006, 0.015, 0.05
 
     def placed(away, degrees, outwards, aside):
-        x, y = around(away, degrees)
+        x, y = beside_shoulder(away, degrees)
         c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
         return x + outwards * c - aside * s, y + outwards * s + aside * c
     row, slot, corner = (0.21, -42), (0.21, 0), (0.21, 40)
@@ -215,7 +215,7 @@ def tight_spots() -> str:
 
 
 def two_arms() -> str:
-    first = around(0.215, -52)
+    first = beside_shoulder(0.215, -52)
     opposite = (2 * make_two_arms.MIDDLE[0], 0.0)
     second = arm(make_two_arms.FOLDED, "SO-101-2", opposite, 180, "takes")
     return world((0.20, -0.95, 0.60), (0.20, 0.0, 0.216), [
