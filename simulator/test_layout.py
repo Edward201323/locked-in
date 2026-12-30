@@ -447,7 +447,7 @@ def pauses_only_physics(c, root, port):
     c("with the motors off it is Pause, with its key", bool(written(run["plain"], "Pause")) and shows_key(run["plain"], "Pause", "Space") and "Pause physics" not in shown["plain"], shown["plain"])
     c("with the motors on it is Pause physics, without one", (run["powered"]["motors_on"], run["powered"]["physics"]) == ("1", "playing") and "Pause physics" in shown["powered"] and not {"Pause", "Space"} & set(shown["powered"]), shown["powered"])
     folder = A.world(root, "pause-no-physics", {A.ONE: ("sliders",), A.TWO: ("recording", "left")})
-    off = M.simulate(folder, port, [*Y.open_scene("arms"), "untick Physics", *M.SWITCH_ON, "wait-for have_ranges 1 10", "wait 0.3", "click-on Play physics", "wait 0.3", "state plays", "quit"], M.STUDIO)
+    off = M.simulate(folder, M.free_port(), [*Y.open_scene("arms"), "untick Physics", *M.SWITCH_ON, "wait-for have_ranges 1 10", "wait 0.3", "click-on Play physics", "wait 0.3", "state plays", "quit"], M.STUDIO)
     c.ran_clean(off)
     words = [text.words for text in M.texts(off["plays"])]
     c("without physics it is only the recordings on screen that pause, so there it is Pause", (off["plays"]["motors_on"], off["plays"]["physics"], off["plays"]["jobs_going"]) == ("1", "off", "1") and "Pause" in words and "Pause physics" not in words, words)
