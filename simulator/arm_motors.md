@@ -1,0 +1,42 @@
+# Where the numbers of the arm's motors come from
+
+The numbers are in `src/arm_motors.h`, `src/arm_body.cpp` and `src/physics/openable.cpp`.
+To simulate another arm, change `kArmMotors`.
+
+## The servo: Feetech STS3215 (`kServo7Volts`, `kServo12Volts`)
+
+| Gear | Model | Data sheet |
+| --- | --- | --- |
+| 1:345, 7.4 V | C001 | core-electronics.com.au/attachments/uploads/sts3215-smart-servo-datasheet-translated.pdf |
+| 1:191, 7.4 V | C044 | akizukidenshi.com/goodsaffix/ST-3215-C044%20SEPC.pdf |
+| 1:147, 7.4 V | C046 | akizukidenshi.com/goodsaffix/ST-3215-C046%20SEPC.pdf |
+| 1:345, 12 V | C018 | dfrobot.com/product-2962.html |
+
+The sheets of the C044 and the C046 don't give the ohms of the winding. They are the voltage divided by the stall current.
+
+Friction in the gears, as a share of the load they bear (`frictionPerLoad`):
+
+- **1:345:** 0.21, and 0.056 N m of dry friction, with 2.45 ohms. Rhoban measured it on a test stand (github.com/Rhoban/bam, `feetech_sts3215_7_4V/m3.json`). The log of the real arm says the same of its shoulder at rest (`tests/real_runs.txt`).
+- **1:191:** 0.05, give or take as much, from the elbow in that log and in `tests/real_sag.txt`.
+- **1:147:** 0.12, from its sheet: it stalls at 1.41 N m, and the winding alone would give 1.87. The wrist bears too little to tell.
+- **1:345 at 12 V:** a guess, the same as the other 1:345.
+
+`kDryFriction` is 0.056 N m. The log says 0.05 to 0.14 for the four joints for which it can tell.
+The log can't tell dry friction from friction that grows with speed, because nearly everything in it moves at 42 degrees per second or stands still.
+
+## The arm (`kArmMotors`)
+
+- **Supply:** measured (`tests/real_runs.txt`). The motors report 4.9 V when idle, and less the more they draw.
+- **Gears:** those of a leader arm, as which this one is calibrated, from its shop (wiki.seeedstudio.com/lerobot_so100m_new: C044, C001, C044 and three C046, for 7.4 V on a 5 V supply). LeRobot's documents say the same, and how far each joint sags and lags fits. Nobody has read the labels on the motors. A follower arm has 1:345 in all six joints.
+- **`kFullVoltageDegrees`:** how far a joint lags when its motor gets the full voltage. Rhoban measured 10.8 degrees with an oscilloscope, with the servo's usual settings, which `streamer/` leaves as they are, and fitted 9.2. The lags of the real shoulder, elbow and wrist fit 10, give or take 1.
+- **Rotor inertia:** 0.028 kg m2 for 1:345 is the "armature" in the model of the arm's makers (TheRobotStudio/SO-ARM100, `so101_new_calib.xml`). Rhoban found 0.023 to 0.026. Not measured on this arm.
+- **`kDampingSeconds`:** a guess, just enough that no joint swings, not even the shoulder that turns the stretched arm.
+- **No torque limit:** `streamer/` sets neither P, I and D nor a limit, so all six motors may give all they can.
+- **`kExtraTravel`:** the angles of the URDF and of the real arm agree to about 3 degrees (`joint_map.txt`). At rest the real shoulder is 1.8 degrees past the URDF's stop. The real gripper opens to 112 degrees where the URDF says 100, but closes no farther.
+- **Friction of its plastic on a table:** 0.4, an estimate that decides when a loose arm slides. Printed plastic on printed plastic was measured at 0.12 to 0.38 (doi.org/10.1177/1464420720978997). To measure this arm, tilt a board under it, folded, until it slides: the tangent of that angle is the friction.
+
+## Things that open (`openable.cpp`)
+
+- **Lid 1.25, door 0.25:** guesses, as a share of the largest torque of the moving part's weight on earth. Above 1 a lid stays at any angle. Below, a door opens by itself once the cabinet leans by more than the arc sine of the share.
+- **Drawer 0.36:** wood sliding on wood, the mean of four pairs of chestnut (mdpi.com/1999-4907/13/7/1078; 0.47 before it slides, but here one number is for both). That the rails also keep the drawer from tilting is left out: a drawer that is far out would press on them harder than its weight.
+- **Light 0.5, stiff 5:** measured with the SO-101 opening each of the three by its handle, 12 cm wide and of plastic. With half the friction a lid still stays where the arm lets go of it, 55 degrees up, and falls shut from below 51. With a quarter it fell. With five times the friction a lid and a door stay at any angle, with 25 % to spare. The arm opens those too, but only while they are anchored: it tips or drags loose ones.

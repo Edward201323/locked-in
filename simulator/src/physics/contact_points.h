@@ -10,16 +10,16 @@ namespace physics {
 // A list with room for a few. Only the first `count` are there: to clear and copy all would take longer than what is done with
 // them.
 template <typename T, int kRoom>
-struct Few {
+struct InlineList {
     static constexpr int kMost = kRoom;
     union {
         T items[kMost];
     };
     int count = 0;
 
-    Few() {}
-    Few(const Few& other) { *this = other; }
-    Few& operator=(const Few& other) {
+    InlineList() {}
+    InlineList(const InlineList& other) { *this = other; }
+    InlineList& operator=(const InlineList& other) {
         count = other.count;
         std::copy(other.begin(), other.end(), items);
         return *this;
@@ -52,6 +52,6 @@ struct ContactPoints {
 ContactPoints contactPoints(const Placed& a, const Placed& b, const Nearest& nearest, double farthestGap);
 
 // Whether a cylinder lies on its round side or stands on its rim there, rather than on an end.
-bool isOnRoundSide(const Placed& placed, Vec3 normal);
+bool touchesWithRoundSide(const Placed& placed, Vec3 normal);
 
 }

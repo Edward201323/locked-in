@@ -14,11 +14,11 @@ Mat3 inertiaOfPoint(double kg, Vec3 at) {
 }
 
 // From the sums of mass times x*x, x*y and so on, about the same point.
-Mat3 inertiaOf(const double (&squares)[3][3]) {
-    const double trace = squares[0][0] + squares[1][1] + squares[2][2];
-    return {{trace - squares[0][0], -squares[0][1], -squares[0][2]},
-            {-squares[1][0], trace - squares[1][1], -squares[1][2]},
-            {-squares[2][0], -squares[2][1], trace - squares[2][2]}};
+Mat3 inertiaFromSecondMoments(const double (&secondMoments)[3][3]) {
+    const double trace = secondMoments[0][0] + secondMoments[1][1] + secondMoments[2][2];
+    return {{trace - secondMoments[0][0], -secondMoments[0][1], -secondMoments[0][2]},
+            {-secondMoments[1][0], trace - secondMoments[1][1], -secondMoments[1][2]},
+            {-secondMoments[2][0], -secondMoments[2][1], trace - secondMoments[2][2]}};
 }
 
 }
@@ -44,41 +44,41 @@ Mass movedBy(const Mass& mass, const Pose& pose) {
 
 Mass stretched(const Mass& mass, Vec3 stretch) {
     const Mat3& inertia = mass.inertia;
-    const double half = (inertia.x.x + inertia.y.y + inertia.z.z) / 2, larger = stretch.x * stretch.y * stretch.z;
+    const double half = (inertia.x.x + inertia.y.y + inertia.z.z) / 2, volumeScale = stretch.x * stretch.y * stretch.z;
     double squares[3][3] = {{half - inertia.x.x, -inertia.x.y, -inertia.x.z},
                             {-inertia.y.x, half - inertia.y.y, -inertia.y.z},
                             {-inertia.z.x, -inertia.z.y, half - inertia.z.z}};
     for (int i = 0; i < 3; ++i) {
-        for (int j = 0; j < 3; ++j) squares[i][j] *= larger * alongAxis(stretch, i) * alongAxis(stretch, j);
+        for (int j = 0; j < 3; ++j) squares[i][j] *= volumeScale * alongAxis(stretch, i) * alongAxis(stretch, j);
     }
     const Vec3 centre{mass.centre.x * stretch.x, mass.centre.y * stretch.y, mass.centre.z * stretch.z};
-    return {mass.kg * larger, centre, inertiaOf(squares)};
+    return {mass.kg * volumeScale, centre, inertiaFromSecondMoments(squares)};
 }
 
-void InsideOfTriangles::add(Vec3 a, Vec3 b, Vec3 c) {
+void VolumeOfTriangles::add(Vec3 a, Vec3 b, Vec3 c) {
     const Vec3 sum = a + b + c;
     const double determinant = dot(a, cross(b, c));
     volume_ += determinant / 6;
-    first_ = first_ + sum * (determinant / 24);
+    volumeTimesCentre_ = volumeTimesCentre_ + sum * (determinant / 24);
     for (Vec3 v : {a, b, c, sum}) {
         const double along[3] = {v.x, v.y, v.z};
         for (int i = 0; i < 3; ++i) {
-            for (int j = 0; j < 3; ++j) squares_[i][j] += determinant / 120 * along[i] * along[j];
+            for (int j = 0; j < 3; ++j) secondMoments_[i][j] += determinant / 120 * along[i] * along[j];
         }
     }
 }
 
-Mass InsideOfTriangles::massPerDensity() const {
-    const Vec3 centre = first_ * (1 / volume_);
+Mass VolumeOfTriangles::massPerDensity() const {
+    const Vec3 centre = volumeTimesCentre_ * (1 / volume_);
     const double at[3] = {centre.x, centre.y, centre.z};
     double squares[3][3];
     for (int i = 0; i < 3; ++i) {
-        for (int j = 0; j < 3; ++j) squares[i][j] = squares_[i][j] - volume_ * at[i] * at[j];
+        for (int j = 0; j < 3; ++j) squares[i][j] = secondMoments_[i][j] - volume_ * at[i] * at[j];
     }
-    return {volume_, centre, inertiaOf(squares)};
+    return {volume_, centre, inertiaFromSecondMoments(squares)};
 }
 
-MainAxes mainAxesOf(const Mat3& inertia) {
+PrincipalAxes principalAxesOf(const Mat3& inertia) {
     double m[3][3] = {{inertia.x.x, inertia.y.x, inertia.z.x},
                       {inertia.x.y, inertia.y.y, inertia.z.y},
                       {inertia.x.z, inertia.y.z, inertia.z.z}};
@@ -117,7 +117,7 @@ MainAxes mainAxesOf(const Mat3& inertia) {
             axes[k][q] = s * a + c * b;
         }
     }
-    MainAxes found;
+    PrincipalAxes found;
     found.inertia = {m[0][0], m[1][1], m[2][2]};
     if (!isTurned) return found;
     Mat3 turn{{axes[0][0], axes[1][0], axes[2][0]}, {axes[0][1], axes[1][1], axes[2][1]}, {}};

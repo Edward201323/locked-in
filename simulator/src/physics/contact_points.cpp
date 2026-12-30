@@ -6,7 +6,7 @@ namespace physics {
 
 namespace {
 
-const double kEndShare = 0.7;  // Of a direction along a cylinder's axis, from where its end counts and not its side.
+const double kMinAxialShareOfEnd = 0.7;  // Of a direction along a cylinder's axis, from where its end counts and not its side.
 
 struct Corner {
     uint32_t feature = 0;
@@ -14,11 +14,11 @@ struct Corner {
 };
 
 // The corners around a side, or the ends of an edge, or one point.
-struct Outline : Few<Corner, 64> {
-    void add(uint32_t feature, Vec3 at) { Few::add({feature, at}); }
+struct Outline : InlineList<Corner, 64> {
+    void add(uint32_t feature, Vec3 at) { InlineList::add({feature, at}); }
 };
 
-uint32_t cutFeature(uint32_t from, uint32_t to, uint32_t side) {
+uint32_t featureOfCut(uint32_t from, uint32_t to, uint32_t side) {
     uint32_t mixed = 2166136261u;
     for (uint32_t part : {std::min(from, to), std::max(from, to), side + 1000}) mixed = (mixed ^ part) * 16777619u;
     return mixed | 0x80000000u;
@@ -38,7 +38,7 @@ int faceTowards(const Shape& shape, Vec3 direction) {
 }
 
 // How well a flat side of the shape faces that way: 1 is straight.
-double flatness(const Placed& placed, Vec3 direction) {
+double cosineToNearestFace(const Placed& placed, Vec3 direction) {
     const Shape& shape = *placed.shape;
     const Vec3 local = intoAxesOf(placed.turn, direction);
     switch (shape.kind) {
@@ -64,7 +64,7 @@ Outline sideTowards(const Shape& shape, Vec3 direction) {
             break;
         case Shape::Kind::Cylinder: {
             const Vec3 farthest = shape.farthest(direction);
-            if (std::fabs(direction.z) < kEndShare) {
+            if (std::fabs(direction.z) < kMinAxialShareOfEnd) {
                 outline.add(1, {farthest.x, farthest.y, -shape.half.z});
                 outline.add(2, {farthest.x, farthest.y, shape.half.z});
                 break;
@@ -97,7 +97,7 @@ Outline sideTowards(const Shape& shape, Vec3 direction) {
     return outline;
 }
 
-Outline cutAlong(const Outline& outline, const Plane& side, uint32_t sideIndex, double tolerance) {
+Outline clippedByPlane(const Outline& outline, const Plane& side, uint32_t sideIndex, double tolerance) {
     Outline kept;
     const int edges = outline.count > 2 ? outline.count : outline.count - 1;
     const auto beyond = [&](const Corner& corner) { return dot(side.normal, corner.at) - side.offset; };
@@ -110,24 +110,24 @@ Outline cutAlong(const Outline& outline, const Plane& side, uint32_t sideIndex, 
         const double there = beyond(next);
         if ((here <= tolerance) == (there <= tolerance)) continue;
         const double share = (here - tolerance) / (here - there);
-        kept.add(cutFeature(corner.feature, next.feature, sideIndex), corner.at + (next.at - corner.at) * share);
+        kept.add(featureOfCut(corner.feature, next.feature, sideIndex), corner.at + (next.at - corner.at) * share);
     }
     return kept;
 }
 
-void cutToFace(Outline& outline, const Shape& shape, const Shape::Face& face, double tolerance) {
+void clipToFace(Outline& outline, const Shape& shape, const Shape::Face& face, double tolerance) {
     for (int k = 0; k < face.count && outline.count > 1; ++k) {
         const Plane& side = shape.faceSides[face.first + k];
         bool isAllInside = true;
         for (int i = 0; i < outline.count; ++i) {
             isAllInside &= dot(side.normal, outline[i].at) - side.offset <= tolerance;
         }
-        if (!isAllInside) outline = cutAlong(outline, side, k, tolerance);
+        if (!isAllInside) outline = clippedByPlane(outline, side, k, tolerance);
     }
 }
 
 // The part of the outline that is over the end of a cylinder.
-Outline cutToEnd(const Outline& outline, const Shape& cylinder, double tolerance) {
+Outline clippedToCylinderEnd(const Outline& outline, const Shape& cylinder, double tolerance) {
     if (outline.count < 2) return outline;
     Outline kept;
     const auto onDisc = [&](Vec3 at) { return Vec3{at.x / cylinder.half.x, at.y / cylinder.half.y, 0}; };
@@ -139,8 +139,8 @@ Outline cutToEnd(const Outline& outline, const Shape& cylinder, double tolerance
         if (dot(from, from) <= edge * edge) kept.add(corner.feature, corner.at);
         if (i >= edges) continue;
         const Corner& next = outline[(i + 1) % outline.count];
-        const Vec3 way = onDisc(next.at) - from;
-        const double square = dot(way, way), half = dot(from, way), rest = dot(from, from) - 1;
+        const Vec3 side = onDisc(next.at) - from;
+        const double square = dot(side, side), half = dot(from, side), rest = dot(from, from) - 1;
         const double inRoot = half * half - square * rest;
         if (!(square > 0) || !(inRoot > 0)) continue;
         for (int sign : {-1, 1}) {
@@ -149,7 +149,7 @@ Outline cutToEnd(const Outline& outline, const Shape& cylinder, double tolerance
             const Vec3 nextOnDisc = onDisc(next.at);
             const bool endIsKept = sign < 0 ? dot(from, from) <= edge * edge : dot(nextOnDisc, nextOnDisc) <= edge * edge;
             if (share <= 0 || share >= 1 || endIsKept) continue;
-            kept.add(cutFeature(corner.feature, next.feature, sign < 0 ? 0 : 1), there);
+            kept.add(featureOfCut(corner.feature, next.feature, sign < 0 ? 0 : 1), there);
         }
     }
     if (outline.count < 3) return kept;
@@ -222,7 +222,7 @@ void addPoint(ContactPoints& found, uint32_t feature, Vec3 onA, double gap) {
 
 // Two edges side by side, such as cylinders that lie next to each other. `rounding` is how much wider the gap is for
 // edges that are rounded.
-bool addAlongEdges(const Placed& a, const Placed& b, double rounding, double farthestGap, ContactPoints& found) {
+bool addPointsAlongParallelEdges(const Placed& a, const Placed& b, double rounding, double farthestGap, ContactPoints& found) {
     const Edge ofA = edgeAcross(a, found.normal);
     if (!ofA.exists) return false;
     const Edge ofB = edgeAcross(b, found.normal * -1);
@@ -247,7 +247,7 @@ bool addAlongEdges(const Placed& a, const Placed& b, double rounding, double far
 }
 
 // They go round a side. One after the other the corner goes that takes the least area with it, but never the deepest one.
-void keepMostTelling(ContactPoint* all, int count, ContactPoints& found) {
+void keepWidestPoints(ContactPoint* all, int count, ContactPoints& found) {
     int around[Outline::kMost], deepest = 0;
     for (int i = 0; i < count; ++i) {
         around[i] = i;
@@ -272,7 +272,7 @@ void keepMostTelling(ContactPoint* all, int count, ContactPoints& found) {
 }
 
 // Corners of `other` against a flat side of `flat`. `sign` is 1 if `flat` is A.
-void addOnFlatSide(const Placed& flat, const Placed& other, double sign, double farthestGap, ContactPoints& found) {
+void addPointsOnFace(const Placed& flat, const Placed& other, double sign, double farthestGap, ContactPoints& found) {
     const Shape& shape = *flat.shape;
     const Vec3 outward = found.normal * sign;
     Outline outline = sideTowards(*other.shape, intoAxesOf(other.turn, outward * -1));
@@ -285,13 +285,13 @@ void addOnFlatSide(const Placed& flat, const Placed& other, double sign, double 
     double height = 0;
     if (shape.kind == Shape::Kind::Cylinder) {
         height = shape.half.z;
-        outline = cutToEnd(outline, shape, tolerance);
+        outline = clippedToCylinderEnd(outline, shape, tolerance);
     } else if (shape.kind != Shape::Kind::Floor) {
         const Shape::Face& face = shape.faces[faceTowards(shape, localOutward)];
         height = face.plane.offset;
-        cutToFace(outline, shape, face, tolerance);
+        clipToFace(outline, shape, face, tolerance);
     }
-    Few<ContactPoint, Outline::kMost> all;
+    InlineList<ContactPoint, Outline::kMost> all;
     for (int i = 0; i < outline.count; ++i) {
         const double gap = dot(localOutward, outline[i].at) - height;
         if (gap > farthestGap) continue;
@@ -299,12 +299,12 @@ void addOnFlatSide(const Placed& flat, const Placed& other, double sign, double 
         const Vec3 onFlat = onOther - outward * gap;
         all.add({outline[i].feature, sign > 0 ? onFlat : onOther, sign > 0 ? onOther : onFlat, gap});
     }
-    keepMostTelling(all.items, all.count, found);
+    keepWidestPoints(all.items, all.count, found);
 }
 
 // The corners over a flat side don't show all: a cylinder that leans over its edge, with its lowest point beside it, would sink in.
 // So the nearest point counts too if it is nearer than all of them, and from before it touches, or else it would come and go.
-void addIfNearer(const Nearest& nearest, double farthestGap, ContactPoints& found) {
+void addNearestPointIfDeeper(const Nearest& nearest, double farthestGap, ContactPoints& found) {
     const double kNearer = 0.00001;
     if (found.count == ContactPoints::kMost || nearest.gap > farthestGap) return;
     for (int i = 0; i < found.count; ++i) {
@@ -321,38 +321,38 @@ Vec3 normalOfFlatSide(const Placed& placed, Vec3 direction) {
 
 }
 
-bool isOnRoundSide(const Placed& placed, Vec3 normal) {
-    return placed.shape->kind == Shape::Kind::Cylinder && std::fabs(dot(placed.turn.z, normal)) < kEndShare;
+bool touchesWithRoundSide(const Placed& placed, Vec3 normal) {
+    return placed.shape->kind == Shape::Kind::Cylinder && std::fabs(dot(placed.turn.z, normal)) < kMinAxialShareOfEnd;
 }
 
 ContactPoints contactPoints(const Placed& a, const Placed& b, const Nearest& nearest, double farthestGap) {
     // Sides that nearly face each other count as flat on each other. If only their nearest points held them, a box that
     // rocks a little would lose its foothold.
-    const double kNearlyFlat = 4 * M_PI / 180, kAsFlat = 1 * M_PI / 180;
-    const double kSurelyNotFlat = 0.99;  // The cosine of 8 degrees.
-    const double flatnessA = flatness(a, nearest.normal), flatnessB = flatness(b, nearest.normal * -1);
+    const double kMaxLeanOfFlatContact = 4 * M_PI / 180, kMaxLeanDifferenceOfAlike = 1 * M_PI / 180;
+    const double kMinCosineOfFlatContact = 0.99;  // The cosine of 8 degrees.
+    const double flatnessA = cosineToNearestFace(a, nearest.normal), flatnessB = cosineToNearestFace(b, nearest.normal * -1);
     const auto leanOf = [](double flatness) { return std::acos(std::clamp(flatness, 0.0, 1.0)); };
     ContactPoints found;
-    const bool mayBeFlat = std::max(flatnessA, flatnessB) > kSurelyNotFlat;
+    const bool mayBeFlat = std::max(flatnessA, flatnessB) > kMinCosineOfFlatContact;
     const double leanA = mayBeFlat ? leanOf(flatnessA) : M_PI, leanB = mayBeFlat ? leanOf(flatnessB) : M_PI;
-    if (std::min(leanA, leanB) < kNearlyFlat) {
+    if (std::min(leanA, leanB) < kMaxLeanOfFlatContact) {
         const auto reachOf = [](const Placed& placed) {
             return placed.shape->kind == Shape::Kind::Floor ? 1e300 : placed.shape->coreReach;
         };
         // If both are about as flat there, the bigger one. Always the same one, so that the points are known again.
-        const bool areAlike = std::fabs(leanA - leanB) < kAsFlat;
+        const bool areAlike = std::fabs(leanA - leanB) < kMaxLeanDifferenceOfAlike;
         const bool usesA = areAlike ? reachOf(a) >= reachOf(b) : leanA < leanB;
         const Placed& flat = usesA ? a : b;
         const double sign = usesA ? 1 : -1;
         found.normal = normalOfFlatSide(flat, nearest.normal * sign) * sign;
-        addOnFlatSide(flat, usesA ? b : a, sign, farthestGap, found);
+        addPointsOnFace(flat, usesA ? b : a, sign, farthestGap, found);
         if (found.count > 0) {
-            addIfNearer(nearest, farthestGap, found);
+            addNearestPointIfDeeper(nearest, farthestGap, found);
             return found;
         }
     }
     found.normal = nearest.normal;
-    if (!nearest.isDeep && addAlongEdges(a, b, nearest.gap - gapAlong(a, b, nearest.normal), farthestGap, found)) return found;
+    if (!nearest.isDeep && addPointsAlongParallelEdges(a, b, nearest.gap - gapAlong(a, b, nearest.normal), farthestGap, found)) return found;
     // Edges count as rounded here. A ball that rolls onto one would feel a step otherwise.
     if (nearest.gap <= farthestGap) addPoint(found, 0, nearest.middle - found.normal * (nearest.gap / 2), nearest.gap);
     return found;

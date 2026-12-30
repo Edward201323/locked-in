@@ -8,18 +8,18 @@ namespace physics {
 namespace {
 
 // The part of a line that is inside a shape. It goes from 0 at its beginning to 1 at its end.
-struct Within {
+struct Interval {
     double from, to;
 
-    bool isNothing() const { return from >= to; }
+    bool isEmpty() const { return from >= to; }
     // Where it is on the side of 0 and below of something that begins at `start` and changes by `change` along the line.
-    void keepBelowZero(double start, double change) {
+    void clipToBelowZero(double start, double change) {
         if (change > 0) to = std::min(to, -start / change);
         if (change < 0) from = std::max(from, -start / change);
         if (change == 0 && start > 0) to = from;
     }
     // Inside of a round thing, as if its half sides were all 1.
-    void keepInRound(Vec3 start, Vec3 change) {
+    void clipToUnitCircle(Vec3 start, Vec3 change) {
         const double a = dot(change, change), b = dot(start, change), c = dot(start, start) - 1;
         const double root = b * b - a * c;
         if (a == 0 ? c > 0 : root <= 0) to = from;
@@ -29,29 +29,29 @@ struct Within {
     }
 };
 
-bool goesThrough(const Shape& shape, Vec3 start, Vec3 way, Within within) {
+bool hitsShape(const Shape& shape, Vec3 start, Vec3 direction, Interval interval) {
     const Vec3 half = shape.half;
     switch (shape.kind) {
         case Shape::Kind::Floor:
-            within.keepBelowZero(start.z, way.z);
+            interval.clipToBelowZero(start.z, direction.z);
             break;
         case Shape::Kind::Ball:
-            within.keepInRound({start.x / half.x, start.y / half.y, start.z / half.z}, {way.x / half.x, way.y / half.y, way.z / half.z});
+            interval.clipToUnitCircle({start.x / half.x, start.y / half.y, start.z / half.z}, {direction.x / half.x, direction.y / half.y, direction.z / half.z});
             break;
         case Shape::Kind::Cylinder:
-            within.keepBelowZero(start.z - half.z, way.z);
-            within.keepBelowZero(-start.z - half.z, -way.z);
-            within.keepInRound({start.x / half.x, start.y / half.y, 0}, {way.x / half.x, way.y / half.y, 0});
+            interval.clipToBelowZero(start.z - half.z, direction.z);
+            interval.clipToBelowZero(-start.z - half.z, -direction.z);
+            interval.clipToUnitCircle({start.x / half.x, start.y / half.y, 0}, {direction.x / half.x, direction.y / half.y, 0});
             break;
         case Shape::Kind::Box:
         case Shape::Kind::Polytope:
             for (const Shape::Face& face : shape.faces) {
-                if (within.isNothing()) return false;
-                within.keepBelowZero(dot(face.plane.normal, start) - face.plane.offset, dot(face.plane.normal, way));
+                if (interval.isEmpty()) return false;
+                interval.clipToBelowZero(dot(face.plane.normal, start) - face.plane.offset, dot(face.plane.normal, direction));
             }
             break;
     }
-    return !within.isNothing();
+    return !interval.isEmpty();
 }
 
 }
@@ -68,16 +68,16 @@ Sight::Sight(const World& world, Vec3 eye) : eye_(eye) {
 }
 
 bool Sight::isHidden(Vec3 point, int bodyA, int bodyB) const {
-    const double kLeftOutMetres = 0.001;  // At the point. What only touches there as well does not hide it.
-    const Vec3 way = point - eye_;
-    const double square = dot(way, way), far = std::sqrt(square);
-    if (far <= kLeftOutMetres) return false;
-    const double end = 1 - kLeftOutMetres / far;
+    const double kIgnoredMetresAtPoint = 0.001;  // At the point. What only touches there as well does not hide it.
+    const Vec3 direction = point - eye_;
+    const double square = dot(direction, direction), far = std::sqrt(square);
+    if (far <= kIgnoredMetresAtPoint) return false;
+    const double end = 1 - kIgnoredMetresAtPoint / far;
     return std::any_of(seen_.begin(), seen_.end(), [&](const Seen& piece) {
         if (piece.body == bodyA || piece.body == bodyB) return false;
-        const Vec3 aside = way * std::clamp(dot(piece.middle, way) / square, 0.0, 1.0) - piece.middle;
+        const Vec3 aside = direction * std::clamp(dot(piece.middle, direction) / square, 0.0, 1.0) - piece.middle;
         if (dot(aside, aside) > piece.reach * piece.reach) return false;
-        return goesThrough(*piece.shape, piece.eye, intoAxesOf(piece.turn, way), {0, end});
+        return hitsShape(*piece.shape, piece.eye, intoAxesOf(piece.turn, direction), {0, end});
     });
 }
 

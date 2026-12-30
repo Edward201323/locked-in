@@ -200,7 +200,7 @@ private:
         bool presses = false;      // In the last step, or so far in this one.
         int interruptedSteps = 0;             // How many steps in a row were cut short, as the two went too deep.
         double sinceSeconds = -1;  // Less than 0 if they have not pressed on each other yet.
-        Few<TouchPoint, ContactPoints::kMost> points;
+        InlineList<TouchPoint, ContactPoints::kMost> points;
     };
     struct Supply {
         PowerSupply plan;

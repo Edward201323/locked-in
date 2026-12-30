@@ -80,7 +80,7 @@ double allowedDepth(double smallestSide) { return std::min(0.001, 0.1 * smallest
 double rollingRadius(const Placed& placed, Vec3 normal) {
     const Vec3 half = placed.shape->half;
     if (placed.shape->kind == Shape::Kind::Ball) return (half.x + half.y + half.z) / 3;
-    return isOnRoundSide(placed, normal) ? (half.x + half.y) / 2 : 0;
+    return touchesWithRoundSide(placed, normal) ? (half.x + half.y) / 2 : 0;
 }
 
 bool rollsUnevenly(const Shape& shape) {
@@ -890,7 +890,7 @@ int World::add(const BodyPlan& plan) {
     const Pose start = body.path ? body.path(seconds()) : plan.pose;
     if (plan.motion == Motion::Free) {
         const Mass mass = plan.mass ? *plan.mass : massOf(plan.pieces);
-        const MainAxes axes = mainAxesOf(mass.inertia);
+        const PrincipalAxes axes = principalAxesOf(mass.inertia);
         body.planInBody = opposite(Pose{mass.centre, axes.turn});
         body.mass = mass.kg;
         body.inverseMass = 1 / mass.kg;
@@ -1649,8 +1649,8 @@ bool World::findContact(NearPair& pair, const Moving& a, const Moving& b, const 
     // If they only graze each other, it is where they are nearest: a ball that rolls on over the next table is a hair
     // deeper than its edge.
     double meetingSeconds = 0;
-    const double closingMetres = (dot(closest.normal, a.velocity - b.velocity) + a.turningSpeedAlong(closest.normal) +
-                            b.turningSpeedAlong(closest.normal)) * seconds;
+    const double closingMetres = (dot(closest.normal, a.velocity - b.velocity) + a.maxRotationSpeedAlong(closest.normal) +
+                            b.maxRotationSpeedAlong(closest.normal)) * seconds;
     if (!wasPressing && closest.gap > -touchDistance / 2 && closingMetres > std::max(closest.gap, touchDistance / 10)) {
         // A corner that swings round fast may come and go while the gap as a whole falls. That needs the slower search.
         const double turnRadians = std::max(length(a.spin), length(b.spin)) * seconds;

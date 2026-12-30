@@ -23,7 +23,7 @@ Hull hullAround(std::vector<Vec3> points);
 // The film itself, as triangles that go round to the left when seen from outside. What stands out by less than 0.02 % of
 // the size is left out.
 using Triangle = std::array<Vec3, 3>;
-std::vector<Triangle> filmAround(std::vector<Vec3> points);
+std::vector<Triangle> hullTrianglesAround(std::vector<Vec3> points);
 
 // Around the middle of the hull, which moves to middle times stretch.
 ShapePtr shapeOf(const Hull& hull, Vec3 stretch = {1, 1, 1});
