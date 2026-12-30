@@ -5,9 +5,7 @@
 #include "mass.h"
 
 namespace physics {
-
 namespace {
-
 double smallestOf(Vec3 v) { return std::min({v.x, v.y, v.z}); }
 
 double marginFor(double smallestSide) {
@@ -15,7 +13,6 @@ double marginFor(double smallestSide) {
     return std::min(kShareOfSide * smallestSide, kMostMetres);
 }
 
-// Where three of the planes meet and no other cuts it off, once all are drawn in.
 std::vector<Vec3> cornersInside(const std::vector<Plane>& planes, double drawnIn, double tolerance) {
     std::vector<Vec3> corners;
     const auto isNew = [&](Vec3 p) {

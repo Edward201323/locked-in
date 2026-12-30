@@ -4,21 +4,16 @@
 #include <cmath>
 
 namespace physics {
-
 namespace {
-
-// The part of a line that is inside a shape. It goes from 0 at its beginning to 1 at its end.
 struct Interval {
     double from, to;
 
     bool isEmpty() const { return from >= to; }
-    // Where it is on the side of 0 and below of something that begins at `start` and changes by `change` along the line.
     void clipToBelowZero(double start, double change) {
         if (change > 0) to = std::min(to, -start / change);
         if (change < 0) from = std::max(from, -start / change);
         if (change == 0 && start > 0) to = from;
     }
-    // Inside of a round thing, as if its half sides were all 1.
     void clipToUnitCircle(Vec3 start, Vec3 change) {
         const double a = dot(change, change), b = dot(start, change), c = dot(start, start) - 1;
         const double root = b * b - a * c;
@@ -68,7 +63,7 @@ Sight::Sight(const World& world, Vec3 eye) : eye_(eye) {
 }
 
 bool Sight::isHidden(Vec3 point, int bodyA, int bodyB) const {
-    const double kIgnoredMetresAtPoint = 0.001;  // At the point. What only touches there as well does not hide it.
+    const double kIgnoredMetresAtPoint = 0.001;
     const Vec3 direction = point - eye_;
     const double square = dot(direction, direction), far = std::sqrt(square);
     if (far <= kIgnoredMetresAtPoint) return false;

@@ -7,7 +7,6 @@
 #include "physics/openable.h"
 
 namespace {
-
 using physics::ball;
 using physics::bodyOf;
 using physics::box;

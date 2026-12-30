@@ -1,4 +1,3 @@
-// The scenes that mujoco_scenes.py also sets up, in the simulator's own physics. Prints one line "name value" for each number.
 
 #include <algorithm>
 #include <cmath>
@@ -15,7 +14,6 @@
 #include "physics/world.h"
 
 namespace {
-
 using namespace physics;
 const double kGravity = 9.81;
 
@@ -30,7 +28,6 @@ void run(World& world, double seconds) {
 }
 double lean(const World& world, int body) { return std::acos(std::clamp(mat3Of(world.pose(body).turn).z.z, -1.0, 1.0)) / kRadiansPerDegree; }
 
-// The value between which and its neighbour the answer changes from no to yes.
 double turningPoint(double no, double yes, const std::function<bool(double)>& does) {
     for (int i = 0; i < 16; ++i) {
         const double middle = (no + yes) / 2;
@@ -76,7 +73,6 @@ void slopes() {
 void pushes() {
     for (const auto& [name, shape] : {std::pair("box", box({0.05, 0.05, 0.15})), std::pair("cylinder", cylinder({0.05, 0.05, 0.15}))}) {
         for (double friction : {0.25, 0.4}) {
-            // A small smooth ball pushes it slowly. Low down it slides, high up it tips.
             say(std::string("push_height_mm_") + name + "_" + std::to_string(friction).substr(0, 4), 1000 * turningPoint(0.02, 0.145, [&, shape = shape](double height) {
                     World world = emptyWorld();
                     world.add(bodyOf(floorBelow(), {}, stuff(friction), Motion::Still));
@@ -88,7 +84,6 @@ void pushes() {
                     return lean(world, body) > 10;
                 }));
         }
-        // Let go while it leans on its lower edge: it falls back or over.
         say(std::string("lean_") + name, turningPoint(5, 40, [&, shape = shape](double degrees) {
                 World world = emptyWorld();
                 world.add(bodyOf(floorBelow(), {}, stuff(0.9), Motion::Still));
@@ -165,7 +160,6 @@ void stack() {
     }
     say("stack_moved_mm", moved * 1000);
     say("stack_floor_N", force);
-    // The top one hangs over: it stays while its middle is above the one below.
     say("stack_overhang_mm", 1000 * turningPoint(0, 0.04, [&](double shift) {
             World askew = emptyWorld();
             askew.add(bodyOf(floorBelow(), {}, stuff(0.4), Motion::Still));
@@ -225,7 +219,6 @@ void armTorques() {
     }
 }
 
-// The physics cannot hold a loose arm by its hinges yet. Here the arm is one stiff thing in each pose, that stands on the floor.
 bool stiffArmTips(double pan, double lift, double grams) {
     const Files& f = files();
     const std::vector<Mat4> where = forwardKinematics(f.arm.robot, anglesOf({pan, lift, -75, -5, 0, 0}));

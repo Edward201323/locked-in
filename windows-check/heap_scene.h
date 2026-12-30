@@ -1,4 +1,3 @@
-// A heap of things as they are before they fall, written out in full: a file of it gives the same start on every computer.
 #pragma once
 
 #include <cstdio>
@@ -12,16 +11,16 @@
 #include "physics/world.h"
 
 struct HeapThing {
-    std::string kind;      // box, ball, cylinder, cup, bin, or wall, a box that stands still.
-    std::string material;  // Its name in materials.h.
+    std::string kind;
+    std::string material;
     Vec3 size;
-    double wall = 0;  // Of a cup or a bin.
+    double wall = 0;
     physics::Pose pose;
     Vec3 velocity, spin;
 };
 
 struct HeapScene {
-    std::vector<HeapThing> things;  // The floor is not among them, and is body 0. Thing k is body k + 1.
+    std::vector<HeapThing> things;
 };
 
 inline physics::BodyPlan planOf(const HeapThing& thing) {
@@ -49,7 +48,6 @@ inline physics::World worldOf(const HeapScene& scene) {
     return world;
 }
 
-// One line for each thing. The numbers are in base 16, so not a bit of them is lost.
 inline bool writeHeap(const std::string& path, const HeapScene& scene, const std::string& note) {
     FILE* const file = std::fopen(path.c_str(), "wb");
     if (!file) return false;

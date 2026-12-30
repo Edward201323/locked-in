@@ -4,13 +4,11 @@
 #include <utility>
 
 namespace physics {
-
 namespace {
-
 const double kFar = 1e300;
 
 double heightAbove(const Plane& plane, Vec3 point) { return dot(plane.normal, point) - plane.offset; }
-Vec3 outwardNormalTimesTwiceArea(const Triangle& t) { return cross(t[1] - t[0], t[2] - t[0]); }  // Outwards, twice as long as its area.
+Vec3 outwardNormalTimesTwiceArea(const Triangle& t) { return cross(t[1] - t[0], t[2] - t[0]); }
 
 struct Bounds {
     Vec3 low{kFar, kFar, kFar}, high{-kFar, -kFar, -kFar};
@@ -45,7 +43,6 @@ Vec3 nearestOn(const Triangle& t, Vec3 p) {
     return sum > 0 ? t[0] + ab * (shareB / sum) + ac * (shareC / sum) : t[0];
 }
 
-// The triangles of the mesh in a tree of boxes, to ask it where things are.
 class TriangleTree {
 public:
     explicit TriangleTree(std::vector<Triangle> triangles) : triangles_(std::move(triangles)) {
@@ -61,15 +58,12 @@ public:
         return nearest;
     }
 
-    // Tells `found` how far away each crossing is, and 1 if the way goes in there or -1 if it goes out.
     template <typename Found>
     void forEachCrossing(Vec3 from, Vec3 direction, const Found& onCrossing) const {
         const Vec3 inverseDirection{1 / direction.x, 1 / direction.y, 1 / direction.z};
         traceRay(0, from, direction, inverseDirection, onCrossing);
     }
 
-    // What is in two overlapping bodies of a mesh is inside, and what is in a closed hole of it is not. A way can slip
-    // through a crack or go along an edge, so if two don't agree a third is asked.
     bool contains(Vec3 p) const {
         const auto isInsideAlong = [&](Vec3 way) {
             int depth = 0;
@@ -83,8 +77,8 @@ public:
 private:
     struct Node {
         Bounds bounds;
-        int first = 0, count = 0;  // Its triangles, if it has any of its own.
-        int secondChild = 0;            // The other half. The first is the next node.
+        int first = 0, count = 0;
+        int secondChild = 0;
     };
 
     int build(int first, int count) {
@@ -142,7 +136,7 @@ private:
         for (int i = node.first; i < node.first + node.count; ++i) {
             const Triangle& t = triangles_[i];
             const Vec3 ab = t[1] - t[0], ac = t[2] - t[0], h = cross(direction, ac), start = from - t[0], q = cross(start, ab);
-            const double facing = dot(ab, h);  // More than 0 if the way comes from outside.
+            const double facing = dot(ab, h);
             if (facing == 0) continue;
             const double shareB = dot(start, h) / facing, shareC = dot(direction, q) / facing, distance = dot(ac, q) / facing;
             if (shareB >= 0 && shareC >= 0 && shareB + shareC <= 1 && distance > 0) onCrossing(distance, facing > 0 ? 1 : -1);
@@ -156,8 +150,6 @@ private:
     std::vector<Node> nodes_;
 };
 
-// Rays through the mesh along the three axes. How much of them is in a hull and not in the mesh says how much free room the
-// hull takes.
 class VolumeSampler {
 public:
     explicit VolumeSampler(const TriangleTree& mesh) {
@@ -169,7 +161,6 @@ public:
             if (!(cell > 0)) continue;
             const int columns = std::max(kFewest, static_cast<int>(wide / cell)), rows = std::max(kFewest, static_cast<int>(tall / cell));
             for (int i = 0; i < columns * rows; ++i) {
-                // Not quite through the middles of the cells, where meshes like to have their edges.
                 Ray ray{low - size, axis, wide * tall / (columns * rows) / 3, solid_.size(), 0};
                 alongAxis(ray.from, u) = alongAxis(low, u) + wide * (i % columns + 0.4871) / columns;
                 alongAxis(ray.from, v) = alongAxis(low, v) + tall * (i / columns + 0.5133) / rows;
@@ -179,7 +170,6 @@ public:
         }
     }
 
-    // The room between the planes, which are all within the bounds, less what of it is solid.
     double emptyVolumeIn(const std::vector<Plane>& planes, const Bounds& bounds) const {
         double volume = 0;
         for (const Ray& ray : rays_) {
@@ -213,7 +203,7 @@ private:
         Vec3 from;
         int axis = 0;
         double area = 0;
-        size_t first = 0, count = 0;  // Where it is inside the mesh, in solid_. None if it goes through a crack.
+        size_t first = 0, count = 0;
     };
 
     void addSolidOf(Ray& ray, const TriangleTree& mesh) {
@@ -237,24 +227,22 @@ private:
     std::vector<std::pair<double, double>> solid_;
 };
 
-// What of the mesh is behind some planes.
 struct Part {
     std::vector<Plane> cuts;
-    std::vector<Triangle> surface;  // Of the mesh. It is open where it was cut.
-    std::vector<Vec3> points;       // The film around them is its hull.
+    std::vector<Triangle> surface;
+    std::vector<Vec3> points;
     std::vector<Triangle> hullTriangles;
-    double emptyVolume = 0;  // That the hull takes.
-    double maxDeviation = 0;       // How far the hull stands out of the mesh, at most.
-    Vec3 mostDeviatingPoint;           // Where that is.
+    double emptyVolume = 0;
+    double maxDeviation = 0;
+    Vec3 mostDeviatingPoint;
 };
 
 struct ConcaveEdge {
     Vec3 from, to;
-    Vec3 normalA, normalB;  // Of its two faces.
-    double weight = 0;      // The longer and the sharper, the more.
+    Vec3 normalA, normalB;
+    double weight = 0;
 };
 
-// Places are only known to within `rounding`, so how a triangle that is hardly wider than that is turned says nothing.
 std::vector<ConcaveEdge> concaveEdgesOf(const std::vector<Vec3>& points, const std::vector<uint32_t>& corners,
                                       const std::vector<Triangle>& triangles, double rounding) {
     struct Side {
@@ -303,8 +291,6 @@ public:
         return part;
     }
 
-    // In two, by the plane that leaves the least free room in the hulls. Even halves are better than one that is good and one
-    // that is as bad as before. False if there is no way.
     bool cut(const Part& part, Part& oneSide, Part& otherSide) const {
         std::vector<Plane> planes = planesAtConcaveEdges(part);
         planes.push_back(planeAlongSurfaceNearWorst(part));
@@ -316,7 +302,6 @@ public:
         return true;
     }
 
-    // As one piece. Only its hull is of use.
     Part joined(const Part& a, const Part& b) const {
         Part both;
         both.points = a.points;
@@ -326,7 +311,6 @@ public:
         return both;
     }
 
-    // The same for a finished piece, whose hull has few sides, and with a closer look.
     double deviationOf(const Hull& hull) const {
         const ShapePtr shape = shapeOf(hull);
         Part piece;
@@ -367,7 +351,6 @@ private:
         return points;
     }
 
-    // What lies in the plane goes to the side where the solid is.
     void splitByPlane(const Triangle& triangle, const Plane& plane, std::vector<Triangle>& below, std::vector<Triangle>& over) const {
         double heights[3];
         int countOver = 0, countBelow = 0;
@@ -404,7 +387,6 @@ private:
         std::vector<Plane> planes;
         Bounds bounds;
         for (const Triangle& t : part.hullTriangles) {
-            // A narrow one can be turned any way by rounding. It must not cut off what is behind it.
             const Vec3 normal = normalize(outwardNormalTimesTwiceArea(t));
             double offset = -kFar;
             for (const Triangle& other : part.hullTriangles) offset = std::max(offset, dot(normal, other[0]));
@@ -414,7 +396,6 @@ private:
         part.emptyVolume = rays_.emptyVolumeIn(planes, bounds);
     }
 
-    // Where three cuts meet inside the solid there is a corner that no triangle has.
     void addCornersWhereCutsMeet(Part& part) const {
         const std::vector<Plane>& cuts = part.cuts;
         for (size_t i = 0; i < cuts.size(); ++i) {
@@ -433,8 +414,6 @@ private:
         }
     }
 
-    // From one point to the next, the way to the mesh changes by no more than the way between them. So a triangle that is
-    // near its middle has no point farther off than the middle and its own size together.
     void measureDeviation(Part& part) const { measureDeviation(part, size_ / 40); }
     void measureDeviation(Part& part, double finest) const {
         const double kCloseEnough = 1.05;
@@ -450,7 +429,6 @@ private:
             for (int k = 1; k < 3; ++k) {
                 if (length(t[(k + 1) % 3] - t[k]) > length(t[(longest + 1) % 3] - t[longest])) longest = k;
             }
-            // Halfway along its longest side, where it is cut in two if need be.
             const Vec3 from = t[longest], to = t[(longest + 1) % 3], opposite = t[(longest + 2) % 3], middle = (from + to) * 0.5;
             double off = length(mesh_.nearestTo(middle) - middle);
             const double reach = std::max(length(to - from) / 2, length(opposite - middle));
@@ -475,7 +453,6 @@ private:
         return high - low < kThinnestMetres;
     }
 
-    // At a sharp hollow edge along one of its two faces, and at a blunt one, as in something round, right between them.
     std::vector<Plane> planesAtConcaveEdges(const Part& part) const {
         std::vector<Plane> planes;
         const auto add = [&](Vec3 direction, Vec3 through) {
@@ -500,7 +477,6 @@ private:
         return planes;
     }
 
-    // Along the surface that is nearest to there. It frees a gap that the hull spans.
     Plane planeAlongSurfaceNearWorst(const Part& part) const {
         const Vec3 nearest = mesh_.nearestTo(part.mostDeviatingPoint), direction = normalize(nearest - part.mostDeviatingPoint);
         return {direction, dot(direction, nearest)};
@@ -510,7 +486,6 @@ private:
         return {{{1, 0, 0}, part.mostDeviatingPoint.x}, {{0, 1, 0}, part.mostDeviatingPoint.y}, {{0, 0, 1}, part.mostDeviatingPoint.z}};
     }
 
-    // Some of the hollow edges that are left in it: heavy ones that are not near each other, or go another way.
     std::vector<ConcaveEdge> distinctHeavyEdges(const Part& part) const {
         std::vector<ConcaveEdge> left;
         for (const ConcaveEdge& edge : edges_) {
@@ -529,7 +504,7 @@ private:
         for (const Vec3 point : part.points) bounds.add(point);
         const double reach = length(bounds.size()) / 2, kNearShare = 0.02;
         const size_t kMost = 8;
-        std::vector<double> distinctness(left.size(), 1);  // From those picked: how far, and how much their ways differ.
+        std::vector<double> distinctness(left.size(), 1);
         std::vector<ConcaveEdge> picked;
         while (picked.size() < std::min(kMost, left.size())) {
             size_t best = 0;
@@ -563,7 +538,6 @@ bool areNear(const Part& a, const Part& b, double tolerance) {
            ofB.low.y < ofA.high.y + tolerance && ofA.low.z < ofB.high.z + tolerance && ofB.low.z < ofA.high.z + tolerance;
 }
 
-// Joins what stays good when it is joined, and more if there are too many.
 void mergeParts(const ConvexCutter& cutter, std::vector<Part>& parts, double goodEnough) {
     struct Pair {
         size_t a, b;
@@ -608,10 +582,9 @@ ConvexPieces convexPiecesOf(const std::vector<Vec3>& points, const std::vector<u
         triangles.push_back({points[corners[i]], points[corners[i + 1]], points[corners[i + 2]]});
     }
     const ConvexCutter cutter(points, corners, triangles, isCalledOff);
-    // More would not be seen, and would take more pieces.
     const double kGoodShareOfSize = 0.002, kGoodMetres = 0.0001;
     const double goodEnough = std::max(kGoodShareOfSize * cutter.size(), kGoodMetres);
-    const size_t kMostParts = 80;  // Before some are joined again.
+    const size_t kMostParts = 80;
     std::vector<Part> parts = {cutter.whole(triangles)}, uncuttable;
     if (parts[0].maxDeviation <= goodEnough) return {{hullAround(points)}, parts[0].maxDeviation};
     while (!parts.empty() && parts.size() + uncuttable.size() < kMostParts && !isCalledOff) {

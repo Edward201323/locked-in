@@ -4,13 +4,11 @@
 #include <cmath>
 
 namespace physics {
-
-// How a thing behaves. The numbers of plastic, wood and so on are in materials.h.
 struct Material {
-    double density = 620;            // kg/m3.
+    double density = 620;
     double friction = 0.4;
-    double restitution = 0.3;        // The share of its speed that a thing keeps when it bounces.
-    double rollingResistance = 0.01;  // A ball stays where it is on a slope that rises by less than this.
+    double restitution = 0.3;
+    double rollingResistance = 0.01;
 };
 
 inline double frictionBetween(const Material& a, const Material& b) { return std::sqrt(a.friction * b.friction); }

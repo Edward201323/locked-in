@@ -6,9 +6,7 @@
 #include <numeric>
 
 namespace physics {
-
 namespace {
-
 const double kThinnestMetres = 0.001;
 const double kNone = -std::numeric_limits<double>::infinity();
 
@@ -48,7 +46,6 @@ Vec3 longestAxisOf(const std::vector<Vec3>& points) {
     });
 }
 
-// Every point becomes two, so far apart along the direction that all together are at least a millimetre thick there.
 void thickenAlong(std::vector<Vec3>& points, Vec3 direction) {
     const double missingThickness = kThinnestMetres - rangeAlong(points, direction).size();
     if (missingThickness <= 0) return;
@@ -59,7 +56,6 @@ void thickenAlong(std::vector<Vec3>& points, Vec3 direction) {
     }
 }
 
-// Four points that are far from each other. Before, whatever is flat or thin as a line is made thicker.
 std::array<int, 4> fourPointsFarApart(std::vector<Vec3>& points) {
     const auto farthestFrom = [&](const auto& distance) {
         size_t farthest = 0;
@@ -95,16 +91,15 @@ std::array<int, 4> fourPointsFarApart(std::vector<Vec3>& points) {
 }
 
 struct Facet {
-    std::array<int, 3> corners;  // They go round to the left when seen from outside.
-    std::array<int, 3> neighbours;   // The facet behind the side from corner k to the next.
+    std::array<int, 3> corners;
+    std::array<int, 3> neighbours;
     Plane plane;
-    std::vector<int> pointsAbove;  // The points that are above it and that no other facet has.
+    std::vector<int> pointsAbove;
     int farthestPoint = -1;
     double farthestHeight = 0;
     bool isRemoved = false;
 };
 
-// Quickhull: it begins with four points and takes in, one after the other, the point that is farthest outside.
 class Quickhull {
 public:
     Quickhull(const std::vector<Vec3>& points, const std::array<int, 4>& first, double negligibleShareOfSize) : points_(points) {
@@ -138,7 +133,7 @@ public:
 private:
     struct Side {
         int from, to;
-        int facet;  // Beyond it.
+        int facet;
     };
 
     int addFacet(int a, int b, int c) {
@@ -166,7 +161,6 @@ private:
         handOut(all, 0);
     }
 
-    // Each point goes to a facet it is above, of those from `first` on. What is above none is inside.
     void handOut(const std::vector<int>& points, int first) {
         for (const int point : points) {
             for (int i = first; i < static_cast<int>(facets_.size()); ++i) {
@@ -192,7 +186,6 @@ private:
         std::vector<Side> horizon;
         removeVisibleFacets(point, start, visibleFacets, horizon);
         if (!sortIntoOneLoop(horizon)) {
-            // Rounding has made a rim that crosses itself. The point stays out. It is hardly above what is there.
             for (const int facet : visibleFacets) facets_[facet].isRemoved = false;
             dropPoint(start, point);
             return;
@@ -217,8 +210,6 @@ private:
         handOut(orphanedPoints, first);
     }
 
-    // The facets the point is above, and around them the sides beyond which it is above none. Here every little counts:
-    // next to a facet that it is only a little above it would make one that is folded over.
     void removeVisibleFacets(int point, int start, std::vector<int>& visibleFacets, std::vector<Side>& horizon) {
         facets_[start].isRemoved = true;
         visibleFacets = {start};
@@ -240,7 +231,6 @@ private:
         }
     }
 
-    // Puts the sides in their order around, if that is one round through each corner.
     static bool sortIntoOneLoop(std::vector<Side>& horizon) {
         std::vector<Side> sorted = horizon;
         const auto isEarlier = [](const Side& a, const Side& b) { return a.from < b.from; };
@@ -283,7 +273,6 @@ struct FlatSide {
     double area = 0;
 };
 
-// The facets that lie in one plane are one side. The largest facet of a side says which way it looks.
 std::vector<FlatSide> flatSidesOf(const std::vector<Facet>& facets, const std::vector<Vec3>& points) {
     const double kMinCosineInOnePlane = std::cos(0.0005);
     std::vector<double> areas;
@@ -315,7 +304,6 @@ std::vector<FlatSide> flatSidesOf(const std::vector<Facet>& facets, const std::v
     return sides;
 }
 
-// The space inside a growing number of planes, by its corners.
 class PlaneIntersection {
 public:
     explicit PlaneIntersection(const std::vector<FlatSide>& sides) : sides_(sides) {}
@@ -348,7 +336,7 @@ public:
 private:
     struct Corner {
         Vec3 at;
-        double heightAboveSides;  // How far it is above the side it is farthest above.
+        double heightAboveSides;
         size_t highestAboveSide;
     };
 
@@ -373,8 +361,6 @@ private:
     std::vector<Corner> corners_;
 };
 
-// First the large sides, as things stand on those, then whatever cuts off the corner that stands out most. It begins in a
-// box that is far too large, of which nothing is left once there are sides all around.
 std::vector<Plane> fewEnclosingPlanes(const std::vector<FlatSide>& sides, const std::vector<Vec3>& points) {
     const size_t kMostSides = 40, kMostLargeSides = 24;
     const double kLargeShare = 0.02, kNegligibleShareOfSize = 0.001, kStartBoxDistanceInSizes = 10;

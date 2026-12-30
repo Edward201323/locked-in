@@ -3,18 +3,14 @@
 #include <algorithm>
 
 namespace physics {
-
 namespace {
-
-// A point of the space of differences: one of A's core less one of B's.
 struct SupportPoint {
     Vec3 difference, onA, onB;
 };
 
-// Where a point, a segment or a triangle of such corners is nearest to the origin: a mix of up to three of them.
 struct ConvexMix {
     int count = 0;
-    int indices[3]{};  // Their indices go up.
+    int indices[3]{};
     double weights[3]{};
 };
 
@@ -61,7 +57,6 @@ Vec3 pointOf(const SupportPoint* corners, const ConvexMix& mix) {
     return mixed(corners, mix, [](const SupportPoint& corner) { return corner.difference; });
 }
 
-// An empty mix if the origin is inside.
 ConvexMix nearestOfTetrahedron(const SupportPoint* corners) {
     const int faces[4][4] = {{0, 1, 2, 3}, {0, 1, 3, 2}, {0, 2, 3, 1}, {1, 2, 3, 0}};
     const auto at = [&](int i) { return corners[i].difference; };
@@ -84,26 +79,23 @@ ConvexMix nearestOfTetrahedron(const SupportPoint* corners) {
 
 struct CoreGap {
     bool areSeparate = false;
-    Vec3 fromBToA;  // Between the nearest points.
+    Vec3 fromBToA;
     double distance = 0;
     Vec3 onA, onB;
 };
 
 bool isRoundCylinder(const Shape& shape) { return shape.kind == Shape::Kind::Cylinder && shape.half.x == shape.half.y; }
-// Its core is a point or has flat sides.
 bool hasPointOrFlatCore(const Shape& shape) {
     return shape.kind == Shape::Kind::Box || shape.kind == Shape::Kind::Polytope || shape.isRoundBall();
 }
 bool isSame(Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
 
-// The point of a cylinder's core that is nearest to a point.
 Vec3 nearestOnCylinder(const Placed& placed, Vec3 point) {
     const Vec3 half = placed.shape->coreHalf, local = intoAxesOf(placed.turn, point - placed.position);
     const double around = std::sqrt(local.x * local.x + local.y * local.y), share = around > half.x ? half.x / around : 1;
     return placed.position + placed.turn * Vec3{local.x * share, local.y * share, std::clamp(local.z, -half.z, half.z)};
 }
 
-// The point of a cylinder's core that is nearest to a straight edge, which is nearest to it at about `share` of its length.
 Vec3 nearestOnCylinderToEdge(const Placed& cylinder, Vec3 from, Vec3 to, double share, double tolerance) {
     const double around = cylinder.shape->coreHalf.x, end = cylinder.shape->coreHalf.z;
     const Vec3 first = intoAxesOf(cylinder.turn, from - cylinder.position), along = intoAxesOf(cylinder.turn, to - from);
@@ -114,7 +106,6 @@ Vec3 nearestOnCylinderToEdge(const Placed& cylinder, Vec3 from, Vec3 to, double 
     for (int i = 0; i < kMost; ++i) {
         const Vec3 point = first + along * at;
         const double out = std::sqrt(point.x * point.x + point.y * point.y);
-        // The slope of half the squared distance, and how fast that grows. It only ever does.
         double slope = 0, growth = 0;
         on = point;
         if (out > around) {
@@ -140,14 +131,11 @@ Vec3 nearestOnCylinderToEdge(const Placed& cylinder, Vec3 from, Vec3 to, double 
     return cylinder.position + cylinder.turn * on;
 }
 
-// Where the rim of one cylinder's core is nearest to the core of another, from the point of the rim beside `near` on. It may
-// be nearest there only among its neighbours. False if `near` is not beside the rim.
 bool nearestBetweenRimAndCylinder(const Placed& rim, const Placed& other, Vec3 near, double tolerance, Vec3& onRim, Vec3& onOther) {
     const double radius = rim.shape->coreHalf.x, top = rim.shape->coreHalf.z;
     const Vec3 local = intoAxesOf(rim.turn, near - rim.position);
     const double out = std::sqrt(local.x * local.x + local.y * local.y);
     if (!(out > 0.9 * radius) || std::fabs(local.z) < top) return false;
-    // In the axes of the other one.
     const Vec3 middle = intoAxesOf(other.turn, rim.position + rim.turn.z * std::copysign(top, local.z) - other.position);
     const Vec3 axisX = intoAxesOf(other.turn, rim.turn.x * radius), axisY = intoAxesOf(other.turn, rim.turn.y * radius);
     const double around = other.shape->coreHalf.x, end = other.shape->coreHalf.z;
@@ -186,7 +174,6 @@ bool nearestBetweenRimAndCylinder(const Placed& rim, const Placed& other, Vec3 n
     return true;
 }
 
-// Between the round sides of two, if they are nearest there.
 bool nearestBetweenRoundSides(const Placed& a, const Placed& b, Vec3& onA, Vec3& onB) {
     const Vec3 between = b.position - a.position;
     const double cosine = dot(a.turn.z, b.turn.z), across = 1 - cosine * cosine;
@@ -202,11 +189,6 @@ bool nearestBetweenRoundSides(const Placed& a, const Placed& b, Vec3& onA, Vec3&
     return true;
 }
 
-// The search closes in on something round corner by corner, which takes many rounds. But once it knows which corner, edge or side of
-// the other shape is in play, the nearest point of a cylinder follows from a formula. These offer the search such corners instead of
-// its own. It takes them only if they are nearer, and its end test is the same, so they cannot make it wrong.
-
-// The corners of one of the two that the search has, each once, with its share.
 struct ActiveCorners {
     Vec3 ends[3];
     double shares[3]{};
@@ -230,7 +212,6 @@ Vec3 nearestOnCylinderToCorners(const Placed& cylinder, const ActiveCorners& oth
     return cylinder.farthestOfCore(dot(normal, cylinder.position - other.ends[0]) > 0 ? normal * -1 : normal);
 }
 
-// Between two round cylinders, from about the points `nearA` and `nearB` on. False if it has nothing to offer.
 bool nearestBetweenCylinders(const Placed& a, const Placed& b, Vec3 nearA, Vec3 nearB, double tolerance, SupportPoint& found) {
     if (!nearestBetweenRoundSides(a, b, found.onA, found.onB) && !nearestBetweenRimAndCylinder(a, b, nearB, tolerance, found.onA, found.onB) &&
         !nearestBetweenRimAndCylinder(b, a, nearA, tolerance, found.onB, found.onA)) {
@@ -240,14 +221,12 @@ bool nearestBetweenCylinders(const Placed& a, const Placed& b, Vec3 nearA, Vec3 
     return true;
 }
 
-// The search of Gilbert, Johnson and Keerthi. It ends once no point can be much nearer. If it gets stuck before that and began
-// with `known` corners, it starts again from nothing.
 CoreGap nearestOfCores(const Placed& a, const Placed& b, Vec3 direction, double farEnough, bool isRough, Corners* known) {
-    const double kFineShareOfSquaredDistance = 1e-9, kRoughShareOfSquaredDistance = 1e-4;  // Of the distance squared.
+    const double kFineShareOfSquaredDistance = 1e-9, kRoughShareOfSquaredDistance = 1e-4;
     const double kTouchingMetres = 1e-9;
     const int kMostRounds = 64;
     SupportPoint corners[4];
-    ConvexMix mix;  // Of the corners so far. All of them are in it.
+    ConvexMix mix;
     Vec3 nearestPoint = direction;
     double squaredDistance = 1e300, lowerBound = 0;
     const auto keepOnly = [&](const ConvexMix& next) {
@@ -314,7 +293,6 @@ CoreGap nearestOfCores(const Placed& a, const Placed& b, Vec3 direction, double 
         corner.onB = b.farthestOfCore(nearestPoint);
         corner.difference = corner.onA - corner.onB;
         if (mix.count > 0) {
-            // No point of the one is nearer to any of the other than the planes through these two.
             const double along = dot(nearestPoint, corner.difference);
             lowerBound = std::max(along, 0.0) / std::sqrt(squaredDistance);
             hasConverged = lowerBound > farEnough || squaredDistance - along <= (isRough ? kRoughShareOfSquaredDistance : kFineShareOfSquaredDistance) * squaredDistance;
@@ -324,11 +302,11 @@ CoreGap nearestOfCores(const Placed& a, const Placed& b, Vec3 direction, double 
             if (isKnown) break;
         }
         const ConvexMix next = mix.count == 3 ? nearestOfTetrahedron(corners) : nearestOfUpToThree(corners, mix.count + 1);
-        if (next.count == 0 && lowerBound > kTouchingMetres) break;  // A plane is between them. It only looks so, as those four are nearly flat.
+        if (next.count == 0 && lowerBound > kTouchingMetres) break;
         if (next.count == 0) return {};
         const Vec3 nearer = pointOf(corners, next);
         const double nearerSquared = dot(nearer, nearer);
-        if (nearerSquared >= squaredDistance) break;  // As near as rounding lets it come.
+        if (nearerSquared >= squaredDistance) break;
         keepOnly(next);
         nearestPoint = nearer;
         squaredDistance = nearerSquared;
@@ -348,7 +326,6 @@ CoreGap nearestOfCores(const Placed& a, const Placed& b, Vec3 direction, double 
             mixed(corners, mix, [](const SupportPoint& corner) { return corner.onB; })};
 }
 
-// Tries the directions in which one is most likely to get out of the other the shortest way.
 class ShallowestExit {
 public:
     ShallowestExit(const Placed& a, const Placed& b) : a_(a), b_(b) {}
@@ -388,7 +365,6 @@ Vec3 perpendicularPart(Vec3 v, Vec3 axis) { return v - axis * dot(v, axis); }
 Nearest nearestOfOverlapping(const Placed& a, const Placed& b, Vec3 guess) {
     ShallowestExit exit(a, b);
     const double smallerSide = std::min(a.shape->smallestSide, b.shape->smallestSide);
-    // Of two ways that are as short, the one they are on already.
     if (dot(guess, guess) > 0.5) exit.tryNormal(guess, 0.02 * smallerSide);
     exit.tryFaceNormals(a, 1);
     exit.tryFaceNormals(b, -1);
@@ -401,7 +377,6 @@ Nearest nearestOfOverlapping(const Placed& a, const Placed& b, Vec3 guess) {
     Nearest found;
     found.normal = exit.normal();
     found.gap = exit.gap();
-    // Beside the middles of both, so that they do not start to spin while they get apart.
     const Vec3 centres = (a.position + b.position) * 0.5;
     const double surfaces = dot(found.normal, a.farthest(found.normal) + b.farthest(found.normal * -1)) / 2;
     found.middle = centres + found.normal * (surfaces - dot(found.normal, centres));
@@ -427,7 +402,6 @@ Nearest nearest(const Placed& a, const Placed& b, Vec3 guess, const Wanted& want
         found.middle = lowest + found.normal * (aIsFloor ? -found.gap / 2 : found.gap / 2);
         return found;
     }
-    // Near the origin the numbers are finest.
     const Placed here{a.shape, {}, a.turn}, there{b.shape, b.position - a.position, b.turn};
     Vec3 direction = dot(guess, guess) > 0.5 ? guess * -1 : there.position * -1;
     if (!(length(direction) > 0)) direction = {0, 0, 1};
@@ -474,7 +448,6 @@ std::optional<double> timeUntilNearer(const Moving& a, const Moving& b, double g
         if (found.gap > tooFar) return std::nullopt;
         const double left = found.gap - gap;
         if (left <= closeEnough) return time;
-        // The plane between them holds, so they cannot meet sooner than this.
         const double closing = dot(found.normal, a.velocity - b.velocity) + a.maxRotationSpeedAlong(found.normal) +
                                b.maxRotationSpeedAlong(found.normal);
         if (closing <= 0) return std::nullopt;
@@ -485,8 +458,6 @@ std::optional<double> timeUntilNearer(const Moving& a, const Moving& b, double g
     return time;
 }
 
-// The gap of two convex shapes that move steadily falls until they are nearest, and then rises. So where it is and how fast it
-// opens at two times says a lot about what is between them.
 double timeOfMeeting(const Moving& a, const Moving& b, double gap, double seconds, const Nearest& now, Corners& corners) {
     struct Moment {
         double time, gap, openingSpeed;
@@ -502,13 +473,11 @@ double timeOfMeeting(const Moving& a, const Moving& b, double gap, double second
     };
     const double closeEnough = 0.25 * std::fabs(gap), targetGap = gap + 0.1 * std::fabs(gap), minInterval = seconds / 32;
     const int kMostRounds = 16;
-    // They have not met by `early`, and have met or are past each other by `late`.
     Moment early = momentAt(0, now), late = look(seconds, now.normal);
     if (late.gap >= gap && late.openingSpeed <= 0) return seconds;
     for (int round = 0; round < kMostRounds; ++round) {
         const bool haveMet = late.gap < gap;
         const double between = late.time - early.time;
-        // Where the two straight lines on which the gap falls and rises would meet. It is never less than there.
         const double openingChange = late.openingSpeed - early.openingSpeed;
         const double whereTangentsMeet = openingChange > 0 ? (early.gap - late.gap + late.openingSpeed * between) / openingChange : between / 2;
         const bool mayMeet = haveMet || early.gap + early.openingSpeed * whereTangentsMeet < gap;
@@ -518,7 +487,6 @@ double timeOfMeeting(const Moving& a, const Moving& b, double gap, double second
             const Moment& nearer = early.gap - targetGap < targetGap - late.gap ? early : late;
             if (nearer.openingSpeed < 0) time = nearer.time + (targetGap - nearer.gap) / nearer.openingSpeed;
         } else if (!haveMet && openingChange > 0) {
-            // Something round goes by as on a parabola, and a corner that passes an edge as on those lines.
             time = early.time + (round % 2 == 0 ? -early.openingSpeed * between / openingChange : whereTangentsMeet);
         }
         const double least = mayMeet ? between / 64 : minInterval / 4;

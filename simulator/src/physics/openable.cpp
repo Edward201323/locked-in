@@ -5,21 +5,10 @@
 #include "hollow.h"
 
 namespace physics {
-
 namespace {
-
-// The dry friction, as a share of the most that the weight of what turns can do at its hinge on earth. Above 1 a lid stays
-// at any angle. Below, a door opens by itself once the cabinet leans by more than the arc sine of this. Guesses.
 const double kLidFrictionPerWeightTorque = 1.25, kDoorFrictionPerWeightTorque = 0.25;
-// Of a drawer, as a share of what presses on its rails. Published: wood that slides on wood, the mean of four pairs of chestnut
-// (mdpi.com/1999-4907/13/7/1078; 0.47 before it slides, but here one number is for both). Printed parts on each other are at 0.12
-// to 0.38 before they slide (doi.org/10.1177/1464420720978997).
 const double kDrawerFrictionPerRailForce = 0.36;
 
-// Light and stiff, measured with the SO-101 that opens each of the three by its handle, 12 cm wide and of plastic. With half the
-// friction a lid still stays where the arm lets go of it, 55 degrees up, and falls shut from below 51; with a quarter it fell.
-// With five times the friction a lid and a door stay at any angle, however the thing leans, and so with 25 % to spare. The arm
-// opens those as well, but only while they are anchored: loose ones it tips or drags along.
 double frictionScaleOf(Moves moves) {
     switch (moves) {
         case Moves::Light:
@@ -51,7 +40,6 @@ void addHandle(Openable& plan, const Pose& at, const Material& material) {
     plan.handle = at * Pose{{0, 0, middleOfBar}, {}};
 }
 
-// What turns has to be there already, with its handle.
 double maxWeightTorqueAt(const Pose& hinge, const std::vector<Piece>& turning) {
     const double kEarthGravity = 9.81;
     const Mass mass = massOf(turning);

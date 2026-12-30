@@ -1,9 +1,7 @@
 #include "control.h"
 
 namespace physics {
-
 namespace {
-
 const double kEarthGravity = 9.81;
 const double kPreloadOfButton = 0.5;
 const double kSettleSeconds = 0.02;

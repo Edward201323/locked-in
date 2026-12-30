@@ -8,21 +8,15 @@
 #include "physics/nearest.h"
 
 namespace {
-
 using physics::Pose;
 
 const char* const kGripperJoint = "gripper";
 
-// How much farther the joints turn than the URDF says. Its angles and those of the real arm agree to about 3 degrees
-// (joint_map.txt): at rest the real shoulder is 1.8 degrees past the URDF's stop. And the real gripper opens to 112 degrees
-// where the URDF says 100, but closes no farther.
 struct ExtraTravelDegrees {
-    double below, above;  // Degrees.
+    double below, above;
 };
 const ExtraTravelDegrees kExtraTravel{3, 3}, kExtraTravelOfGripper{0, 12.5};
 
-// Parts of which the hull would fill a gap that must stay open are cut in two, across an axis of the file at a place in
-// metres: the two fingers, each from what holds it.
 struct CutAcrossGap {
     const char* file;
     Vec3 normal;
@@ -42,7 +36,6 @@ std::vector<Vec3> cornersOf(const Mesh& mesh) {
     return corners;
 }
 
-// The corners of the triangles on one side of a cut, and where it goes through their sides.
 std::vector<Vec3> cornersBeyond(const std::vector<Vec3>& corners, const CutAcrossGap& cut, double sign) {
     const auto depth = [&](Vec3 p) { return sign * (dot(cut.normal, p) - cut.at); };
     std::vector<Vec3> found;
@@ -57,7 +50,6 @@ std::vector<Vec3> cornersBeyond(const std::vector<Vec3>& corners, const CutAcros
     return found;
 }
 
-// Turns z into the axis.
 physics::Quat turnFromZTo(Vec3 axis) {
     const Vec3 z = normalize(axis), across = std::fabs(z.x) < 0.6 ? Vec3{1, 0, 0} : Vec3{0, 1, 0};
     if (z.z == 1) return {};
@@ -67,10 +59,6 @@ physics::Quat turnFromZTo(Vec3 axis) {
 
 }
 
-// All of the arm is printed plastic, and so has the friction of every other plastic part: 0.4 on a table top. That is an
-// estimate, and it decides when a loose arm slides. Printed on printed plastic was measured at 0.12 to 0.38, by how it lay
-// (doi.org/10.1177/1464420720978997), and nothing was found for printed plastic on a table. To measure this arm's: tilt a board
-// under it, folded, until it slides. The tangent of that angle is the friction.
 ArmPieces armPiecesOf(const Robot& robot, const std::map<std::string, Mesh>& meshes, const std::vector<double>& foldedJoints) {
     ArmPieces pieces;
     pieces.ofLink.resize(robot.links.size());
@@ -110,10 +98,9 @@ ArmPieces armPiecesOf(const Robot& robot, const std::map<std::string, Mesh>& mes
 ArmInWorld addArm(physics::World& world, const Robot& robot, const ArmPieces& pieces, const Pose& base,
                   const std::vector<double>& jointValues, const ArmMotors& motors, physics::Motion motionOfBase) {
     const int links = static_cast<int>(robot.links.size());
-    // Each link's place in the body that it is a part of. The joints come in the order in which they hang on each other.
     std::vector<int> leader(links);
     std::vector<Pose> inBody(links);
-    std::vector<int> firstPiece(links);  // Of the link, in that body.
+    std::vector<int> firstPiece(links);
     for (int link = 0; link < links; ++link) leader[link] = link;
     for (const Joint& joint : robot.joints) {
         if (joint.type != JointType::Fixed) continue;

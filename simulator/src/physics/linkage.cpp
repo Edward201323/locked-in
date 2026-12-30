@@ -3,14 +3,11 @@
 #include <algorithm>
 
 namespace physics {
-
 namespace {
-
-const double kMaxReturnRadiansPerSecond = 1;  // Radians per second, for a hinge that is past its end stop.
-const double kMaxReturnMetresPerSecond = 0.2;  // m/s, for a slide.
-// kg m2, or kg for a slide. As if a hinge on its path had that on it: no push can be seen in how it turns.
+const double kMaxReturnRadiansPerSecond = 1;
+const double kMaxReturnMetresPerSecond = 0.2;
 const double kInertiaOfHingeOnPath = 1e6;
-const int kFreedomsOfLooseBase = 6;  // Along x, y and z, and then about them.
+const int kFreedomsOfLooseBase = 6;
 
 Vec3 inertiaTimes(const Mat3& turn, Vec3 inertia, Vec3 spin) {
     const Vec3 own = intoAxesOf(turn, spin);
@@ -103,16 +100,14 @@ void Linkage::findInertia(const Placement& placement, Matrix& inertia) const {
         if (link >= baseFreedoms_ && hinge(link).motor) inertia.at(link, link) += hinge(link).motor->rotorInertia;
     }
     for (int i = 0; i < links; ++i) {
-        for (int k = 0; k < i; ++k) inertia.at(k, i) = inertia.at(i, k);  // What hangs on a hinge comes after it.
+        for (int k = 0; k < i; ++k) inertia.at(k, i) = inertia.at(i, k);
     }
 }
 
-// What the hinges would have to do for all of them to go on turning just as fast: hold the weight and keep the bodies on
-// their curved ways.
 const std::vector<double>& Linkage::torquesToKeepSpeeds(const Placement& placement, const std::vector<double>& speeds) const {
     const int links = count();
     struct LinkMotion {
-        Vec3 angularVelocity, angularAcceleration, linearAcceleration;  // Faster is how the spin changes.
+        Vec3 angularVelocity, angularAcceleration, linearAcceleration;
     };
     thread_local std::vector<LinkMotion> all;
     thread_local std::vector<double> torques;
@@ -153,7 +148,7 @@ const Linkage::Matrix& Linkage::inverseOf(const Matrix& matrix) const {
     const int size = matrix.size;
     thread_local Matrix lowerRoot, inverse;
     thread_local std::vector<double> values;
-    lowerRoot = matrix;  // Its lower half times the same mirrored is the matrix.
+    lowerRoot = matrix;
     for (int column = 0; column < size; ++column) {
         for (int row = column; row < size; ++row) {
             double remainder = matrix.at(row, column);
@@ -199,7 +194,6 @@ void Linkage::begin() {
     hasMoved_ = false;
     if (hasRailFriction_) impulsesOnBodies_.assign(links, {});
     for (int i = baseFreedoms_; hasRailFriction_ && i < links; ++i) {
-        // Nothing has moved or been pushed yet, so this is what weighs on them.
         if (hasRailFriction(i) && !hinge(i).railForceNewtons) hinge(i).railForceNewtons = railForceOf(i);
     }
     if (hasInertiaAfterMove_) {
@@ -209,7 +203,6 @@ void Linkage::begin() {
     }
     hasInertiaAfterMove_ = false;
     if (!isDriven_) energyBefore_ = energyOf(inertia_, now_);
-    // What the weight and the turning do is taken from the middle of the part. Else a pendulum would gain energy.
     const std::vector<double>& accelerationsAtStart = accelerations(now_, inertia_, speeds_);
     thread_local std::vector<double> angles, speeds;
     thread_local Matrix halfway;
@@ -255,7 +248,6 @@ double Linkage::springTorque(int link) const {
     return own.spring.torqueAt(std::clamp(angleAhead, own.lowest, own.highest));
 }
 
-// The share of its voltage that a motor would give if there was no limit, by where its hinge is at the end of the part.
 double Linkage::wantedDrive(int link) const {
     const Hinge& own = hinge(link);
     const double speedError = own.goal.speed - speeds_[link];
@@ -327,8 +319,6 @@ void Linkage::push(int link, Vec3 impulse, Vec3 angularImpulse, bool isFromSameT
     addSpeedChangesFromAncestors(link, speeds_);
 }
 
-// What `along_` does on this link and on all above it. Most of the time goes here, so four speeds at once are summed up before they
-// are written.
 void Linkage::addSpeedChangesFromAncestors(int link, std::vector<double>& speeds) const {
     const int links = count();
     double* const to = speeds.data();
@@ -347,7 +337,6 @@ void Linkage::addSpeedChangesFromAncestors(int link, std::vector<double>& speeds
     }
 }
 
-// The gains are the same mirrored, and those of one link lie side by side.
 void Linkage::addSpeedChanges(int link, double angularImpulse, std::vector<double>& speeds) const {
     const int links = count();
     const double* const gains = &speedPerImpulse_.cells[link * links];
@@ -419,12 +408,10 @@ void Linkage::addHingeImpulse(int link, double angularImpulse) {
     addSpeedChanges(link, angularImpulse, speeds_);
 }
 
-// Each hinge is stopped by its dry friction, or slowed down by as much as that can. What holds one moves the others, so it goes
-// round until all agree. Then what stands still does so to the last digits, and nothing creeps.
 void Linkage::applyDryFriction() {
     if (!hasDryFriction_) return;
     const int kMostRounds = 100;
-    const double kNegligibleSpeedChange = 1e-12;  // Radians per second.
+    const double kNegligibleSpeedChange = 1e-12;
     bool changes = true;
     for (int round = 0; changes && round < kMostRounds; ++round) {
         changes = false;
@@ -441,7 +428,6 @@ void Linkage::applyDryFriction() {
     }
 }
 
-// What the rails did to all that hangs on a slide, across its way, by how its momentum changed beyond its weight and the pushes on it.
 double Linkage::railForceOf(int slide) const {
     const int links = count();
     const auto velocity = [&](int link, const Placement& places, const std::vector<double>& speeds) {
@@ -470,8 +456,6 @@ void Linkage::move(bool isPushed) {
     bool isAtEndStop = false;
     for (int i = baseFreedoms_; i < count(); ++i) isAtEndStop |= hinge(i).endStopImpulse != 0;
     for (int i = 0; i < count(); ++i) {
-        // Between the speeds before and after is where it is right for what changes evenly, and what is pushed must not go
-        // farther than the push allows.
         const bool usesFinalSpeed = isPushed || isAtEndStop || (i >= baseFreedoms_ && hinge(i).isOnPath);
         angles_[i] += substepSeconds_ * (usesFinalSpeed ? speeds_[i] : (speedsBefore_[i] + speeds_[i]) / 2);
     }
@@ -480,7 +464,6 @@ void Linkage::move(bool isPushed) {
     hasMoved_ = true;
 }
 
-// All bodies of a loose tree together.
 Linkage::Momentum Linkage::momentumOf(const Matrix& inertia, const std::vector<double>& speeds) {
     double sums[kFreedomsOfLooseBase]{};
     for (int freedom = 0; freedom < kFreedomsOfLooseBase; ++freedom) {
@@ -489,13 +472,10 @@ Linkage::Momentum Linkage::momentumOf(const Matrix& inertia, const std::vector<d
     return {{sums[0], sums[1], sums[2]}, {sums[3], sums[4], sums[5]}};
 }
 
-// From the centre of the base to the centre of all. How the whole moves when only the base turns says it.
 Vec3 Linkage::fromBaseToCentre(const Matrix& inertia) {
     return Vec3{inertia.at(1, 5), inertia.at(2, 3), inertia.at(0, 4)} * (1 / inertia.at(0, 0));
 }
 
-// Whatever the motors do, the centre of a tree that nothing else touches goes its fallPath like a stone. Each body went straight on
-// for this part, and so all together a hair beside it.
 void Linkage::moveCentreOfMassFreely() {
     const auto centreOf = [&](const Placement& placement) {
         Vec3 sum;
@@ -514,9 +494,6 @@ void Linkage::moveCentreOfMassFreely() {
     }
 }
 
-// Only its weight and what pushes it from outside change the momentum of a loose tree, and only the pushes how it turns about
-// its centre. Now that its bodies are elsewhere the same speeds make a hair more or less of both, and two of its bodies that press
-// on each other do so a hair apart. As if it was stiff, the whole takes that back.
 void Linkage::restoreMomentum() {
     const Vec3 toCentreBefore = fromBaseToCentre(inertia_);
     Momentum wanted = momentumOf(inertia_, speedsBefore_);
@@ -614,7 +591,6 @@ void Linkage::storeHingeSpeeds() {
     for (int i = baseFreedoms_; i < count(); ++i) hinge(i).speed = speeds_[i];
 }
 
-// A blow is over at once. If the end stops pushed as hard again in the next part, they would throw things.
 void Linkage::end(bool wasImpact) {
     isAtEndStop_ = false;
     for (int i = baseFreedoms_; i < count(); ++i) isAtEndStop_ |= hinge(i).endStopImpulse != 0;

@@ -1,19 +1,15 @@
 #include "mass.h"
 
 namespace physics {
-
 namespace {
-
 Mat3 sum(const Mat3& a, const Mat3& b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 
-// What a point of that mass there adds.
 Mat3 inertiaOfPoint(double kg, Vec3 at) {
     const double square = dot(at, at);
     return {(Vec3{square, 0, 0} - at * at.x) * kg, (Vec3{0, square, 0} - at * at.y) * kg,
             (Vec3{0, 0, square} - at * at.z) * kg};
 }
 
-// From the sums of mass times x*x, x*y and so on, about the same point.
 Mat3 inertiaFromSecondMoments(const double (&secondMoments)[3][3]) {
     const double trace = secondMoments[0][0] + secondMoments[1][1] + secondMoments[2][2];
     return {{trace - secondMoments[0][0], -secondMoments[0][1], -secondMoments[0][2]},
@@ -98,7 +94,6 @@ PrincipalAxes principalAxesOf(const Mat3& inertia) {
         }
         if (std::fabs(m[p][q]) <= negligible) break;
         isTurned = true;
-        // Jacobi's way: turn in the plane of p and q until nothing is left between them.
         const double angle = 0.5 * std::atan2(2 * m[p][q], m[q][q] - m[p][p]);
         const double c = std::cos(angle), s = std::sin(angle);
         for (int k = 0; k < 3; ++k) {

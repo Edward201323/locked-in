@@ -7,13 +7,11 @@
 #include <utility>
 
 namespace {
-
 struct Surface {
-    std::vector<Vec3> points;       // Each place is there once.
-    std::vector<uint32_t> corners;  // Three for each triangle.
+    std::vector<Vec3> points;
+    std::vector<uint32_t> corners;
 };
 
-// `welded` has a place once for each way its surface looks there.
 Surface surfaceOf(const studio::MeshData& welded) {
     const size_t count = welded.vertices.size() / welded.floatsPerVertex;
     const auto placeOf = [&](uint32_t i) {
@@ -35,11 +33,10 @@ Surface surfaceOf(const studio::MeshData& welded) {
     return surface;
 }
 
-// The rims of the holes, as pairs of points: the sides of triangles that no other triangle takes back.
 std::vector<std::pair<uint32_t, uint32_t>> openEdgesOf(const Surface& surface) {
     struct Side {
         uint32_t low, high;
-        int direction;  // 1 if it goes from low to high.
+        int direction;
     };
     std::vector<Side> sides;
     for (size_t t = 0; t < surface.corners.size(); t += 3) {
@@ -71,7 +68,6 @@ double areaOf(const Surface& surface) {
     return area;
 }
 
-// How large the lids are that would close it. A hairline crack needs none, however long it is.
 double areaOfLidsOverHoles(const Surface& surface) {
     const std::vector<std::pair<uint32_t, uint32_t>> openEdges = openEdgesOf(surface);
     std::vector<uint32_t> holeOf(surface.points.size());
@@ -97,7 +93,6 @@ bool isInside(const physics::Hull& hull, Vec3 point) {
     });
 }
 
-// If all the faces look inwards, it is the same thing inside out.
 void flipIfInsideOut(Surface& surface) {
     double sixfoldVolume = 0;
     const auto corner = [&](size_t i) { return surface.points[surface.corners[i]]; };
@@ -107,7 +102,6 @@ void flipIfInsideOut(Surface& surface) {
     for (size_t t = 0; sixfoldVolume < 0 && t < surface.corners.size(); t += 3) std::swap(surface.corners[t + 1], surface.corners[t + 2]);
 }
 
-// Faces that look inwards take something away.
 physics::Mass massInside(const Surface& surface) {
     physics::InsideOfTriangles inside;
     const auto corner = [&](size_t i) { return surface.points[surface.corners[i]]; };
@@ -128,7 +122,6 @@ StlBody stlBodyOf(const studio::MeshData& welded) {
     const physics::Mass own = massInside(surface);
     if (!(own.kg > kMinVolumeShareOfHull * body.hull.massPerDensity.kg)) return body;
     const Vec3 inertia = physics::mainAxesOf(own.inertia).inertia;
-    // With some faces inside out and others not, the sums can be of nothing that there could be.
     if (!isInside(body.hull, own.centre) || !(std::min({inertia.x, inertia.y, inertia.z}) > 0)) return body;
     body.massPerDensity = own;
     body.isInsideKnown = true;

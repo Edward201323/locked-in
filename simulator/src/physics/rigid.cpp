@@ -1,7 +1,6 @@
 #include "rigid.h"
 
 namespace physics {
-
 Quat quatOf(const Mat3& m) {
     const double trace = m.x.x + m.y.y + m.z.z;
     Quat q;

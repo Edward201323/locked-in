@@ -3,17 +3,14 @@
 #include <algorithm>
 
 namespace physics {
-
 namespace {
-
-const double kMinAxialShareOfEnd = 0.7;  // Of a direction along a cylinder's axis, from where its end counts and not its side.
+const double kMinAxialShareOfEnd = 0.7;
 
 struct Corner {
     uint32_t feature = 0;
     Vec3 at;
 };
 
-// The corners around a side, or the ends of an edge, or one point.
 struct Outline : InlineList<Corner, 64> {
     void add(uint32_t feature, Vec3 at) { InlineList::add({feature, at}); }
 };
@@ -37,7 +34,6 @@ int faceTowards(const Shape& shape, Vec3 direction) {
     return best;
 }
 
-// How well a flat side of the shape faces that way: 1 is straight.
 double cosineToNearestFace(const Placed& placed, Vec3 direction) {
     const Shape& shape = *placed.shape;
     const Vec3 local = intoAxesOf(placed.turn, direction);
@@ -53,7 +49,6 @@ double cosineToNearestFace(const Placed& placed, Vec3 direction) {
     }
 }
 
-// The side of a shape that faces most in a direction, in the shape's own axes.
 Outline sideTowards(const Shape& shape, Vec3 direction) {
     Outline outline;
     switch (shape.kind) {
@@ -69,7 +64,6 @@ Outline sideTowards(const Shape& shape, Vec3 direction) {
                 outline.add(2, {farthest.x, farthest.y, shape.half.z});
                 break;
             }
-            // Eight points that turn with it, and the lowest one if it leans. Without that one it would tip too soon.
             const int kAround = 8;
             const bool leans = std::hypot(direction.x, direction.y) > 1e-5;
             const double lowestAngle =
@@ -126,7 +120,6 @@ void clipToFace(Outline& outline, const Shape& shape, const Shape::Face& face, d
     }
 }
 
-// The part of the outline that is over the end of a cylinder.
 Outline clippedToCylinderEnd(const Outline& outline, const Shape& cylinder, double tolerance) {
     if (outline.count < 2) return outline;
     Outline kept;
@@ -153,7 +146,6 @@ Outline clippedToCylinderEnd(const Outline& outline, const Shape& cylinder, doub
         }
     }
     if (outline.count < 3) return kept;
-    // Where the rim itself is under the outline.
     const Vec3 first = outline[0].at;
     Vec3 normal;
     for (int i = 1; i + 1 < outline.count; ++i) {
@@ -183,7 +175,6 @@ struct Edge {
     Vec3 from, to;
 };
 
-// The straight edge that lies across the direction, if the shape has one there.
 Edge edgeAcross(const Placed& placed, Vec3 direction) {
     const double kNearlyAcross = 0.01;
     const Shape& shape = *placed.shape;
@@ -220,8 +211,6 @@ void addPoint(ContactPoints& found, uint32_t feature, Vec3 onA, double gap) {
     found.points[found.count++] = {feature, onA, onA + found.normal * gap, gap};
 }
 
-// Two edges side by side, such as cylinders that lie next to each other. `rounding` is how much wider the gap is for
-// edges that are rounded.
 bool addPointsAlongParallelEdges(const Placed& a, const Placed& b, double rounding, double farthestGap, ContactPoints& found) {
     const Edge ofA = edgeAcross(a, found.normal);
     if (!ofA.exists) return false;
@@ -246,7 +235,6 @@ bool addPointsAlongParallelEdges(const Placed& a, const Placed& b, double roundi
     return found.count > 0;
 }
 
-// They go round a side. One after the other the corner goes that takes the least area with it, but never the deepest one.
 void keepWidestPoints(ContactPoint* all, int count, ContactPoints& found) {
     int around[Outline::kMost], deepest = 0;
     for (int i = 0; i < count; ++i) {
@@ -271,7 +259,6 @@ void keepWidestPoints(ContactPoint* all, int count, ContactPoints& found) {
     found.count = count;
 }
 
-// Corners of `other` against a flat side of `flat`. `sign` is 1 if `flat` is A.
 void addPointsOnFace(const Placed& flat, const Placed& other, double sign, double farthestGap, ContactPoints& found) {
     const Shape& shape = *flat.shape;
     const Vec3 outward = found.normal * sign;
@@ -302,8 +289,6 @@ void addPointsOnFace(const Placed& flat, const Placed& other, double sign, doubl
     keepWidestPoints(all.items, all.count, found);
 }
 
-// The corners over a flat side don't show all: a cylinder that leans over its edge, with its lowest point beside it, would sink in.
-// So the nearest point counts too if it is nearer than all of them, and from before it touches, or else it would come and go.
 void addNearestPointIfDeeper(const Nearest& nearest, double farthestGap, ContactPoints& found) {
     const double kNearer = 0.00001;
     if (found.count == ContactPoints::kMost || nearest.gap > farthestGap) return;
@@ -326,10 +311,8 @@ bool touchesWithRoundSide(const Placed& placed, Vec3 normal) {
 }
 
 ContactPoints contactPoints(const Placed& a, const Placed& b, const Nearest& nearest, double farthestGap) {
-    // Sides that nearly face each other count as flat on each other. If only their nearest points held them, a box that
-    // rocks a little would lose its foothold.
     const double kMaxLeanOfFlatContact = 4 * M_PI / 180, kMaxLeanDifferenceOfAlike = 1 * M_PI / 180;
-    const double kMinCosineOfFlatContact = 0.99;  // The cosine of 8 degrees.
+    const double kMinCosineOfFlatContact = 0.99;
     const double flatnessA = cosineToNearestFace(a, nearest.normal), flatnessB = cosineToNearestFace(b, nearest.normal * -1);
     const auto leanOf = [](double flatness) { return std::acos(std::clamp(flatness, 0.0, 1.0)); };
     ContactPoints found;
@@ -339,7 +322,6 @@ ContactPoints contactPoints(const Placed& a, const Placed& b, const Nearest& nea
         const auto reachOf = [](const Placed& placed) {
             return placed.shape->kind == Shape::Kind::Floor ? 1e300 : placed.shape->coreReach;
         };
-        // If both are about as flat there, the bigger one. Always the same one, so that the points are known again.
         const bool areAlike = std::fabs(leanA - leanB) < kMaxLeanDifferenceOfAlike;
         const bool usesA = areAlike ? reachOf(a) >= reachOf(b) : leanA < leanB;
         const Placed& flat = usesA ? a : b;
@@ -353,7 +335,6 @@ ContactPoints contactPoints(const Placed& a, const Placed& b, const Nearest& nea
     }
     found.normal = nearest.normal;
     if (!nearest.isDeep && addPointsAlongParallelEdges(a, b, nearest.gap - gapAlong(a, b, nearest.normal), farthestGap, found)) return found;
-    // Edges count as rounded here. A ball that rolls onto one would feel a step otherwise.
     if (nearest.gap <= farthestGap) addPoint(found, 0, nearest.middle - found.normal * (nearest.gap / 2), nearest.gap);
     return found;
 }
