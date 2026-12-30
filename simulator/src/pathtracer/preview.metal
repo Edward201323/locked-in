@@ -606,10 +606,10 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
             before.historyFrames.y = 0.0f;
         }
     }
-    const bool wasHiddenUntilLately = float(preview.picturesWithTheseThings) < kFewPictures &&
-                                      before.historyFrames.y < kFewPictures &&
-                                      directionChange * kFewPictures < kMaxDirectionChangeOverHistory;
-    if (wasHiddenUntilLately && !isEmpty(own) && (own.ownerAndFlag & kBareMetalFlag) == 0u) {
+    const bool hasFewPicturesYet = float(preview.picturesWithTheseThings) < kFewPictures &&
+                                   before.historyFrames.y < kFewPictures &&
+                                   directionChange * kFewPictures < kMaxDirectionChangeOverHistory;
+    if (hasFewPicturesYet && !isEmpty(own) && (own.ownerAndFlag & kBareMetalFlag) == 0u) {
         const float3 around = averageShineAround(at, own, int2(preview.width, preview.height), restIn, surfaces);
         light.rest.xyz = mix(around, light.rest.xyz, before.historyFrames.y / kFewPictures);
     }
@@ -718,7 +718,7 @@ inline float unshadowedLampLight(constant Softbox& softbox, float3 from, float3 
            ((1.0f - softbox.spotShareOfPower) * even + 4.0f * softbox.spotShareOfPower * spot);
 }
 
-inline float standardDeviationOfLampLightMetres(constant Softbox& softbox) {
+inline float lampWidthForShadowEdgesMetres(constant Softbox& softbox) {
     const float share = softbox.spotShareOfPower;
     return sqrt(quarterAreaOf(softbox) / (share / square(softbox.spotSigmaOverHalfSize) + (1.0f - share) * 3.0f));
 }
@@ -795,7 +795,7 @@ inline void shootAtLamps(thread const HardwareTracer& tracer, constant Room& roo
         if (blocker >= kNoHitDistanceMetres) {
             arrivingAndUnshadowed[2 * i] += light;
         } else if (blocker > 0.0f) {
-            const float lampWidth = standardDeviationOfLampLightMetres(room.softboxes[i]);
+            const float lampWidth = lampWidthForShadowEdgesMetres(room.softboxes[i]);
             const float inverseWidth = (lamp.distance - blocker) / (lampWidth * max(blocker, 1e-4f));
             penumbra[2 * i] = min(inverseWidth, kSharpestPerMetre);
             penumbra[2 * i + 1] = 1.0f;
@@ -1150,6 +1150,7 @@ kernel void previewAddFineLamps(uint2 at [[thread_position_in_grid]],
         }
         const float share = min(weightSum, kMostThatSpreads);
         if (weightSum > 1e-6f) lamps = mix(lamps, sum / weightSum, share);
+        // Fitted to kAddedByPreviewWithinMetres in path.h: with another distance, light is lost or counted twice.
         const float color = luminance(matteColor.read(at).xyz) - 0.6f;
         lamps *= clamp(1.035f - 0.33f * color - 0.6f * color * color, 0.8f, 1.1f);
     }

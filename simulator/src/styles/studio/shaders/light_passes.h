@@ -79,7 +79,7 @@ in vec2 vTexCoord;
 uniform int uStage;
 uniform vec3 uWallLight;
 uniform int uStandBlockCount;
-uniform vec3 uStandMiddleAbovePaper[kMostStandBlocks];
+uniform vec3 uStandAbovePaper[kMostStandBlocks];
 uniform vec3 uStandHalf[kMostStandBlocks];
 out vec4 fragColor;
 
@@ -130,7 +130,7 @@ float unblockedByStand(vec3 from, vec3 toLight, float halfAngle) {
         vec3 across = toLight - along * dot(toLight, along);
         float squaredAcross = dot(across, across);
         if (squaredAcross < 1e-4) continue;
-        vec3 toMiddle = uStandMiddleAbovePaper[i] - from;
+        vec3 toMiddle = uStandAbovePaper[i] - from;
         float toBar = dot(toMiddle, across) / squaredAcross;
         if (toBar <= 0.0) continue;
         vec3 beside = cross(along, across) / sqrt(squaredAcross);

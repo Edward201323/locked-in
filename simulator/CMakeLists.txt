@@ -16,6 +16,7 @@ find_package(tinyxml2 REQUIRED)
 find_package(OpenGL REQUIRED)
 
 get_filename_component(STREAMER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../streamer" ABSOLUTE)
+# If this Python lacks LeRobot, the arm's scripts fail in an app started from the Finder.
 find_program(SO101_PYTHON python3)
 get_filename_component(PYTHON_DIR "${SO101_PYTHON}" DIRECTORY)
 

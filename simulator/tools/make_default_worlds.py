@@ -149,15 +149,15 @@ def big_heap() -> str:
     colors = [RED, ORANGE, YELLOW, GREEN, BLUE, PURPLE, WHITE]
     places = [(middle[0] + (column - (across - 1) / 2) * apart, middle[1] + (row - (along - 1) / 2) * apart, 0.01 + layer * layer_high)
               for layer, (along, across) in enumerate(layers) for row in range(along) for column in range(across)]
-    seed_with_the_highest_steady_pile = 6
-    seeded_random = random.Random(seed_with_the_highest_steady_pile)
+    seed_with_most_things_on_others = 6
+    seeded_random = random.Random(seed_with_most_things_on_others)
     things = []
     for n, (x, y, on_table) in enumerate(places):
         shape, size = kinds[n % len(kinds)] if n < len(places) - cups else ("cup", (0.038, 0.038, 0.036))
         turn = tuple(round(seeded_random.uniform(-most, most), 1) for most in (45, 45, 180))
         material = seeded_random.choice(materials)
-        would_jump_off_the_table = material == "Rubber" and seeded_random.random() > 0.4
-        if would_jump_off_the_table: material = "Wood"
+        is_swapped_as_rubber_jumps_off_the_table = material == "Rubber" and seeded_random.random() > 0.4
+        if is_swapped_as_rubber_jumps_off_the_table: material = "Wood"
         things.append(part(f"thing-{n + 1}", shape, size, (x, y), on_table=on_table, turn=turn, color=seeded_random.choice(colors), material=material))
     return world((0.95, -0.55, 0.60), (0.17, 0.19, 0.07), things)
 

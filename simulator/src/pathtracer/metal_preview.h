@@ -8,6 +8,8 @@
 
 namespace pathtracer {
 
+constexpr double kFirstGuessOfMsPerPixel = 6e-6;
+
 enum class PreviewKind { WhileMoving, StandingStill };
 
 class MetalPreview {

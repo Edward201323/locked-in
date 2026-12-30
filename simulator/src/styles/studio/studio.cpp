@@ -749,7 +749,7 @@ void StudioStyle::setStandBlocks(unsigned int program) {
     setInteger(program, "uStandBlockCount", static_cast<int>(stand.size()));
     for (size_t i = 0; i < stand.size(); ++i) {
         const std::string at = "[" + std::to_string(i) + "]";
-        setVector(program, ("uStandMiddleAbovePaper" + at).c_str(), stand[i].middle + Vec3{0, 0, height / 2});
+        setVector(program, ("uStandAbovePaper" + at).c_str(), stand[i].middle + Vec3{0, 0, height / 2});
         setVector(program, ("uStandHalf" + at).c_str(), stand[i].size * 0.5);
     }
 }

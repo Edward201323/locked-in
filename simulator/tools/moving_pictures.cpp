@@ -338,10 +338,10 @@ bool saveMoving(const Options& options, const Scene& scene, Stage& stage) {
         preview.render(stage.at(scene, 0), viewAt(0), settings, 45, pathtracer::PreviewKind::StandingStill, nullptr);
         std::this_thread::sleep_for(kTimeToMakeEnlargerInBackground);
     }
-    const double kAssumedMsPerPixel = 6e-6;
     const bool sizeIsGiven = options.scale > 0;
     const double budgetMs = sizeIsGiven
-                                ? options.scale * options.scale * options.width * options.height * kAssumedMsPerPixel
+                                ? options.scale * options.scale * options.width * options.height *
+                                      pathtracer::kFirstGuessOfMsPerPixel
                                 : options.budgetMs;
     const auto kind = sizeIsGiven ? pathtracer::PreviewKind::StandingStill : pathtracer::PreviewKind::WhileMoving;
     std::vector<double> times, raysPerPixel;

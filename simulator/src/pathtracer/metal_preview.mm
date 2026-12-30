@@ -87,7 +87,7 @@ private:
         return kScales[scaleIndex] * kScales[scaleIndex] * viewPixels * msPerPixel_;
     }
 
-    double msPerPixel_ = 6e-6;
+    double msPerPixel_ = kFirstGuessOfMsPerPixel;
     double lastFinishedMs_ = 0;
     int scaleIndex_ = kSmallestScaleIndex;
     int picturesWithTimeForLarger_ = 0;
@@ -313,6 +313,7 @@ std::vector<int> thingNumbersInWorldBefore(const World& world, const World& worl
     for (const auto& [part, things] : thingsOfParts(world)) {
         const auto before = partsBefore.find(part);
         if (before == partsBefore.end() || before->second.size() != things.size()) continue;
+        // If a part's things came in another order than before, they would get each other's light.
         for (size_t i = 0; i < things.size(); ++i) thingsBefore[things[i]] = before->second[i];
     }
     return thingsBefore;
