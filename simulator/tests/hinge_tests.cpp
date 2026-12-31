@@ -873,8 +873,9 @@ void testSmoothNewGoalStartsClockAgain() {
 }
 
 void testProtectionDoesNotFlutter() {
-    test("motor: it does not switch on and off while its goal stands still or shakes by 1.2 degrees");
+    test("motor: it does not switch on and off while its goal stands still or shakes by 1.2 degrees, once it has come there");
     const int kPhases = 8;
+    const double kComesFromDegrees = 6, kComesInSeconds = 0.25;
     for (double shakesPerSecond : {0.0, 0.1, 1.0, 5.0}) {
         for (int phase = 0; phase < kPhases; ++phase) {
             PressingLever pressing(protectedMotor(0.2), true);
@@ -882,7 +883,8 @@ void testProtectionDoesNotFlutter() {
             for (long i = 0; i < stepsIn(20); ++i) {
                 const bool before = pressing.isProtected();
                 const double turns = shakesPerSecond * i * kStep + static_cast<double>(phase) / kPhases;
-                pressing.moveGoal(0.6 * std::sin(2 * M_PI * turns));
+                const double stillToGo = std::max(0.0, 1 - i * kStep / kComesInSeconds);
+                pressing.moveGoal(0.6 * std::sin(2 * M_PI * turns) - kComesFromDegrees * stillToGo);
                 pressing.lever.world.step();
                 changes += pressing.isProtected() != before;
             }
