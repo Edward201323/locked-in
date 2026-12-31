@@ -34,6 +34,10 @@ The log can't tell dry friction from friction that grows with speed, because nea
 - **Rotor inertia:** 0.028 kg m2 for 1:345 is the "armature" in the model of the arm's makers (TheRobotStudio/SO-ARM100, `so101_new_calib.xml`). Rhoban found 0.023 to 0.026. Not measured on this arm.
 - **`kDampingSeconds`:** a guess, just enough that no joint swings, not even the shoulder that turns the stretched arm.
 - **No torque limit:** `streamer/` sets neither P, I and D nor a limit, so all six motors may give all they can.
+- **Overload protection (`physics::OverloadProtection`):** off, because nobody knows whether these motors do it. The data sheets say: above 80 % of the stall torque for 2 s, then 20 % is left until a new goal comes. LeRobot writes 25 % into the gripper of a follower arm. Three things are guesses:
+  - What the motor counts as load. Here it is the share of the voltage that it gets, so a stalled motor on 4.87 V counts as 100 %, though it gives only about 60 % of its torque at 7.4 V.
+  - How fast the force falls (`fallSeconds`): at once, or for example over 0.1 s. Whether Grab loses a thing hangs on this more than on how much is left.
+  - What a new goal is (`newGoalRadians`): one that moved by more than 1.25 degrees, so that a goal that shakes by 1.2 degrees is none.
 - **`kExtraTravel`:** the angles of the URDF and of the real arm agree to about 3 degrees at the shoulder lift and the elbow, 5 at the wrist flex and 15 at the wrist roll; the pan was only checked for direction (`joint_map.txt`). At rest the real shoulder is 1.8 degrees past the URDF's stop. The real gripper opens to 112 degrees where the URDF says 100, but closes no farther.
 - **Friction of its plastic on a table:** 0.4, an estimate that decides when a loose arm slides. Printed plastic on printed plastic was measured at 0.12 to 0.38 (doi.org/10.1177/1464420720978997). To measure this arm, tilt a board under it, folded, until it slides: the tangent of that angle is the friction.
 
