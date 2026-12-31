@@ -325,7 +325,8 @@ void makeOf(Part& part, const PartMaterial& material) {
 
 const PartMaterial* materialOf(const Part& part) {
     const PartMaterial* const material = materialWithNumbersOf(part);
-    return material && material->look == part.look ? material : nullptr;
+    const bool isSmoothPlastic = material && material->look == kPlastic.look && part.look == kTableTop.look;
+    return material && (material->look == part.look || isSmoothPlastic) ? material : nullptr;
 }
 
 physics::Material physicsOf(const Part& part) {

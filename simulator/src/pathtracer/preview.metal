@@ -315,12 +315,15 @@ kernel void previewExpose(uint2 at [[thread_position_in_grid]],
     float3 matteColor = float3(0.0f);
     bool isTranslucent = false;
     const bool isOfMetal = hitsThing && firstPlacement->look.kind == kBrushedMetal;
+    const bool hasPrintLines =
+        hitsThing && (firstPlacement->look.kind == kPrinted || firstPlacement->look.kind == kPrintedThing);
     for (uint part = 0; part < 2u * samples; ++part) {
         const bool isMatte = part % 2u == 0u && !isOfMetal;
         const uint seed = preview.seed + (part % 2u == 0u ? 0u : kSeedStepOfShine);
         Path path = startPath(ray, zOrderBlueNoiseRandomFor(at.x, at.y, preview.firstSample + part / 2u, seed,
                                                             kLog2OfPathsInPicture));
         path.firstReflection = isMatte ? FirstReflection::Matte : FirstReflection::Shine;
+        if (hasPrintLines) path.pixelWidthOverDistance = shownPixelWidthAt(preview, view, 1.0f);
         bool continues = continuePathFrom(tracer, room, coatReflectance, preview.mostBounces, hitsThing, first,
                                           firstPlacement, path);
         while (continues) {
@@ -853,7 +856,8 @@ kernel void previewSurfaces(uint2 at [[thread_position_in_grid]],
     if (tracer.nearestPoint(ray, found, placement)) {
         distance = found.distance;
         surface.normal = dot(found.normal, ray.direction) > 0.0f ? -found.normal : found.normal;
-        seen = surfaceOf(found, *placement, room, -ray.direction, true, shownPixelWidthAt(preview, view, found.distance));
+        const float pixelMetres = shownPixelWidthAt(preview, view, found.distance);
+        seen = surfaceOf(found, *placement, room, -ray.direction, true, pixelMetres, pixelMetres);
         matteColor = seen.matte;
         isBareMetal = all(matteColor < 0.002f);
         surface.ownerAndFlag = min(kFirstThingOwner + uint(found.thing), kOwnerOfAllFurtherThings);
@@ -953,7 +957,8 @@ kernel void previewMoreLampRays(uint2 at [[thread_position_in_grid]],
     Surface seen;
     device const Placement* placement = nullptr;
     if (ownerOf(own) != kPaperOwner && tracer.nearestPoint(ray, found, placement)) {
-        seen = surfaceOf(found, *placement, room, -ray.direction, true, shownPixelWidthAt(preview, view, found.distance));
+        const float pixelMetres = shownPixelWidthAt(preview, view, found.distance);
+        seen = surfaceOf(found, *placement, room, -ray.direction, true, pixelMetres, pixelMetres);
     } else {
         seen = paperSurfaceAt(room, ray.origin + ray.direction * distanceToPaper(room, ray));
     }

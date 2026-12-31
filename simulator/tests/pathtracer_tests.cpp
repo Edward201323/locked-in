@@ -569,13 +569,13 @@ struct PatternedBox {
                     {kPatternedBoxColor, along, 0.5f, isMetal ? 1.0f : 0.0f, kind});
         world.finish();
     }
-    Surface seenFromAbove(Vec3 pointOnSurface, Vec3 outward) const {
+    Surface seenFromAbove(Vec3 pointOnSurface, Vec3 outward, float pixelMetres = 0.0f) const {
         const Vec3 from = transformPoint(worldFromPart, pointOnSurface + outward * 0.05);
         const float3 toEye = toFloat(normalize(from - transformPoint(worldFromPart, pointOnSurface)));
         Found found;
         const Placement* placement = nullptr;
         CHECK(world.nearestPoint({toFloat(from), -toEye}, found, placement));
-        return placement ? surfaceOf(found, *placement, world.room, toEye, true) : Surface();
+        return placement ? surfaceOf(found, *placement, world.room, toEye, true, 0.0f, pixelMetres) : Surface();
     }
 };
 
@@ -616,7 +616,7 @@ void testPatternsFollowThePart() {
     test("patterns: they move and turn with the part, and are as big in a mesh that is stretched", [] {
         const Vec3 size = kPatternedBoxSize;
         const Mat4 elsewhere = translation({0.3, -0.2, 0.1}) * rotationFromRpy(0.4, 1.1, -2.3);
-        for (LookKind kind : {kWood, kBrushedMetal}) {
+        for (LookKind kind : {kWood, kBrushedMetal, kPrintedThing}) {
             const PatternedBox still(size, kind, vec3(1, 0, 0), Mat4(), {1, 1, 1});
             const PatternedBox moved(size, kind, vec3(1, 0, 0), elsewhere, {1, 1, 1});
             const PatternedBox stretched(size, kind, vec3(1, 0, 0), elsewhere, size);
@@ -639,7 +639,7 @@ void testPatternsFollowThePart() {
                                still.halfSize.z});
                 }
             }
-            CHECK_MSG(farthest < 0.02, (kind == kWood ? "wood: " : "metal: ") + number(farthest));
+            CHECK_MSG(farthest < 0.02, (kind == kWood ? "wood: " : kind == kPrintedThing ? "plastic: " : "metal: ") + number(farthest));
         }
     });
 }
@@ -665,7 +665,171 @@ void testPatternsKeepTheColor() {
     });
 }
 
+double roughnessRaMetres(const PatternedBox& box, Vec3 from, Vec3 across, Vec3 outward, double lineMetres) {
+    const int kLines = 100, kSteps = 100;
+    std::vector<double> slopes(kSteps, 0.0);
+    for (int i = 0; i < kLines * kSteps; ++i) {
+        const Vec3 at = from + across * ((i + 0.5) * lineMetres / kSteps);
+        const float3 normal = box.seenFromAbove(at, outward).normal;
+        slopes[i % kSteps] -= dot(normal, toFloat(across)) / dot(normal, toFloat(outward)) / kLines;
+    }
+    double drift = 0, height = 0, mean = 0, ra = 0;
+    for (double slope : slopes) drift += slope / kSteps;
+    std::vector<double> heights;
+    for (double slope : slopes) heights.push_back(height += (slope - drift) * lineMetres / kSteps);
+    for (double h : heights) mean += h / kSteps;
+    for (double h : heights) ra += std::fabs(h - mean) / kSteps;
+    return ra;
+}
+
+void testDepthOfPrintLines() {
+    test("patterns: print lines are as deep as on real prints, and run the way the part was printed", [] {
+        const double kLayerMetres = 0.0002, kStrokeMetres = 0.00042;
+        const PatternedBox box(kPatternedBoxSize, kPrinted, vec3(0, 0, 1), Mat4(), {1, 1, 1});
+        const Vec3 half = box.halfSize, kFront{0, -1, 0}, kAcrossTop = normalize(Vec3{1, 1, 0});
+        const Vec3 onFront{0.001, -half.y, -0.012}, onTop{-0.01, -0.01, half.z};
+        const double side = roughnessRaMetres(box, onFront, kUp, kFront, kLayerMetres);
+        const double top = roughnessRaMetres(box, onTop, kAcrossTop, kUp, kStrokeMetres);
+        const double alongLayer = roughnessRaMetres(box, onFront, {1, 0, 0}, kFront, kLayerMetres);
+        CHECK_MSG(side > 9e-6 && side < 11e-6, "its side has a roughness Ra of " + number(1e6 * side) + " um");
+        CHECK_MSG(top > 9e-6 && top < 23e-6, "its flat top has a roughness Ra of " + number(1e6 * top) + " um");
+        CHECK_MSG(alongLayer < 1e-7, "along a layer Ra is " + number(1e6 * alongLayer) + " um");
+    });
+}
+
+void testLinesOnThings() {
+    test("patterns: lines on printed things are layers of 0.2 mm across their up, however a mesh is stretched", [] {
+        const double kLayerMetres = 0.0002, kStrokeMetres = 0.00042;
+        const Vec3 half = kPatternedBoxSize * 0.5, kFront{0, -1, 0}, kAcrossTop = normalize(Vec3{1, 1, 0});
+        const Vec3 onFront{0.001, -half.y, -0.012}, onTop{-0.01, -0.01, half.z};
+        for (const Vec3& stretch : {Vec3{1, 1, 1}, kPatternedBoxSize}) {
+            const PatternedBox box(kPatternedBoxSize, kPrintedThing, vec3(0, 0, 1), Mat4(), stretch);
+            const double side = roughnessRaMetres(box, onFront, kUp, kFront, kLayerMetres);
+            const double top = roughnessRaMetres(box, onTop, kAcrossTop, kUp, kStrokeMetres);
+            const double alongLayer = roughnessRaMetres(box, onFront, {1, 0, 0}, kFront, kLayerMetres);
+            const std::string name = "stretched by " + number(stretch.x) + ": ";
+            CHECK_MSG(side > 4e-6 && side < 6e-6, name + "its side has a roughness Ra of " + number(1e6 * side) + " um");
+            CHECK_MSG(top > 8e-6 && top < 13e-6, name + "its top has a roughness Ra of " + number(1e6 * top) + " um");
+            CHECK_MSG(alongLayer < 1e-7, name + "along a layer Ra is " + number(1e6 * alongLayer) + " um");
+        }
+    });
+}
+
+double shineOnFront(const Surface& surface, double degreesFromEye) {
+    const int kAround = 12;
+    const float3 toEye = vec3(0, -1, 0);
+    const float2* coatReflectance = coatReflectanceTable().data();
+    const Reflection reflection = reflectionOf(surface, toEye, coatReflectance);
+    const double lean = degreesFromEye * M_PI / 180;
+    double shine = 0;
+    for (int i = 0; i < kAround; ++i) {
+        const double around = 2 * M_PI * (i + 0.5) / kAround;
+        const Vec3 toLight{std::sin(lean) * std::cos(around), -std::cos(lean), std::sin(lean) * std::sin(around)};
+        const ReflectedLight light = reflectedTowardEye(reflection, toFloat(toLight), coatReflectance);
+        shine += (light.all - light.matte).y / kAround;
+    }
+    return shine;
+}
+
+void checkLinesFinerThanAPixel(LookKind kind) {
+    const int kPoints = 1000;
+    const float kPixelMetres = 0.001f;
+    const PatternedBox box(kPatternedBoxSize, kind, vec3(0, 0, 1), Mat4(), {1, 1, 1});
+    const auto pointAt = [&](int i) { return Vec3{0.001, -box.halfSize.y, -0.012 + 0.02 * (i + 0.5) / kPoints}; };
+    double brightest = 0;
+    for (double degrees : {0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0}) {
+        double wanted = 0, shown = 0, least = 1e9, most = 0;
+        for (int i = 0; i < kPoints; ++i) {
+            wanted += shineOnFront(box.seenFromAbove(pointAt(i), {0, -1, 0}), degrees) / kPoints;
+            const double here = shineOnFront(box.seenFromAbove(pointAt(i), {0, -1, 0}, kPixelMetres), degrees);
+            shown += here / kPoints;
+            least = std::min(least, here);
+            most = std::max(most, here);
+        }
+        brightest = std::max(brightest, wanted);
+        const std::string at = (kind == kPrinted ? "arm, " : "thing, ") + number(degrees) + " degrees from the lamp: ";
+        CHECK_MSG(std::fabs(shown - wanted) < 0.3 * brightest, at + number(shown) + " instead of " + number(wanted));
+        CHECK_MSG(most - least < 0.5 * brightest, at + "from " + number(least) + " to " + number(most));
+    }
+}
+
+void testPrintLinesFinerThanAPixel() {
+    test("patterns: print lines finer than a pixel shine like all lines in that pixel together, without a pattern", [] {
+        checkLinesFinerThanAPixel(kPrinted);
+        checkLinesFinerThanAPixel(kPrintedThing);
+    });
+}
+
+void checkLightThroughHiddenLines(LookKind kind) {
+    const int kPoints = 1600;
+    const double kGoldenShare = 0.6180339887;
+    const PatternedBox box(kPatternedBoxSize, kind, vec3(0, 0, 1), Mat4(), {1, 1, 1});
+    const float2* coatReflectance = coatReflectanceTable().data();
+    for (double degrees : {0.0, 30.0, 45.0, 60.0, 70.0}) {
+        const double lean = degrees * M_PI / 180;
+        double wanted = 0, shown = 0;
+        for (int i = 0; i < kPoints; ++i) {
+            const double around = 2 * M_PI * i * kGoldenShare;
+            const Vec3 toEye{std::sin(lean) * std::cos(around), -std::cos(lean), std::sin(lean) * std::sin(around)};
+            const Vec3 at{0.001, -box.halfSize.y, -0.004 + 0.008 * (i + 0.5) / kPoints};
+            const auto lightOut = [&](float pixelMetres) {
+                Surface surface = box.seenFromAbove(at, toEye, pixelMetres);
+                surface.isTranslucent = true;
+                return (surface.matte * reflectionOf(surface, toFloat(toEye), coatReflectance).coatTransmissionToEye).y;
+            };
+            wanted += lightOut(0.0f);
+            shown += lightOut(0.001f);
+        }
+        const std::string at = (kind == kPrinted ? "arm, " : "thing, ") + number(degrees) + " degrees: ";
+        CHECK_MSG(std::fabs(shown / wanted - 1) < 0.015, at + number(shown / wanted) + " times");
+    }
+}
+
+void testLightThroughHiddenPrintLines() {
+    test("patterns: as much light comes out of plastic at every angle, whether its print lines are seen or too fine", [] {
+        checkLightThroughHiddenLines(kPrinted);
+        checkLightThroughHiddenLines(kPrintedThing);
+    });
+}
+
+void testShineOfHiddenPrintLines() {
+    test("patterns: print lines on things reflect as much at every angle when they are too fine to see", [] {
+        const int kPoints = 40000;
+        const PatternedBox box(kPatternedBoxSize, kPrintedThing, vec3(0, 0, 1), Mat4(), {1, 1, 1});
+        const float2* coatReflectance = coatReflectanceTable().data();
+        for (const bool fromAbove : {true, false}) {
+            for (double degrees : {0.0, 30.0, 45.0, 55.0, 65.0, 72.0}) {
+                const double lean = degrees * M_PI / 180;
+                const Vec3 toEye = fromAbove ? Vec3{0, -std::cos(lean), std::sin(lean)} : Vec3{std::sin(lean), -std::cos(lean), 0};
+                const auto reflected = [&](float pixelMetres) {
+                    double sum = 0;
+                    for (int i = 0; i < kPoints; ++i) {
+                        Random random = randomFor(static_cast<uint>(i), 0u, 0u, 3u);
+                        const Vec3 at{0.001, -box.halfSize.y, -0.004 + 0.008 * (i + 0.5) / kPoints};
+                        Surface surface = box.seenFromAbove(at, toEye, pixelMetres);
+                        surface.isTranslucent = true;
+                        Reflection reflection = reflectionOf(surface, toFloat(toEye), coatReflectance);
+                        reflection.mirrorProbability = 1.0f;
+                        const ReflectedLight light =
+                            reflectedTowardEye(reflection, randomReflectedDirection(reflection, random), coatReflectance);
+                        if (light.probabilityDensity > 0) sum += (light.all.y - light.matte.y) / light.probabilityDensity;
+                    }
+                    return sum / kPoints;
+                };
+                const double wanted = reflected(0.0f), shown = reflected(0.001f);
+                CHECK_MSG(std::fabs(shown - wanted) < 0.005, number(degrees) + (fromAbove ? " degrees from above: " : " degrees from the side: ") +
+                                                                 number(shown) + " instead of " + number(wanted));
+            }
+        }
+    });
+}
+
 void testPatterns() {
+    testLinesOnThings();
+    testDepthOfPrintLines();
+    testLightThroughHiddenPrintLines();
+    testShineOfHiddenPrintLines();
+    testPrintLinesFinerThanAPixel();
     testWoodGrainAtEdges();
     testPatternsFollowThePart();
     testPatternsKeepTheColor();
