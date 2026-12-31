@@ -101,6 +101,7 @@ def jobs_by_arm(state: dict) -> dict:
 REST_DEGREES = to_degrees(REST_POSE)
 WAIT_UNTIL_ARM_ARRIVES = ["wait 0.3", "wait-for chosen_moving 0 20", "wait 0.2"]
 PLAY_WITHOUT_PHYSICS = ["untick Physics", "click-on Play physics"]
+WAIT_UNTIL_PHYSICS_PLAYS = "wait-for physics playing 30"
 
 
 def three_play_three_recordings(check, root, port):
@@ -440,11 +441,8 @@ def a_new_name_reaches_the_file(check, root, port):
 
 
 def the_picked_arm_is_moved(check, root, port):
-    long = {
-        "long": recording(
-            [(2, UPRIGHT), (2, LEFT), (2, UPRIGHT), (2, RIGHT), (2, UPRIGHT), (2, LEFT), (2, UPRIGHT), (2, RIGHT)]
-        )
-    }
+    never_twice_in_one_pose = [(2, [pan, *UPRIGHT[1:]]) for pan in range(-56, 57, 7)]
+    long = {"long": recording(never_twice_in_one_pose)}
     folder = make_world(root, "sliders", {
         ONE: ("recording", "long"),
         TWO: ("sliders",),
@@ -453,15 +451,15 @@ def the_picked_arm_is_moved(check, root, port):
     }, long)
     for physics in (False, True):
         how = "with physics" if physics else "without physics"
-        play = ["click-on Play physics", "wait 0.2"] if physics else PLAY_WITHOUT_PHYSICS
+        play = ["click-on Play physics", WAIT_UNTIL_PHYSICS_PLAYS] if physics else PLAY_WITHOUT_PHYSICS
         run = simulate(folder, port, [
             *open_and_wait("arms"), "wait 0.2", f"click-on {TWO}", "wait 0.1", "state start",
             *play, "wait 0.2", "state on",
-            "slide Shoulder lift 0.35", "slide Elbow 0.55", "wait 2.5", "state two_moved",
+            "slide Shoulder lift 0.35", "slide Elbow 0.55", *WAIT_UNTIL_ARM_ARRIVES, "state two_moved",
             "shot two", "wait 0.2", f"click-on {THREE}", "wait 0.1", "state three_picked",
-            "slide Shoulder pan 0.7", "slide Shoulder lift 0.3", "wait 2.5", "state three_moved",
+            "slide Shoulder pan 0.7", "slide Shoulder lift 0.3", *WAIT_UNTIL_ARM_ARRIVES, "state three_moved",
             f"click-on {FOUR}", "wait 0.1", "state four_picked",
-            "slide Shoulder pan 0.7", "wait 2.5", "state four_moved",
+            "slide Shoulder pan 0.7", *WAIT_UNTIL_ARM_ARRIVES, "state four_moved",
             f"click-on {ONE}", "wait 0.1", "state one_picked",
             f"click-on {TWO}", "wait 0.1", "state two_again",
             "click-on Reset", "wait 0.2", "state after",
@@ -663,8 +661,8 @@ def the_arm_is_sent_the_same(check, root, port, name: str, begin: list, steps: l
         },
     }
     aside = [
-        f"click-on {FOUR}", "wait 0.1", "slide Shoulder pan 0.1", "slide Shoulder lift 0.3", "wait 1.5", "state aside",
-        f"click-on {ONE}", "wait 0.1",
+        f"click-on {FOUR}", "wait 0.1", "slide Shoulder pan 0.1", "slide Shoulder lift 0.3",
+        *WAIT_UNTIL_ARM_ARRIVES, "state aside", f"click-on {ONE}", "wait 0.1",
     ]
 
     def told(name: str, how: str, steps: list) -> tuple:
@@ -758,15 +756,16 @@ def only_one_reaches_the_real_arm_by_recording(check, root, port):
 
 
 def each_goes_on(check, root, port):
+    farther_than_two_goes_back = 0.05
     for mode in ("without physics", "with physics"):
         folder = make_world(root, f"goes-on-{mode.split()[0]}", {ONE: ("sliders",), TWO: ("sliders",)})
-        plays = ["click-on Play physics", "wait 0.3"] if mode == "with physics" else []
+        plays = ["click-on Play physics", WAIT_UNTIL_PHYSICS_PLAYS, "wait 0.3"] if mode == "with physics" else []
         run = simulate(folder, port, [
             *open_and_wait("arms"), *plays, f"click-on {TWO}", "wait 0.1", "state start",
-            "slide Shoulder pan 0.9", "slide Elbow 0.6", "wait 4", "state posed",
+            "slide Shoulder pan 0.9", "slide Elbow 0.6", *WAIT_UNTIL_ARM_ARRIVES, "state posed",
             "click-on Back to rest", "wait 0.3", f"click-on {ONE}", "wait 0.1", "state left",
-            "slide Shoulder pan 0.2", "wait 0.3", "click-on table", "wait 0.1", "state both_go",
-            "wait 5", "state arrived",
+            f"slide Shoulder pan {farther_than_two_goes_back}", "wait 0.3", "click-on table", "wait 0.1",
+            "state both_go", *WAIT_UNTIL_ARM_ARRIVES, "state arrived",
             f"click-on {TWO}", "wait 0.3", "state again",
             *(
                 []
@@ -801,7 +800,7 @@ def each_goes_on(check, root, port):
         )
         check(
             f"{mode}: ... and the other one to where its sliders are",
-            abs(at["arrived"][ONE][0] - math.degrees(-1.92 + 0.2 * 3.84)) < near,
+            abs(at["arrived"][ONE][0] - math.degrees(-1.92 + farther_than_two_goes_back * 3.84)) < near,
             at["arrived"][ONE],
         )
         check(
@@ -835,7 +834,7 @@ def played_on_the_way(check, root, port):
         f"click-on {TWO}", "wait 0.1", "slide Shoulder pan 0.85", "wait 0.2", f"click-on {ONE}", "wait 0.1",
         "slide Shoulder pan 0.15", "wait 0.3", "state before",
         "click-on Play physics", "wait 0.1", "state played",
-        "wait 5", "state arrived",
+        WAIT_UNTIL_PHYSICS_PLAYS, *WAIT_UNTIL_ARM_ARRIVES, "state arrived",
         "click-on Reset", "wait 0.3", "state reset",
         "wait 2", "state stands",
         "quit",
