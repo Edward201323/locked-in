@@ -785,8 +785,11 @@ void testProtectionFallsSlowly() {
     test("motor: its force falls in the time that is set, evenly and in full");
     for (double fallSeconds : {0.1, 1.0}) {
         PressingLever pressing(protectedMotor(0.2, fallSeconds), true);
-        pressing.secondsUntilProtected(3);
-        double off = 0, newtons = pressing.wallNewtons(), mostRise = 0;
+        pressing.lever.run(1.9);
+        double newtons = pressing.wallNewtons();
+        pressing.secondsUntilProtected(1);
+        double off = 0, mostRise = pressing.wallNewtons() - newtons;
+        newtons = pressing.wallNewtons();
         for (double seconds = kStep; seconds < 1.5 * fallSeconds; seconds += kStep) {
             const double expected = 1 - 0.8 * std::min(1.0, seconds / fallSeconds);
             off = std::max(off, std::fabs(pressing.drive() - expected));
@@ -816,13 +819,15 @@ void testProtectionNeedsLongOverload() {
         pressing.lever.run(3);
         CHECK_MSG(pressing.isProtected() == (maxDrive > 0.8), number(maxDrive));
     }
+    Motor weaker = protectedMotor(0.2);
+    weaker.maxDrive = 0.7;
     PressingLever pressing(protectedMotor(0.2), false);
     for (int i = 0; i < 5; ++i) {
-        pressing.moveGoal(0);
         pressing.lever.run(1.7);
         CHECK(!pressing.isProtected());
-        pressing.lever.world.setGoal(pressing.lever.hinge, {0, 0});
+        pressing.lever.world.setMotor(pressing.lever.hinge, weaker);
         pressing.lever.run(0.2);
+        pressing.lever.world.setMotor(pressing.lever.hinge, protectedMotor(0.2));
     }
 }
 
@@ -840,6 +845,29 @@ void testNewGoalStartsClockAgain() {
             }
             CHECK_MSG(!wasProtected, number(stepsBefore) + " steps before the new goal");
             CHECK_NEAR(pressing.lever.angle(), -1, 0.05);
+        }
+    }
+}
+
+void testSmoothNewGoalStartsClockAgain() {
+    test("motor: a new goal that comes smoothly gives it another 2 s as well, whenever it comes");
+    const double kMoveSeconds = 0.25;
+    for (long stepsBefore = 240; stepsBefore <= 520; stepsBefore += 5) {
+        for (double degrees : {2.0, -2.0, 6.0}) {
+            PressingLever pressing(protectedMotor(0.2), true);
+            for (long i = 0; i < stepsBefore; ++i) pressing.lever.world.step();
+            const bool isInTime = stepsBefore <= 420;
+            double least = 1;
+            for (long i = 1; i <= stepsIn(1.9); ++i) {
+                const double seconds = std::min(kMoveSeconds, i * kStep);
+                const double speed = seconds < kMoveSeconds ? degrees * kRadiansPerDegree / kMoveSeconds : 0;
+                pressing.lever.world.setGoal(pressing.lever.hinge, {PressingLever::kGoal + degrees * kRadiansPerDegree * seconds / kMoveSeconds, speed});
+                pressing.lever.world.step();
+                if (isInTime || i > stepsIn(kMoveSeconds)) least = std::min(least, pressing.drive());
+            }
+            const std::string what = number(degrees) + " degrees after " + number(stepsBefore) + " steps";
+            CHECK_MSG(least > 1 - 1e-9, what + ": " + number(least));
+            CHECK_MSG(pressing.secondsUntilProtected(1) < 0.4, what);
         }
     }
 }
@@ -898,11 +926,11 @@ void testProtectedMotorPutElsewhere() {
     PressingLever pressing(protectedMotor(0.2), false);
     pressing.lever.run(3);
     CHECK(pressing.isProtected());
-    pressing.lever.world.putAt(pressing.lever.hinge, PressingLever::kGoal);
+    pressing.lever.world.putAt(pressing.lever.hinge, 0);
     CHECK(!pressing.isProtected());
-    pressing.lever.world.setGoal(pressing.lever.hinge, {0, 0});
+    pressing.moveGoal(0);
     pressing.lever.world.step();
-    CHECK_NEAR(pressing.drive(), -1, 1e-9);
+    CHECK_NEAR(pressing.drive(), 1, 1e-9);
 }
 
 void testProtectionChangedWhileItActs() {
@@ -936,6 +964,7 @@ void testMotorProtection() {
     testProtectionFallsSlowly();
     testProtectionNeedsLongOverload();
     testNewGoalStartsClockAgain();
+    testSmoothNewGoalStartsClockAgain();
     testProtectionDoesNotFlutter();
     testProtectionSwitchedOff();
     testProtectedMotorPutElsewhere();
