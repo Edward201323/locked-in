@@ -400,7 +400,7 @@ def says_why_it_stays_sharp(check, root, port):
         *OPEN_VIEW_PAGE, "click-on f/8", "wait 0.1", "state traced", "key 5", WAIT_FOR_CAMERA, "state wrist", "key p",
         "state wrist_after", "key 1", WAIT_FOR_CAMERA, "state home", "click-on Style: Studio", "wait 0.3", "state studio",
         "key p", "state studio_after", "quit",
-    ], [*SMALL, *FEW_SAMPLES])
+    ], ["--size", 900, 600, *FEW_SAMPLES])
     check.ran_clean(run)
     says = lambda name: " ".join(run[name]["texts"].split("|"))
     words = lambda name: re.sub(r"[-\d.]+ [-\d.]+ [-\d.]+ [-\d.]+ ", "", says(name))
