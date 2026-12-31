@@ -255,7 +255,7 @@ const char* const kServoNames[kJointCount] = {"Shoulder pan", "Shoulder lift", "
 
 ServoReading servoReading(const Sliders& sliders, int joint, double value) {
     const bool isGripper = joint == kGripper;
-    const double number = withoutMinusZero(std::round(isGripper ? value * 100 : value / kRadiansPerDegree));
+    const double number = withoutMinusZero(std::round(isGripper ? std::max(0.0, value) * 100 : value / kRadiansPerDegree));
     char words[32];
     std::snprintf(words, sizeof words, isGripper ? "%.0f%%" : "%.0f°", number);
     const double range = sliders.high[joint] - sliders.low[joint];

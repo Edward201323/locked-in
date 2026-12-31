@@ -274,6 +274,14 @@ void World::putAt(int hinge, double angle) {
     wake(own.body);
 }
 
+double World::torqueAtStandstill(int hinge) const {
+    const Hinge& stored = hinges_[hinge];
+    if (!stored.motor) return 0;
+    const double supplyOhms = stored.supply >= 0 ? supplies_[stored.supply].plan.ohms : 0;
+    const double shareOfVolts = 1 / (1 + supplyOhms * stored.motor->ampsPerVolt());
+    return std::max(0.0, stored.motor->stallTorque() * shareOfVolts * (1 - stored.friction.perLoad) - stored.friction.dry);
+}
+
 Pose World::pose(int body) const {
     const Body& stored = bodies_[body];
     return Pose{stored.position, stored.turn} * stored.planInBody;

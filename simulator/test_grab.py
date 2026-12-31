@@ -83,10 +83,12 @@ def says_no(check, root, port):
         block_xml("right", 0.16, 0.182),
         block_xml("behind", 0.129, 0.151),
         block_xml("before", 0.191, 0.151),
+        block_xml("heavy", 0.12, 0.0, 0.05, material="Metal"),
+        block_xml("icy", 0.12, -0.11, 0.045, material="Ice"),
     ])
     asked = [
         step
-        for which in ("wide", "far", "middle")
+        for which in ("wide", "far", "middle", "heavy", "icy")
         for step in (f"click-on {which}", "wait 0.1", "click-on Grab", "wait 0.6", f"state {which}")
     ]
     run = simulate(folder, port, [
@@ -102,6 +104,8 @@ def says_no(check, root, port):
         ("wide", "wide is too wide: the gripper takes up to 6 cm."),
         ("far", "far is out of reach of a gripper that points down."),
         ("middle", "middle has no room beside it for the gripper."),
+        ("heavy", "heavy is too heavy for this grip."),
+        ("icy", "icy is too slippery to hold."),
     ):
         state = run[which]
         check.equal(f"{which}: it says why not", state["status"], words)
@@ -128,7 +132,7 @@ def says_no(check, root, port):
     check.equal(
         "the arm has a button too, which lists what is loose and no more",
         offered,
-        ["wide", "far", "left", "middle", "right", "behind", "before"],
+        ["wide", "far", "left", "middle", "right", "behind", "before", "heavy", "icy"],
     )
     state_after(check, run)
 
