@@ -649,7 +649,7 @@ std::optional<double> Grab::metresDownToTouch(const GrabScene& scene, const Held
 
 void Grab::beginPuttingDown(const std::vector<double>& now, const std::vector<double>& told, std::vector<std::vector<double>> way, Vec3 from,
                             Vec3 across, double down) {
-    const double kSlowMetres = 0.004, kPastTouchMetres = 0.006, kSlowMetresPerSecond = 0.015;
+    const double kSlowMetres = 0.004, kPastTouchMetres = 0.02, kSlowMetresPerSecond = 0.015;
     const double jaw = told[jaw_];
     beginFrom(now, told);
     wasStopped_ = false;

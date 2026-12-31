@@ -749,6 +749,19 @@ void testGrabOfCups() {
     isCarriedFromAnywhere(PartShape::Bin, kSmallBin, 8, 1);
     isCarriedFromAnywhere(PartShape::Bin, kLargeBin, 8, 1);
 
+    test("grab: a wide bin that swings in the grip is let go on the table, not above it");
+    const double kSwinging[][6] = {{152.9, 131.9, 59.0, 18.7, -174.1, -21}, {146.4, 124.0, 66.8, 224.0, 89.2, 159}, {139.4, 140.3, 68.3, 122.6, 155.8, 131},
+                                   {136.4, 144.6, 67.2, 183.6, -141.0, -155}, {135.8, 147.5, 53.4, 62.8, 189.6, 159}};
+    std::vector<Part> swinging;
+    for (const auto& [wide, deep, high, x, y, turned] : kSwinging) {
+        swinging.push_back(usualThing(PartShape::Bin, Vec3{wide, deep, high} * 0.001));
+        swinging.back().xMetres = 0.001 * x;
+        swinging.back().yMetres = 0.001 * y;
+        swinging.back().turnDegrees.z = turned;
+    }
+    const std::vector<Carried> setDown = inThreads<Carried>(swinging.size(), [&](size_t k) { return liftCarryAndPutDown(swinging[k]); });
+    for (size_t i = 0; i < setDown.size(); ++i) CHECK_MSG(setDown[i].isPutDown, "bin " + std::to_string(i) + ": " + setDown[i].said);
+
     test("grab: no motor of the arm pushes against its stop while a wide cup hangs, whichever way the cup stands");
     std::vector<Part> around;
     const double kPlaces[][3] = {{0.192, 51, -69}, {0.191, 54, 166}, {0.202, 75, 83}, {0.191, -82, -75}, {0.184, 51, 115},
