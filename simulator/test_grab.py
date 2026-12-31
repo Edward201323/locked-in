@@ -109,7 +109,11 @@ def says_no(check, root, port):
             f"{which}: ... and nothing has moved, and physics goes on",
             (
                 largest_joint_difference(pose_in_degrees(state), pose_in_degrees(run["start"])) < 0.5
-                and all(place.distance_to(places(run["start"])[name]) < 1e-3 for name, place in places(state).items())
+                and all(
+                    place.distance_to(places(run["start"])[name]) < 1e-3
+                    and largest_difference(sum(place.rows, []), sum(places(run["start"])[name].rows, [])) < 0.01
+                    for name, place in places(state).items()
+                )
                 and (state["physics"], state["grab_at_work"]) == ("playing", "0")
             ),
             (state["arm_pose"], state["physics"], state["grab_at_work"]),
@@ -487,9 +491,51 @@ def stopped_on_the_way(check, root, port):
         check.equal(f"stopped while {doing}: ... and says that", stopped["status"], words)
 
 
+def never_holds_what_it_lost(check, root, port):
+    holds = lambda state: " holds " in state["status"] or state["grab"] == "holding"
+    folder, opened = begin_world(root, "lost", [block_xml("a", 0.18, 0.0), block_xml("b", 0.18, 0.10)])
+    moments = [f"moment {n}" for n in range(45)]
+    run = simulate(folder, port, [
+        *opened, "click-on a", "wait 0.1", *PLAY, "state start", "click-on Grab", WAIT_UNTIL_HELD,
+        "click-on b", "wait 0.1", "click-on Grab", "wait 0.2", "state refused",
+        "untick Physics", "wait 0.4", "state unticked", "tick Physics", "wait 0.2", "state ticked",
+        "click-on a", "wait 0.1", *PLAY, "click-on Grab", WAIT_UNTIL_HELD, "wait 0.3", "click-on SO-101",
+        "click-on Speed", "click-on ½×", "wait 0.1", "state held", "slide Gripper 0.98",
+        *(step for name in moments for step in ("wait 0.02", f"state {name}")),
+        "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    check.equal("with a thing in the gripper, another waits", run["refused"]["status"], "SO-101 holds a. Let go of it first.")
+    for name in ("unticked", "ticked"):
+        check(f"{name}: once physics has ended, it no longer says that it holds something", not holds(run[name]), run[name]["status"])
+    height = lambda name: places(run[name])["a"].z
+    fallen = [name for name in moments if height(name) < height("held") - 0.006]
+    check("the opened gripper drops it", len(fallen) > 10 and height(moments[-1]) < height("start") + 0.002, len(fallen))
+    wrong = [(name, run[name]["status"], round(height("held") - height(name), 4)) for name in fallen if holds(run[name])]
+    check("at no moment of the fall does it say that it holds it", not wrong, wrong)
+
+    folder, opened = begin_world(
+        root, "lost-by-one-of-two", [], usual=(block_xml("a", 0.18, 0.0), *arms_xml({ONE: (), TWO: ()}), test_arms.LARGE_TABLE_XML),
+    )
+    run = simulate(folder, port, [
+        *opened, f"click-on {ONE}", "wait 0.1", "click-on a", "wait 0.1", *PLAY, "state start", "click-on Grab", WAIT_UNTIL_HELD,
+        f"click-on {ONE}", "wait 0.1", "state held", "slide Gripper 0.98", f"click-on {TWO}", "wait 2", "state other_arm",
+        f"click-on {ONE}", "wait 0.3", "state first_arm_again",
+        "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    check("the first arm holds it", holds(run["held"]), run["held"]["status"])
+    for name in ("other_arm", "first_arm_again"):
+        check(
+            f"{name}: what fell while another arm was chosen is not said to be held",
+            not holds(run[name]) and abs(places(run[name])["a"].z - places(run["start"])["a"].z) < 0.002,
+            (run[name]["status"], places(run[name])["a"]),
+        )
+
+
 SCENARIOS = [
     pick_and_place, sorting, says_no, is_ended_by_hand, the_chosen_arm, nothing_of_it_reaches_the_real_arm,
-    only_while_physics_plays, says_what_the_arm_does, stopped_on_the_way,
+    only_while_physics_plays, says_what_the_arm_does, stopped_on_the_way, never_holds_what_it_lost,
 ]
 
 

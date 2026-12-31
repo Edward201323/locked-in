@@ -113,6 +113,7 @@ private:
     bool isPressedByFingers(const GrabScene& scene) const;
     bool isOnSomething(const GrabScene& scene) const;
     bool isCarried(const GrabScene& scene) const;
+    Vec3 thingSeenFromGripper(const GrabScene& scene) const;
     void noticeWhetherItIsHeld(const GrabScene& scene);
     double jawAngle(const GrabScene& scene) const;
     void add(Doing doing, const std::vector<std::vector<double>>& way);
@@ -130,6 +131,7 @@ private:
     std::vector<double> lead_, wanted_, began_, sag_;
     double legSeconds_ = 0, waited_ = 0, otherwiseSeconds_ = 0;
     bool wasStopped_ = false;
+    Vec3 heldAt_;
     double thingWasAt_ = 0;
     Grasp grasp_;
     int tries_ = 0;

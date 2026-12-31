@@ -806,8 +806,8 @@ def home_tidy(check, root, port):
             *end("table"), "click-on SO-101", "state robot",
             *end("robot"), "click-on Real arm", "wait 0.1", "state real_arm",
             *end("real_arm"), *play_recording("wave"), "state plays",
-            *end("plays"), "click-on Play physics", "wait-for physics playing 20", "click-on Grab a thing", "wait 0.1",
-            "state grab_list", "click-on Reset", "wait 0.1", "click-on SO-101", "click-on Wrist flex", "state joint",
+            *end("plays"), "click-on Grab a thing", "wait 0.1", "state grab_list",
+            "click-on SO-101", "click-on Wrist flex", "state joint",
             *end("joint"), "click-on World", "wait 0.1", "state choosing",
             "quit",
         ], STUDIO_STYLE + ["--size", *size])

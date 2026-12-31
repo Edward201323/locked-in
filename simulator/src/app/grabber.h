@@ -21,6 +21,7 @@ public:
     std::string whyNot(bool realArmIsWanted, bool physicsIsWanted) const;
     std::string whyNotLetGo() const;
 
+    void sayWhyNot(const std::string& why);
     void grab(const Part& thing);
     void letGo();
     void stop();
@@ -31,7 +32,15 @@ private:
         int arm = 0;
         int thing = 0;
     };
+    struct Said {
+        int arm = 0;
+        Grab::Doing during = Grab::Doing::Nothing;
+        std::string words;
+    };
     const Grabbing* grabbing() const;
+    Grab::Doing doingOf(int arm) const;
+    void say(const Notice& notice);
+    void clearOutdatedWords();
     void sayWhatItDoes();
 
     const Arm& arm_;
@@ -40,7 +49,7 @@ private:
     ScenePhysics& physics_;
     ArmInHand& hand_;
     std::optional<Asked> asked_;
-    int saidOfArm_ = 0;
-    Grab::Doing said_ = Grab::Doing::Nothing;
-    std::string saidWords_;
+    int seenArm_ = 0;
+    Grab::Doing seen_ = Grab::Doing::Nothing;
+    Said said_;
 };

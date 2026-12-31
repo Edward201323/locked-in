@@ -94,6 +94,7 @@ void Grabber::stop() {
 }
 
 void Grabber::follow() {
+    clearOutdatedWords();
     sayWhatItDoes();
     if (!asked_) return;
     const SceneLayout& layout = editor_.layout();
@@ -107,28 +108,43 @@ void Grabber::follow() {
     asked_.reset();
 }
 
-void Grabber::sayWhatItDoes() {
-    const Grabbing* const now = grabbing();
-    const Grab::Doing doing = now ? now->grab.doing() : Grab::Doing::Nothing;
+Grab::Doing Grabber::doingOf(int arm) const {
+    const Grabbing* const now = physics_.grabbingOf(arm);
+    return now ? now->grab.doing() : Grab::Doing::Nothing;
+}
+
+void Grabber::say(const Notice& notice) {
+    editor_.notice = notice;
     const int arm = hand_.chosen() ? hand_.chosen()->id : 0;
-    const bool isNews = arm == saidOfArm_ && doing != said_;
-    const Grab::Doing before = said_;
-    saidOfArm_ = arm;
-    said_ = doing;
-    if (!isNews) return;
-    if (editor_.notice.text == saidWords_) editor_.notice = {};
-    if (!now) return;
+    said_ = {arm, doingOf(arm), notice.text};
+}
+
+void Grabber::sayWhyNot(const std::string& why) { say({why, true}); }
+
+void Grabber::clearOutdatedWords() {
+    if (said_.words.empty() || doingOf(said_.arm) == said_.during) return;
+    if (editor_.notice.text == said_.words) editor_.notice = {};
+    said_ = {};
+}
+
+void Grabber::sayWhatItDoes() {
+    const int arm = hand_.chosen() ? hand_.chosen()->id : 0;
+    const Grab::Doing doing = doingOf(arm), before = seen_;
+    const bool isNews = arm == seenArm_ && doing != seen_;
+    seenArm_ = arm;
+    seen_ = doing;
+    const Grabbing* const now = grabbing();
+    if (!isNews || !now) return;
     const Part* const thing = editor_.layout().find(now->thing);
     if (!thing) return;
     const Grab& grab = now->grab;
     if (doing != Grab::Doing::Nothing) {
-        editor_.notice = {wordsOnTheWay(grab, hand_.chosen()->name, thing->name), false};
+        say({wordsOnTheWay(grab, hand_.chosen()->name, thing->name), false});
     } else if (!grab.whatWentWrong().empty()) {
-        editor_.notice = {thing->name + " " + grab.whatWentWrong(), before != Grab::Doing::Holding};
+        say({thing->name + " " + grab.whatWentWrong(), before != Grab::Doing::Holding});
     } else if (grab.wasStopped()) {
-        editor_.notice = {"The grab was stopped. " + hand_.chosen()->name + " doesn't hold " + thing->name + ".", false};
+        say({"The grab was stopped. " + hand_.chosen()->name + " doesn't hold " + thing->name + ".", false});
     } else {
-        editor_.notice = {thing->name + " is put down.", false};
+        say({thing->name + " is put down.", false});
     }
-    saidWords_ = editor_.notice.text;
 }

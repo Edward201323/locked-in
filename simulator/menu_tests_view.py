@@ -3,6 +3,8 @@ import re
 import shutil
 import subprocess
 
+import cv2
+
 from camera import Eye, all_close, camera_in_gripper_axes, check_looks_from, degrees, link_poses, place_around_arm
 from menu_state import (
     check_tidy, controls, difference, labels_in_section, menu_says, menu_texts, menu_width_points, number, numbers,
@@ -601,11 +603,22 @@ def wrist_view(check, root, port):
             )
 
 
+def is_orange(red: int, green: int, blue: int) -> bool: return red > 1.25 * green and green > 1.25 * blue
+
+
 def ball_in_view(picture, state: dict) -> bool:
     (x, y), (_, height, rows) = numbers(state, "ik_ball_at"), png_pixels(picture)
     scale = height / numbers(state, "window")[1]
-    red, green, blue = rows[int(y * scale)][3 * int(x * scale):][:3]
-    return red > 1.25 * green and green > 1.25 * blue
+    return is_orange(*rows[int(y * scale)][3 * int(x * scale):][:3])
+
+
+def frames_with_ball(video, state: dict) -> tuple:
+    (x, y), film, seen = numbers(state, "ik_ball_at"), cv2.VideoCapture(str(video)), []
+    while (frame := film.read())[0]:
+        scale = frame[1].shape[0] / numbers(state, "window")[1]
+        blue, green, red = (int(part) for part in frame[1][int(y * scale), int(x * scale)])
+        seen.append(is_orange(red, green, blue))
+    return sum(seen), len(seen)
 
 
 def ball_from_the_wrist(check, root, port):
@@ -653,6 +666,9 @@ def ball_from_the_wrist(check, root, port):
         [run[name]["ik_shown"] for name in ("after_pictures", "filming", "filmed")],
         ["1", "0", "1"],
     )
+    videos = sorted((folder / "videos").glob("*.mp4"))
+    with_ball, frames = frames_with_ball(videos[0], state) if videos else (0, 0)
+    check("no picture of the saved video has the ball", len(videos) == 1 and frames > 10 and with_ball == 0, (with_ball, frames))
     check(
         "the mouse can't drag it from there, as the camera would go along",
         run["pulled"]["ik_grabbed"] == "0" and run["pulled"]["slider_goal"] == state["slider_goal"],

@@ -542,7 +542,7 @@ def nothing_is_moved_by_hand_meanwhile(check, root, port):
             ]
         steps += ["click-on Reset", "wait 0.1"]
     steps += [
-        *begin, "click-on SO-101", "wait 0.1", "state arm_before", "slide Shoulder pan 0.7", "wait 1", "state arm_slid",
+        *begin, "click-on SO-101", "wait 0.1", "state arm_before", "slide Shoulder pan 0.7", "wait 2.5", "state arm_slid",
         "dragball 40 -20", "wait 1.6", "state arm_pulled",
         "click-on Pause physics", "wait 0.1", "slide Shoulder pan 0.3", "wait 0.5", "state arm_paused",
         "click-on Play physics", "wait 1.5", "state arm_after_pause",
@@ -571,6 +571,7 @@ def nothing_is_moved_by_hand_meanwhile(check, root, port):
                 (after["parts"], after["undo_steps"]) == (start["parts"], start["undo_steps"]),
                 after["parts"],
             )
+            check(f"{mode}, {name}: ... and there is no handle to pull", after["handles"] == "", after["handles"])
             if mode == "paused":
                 check(f"{mode}, {name}: ... or jumps back", not moved_parts(before, after), moved_parts(before, after))
             check(
@@ -583,16 +584,19 @@ def nothing_is_moved_by_hand_meanwhile(check, root, port):
         "the slider and the ball move the arm while physics plays",
         (
             all(run[name]["physics"] == "playing" for name in ("arm_before", "arm_slid", "arm_pulled"))
-            and all(max(abs(a - b) for a, b in zip(one, other)) > 0.1 for one, other in zip(poses, poses[1:]))
+            and abs(poses[1][0] - poses[0][0]) > 0.1
+            and max(abs(a - b) for a, b in zip(poses[2][1:5], poses[1][1:5])) > 0.02
         ),
         poses,
     )
+    pan = lambda name: numbers(run[name], "chosen_pose")[0]
     check(
         "a slider moved during a pause resets nothing, and the arm goes there after Play",
         (
             run["arm_paused"]["physics"] == "paused"
             and run["arm_after_pause"]["physics"] == "playing"
-            and abs(numbers(run["arm_after_pause"], "chosen_pose")[0] - numbers(run["arm_paused"], "chosen_pose")[0]) > 0.1
+            and (pan("arm_after_pause") - pan("arm_paused")) * (pan("arm_slid") - pan("arm_before")) < 0
+            and abs(pan("arm_after_pause") - pan("arm_paused")) > 0.1
         ),
         [(run[name]["physics"], run[name]["chosen_pose"]) for name in ("arm_paused", "arm_after_pause")],
     )

@@ -188,7 +188,7 @@ void drawArmActions(Column& column, PageContext& context) {
         if (grabber.isAtWork()) {
             grabber.stop();
         } else if (!whyNot.empty()) {
-            controls.editor.notice = {whyNot, true};
+            grabber.sayWhyNot(whyNot);
         } else if (wouldLetGo) {
             grabber.letGo();
         } else {

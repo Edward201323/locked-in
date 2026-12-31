@@ -30,6 +30,7 @@ const double kMetresPerSecond = 0.06;
 const double kLongestWaitSeconds = 1.2;
 const double kSureAfterSeconds = 0.25;
 const double kLeastNewtons = 0.05;
+const double kSlippedAwayMetres = 0.002;
 
 double smooth(double share) {
     share = std::clamp(share, 0.0, 1.0);
@@ -535,7 +536,13 @@ void Grab::stop(const GrabScene& scene) {
     wasStopped_ = true;
     whatWentWrong_.clear();
     doing_ = isCarried(scene) ? Doing::Holding : Doing::Nothing;
+    heldAt_ = thingSeenFromGripper(scene);
     otherwiseSeconds_ = 0;
+}
+
+Vec3 Grab::thingSeenFromGripper(const GrabScene& scene) const {
+    const physics::Pose gripper = scene.world.pose(scene.arm.bodyOfLink[arm_.gripperLink]);
+    return (physics::inverseOf(gripper) * scene.world.pose(scene.thing)).position;
 }
 
 void Grab::noticeWhetherItIsHeld(const GrabScene& scene) {
@@ -544,7 +551,9 @@ void Grab::noticeWhetherItIsHeld(const GrabScene& scene) {
     if (!shouldBeHeld && !(wasStopped_ && legs_.empty())) return;
     const bool isAsSaid = shouldBeHeld ? isPressedByFingers(scene) : !isCarried(scene);
     otherwiseSeconds_ = isAsSaid ? 0 : otherwiseSeconds_ + kStep;
-    if (otherwiseSeconds_ <= kSureAfterSeconds) return;
+    if (shouldBeHeld && isAsSaid) heldAt_ = thingSeenFromGripper(scene);
+    const bool hasSlippedAway = shouldBeHeld && !isAsSaid && length(thingSeenFromGripper(scene) - heldAt_) > kSlippedAwayMetres;
+    if (!hasSlippedAway && otherwiseSeconds_ <= kSureAfterSeconds) return;
     otherwiseSeconds_ = 0;
     legs_.clear();
     doing_ = shouldBeHeld ? Doing::Nothing : Doing::Holding;
@@ -622,6 +631,7 @@ void Grab::legIsDone(const GrabScene& scene) {
             doing_ = Doing::Holding;
             whatWentWrong_.clear();
             otherwiseSeconds_ = 0;
+            heldAt_ = thingSeenFromGripper(scene);
             return;
         }
         case Doing::TurningDown:

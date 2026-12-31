@@ -134,10 +134,7 @@ bool isPressed(Ui& ui, const ThingButton& button, double left, double top, doubl
 
 void press(const ThingButton& button, const Part& part, MenuState& menu, SceneControls& controls) {
     SceneEditor& editor = controls.editor;
-    if (!button.whyNot.empty()) {
-        editor.notice = {button.whyNot, true};
-        return;
-    }
+    if (!button.whyNot.empty()) return controls.grabber.sayWhyNot(button.whyNot);
     switch (button.action) {
         case ThingButton::Action::Grab:
             return beginGrab(menu, controls, part);
