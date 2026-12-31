@@ -315,7 +315,8 @@ kernel void previewExpose(uint2 at [[thread_position_in_grid]],
     float3 matteColor = float3(0.0f);
     bool isTranslucent = false;
     const bool isOfMetal = hitsThing && firstPlacement->look.kind == kBrushedMetal;
-    const bool hasPrintLines = hitsThing && firstPlacement->look.kind == kPrinted;
+    const bool hasPrintLines =
+        hitsThing && (firstPlacement->look.kind == kPrinted || firstPlacement->look.kind == kPrintedThing);
     for (uint part = 0; part < 2u * samples; ++part) {
         const bool isMatte = part % 2u == 0u && !isOfMetal;
         const uint seed = preview.seed + (part % 2u == 0u ? 0u : kSeedStepOfShine);
