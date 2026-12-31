@@ -8,14 +8,16 @@ import sys
 
 import numpy as np
 
+import check_fk
 from camera import FIELD_OF_VIEW_DEGREES, Eye, link_poses
 from menu_state import number, numbers
-from menu_steps import NEW_WORLD, WAIT_FOR_CAMERA, open_world
+from menu_steps import NEW_WORLD, PICK_ARM, WAIT_FOR_CAMERA, open_world
+from menu_tests_view import ball_in_view
 from pictures import png_pixels, png_size
-from scene_files import TABLE_XML, open_and_wait, write_scene
+from scene_files import TABLE_TOP_METRES, TABLE_XML, open_and_wait, places, write_scene
 from simulator_run import STUDIO_STYLE, chosen_scenarios, make_folder, run_in_turns, simulate
 from test_play_arm import ON_SCREEN_ONLY
-from test_play_loose import lean_degrees_of, link_in_room, robot_xml
+from test_play_loose import FOLDED_JOINTS, base_pose, lean_degrees_of, link_in_room, robot_xml
 
 SMALL = ["--size", 800, 500]
 WAIT_UNTIL_TRACED = "wait-for traced done 60"
@@ -27,6 +29,11 @@ TIP, GRIPPER = "gripper_frame_link", "gripper_link"
 SAVED = re.compile(r"^Saved (\S+?\.png)(?: with f/(\d), in focus at ([\d.]+) m, drawn in ([\d.]+) s)?$", re.MULTILINE)
 
 
+def pixels_of(path: pathlib.Path) -> np.ndarray:
+    wide, high, rows = png_pixels(path)
+    return np.frombuffer(b"".join(rows), np.uint8).reshape(high, wide, 3).astype(float)
+
+
 class Saved:
     def __init__(self, path, f_number, focus, seconds):
         self.path, self.f_number = pathlib.Path(path), int(f_number) if f_number else None
@@ -34,9 +41,7 @@ class Saved:
 
     def __repr__(self): return f"{self.path.name} f/{self.f_number} at {self.focus_metres} m"
 
-    def pixels(self) -> np.ndarray:
-        wide, high, rows = png_pixels(self.path)
-        return np.frombuffer(b"".join(rows), np.uint8).reshape(high, wide, 3).astype(float)
+    def pixels(self) -> np.ndarray: return pixels_of(self.path)
 
 
 def saved_by(run) -> list[Saved]: return [Saved(*found) for found in SAVED.findall(run.out)]
@@ -60,6 +65,9 @@ def all_files_are_there(check, run, saved: list[Saved]) -> None:
     check("every saved picture is a file of its own", len(files) == len(saved) == len({s.path for s in saved}), saved)
 
 
+WORDS_AT_TOP_POINTS, AXES_POINTS = 50, 110
+
+
 def sharp_until_asked(check, root, port):
     folder = make_folder(root, "sharp", {})
     run = simulate(folder, port, [
@@ -80,18 +88,21 @@ def sharp_until_asked(check, root, port):
     check.equal("sharp pictures and those of the whole window go no new way", [s.f_number for s in saved], [None] * 3)
     if len(saved) != 3: return
     check("a sharp picture is saved at once", run["at_once"]["pictures_being_drawn"] == "0", "")
-    wide, high, whole = png_pixels(folder / "window.png")
-    view_wide, view_high, view = png_pixels(saved[0].path)
-    between = slice(high // 8, high * 3 // 4)
+    window, sharp = pixels_of(folder / "window.png"), saved[0].pixels()
+    high, scale = window.shape[0], window.shape[0] / numbers(run["start"], "window")[1]
+    view = window[:, :int(number(run["start"], "view_width") * scale)]
+    without_words = np.ones((high, view.shape[1]), bool)
+    without_words[:int(WORDS_AT_TOP_POINTS * scale)] = False
+    without_words[-int(AXES_POINTS * scale):, :int(AXES_POINTS * scale)] = False
     check(
         "the sharp picture is what the window shows, to the last bit",
-        view_high == high and [row[:3 * view_wide] for row in whole[between]] == view[between],
-        (wide, view_wide),
+        sharp.shape == view.shape and (sharp == view)[without_words].all(),
+        (sharp.shape, view.shape),
     )
     check("... also after another lens was picked", saved[0].path.read_bytes() == saved[1].path.read_bytes(), "")
     check(
         "Shift-P saves the window as it is, whatever the lens",
-        png_pixels(saved[2].path)[2][between] == png_pixels(folder / "window_f4.png")[2][between]
+        (saved[2].pixels() == pixels_of(folder / "window_f4.png"))[int(WORDS_AT_TOP_POINTS * scale):].all()
         and run["whole"]["pictures_being_drawn"] == "0",
         "",
     )
@@ -113,16 +124,15 @@ def soft_behind_the_gripper(check, root, port):
     run = simulate(folder, port, [
         POSES["low"], *OPEN_VIEW_PAGE, WAIT_UNTIL_TRACED, "state near", "key p", "wait 0.3",
         "click-on f/8", "wait 0.1", "key p", "wait 0.1", WAIT_UNTIL_SAVED,
-        "click-on f/4", "wait 0.1", "key p", "wait 0.1", "state drawing", WAIT_UNTIL_SAVED, "wait 0.1", "state after",
+        "click-on f/4", "wait 0.1", "key p", "wait 0.1", WAIT_UNTIL_SAVED, "wait 0.1", "state after",
         "quit",
     ], [*SMALL, *camera])
     check.ran_clean(run)
     saved = saved_by(run)
     all_files_are_there(check, run, saved)
     if not check.equal("one picture is saved for each lens", [s.f_number for s in saved], [None, 8, 4]): return
-    check("the window says that it draws", run["drawing"]["toast"] == "Drawing the picture with f/4...", run["drawing"]["toast"])
     check(
-        "... and when it has saved it",
+        "the window says when it has saved it",
         run["after"]["toast"] == f"Saved screenshots/{saved[-1].path.name}",
         run["after"]["toast"],
     )
@@ -144,6 +154,72 @@ def soft_behind_the_gripper(check, root, port):
     check("the gripper stays as sharp as in the sharp picture", min(gripper[1:]) > 0.9 * gripper[0], seen)
     check("the grain of the table behind it gets softer, and more so at f/4", behind[2] < 0.85 * behind[1] < 0.7 * behind[0], seen)
     check("... and further behind it is gone with both", max(far_behind[1:]) < 0.55 * far_behind[0], seen)
+
+
+def sharp_where_it_says(check, root, port):
+    folder = make_folder(root, "says", {})
+    steps = [*OPEN_VIEW_PAGE, "key 1", WAIT_FOR_CAMERA]
+    for pose in ("low", "aside"):
+        steps += [POSES[pose], "wait 0.5", WAIT_UNTIL_TRACED, f"state {pose}", "click-on Sharp", "key p", "wait 0.2",
+                  "click-on f/4", "key p", "wait 0.1", WAIT_UNTIL_SAVED]
+    run = simulate(folder, port, [*steps, "quit"], SMALL)
+    check.ran_clean(run)
+    saved = saved_by(run)
+    if not check.equal("each click saved a picture", [s.f_number for s in saved], [None, 4, None, 4]): return
+    for n, pose in enumerate(("low", "aside")):
+        sharp, soft = (each.pixels() for each in saved[2 * n:2 * n + 2])
+        state, scale = run[pose], sharp.shape[0] / numbers(run[pose], "window")[1]
+        spot = [scale * v for v in Eye(state).on_screen(100 * link_poses(state)[GRIPPER][:3, 3])]
+        detail = [fine_detail(picture, *spot, int(20 * scale)) for picture in (sharp, soft)]
+        check(f"{pose}: a metre away the gripper is as sharp as without the lens", detail[1] > 0.85 * detail[0], detail)
+
+
+def other_arm_or_the_middle(check, root, port):
+    folder = make_folder(root, "others", {})
+    behind_the_camera = robot_xml(x=0.9, y=-2.0)
+    write_scene(folder, "two", [], usual=(behind_the_camera, robot_xml("Other", joints=FOLDED_JOINTS), TABLE_XML))
+    write_scene(folder, "one", [], usual=(behind_the_camera, TABLE_XML))
+    steps = []
+    for world in ("two", "one"):
+        steps += [*open_and_wait(world), *OPEN_VIEW_PAGE, "click-on f/8", "key tab", "wait 0.3", f"state {world}", "key p",
+                  "wait 0.1", WAIT_UNTIL_SAVED, "key tab", "wait 0.2"]
+    run = simulate(folder, port, [*steps, "quit"], [*SMALL, *FEW_SAMPLES])
+    check.ran_clean(run)
+    saved = saved_by(run)
+    if not check.equal("each click saved a picture", [s.f_number for s in saved], [8, 8]): return
+    state = run["two"]
+    *turns, gripper = map(float, dict(one.split(":") for one in state["arm_poses"].split("|"))["Other"].split())
+    links = check_fk.link_poses([*np.degrees(turns), gripper])
+    depths = [depth_of(state, (base_pose(state, "Other") @ links[link])[:3, 3]) for link in (TIP, GRIPPER)]
+    check(
+        "with the first arm behind the camera, the other arm's gripper is in focus",
+        any(depth - GRIPPER_SIZE_METRES < saved[0].focus_metres < depth + 0.002 for depth in depths),
+        f"{saved[0].focus_metres} m, tip and gripper at {np.round(depths, 4)} m",
+    )
+    eye = Eye(run["one"])
+    table = (places(run["one"])["table"].z + TABLE_TOP_METRES) * 100
+    to_table = (table - eye.at[2]) / eye.forward[2] / 100
+    check(
+        "without a gripper in the picture, the table in the middle is in focus",
+        0.93 * to_table < saved[1].focus_metres < 1.001 * to_table,
+        f"{saved[1].focus_metres} m, the table in the middle {to_table:.4f} m",
+    )
+
+
+def without_the_ball(check, root, port):
+    folder = make_folder(root, "ball", {})
+    run = simulate(folder, port, [
+        *OPEN_VIEW_PAGE, "click-on f/8", *PICK_ARM, "pose 0 0 0 70 0 0.9", "wait 0.4", "state shown", "shot shown", "key p",
+        "wait 0.1", WAIT_UNTIL_SAVED, "quit",
+    ], [*SMALL, *FEW_SAMPLES])
+    check.ran_clean(run)
+    saved, state = saved_by(run), run["shown"]
+    check("the gripper's ball is in the window", state["ik_shown"] == "1" and ball_in_view(folder / "shown.png", state), "")
+    check(
+        "... and not in the picture",
+        [s.f_number for s in saved] == [8] and not ball_in_view(saved[0].path, state),
+        saved,
+    )
 
 
 def focus_goes_with_the_gripper(check, root, port):
@@ -181,7 +257,8 @@ def loose_arm(check, root, port):
     write_scene(folder, "loose", [robot_xml(anchored=False)], usual=(TABLE_XML,))
     run = simulate(folder, port, [
         *open_and_wait("loose"), *ON_SCREEN_ONLY, STRETCHED_FORWARD, *OPEN_VIEW_PAGE, "click-on f/4", "wait 0.4",
-        "click-on Play physics", "wait 2.5", "click-on Pause physics", "key 1", WAIT_FOR_CAMERA, "key tab", "wait 0.3", "state tipped", "key p", "wait 0.1",
+        "click-on Play physics", "wait 2.5", "click-on Pause physics", "key 1", WAIT_FOR_CAMERA, "key tab", "wait 0.3",
+        "state tipped", "key p", "wait 0.1",
         WAIT_UNTIL_SAVED, "quit",
     ], [*SMALL, *FEW_SAMPLES])
     check.ran_clean(run)
@@ -205,27 +282,30 @@ def moment_of_the_click(check, root, port):
     ]
     run = simulate(folder, port, [
         *get_ready, "state still", "key p", "wait 0.1", WAIT_UNTIL_SAVED,
-        "key p", POSES["aside"], "state drawing", "key 2", "wait 0.1", WAIT_UNTIL_SAVED,
-        "key 1", WAIT_FOR_CAMERA, "wait 0.2", "key p", "wait 0.1", WAIT_UNTIL_SAVED, POSES["low"], "wait 0.6",
-        "key p", *NEW_WORLD, "wait 0.1", WAIT_UNTIL_SAVED, "state new_world", "quit",
+        POSES["aside"], "wait 0.6", "key p", "wait 0.1", WAIT_UNTIL_SAVED, POSES["low"], "wait 0.6",
+        "key p", POSES["aside"], "wait 0.6", "key p", "state both_wait", POSES["back"], "key 2", *NEW_WORLD, "wait 0.1",
+        "state new_world", WAIT_UNTIL_SAVED, "quit",
     ], [*SMALL, *MANY_SAMPLES])
     check.ran_clean(run)
     saved = saved_by(run)
     if not check.equal("each click saved a picture", len(saved), 4): return
-    check("the arm moved on while the picture was drawn", run["drawing"]["pictures_being_drawn"] == "1", "")
-    still, while_moving, elsewhere, then_new_world = (each.pixels() for each in saved)
+    check.equal(
+        "the first was still being drawn when all had changed",
+        [run[name]["pictures_being_drawn"] for name in ("both_wait", "new_world")],
+        ["2", "2"],
+    )
+    check("the window says that it draws", run["both_wait"]["toast"] == "Drawing the picture with f/8...", run["both_wait"]["toast"])
+    check("the world is another", run["new_world"]["parts"] != run["still"]["parts"], run["new_world"]["parts"])
+    low, aside, low_while_moving, aside_that_waited = (each.pixels() for each in saved)
     apart = lambda a, b: float(np.abs(a - b).mean())
-    check("the arm elsewhere gives another picture", apart(still, elsewhere) > 1, apart(still, elsewhere))
+    check("another pose gives another picture", apart(low, aside) > 1, apart(low, aside))
     check(
-        "the picture is of the moment of the click, though arm and camera moved on",
-        apart(still, while_moving) < 0.05,
-        apart(still, while_moving),
+        "a picture is of the moment of the click, though arm, camera and world changed while it was drawn",
+        apart(low, low_while_moving) < 0.05,
+        apart(low, low_while_moving),
     )
-    check(
-        "... and though the world was left",
-        apart(still, then_new_world) < 0.05 and run["new_world"]["parts"] != run["still"]["parts"],
-        (apart(still, then_new_world), run["new_world"]["parts"]),
-    )
+    check("... also one that had to wait for the picture before it", apart(aside, aside_that_waited) < 0.05,
+          apart(aside, aside_that_waited))
 
 
 def many_clicks(check, root, port):
@@ -290,23 +370,23 @@ def in_any_order(check, root, port):
             steps.append(f"click-on {action}")
         elif action == "picture":
             wanted.append(None if stays_sharp else lens)
-            steps.append("key p")
+            steps += ["key p", "wait 0.1", WAIT_UNTIL_SAVED]
         elif action == "wrist or home":
             from_wrist = not from_wrist
             steps += [f"key {5 if from_wrist else 1}", WAIT_FOR_CAMERA]
         else:
             in_studio = not in_studio
             steps.append(f"click-on Style: {'Studio' if in_studio else 'Traced'}")
-    run = simulate(folder, port, [*steps, WAIT_UNTIL_SAVED, "state end", "quit"],
+    run = simulate(folder, port, [*steps, "state end", "quit"],
                    ["--size", 640, 400, "--trace-samples", 2], timeout=400)
     check.ran_clean(run)
     saved = saved_by(run)
     all_files_are_there(check, run, saved)
-    count = lambda kinds: {kind: kinds.count(kind) for kind in (None, 4)}
-    check(
-        "a picture is soft only if a lens was picked, the view free and the style Traced",
-        count([s.f_number for s in saved]) == count(wanted) and min(count(wanted).values()) > 8,
-        (count([s.f_number for s in saved]), count(wanted)),
+    check("there are many of both kinds", min(wanted.count(None), wanted.count(4)) > 8, wanted)
+    check.equal(
+        "each picture is soft only if a lens was picked, the view free and the style Traced",
+        [s.f_number for s in saved],
+        wanted,
     )
     check.equal("the lens picked last is the one still picked", run["end"]["lens"], "2" if lens else "0")
 
@@ -336,8 +416,8 @@ def says_why_it_stays_sharp(check, root, port):
 
 SCENARIOS = [
     [sharp_until_asked, sharp_in_each_new_world, says_why_it_stays_sharp],
-    [soft_behind_the_gripper, focus_goes_with_the_gripper],
-    [moment_of_the_click, loose_arm],
+    [soft_behind_the_gripper, focus_goes_with_the_gripper, sharp_where_it_says, without_the_ball],
+    [moment_of_the_click, loose_arm, other_arm_or_the_middle],
     [many_clicks, in_any_order],
 ]
 

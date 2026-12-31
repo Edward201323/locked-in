@@ -1,5 +1,7 @@
 #include "lens_tests.h"
 
+#include <array>
+
 #include "pathtracer/lens.h"
 #include "pathtracer/metal_exposure.h"
 #include "pathtracer_testing.h"
@@ -7,6 +9,7 @@
 namespace {
 
 const double kFovRadians = 38 * kTwoPi / 360;
+const double kWristFovRadians = 60 * kTwoPi / 360;
 const int kPixels = 300;
 const double kPixelsPerSlope = kPixels / 2 / std::tan(kFovRadians / 2);
 const double kFocalLengthMm = 34.8505;
@@ -75,6 +78,7 @@ double darknessAt(const Picture& picture, int x, int y) {
 
 struct Spread {
     double diameterPixels, shareInInnerHalfOfDisc;
+    std::array<double, 4> shareInQuarter;
 };
 
 Spread spreadOf(const Picture& picture, double ownRadiusPixels) {
@@ -93,17 +97,23 @@ Spread spreadOf(const Picture& picture, double ownRadiusPixels) {
     });
     const double ownSpread = ownRadiusPixels * ownRadiusPixels / 2 + 2 * kVarianceOfPixelFilter;
     const double squaredRadius = 2 * std::max(squares / all - ownSpread, 0.0);
-    double inner = 0;
+    Spread spread{2 * std::sqrt(squaredRadius), 0, {}};
     eachPixel([&](double dark, double squaredDistance) {
-        if (squaredDistance <= squaredRadius / 2) inner += dark;
+        if (squaredDistance <= squaredRadius / 2) spread.shareInInnerHalfOfDisc += dark / all;
     });
-    return {2 * std::sqrt(squaredRadius), inner / all};
+    for (int y = 0; y < picture.height; ++y) {
+        for (int x = 0; x < picture.width; ++x) {
+            spread.shareInQuarter[(x < picture.width / 2) + 2 * (y < picture.height / 2)] += darknessAt(picture, x, y) / all;
+        }
+    }
+    return spread;
 }
 
 void testRadius() {
     test("lens: as wide as that of a full-frame camera with this angle of view", [] {
         CHECK_NEAR(lensRadiusMetres(kFovRadians, 8) * 1000, 2.18, 0.005, "f/8: ");
         CHECK_NEAR(lensRadiusMetres(kFovRadians, 4) * 1000, 4.36, 0.005, "f/4: ");
+        CHECK_NEAR(lensRadiusMetres(kWristFovRadians, 8) * 1000, 1.299, 0.001, "f/8, 60 degrees: ");
     });
 }
 
@@ -121,7 +131,9 @@ void testDotBecomesDisc() {
                     const std::string where = engine.name + ("f/" + number(fNumber)) + ", dot at " + number(dot.depthMetres) + " m: ";
                     const double wanted = blurDiameterPixels(fNumber, dot.depthMetres, kFocus);
                     CHECK_NEAR(spread.diameterPixels, wanted, wanted > 0 ? 0.5 : 1, where);
-                    if (wanted > 8) CHECK_NEAR(spread.shareInInnerHalfOfDisc, 0.5, 0.08, where);
+                    if (wanted < 5) continue;
+                    CHECK_NEAR(spread.shareInInnerHalfOfDisc, 0.5, 0.08, where);
+                    for (const double share : spread.shareInQuarter) CHECK_NEAR(share, 0.25, 0.03, where);
                 }
             }
         }
