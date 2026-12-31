@@ -555,7 +555,7 @@ struct HeldByTheArm {
 
 struct PutDownHere {
     std::string said;
-    double mostDegreesInAStep = 0, movedMetres = 1;
+    double mostDegreesInAStep = 0, mostPushedDegrees = 0, leanDegrees = 90, movedMetres = 1;
 };
 
 PutDownHere putDownHere(const Part& thing) {
@@ -570,11 +570,15 @@ PutDownHere putDownHere(const Part& thing) {
         std::vector<double> now = *arm.physics.armJoints();
         now[jaw] = before[jaw];
         seen.mostDegreesInAStep = std::max(seen.mostDegreesInAStep, degreesApart(before, now));
+        std::vector<double> told = *arm.physics.jobs.jointsOf(kArmId);
+        told[jaw] = now[jaw];
+        if (arm.grab().doing() == Grab::Doing::PuttingDown) seen.mostPushedDegrees = std::max(seen.mostPushedDegrees, degreesApart(now, told));
         before = now;
         if (!put && arm.grab().doing() == Grab::Doing::Opening) put = placeOf(arm.thingAt());
     });
     letTimePass(arm.physics, 1);
     if (put) seen.movedMetres = length(placeOf(arm.thingAt()) - *put);
+    seen.leanDegrees = degreesFromUpright(arm.thingAt());
     return seen;
 }
 
@@ -931,6 +935,24 @@ void testPuttingDownWideThings() {
         CHECK_MSG(all[i].movedMetres < kStaysMetres, what[i] + ": moved " + millimetres(all[i].movedMetres) + " mm");
     }
     CHECK_MSG(puts >= 25, std::to_string(puts));
+
+    test("grab: where a finger reaches the table before a small thing does, the arm doesn't push on, and the thing stands");
+    const double kMostPushedDegrees = 5, kMostLeanDegrees = 5;
+    const double kSmall[][5] = {{12.78, 9.31, 80.3, -226.5, -44.3}, {14.45, 9.02, 186.0, -155.5, 139.1}, {14.92, 10.62, 220.3, -52.4, -68.1}, {8.26, 9.94, 278.3, -26.8, -23.6},
+                                {14.76, 10.70, 184.9, -38.0, -41.4}, {12.6, 14.9, 164.8, 75.7, -100}, {10.2, 19.35, 99.0168, -79.86356, 90}};
+    std::vector<Part> small;
+    for (const auto& [wide, high, x, y, turned] : kSmall) {
+        small.push_back(usualThing(PartShape::Cylinder, Vec3{wide, wide, high} * 0.001));
+        small.back().xMetres = 0.001 * x;
+        small.back().yMetres = 0.001 * y;
+        small.back().turnDegrees.z = turned;
+    }
+    const std::vector<PutDownHere> set = inThreads<PutDownHere>(small.size(), [&](size_t k) { return putDownHere(small[k]); });
+    for (size_t i = 0; i < set.size(); ++i) {
+        const std::string which = "cylinder " + std::to_string(i) + ": " + set[i].said;
+        CHECK_MSG(set[i].said.empty() && set[i].leanDegrees < kMostLeanDegrees, which + " leans " + std::to_string(set[i].leanDegrees) + " degrees");
+        CHECK_MSG(set[i].mostPushedDegrees < kMostPushedDegrees, which + " pushed " + std::to_string(set[i].mostPushedDegrees) + " degrees too far");
+    }
 }
 
 void testGrab() {

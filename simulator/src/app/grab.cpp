@@ -718,10 +718,11 @@ bool Grab::isPressedByFingers(const GrabScene& scene) const {
 bool Grab::isOnSomething(const GrabScene& scene) const {
     const std::vector<int> bodies = loadOf(scene).bodies;
     const auto isCarriedAlong = [&](int body) { return isOfArm(scene, body) || std::find(bodies.begin(), bodies.end(), body) != bodies.end(); };
+    const int fixedFinger = scene.arm.bodyOfLink[arm_.gripperLink], jaw = scene.arm.bodyOfLink[arm_.robot.joints[jaw_].child];
+    const auto mayTouch = [&](int body) { return body == scene.thing || body == fixedFinger || body == jaw; };
     double newtons = 0;
     for (const physics::PressedPoint& point : scene.world.pressedPoints()) {
-        if (point.bodyA != scene.thing && point.bodyB != scene.thing) continue;
-        if (!isCarriedAlong(point.bodyA) || !isCarriedAlong(point.bodyB)) newtons += point.normalNewtons;
+        if ((mayTouch(point.bodyA) && !isCarriedAlong(point.bodyB)) || (mayTouch(point.bodyB) && !isCarriedAlong(point.bodyA))) newtons += point.normalNewtons;
     }
     return newtons > kLeastNewtons;
 }
@@ -737,7 +738,8 @@ bool Grab::isCarried(const GrabScene& scene) const {
 }
 
 void Grab::learnSag(const GrabScene& scene, const std::vector<double>& before) {
-    const double kSeconds = 0.15, kSlowRadiansPerSecond = 16 * kRadiansPerDegree;
+    const bool isAwayFromTheTable = doing_ == Doing::GoingThere || doing_ == Doing::Lifting;
+    const double kSeconds = 0.15, kSlowRadiansPerSecond = (isAwayFromTheTable ? 16 : 4) * kRadiansPerDegree;
     if (doing_ == Doing::Closing || doing_ == Doing::Opening) return;
     for (const IkJoint& joint : chain_) {
         const int k = joint.jointIndex;
