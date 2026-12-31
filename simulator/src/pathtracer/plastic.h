@@ -10,6 +10,11 @@ inline float3 scatterAlbedoFor(float3 color) {
     return vec3(1.0f - exp(exponent.x), 1.0f - exp(exponent.y), 1.0f - exp(exponent.z));
 }
 
+inline float freePathWithPigment(float3 scatterAlbedo) {
+    const float kMetresBetweenScatterings = 0.000605f, kLeastShareThatScatters = 0.1f;
+    return kMetresBetweenScatterings * max(luminance(scatterAlbedo), kLeastShareThatScatters);
+}
+
 inline float fractionDiffusingToEnd(float attenuationPerFreePath, float toThisEnd, float toOtherEnd) {
     const float leftAtThisEnd = exp(attenuationPerFreePath * (-toThisEnd));
     const float leftAfterOtherEndAndBack = exp(attenuationPerFreePath * (-2.0f * toOtherEnd));
