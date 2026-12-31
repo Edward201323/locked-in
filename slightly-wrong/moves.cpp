@@ -162,10 +162,10 @@ Move recordedMove(const std::filesystem::path& file) {
     }
     Part& thing = *move.subject.layout.find(move.subject.thing);
     thing.isAnchored = number("anchored") != 0;
-    if (move.what == What::Open) move.wanted /= formOf(thing).highest;
     if (move.what == What::Push) {
         move.pushedBy = {number("push_x"), number("push_y"), 0};
         move.besideMetres = number("beside");
+        move.beginsAtSeconds = number("begins");
     }
     const auto recorded = RecordedMoves::from(file.string(), program().arm);
     if (!recorded) {

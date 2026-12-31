@@ -111,6 +111,7 @@ Trial::Trial(const Subject& subject, const Errors& errors)
     if (subject_.other) otherBody_ = bodies_.bodyOfPart.at(*subject_.other);
     if (isOpenable(thing)) handle_ = physics::openable(formOf(thing), physicsOf(thing), thing.opening.moves).handle;
     makeWrong(errors);
+    if (isOpenable(thing)) run_.fullyOpen = formOf(thing).highest;
     run_.begin = now();
     shareBefore_ = run_.begin.share;
 }
@@ -147,10 +148,14 @@ void Trial::step(const Joints& lead) {
     bodies_.world.step();
     if (film_) film_->stepIsDone();
 
-    run_.mostArmOnThingNewtons = std::max(run_.mostArmOnThingNewtons, armOnThingNewtons());
+    const double newtons = armOnThingNewtons();
+    run_.mostArmOnThingNewtons = std::max(run_.mostArmOnThingNewtons, newtons);
+    if (newtons > 0 && !run_.firstTouchSeconds) run_.firstTouchSeconds = steps_ * kStep;
     if (moving_) {
         const double share = moving_->shareIn(bodies_.world);
-        run_.mostShare = std::max(run_.mostShare, share);
+        if (share > run_.mostShare) run_.mostShare = share, run_.stepOfMostShare = steps_;
+        const Part& thing = *subject_.layout.find(subject_.thing);
+        run_.stepsOn += isControl(thing) && isOnAt(thing, share);
         run_.endShareSpeed = (share - shareBefore_) / kStep;
         shareBefore_ = share;
     }

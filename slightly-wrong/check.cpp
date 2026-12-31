@@ -54,6 +54,16 @@ void everyMoveWorksWhenNothingIsWrong(Checks& checks, const std::vector<Planned>
             if (!verdict.hasWorked) std::printf("LEFT OUT  %s, %s: does not work when nothing is wrong: %s. %s\n", verdict.move.c_str(), one.move.thing.c_str(), verdict.how.c_str(), one.move.trouble.c_str());
         }
     }
+    const std::map<std::string, int> meant{
+        {"take", 30}, {"take and put back", 20}, {"stack", 4}, {"press a button", 4}, {"open a lid", 2}, {"open a door", 2}, {"open a drawer", 2},
+        {"flip a switch on", 3}, {"flip a switch off", 3}, {"turn a knob", 3}, {"turn a knob back", 3},
+        {"push at the middle", 1}, {"push 10 mm beside the middle", 1}, {"push 15 mm beside the middle", 1},
+    };
+    for (const auto& [move, least] : meant) checks.hold(worked[move].second >= least, move + ": at least " + std::to_string(least) + " things are there");
+    for (const Planned& one : moves) {
+        if (one.move.what != What::Push) continue;
+        checks.hold(one.right.firstTouchSeconds.value_or(0) >= one.move.beginsAtSeconds, one.move.name + ": the hand first touches the block when the push has begun");
+    }
     for (const auto& [move, count] : worked) {
         const auto [good, all] = count;
         checks.hold(good > 0, "nothing wrong: " + move + " works with " + std::to_string(good) + " of " + std::to_string(all) + " things");
@@ -109,6 +119,115 @@ void everyErrorReachesEveryMove(Checks& checks, const std::vector<Planned>& move
     std::printf("\n");
 }
 
+using Spoil = std::function<void(Run&)>;
+struct Spoilt {
+    What what;
+    const char* how;
+    Spoil spoil;
+};
+
+physics::Pose movedAside(physics::Pose pose, double metres) {
+    pose.position.x += metres;
+    return pose;
+}
+
+physics::Pose raised(physics::Pose pose, double metres) {
+    pose.position.z += metres;
+    return pose;
+}
+
+physics::Pose knockedOver(physics::Pose pose) {
+    pose.turn = physics::Quat{M_SQRT1_2, M_SQRT1_2, 0, 0} * pose.turn;
+    return pose;
+}
+
+const std::vector<Spoilt> kSpoilt{
+    {What::Take, "the gripper never touches it", [](Run& run) { run.held->thing = run.begin.thing, run.mostArmOnThingNewtons = 0; }},
+    {What::Take, "touched but left where it was", [](Run& run) { run.held->thing = run.begin.thing; }},
+    {What::Take, "pushed away or dropped before it was up", [](Run& run) { run.held->thing = movedAside(run.begin.thing, 0.05); }},
+    {What::Take, "not upright at the end", [](Run& run) { run.end.thing = knockedOver(run.end.thing); }},
+    {What::Take, "does not end on the table", [](Run& run) { run.end.thing = raised(run.end.thing, 0.02); }},
+    {What::Take, "ends more than 10 mm away", [](Run& run) { run.end.thing = movedAside(run.end.thing, 0.011); }},
+    {What::Stack, "the lower block is knocked over", [](Run& run) { run.end.other = knockedOver(run.end.other); }},
+    {What::Stack, "not on the lower block at the end", [](Run& run) { run.thingTouchesOther = false; }},
+    {What::Stack, "ends more than 10 mm away", [](Run& run) { run.end.thing = movedAside(run.end.thing, 0.011); }},
+    {What::Push, "knocked over", [](Run& run) { run.end.thing = knockedOver(run.end.thing); }},
+    {What::Push, "pushed less than half of the way", [](Run& run) { run.end.thing = movedAside(run.begin.thing, 0.029); }},
+    {What::Push, "ends more than 10 mm away", [](Run& run) { run.end.thing = movedAside(run.end.thing, 0.02); }},
+    {What::Open, "stays shut", [](Run& run) { run.mostShare = run.end.share = 0; }},
+    {What::Open, "opened, but not far enough", [](Run& run) { run.mostShare *= 0.5; }},
+    {What::Open, "opened, but not far enough", [](Run& run) { run.fullyOpen *= 0.5; }},
+    {What::Open, "opened too far", [](Run& run) { run.mostShare *= 2; }},
+    {What::Open, "falls shut again", [](Run& run) { run.end.share = 0; }},
+    {What::Open, "still moving at the end", [](Run& run) { run.endShareSpeed = -0.01; }},
+    {What::Open, "opened, but not by the handle", [](Run& run) { for (Moment& moment : run.moments) moment.handleFromFingertipsMetres += 0.03; }},
+    {What::Press, "touched, but not pressed", [](Run& run) { run.mostShare = 0; }},
+    {What::Press, "pressed, but not far enough", [](Run& run) { run.mostShare = 0.2; }},
+    {What::Press, "on, but too shortly", [](Run& run) { run.stepsOn = stepsIn(0.29); }},
+    {What::Press, "does not spring back", [](Run& run) { run.end.share = 1; }},
+    {What::Flip, "stays on its side", [](Run& run) { for (Moment& moment : run.moments) moment.share = run.begin.share; run.end.share = run.begin.share; }},
+    {What::Flip, "flips back", [](Run& run) { run.end.share = run.begin.share; }},
+    {What::Flip, "flips to and fro", [](Run& run) { run.moments[run.moments.size() - 5].share = run.begin.share; }},
+    {What::Turn, "touched, but not turned", [](Run& run) { run.end.share = run.begin.share; }},
+    {What::Turn, "turned too little", [](Run& run) { run.end.share = run.begin.share + 0.8 * (run.end.share - run.begin.share); }},
+    {What::Turn, "turned too far", [](Run& run) { run.end.share = run.begin.share + 1.2 * (run.end.share - run.begin.share); }},
+};
+
+void everyFailureIsSeen(Checks& checks, const std::vector<Planned>& moves) {
+    for (const Spoilt& spoilt : kSpoilt) {
+        int seen = 0, all = 0;
+        for (const Planned& one : moves) {
+            const Verdict right = judge(one.move, one.right, one.right).back();
+            if (one.move.what != spoilt.what || !right.hasWorked || (one.move.what == What::Take && right.move == "take")) continue;
+            Run run = one.right;
+            spoilt.spoil(run);
+            const Verdict verdict = judge(one.move, one.right, run).back();
+            ++all, seen += !verdict.hasWorked && verdict.how == spoilt.how;
+        }
+        checks.hold(all > 0 && seen == all, std::string("a good run spoilt so that it reads \"") + spoilt.how + "\" is seen " + std::to_string(seen) + " of " + std::to_string(all) + " times");
+    }
+}
+
+// The sizes stand here once more, as prompt and logs give them, so that a slip in errors.cpp shows.
+void errorsAreAsLargeAsTheyShouldBe(Checks& checks) {
+    const std::vector<Draw> many = draws(1, 20000);
+    const auto spread = [&](const char* name, Kind kind, const PerJoint& zeros, double meant, const std::function<double(const Errors&)>& valueOf) {
+        double sum = 0, squares = 0;
+        for (const Draw& draw : many) {
+            const double value = valueOf(errorsOf(draw, {kind}, zeros));
+            sum += value, squares += value * value;
+        }
+        const double mean = sum / many.size(), sd = std::sqrt(squares / many.size() - mean * mean);
+        checks.hold(std::fabs(sd - meant) <= 0.03 * meant && std::fabs(mean) <= 0.03 * meant + 1e-12, std::string(name) + ": 1 sd is " + std::to_string(sd) + ", meant " + std::to_string(meant));
+    };
+    const auto between = [&](const char* name, Kind kind, double least, double most, const std::function<double(const Errors&)>& valueOf) {
+        double low = 1e9, high = -1e9;
+        for (const Draw& draw : many) {
+            const double value = valueOf(errorsOf(draw, {kind}, kZerosToday));
+            low = std::min(low, value), high = std::max(high, value);
+        }
+        const double slack = 0.01 * (most - least);
+        checks.hold(low >= least - 1e-12 && low < least + slack && high <= most + 1e-12 && high > most - slack, std::string(name) + ": from " + std::to_string(low) + " to " + std::to_string(high));
+    };
+    const PerJoint today{1.8, 3, 3, 5, 15, 0}, after{1.8, 1.7, 0.6, 0.9, 15, 0}, rest{0.23, 0.61, 0.56, 0.46, 0.23, 0.18};
+    for (int k = 0; k < kJointCount; ++k) {
+        const auto ofJoint = [k](const Errors& errors) { return errors.armOffDegrees[k]; };
+        const std::string joint = kStreamedJointNames[k];
+        spread(("zero today, " + joint).c_str(), Kind::Zeros, kZerosToday, today[k], ofJoint);
+        spread(("zero after feature 1, " + joint).c_str(), Kind::Zeros, kZerosAfterFeature1, after[k], ofJoint);
+        spread(("rest, " + joint).c_str(), Kind::Rest, kZerosToday, rest[k], ofJoint);
+    }
+    spread("place, x in metres", Kind::Place, kZerosToday, 0.003, [](const Errors& errors) { return errors.moveXMetres; });
+    spread("place, y in metres", Kind::Place, kZerosToday, 0.003, [](const Errors& errors) { return errors.moveYMetres; });
+    spread("turn in degrees", Kind::Place, kZerosToday, 5, [](const Errors& errors) { return errors.turnDegrees; });
+    spread("table in metres", Kind::Table, kZerosToday, 0.0018, [](const Errors& errors) { return errors.tableUpMetres; });
+    spread("width in metres", Kind::Width, kZerosToday, 0.001, [](const Errors& errors) { return errors.widerMetres; });
+    spread("jaw's zero in degrees", Kind::JawZero, kZerosToday, 1.5, [](const Errors& errors) { return errors.armOffDegrees[kGripper]; });
+    between("friction on plastic", Kind::Friction, 0.12, 0.38, [](const Errors& errors) { return errors.frictionOnPlastic; });
+    between("times the weight", Kind::Weight, 0.5, 2, [](const Errors& errors) { return errors.weightTimes; });
+    between("times the squeeze", Kind::Squeeze, 0.2, 1, [](const Errors& errors) { return errors.squeezeTimes; });
+}
+
 void sameSeedGivesSameRows(Checks& checks, const std::vector<Planned>& moves) {
     const auto lines = [&] {
         std::string all;
@@ -148,7 +267,9 @@ bool check(const std::string& movesFolder) {
     Checks checks;
     const std::vector<Planned> moves = planned(movesFolder, "");
     everyMoveWorksWhenNothingIsWrong(checks, moves);
+    everyFailureIsSeen(checks, moves);
     movesFailWhenTheThingIsElsewhere(checks, moves);
+    errorsAreAsLargeAsTheyShouldBe(checks);
     everyErrorReachesEveryMove(checks, moves);
     sameSeedGivesSameRows(checks, moves);
     knownGrabNumbersComeOutAgain(checks, moves);

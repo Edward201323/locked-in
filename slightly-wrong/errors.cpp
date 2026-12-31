@@ -19,17 +19,17 @@ const double kStandsEvenly = 0.541;
 }
 
 const std::vector<AboutError> kErrors{
-    {Kind::Zeros, Group::LikeTheGrabs, "joint zeros", "1 sd, see the zeros above the table", "the words in joint_map.txt, or feature 1's end stops; the pan is assumed", true},
+    {Kind::Zeros, Group::LikeTheGrabs, "joint zeros", "1 sd", "the words in joint_map.txt, or feature 1's end stops; the pan is assumed", true},
     {Kind::Place, Group::LikeTheGrabs, "place", "1 sd: 3 mm each way, 5 degrees", "assumed", true},
     {Kind::Table, Group::LikeTheGrabs, "table height", "1 sd: 1.84 mm", "the arm's logs", false},
     {Kind::Rest, Group::LikeTheGrabs, "joints at rest", "1 sd: 0.23, 0.61, 0.56, 0.46, 0.23, jaw 0.18 degrees", "the arm's logs", false},
     {Kind::Friction, Group::LikeTheGrabs, "friction", "0.12 to 0.38 on plastic", "published for printed parts", false},
     {Kind::Weight, Group::LikeTheGrabs, "weight", "half to double", "assumed", true},
     {Kind::Squeeze, Group::LikeTheGrabs, "squeeze", "a fifth to all", "assumed from two known settings", true},
-    {Kind::Width, Group::AddedLater, "width", "1 sd: 1 mm", "assumed", true},
+    {Kind::Width, Group::AddedLater, "width", "1 sd: 1 mm; the weight grows with it", "assumed", true},
     {Kind::JawZero, Group::AddedLater, "jaw's zero", "1 sd: 1.5 degrees", "a guess", true},
     {Kind::OwnForce, Group::OfTheThing, "own force", "Light to Stiff; the least to the most in control_form.cpp", "only the range the program offers", true},
-    {Kind::Standing, Group::OfTheThing, "how it stands", "on its corners to evenly", "nothing is known", true},
+    {Kind::Standing, Group::OfTheThing, "how it stands", "on its corners to evenly, which is four contacts moved inward until they brake a turn as an even bottom would", "nothing is known", true},
 };
 
 const AboutError& about(Kind kind) {

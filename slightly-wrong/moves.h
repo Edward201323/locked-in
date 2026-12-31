@@ -18,6 +18,7 @@ struct Move {
     double wanted = 0;
     Vec3 pushedBy;
     double besideMetres = 0;
+    double beginsAtSeconds = 0;
     std::string trouble;
     bool isRefused = false;
 };

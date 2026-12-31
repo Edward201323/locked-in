@@ -9,7 +9,7 @@ namespace {
 
 const char* const kHelp =
     "slightly_wrong check MOVES\n"
-    "slightly_wrong errors\n"
+    "slightly_wrong errors [--zeros today|after]\n"
     "slightly_wrong measure MOVES ROWS.tsv [--seed 101] [--draws 100] [--zeros today|after] [--only TEXT]\n"
     "slightly_wrong film MOVES FILE --move NAME --thing THING --setting SETTING --draw N [--seed 101] [--zeros today|after]\n"
     "MOVES is the folder that record_moves.py wrote.\n";
@@ -69,7 +69,15 @@ int main(int count, char** words) {
     }
     const std::string what = plain.empty() ? "" : plain[0];
     if (what == "errors" && plain.size() == 1) {
-        for (const AboutError& error : kErrors) std::printf("%s\t%s\t%s\t%s\n", error.name, error.howFar, error.restsOn, error.isGuess ? "guess" : "");
+        for (const AboutError& error : kErrors) {
+            std::string howFar = error.howFar;
+            for (int k = 0; error.kind == Kind::Zeros && k < kGripper; ++k) {
+                char one[64];
+                std::snprintf(one, sizeof one, "%s %s %.3g", k == 0 ? ":" : ",", kStreamedJointNames[k], zerosCalled(options["zeros"])[k]);
+                howFar += one;
+            }
+            std::printf("%s\t%s\t%s\t%s\n", error.name, (howFar + (error.kind == Kind::Zeros ? " degrees" : "")).c_str(), error.restsOn, error.isGuess ? "guess" : "");
+        }
         return 0;
     }
     if (what == "check" && plain.size() == 2) return check(plain[1]) ? 0 : 1;

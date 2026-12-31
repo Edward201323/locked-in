@@ -12,7 +12,8 @@ const double kUprightDegrees = 15;
 const double kLeastPushMetres = 0.030;
 const double kLeastOpened = 0.75, kMostOpened = 1.25, kHalfBarMetres = 0.025, kHandleMovesFrom = 0.1;
 const double kNoLongerMovingSharePerSecond = 0.001;
-const double kSprungBackShare = 0.02;
+const double kShutGripper = 0.06;
+const double kSprungBackShare = 0.02, kLeastSecondsOn = 0.3;
 const double kKnobRangeDegrees = 300;
 const double kHardlyMovedMetres = 0.002;
 
@@ -96,25 +97,25 @@ Verdict judgePush(const Move& move, const Run& right, const Run& run) {
 }
 
 Verdict judgeOpen(const Move& move, const Run& run) {
+    static const double kShutJaw = modelJointsFor(program().arm, {0, 0, 0, 0, 0, kShutGripper})[modelJointOf(kGripper)];
+    const double most = run.mostShare * run.fullyOpen, atEnd = run.end.share * run.fullyOpen;
     double farthest = 0;
     bool isPulled = false;
-    const double until = run.mostShare;
-    const double kShutJaw = 0;
-    for (const Moment& moment : run.moments) {
-        if (moment.share >= until) break;
-        if (moment.share < kHandleMovesFrom * move.wanted || moment.jaw > kShutJaw) continue;
+    for (size_t i = 0; i < run.moments.size() && (i + 1) * kStepsPerMoment < run.stepOfMostShare; ++i) {
+        const Moment& moment = run.moments[i];
+        if (moment.share * run.fullyOpen < kHandleMovesFrom * move.wanted || moment.jaw > kShutJaw) continue;
         isPulled = true;
         farthest = std::max(farthest, moment.handleFromFingertipsMetres);
     }
     Failures failures;
     failures.add(!wasTouched(run), "the gripper never touches it");
-    failures.add(run.mostShare < kHandleMovesFrom * move.wanted, "stays shut");
-    failures.add(run.mostShare <= kLeastOpened * move.wanted, "opened, but not far enough");
-    failures.add(run.mostShare >= kMostOpened * move.wanted, "opened too far");
-    failures.add(run.end.share <= kLeastOpened * move.wanted, "falls shut again");
+    failures.add(most < kHandleMovesFrom * move.wanted, "stays shut");
+    failures.add(most <= kLeastOpened * move.wanted, "opened, but not far enough");
+    failures.add(most >= kMostOpened * move.wanted, "opened too far");
+    failures.add(atEnd <= kLeastOpened * move.wanted, "falls shut again");
     failures.add(std::fabs(run.endShareSpeed) >= kNoLongerMovingSharePerSecond, "still moving at the end");
     failures.add(!isPulled || farthest >= kHalfBarMetres, "opened, but not by the handle");
-    return verdictOf(move, failures, 100 * run.mostShare / move.wanted, "% opened");
+    return verdictOf(move, failures, 100 * most / move.wanted, "% opened");
 }
 
 Verdict judgePress(const Move& move, const Run& run) {
@@ -123,15 +124,20 @@ Verdict judgePress(const Move& move, const Run& run) {
     failures.add(!wasTouched(run), "the gripper never touches it");
     failures.add(run.mostShare == 0, "touched, but not pressed");
     failures.add(!isOnAt(button, run.mostShare), "pressed, but not far enough");
+    failures.add(run.stepsOn * kStep < kLeastSecondsOn, "on, but too shortly");
     failures.add(run.end.share >= kSprungBackShare, "does not spring back");
     return verdictOf(move, failures, 100 * run.mostShare, "% pressed");
 }
 
 Verdict judgeFlip(const Move& move, const Run& run) {
     const Part& lever = *move.subject.layout.find(move.subject.thing);
+    const auto isOver = [&](const Moment& moment) { return isOnAt(lever, moment.share) != isOnAt(lever, run.begin.share); };
+    const auto first = std::find_if(run.moments.begin(), run.moments.end(), isOver);
     Failures failures;
     failures.add(!wasTouched(run), "the gripper never touches it");
-    failures.add(isOnAt(lever, run.end.share) == isOnAt(lever, run.begin.share), "stays on its side");
+    failures.add(first == run.moments.end() && !isOver(run.end), "stays on its side");
+    failures.add(!isOver(run.end), "flips back");
+    failures.add(!std::all_of(first, run.moments.end(), isOver), "flips to and fro");
     return verdictOf(move, failures, 100 * std::fabs(run.end.share - run.begin.share), "% flipped");
 }
 

@@ -113,10 +113,16 @@ def costs_most(rows: Rows, move: str, things: list[str], is_guess: dict[str, boo
     best = max(names, key=lambda name: gains[name].mean())
     held_for_all_at_once = 5 / len(names) / 2
     low = np.percentile(resampled_means(gains[best]), held_for_all_at_once)
-    error = best.removeprefix(ALL_BUT)
     if low <= 0:
         return "none clear"
-    return f"{error}: right, it is {100 * gains[best].mean():+.0f} points{' (guess)' if is_guess[error] else ''}"
+
+    def is_as_good(name: str) -> bool:
+        helps = np.percentile(resampled_means(gains[name]), held_for_all_at_once) > 0
+        return helps and np.percentile(resampled_means(gains[best] - gains[name]), held_for_all_at_once) <= 0
+
+    as_good = sorted(filter(is_as_good, names), key=lambda name: -gains[name].mean())
+    errors = [(name.removeprefix(ALL_BUT), 100 * gains[name].mean()) for name in as_good]
+    return " or ".join(f"{error} ({gain:+.0f} points when right{', a guess' if is_guess[error] else ''})" for error, gain in errors)
 
 
 def most_common(hows: list) -> str:
@@ -168,7 +174,7 @@ def report_of(program: pathlib.Path, zeros: str, arguments) -> str:
         check=True,
     )
     rows = Rows(file)
-    errors = list(csv.reader(answer_of(program, "errors").splitlines(), delimiter="\t"))
+    errors = list(csv.reader(answer_of(program, "errors", "--zeros", zeros).splitlines(), delimiter="\t"))
     is_guess = {name: guess == "guess" for name, _, _, guess in errors}
     lines = [f"## Joint zeros: {'as they are today' if zeros == 'today' else 'after feature 1'}", ""]
     if rows.left_out:
@@ -194,7 +200,8 @@ def main() -> int:
     say("Building")
     program = build(arguments.tinyxml2)
     say("Recording the moves")
-    subprocess.run([sys.executable, HERE / "record_moves.py", MOVES], check=True)
+    recorded = answer_of(sys.executable, HERE / "record_moves.py", MOVES)
+    say(recorded)
     say("Checking")
     with open(BUILD / "check.txt", "w", encoding="utf-8") as checked:
         holds = subprocess.run([program, "check", MOVES], stdout=checked).returncode == 0
@@ -203,10 +210,12 @@ def main() -> int:
     grab = "simulator/src/app/grab.cpp"
     lines = [
         "# Everyday moves in slightly wrong worlds", "",
-        f"- {datetime.date.today()}, commit {answer_of('git', 'log', '-1', '--format=%h %s')}",
+        f"- {datetime.date.today()}, commit {answer_of('git', 'log', '-1', '--format=%h %s')}"
+        f"{', with changes that are not committed' if answer_of('git', 'status', '--porcelain') else ''}",
         f"- Grab as of {answer_of('git', 'log', '-1', '--format=%h %s', '--', str(HERE.parent / grab))}",
         f"- Seed {arguments.seed}, {arguments.draws} draws for each move and thing. [a, b] is the 95 % range",
-        "- \"Costs most\" is the one error that, made right, helps most, if that holds for all errors looked at together",
+        "- \"Costs most\" is the one error that, made right, helps most, if that holds for all errors looked at together. After \"or\" stand those not clearly less",
+        f"- {recorded}",
         f"- {'All checks hold' if holds else '**Some checks FAILED: do not trust these numbers before you know why**'} (check.txt)", "",
     ]
     for zeros in zeros_to_run():

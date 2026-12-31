@@ -40,6 +40,9 @@ struct Run {
     std::optional<Moment> held;
     double mostShare = 0, mostArmOnThingNewtons = 0;
     double endShareSpeed = 0;
+    size_t stepOfMostShare = 0, stepsOn = 0;
+    double fullyOpen = 0;
+    std::optional<double> firstTouchSeconds;
     bool thingTouchesOther = false;
 };
 inline const long kStepsPerMoment = 12;

@@ -4,7 +4,6 @@ import concurrent.futures
 import functools
 import math
 import pathlib
-import shutil
 import sys
 import types
 import xml.etree.ElementTree as ET
@@ -43,7 +42,7 @@ OPENINGS = {
 }
 SPOTS = {"20 cm ahead": (0.20, 0, 0), "15 cm, to the left": (0.15, 35, 30), "17 cm, to the right": (0.17, -50, -60)}
 
-BLOCK_AT = (arm_opens.SHOULDER_X + 0.16, 0.0)
+BLOCK_AT = (arm_opens.SHOULDER_X + 0.20, 0.0)
 BLOCK, PUSHED = 0.04, 0.06
 JAW_TIP_IN_GRIPPER = np.array([0.0, 0.0, -0.101])
 FINGERS_LEAN_FORWARD = math.radians(40)
@@ -109,7 +108,7 @@ def pose_leaning_forward(jaw_tip, first_guess) -> list[float]:
     return list(found.x)
 
 
-def pushing(beside: float) -> list:
+def pushing(beside: float) -> tuple[list, float]:
     touches, gripper = BLOCK_AT[0] - BLOCK / 2, arm_uses.gripper_at(arm_uses.JAW_SHUT_DEGREES)
     begins, ends = touches - STARTS_BEFORE_BLOCK, touches + PUSHED
     low, high = JAW_TIP_ABOVE_TABLE, RAISED_ABOVE_TABLE
@@ -127,30 +126,41 @@ def pushing(beside: float) -> list:
     pose = pose_at((begins, high), [0, -40, 88, 15, -12])
     above_block = arm_opens.motor_goals(pose, gripper)
     raised = [(REST_DEGREES[0] + above_block[0]) / 2, *arm_opens.RAISED_LIFT_ELBOW_WRIST, above_block[4], gripper]
-    poses = [REST_DEGREES] * 25
+    rests, goes = 0.5, 1.6
+    poses = [REST_DEGREES] * round(rests * arm_opens.SAMPLES_PER_SECOND)
     for start, end in ((REST_DEGREES, raised), (raised, above_block)):
-        poses.extend(arm_opens.between(start, end, share) for share in arm_uses.shares(1.6))
+        poses.extend(arm_opens.between(start, end, share) for share in arm_uses.shares(goes))
     for start, end, seconds in way:
         for share in arm_uses.shares(seconds):
             pose = pose_at(arm_opens.between(start, end, share), pose)
             poses.append(arm_opens.motor_goals(pose, gripper))
-    return arm_opens.samples_of(poses, arm_opens.LAG_SECONDS)
+    return arm_opens.samples_of(poses, arm_opens.LAG_SECONDS), rests + 2 * goes + way[0][2] + way[1][2]
 
 
 def record_push(folder: pathlib.Path, beside: int) -> None:
+    samples, begins = pushing(beside / 1000)
     write(folder, f"push-{beside:02d}", dict(
         what="push", move="push at the middle" if beside == 0 else f"push {beside} mm beside the middle",
         thing="block of 4 cm", part="block", x=BLOCK_AT[0], y=BLOCK_AT[1], turn=0, share=0, wanted=PUSHED, anchored=0,
-        push_x=PUSHED, push_y=0, beside=beside / 1000,
-    ), pushing(beside / 1000))
+        push_x=PUSHED, push_y=0, beside=beside / 1000, begins=begins,
+    ), samples)
+
+
+def is_recorded_here(file: pathlib.Path) -> bool:
+    return file.suffix == ".txt" and file.is_file() and file.read_text(errors="replace").startswith("# so101-angles v1\n# what ")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Records the moves that arm_opens.py and arm_uses.py make, and a push.")
     parser.add_argument("folder", type=pathlib.Path)
     folder = parser.parse_args().folder
-    shutil.rmtree(folder, ignore_errors=True)
-    folder.mkdir(parents=True)
+    folder.mkdir(parents=True, exist_ok=True)
+    earlier = list(folder.iterdir())
+    others = [file.name for file in earlier if not is_recorded_here(file)]
+    if others:
+        parser.error(f"{folder} holds something else, such as {others[0]}. Name a new folder")
+    for file in earlier:
+        file.unlink()
     jobs = [
         *((record_opening, folder, name) for name in OPENINGS),
         *((record_use, folder, job, number) for job in USES for number in range(len(SPOTS))),
