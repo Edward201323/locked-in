@@ -250,6 +250,20 @@ void testFocusInPhotoRoom() {
     });
 }
 
+void testFocusOnThingBeyondPhotoRoom() {
+    test("lens: a thing that reaches through a wall of the photo room is seen before it, so it is what is in focus", [] {
+        const double kCentreX = -2.9, kRadius = 0.3, kEyeX = 0.09, kToWall = 1.59 * 1.557;
+        const double kToThing = kEyeX - kCentreX - kRadius;
+        CHECK(kToThing > kToWall + 0.1);
+        World world = *photoRoom();
+        world.place(world.add(ball(static_cast<float>(kRadius), 48).shape()), translation({kCentreX, 0, 0.5}), kBlack);
+        world.finish();
+        const View view = viewOf({kEyeX, 0, 0.5}, {kEyeX - 1, 0, 0.5}, kFovRadians, kPixels, kPixels);
+        CHECK_NEAR(depthToFocusOn(world, view, {}), kToThing, 0.005, "in the middle: ");
+        CHECK_NEAR(depthToFocusOn(world, view, {{kCentreX + kRadius, 0, 0.5}}), kToThing, 0.005, "wanted: ");
+    });
+}
+
 }
 
 void testLens() {
@@ -259,4 +273,5 @@ void testLens() {
     testFocus();
     testFocusAnywhere();
     testFocusInPhotoRoom();
+    testFocusOnThingBeyondPhotoRoom();
 }
