@@ -1,6 +1,7 @@
 #include "arm_tests.h"
 
 #include <functional>
+#include <random>
 
 #include "arm_scene.h"
 #include "kinematics.h"
@@ -361,8 +362,9 @@ struct GripperWithBox {
     int gripperBody, jawBody, jawHinge, box;
     Pose placeInGripper;
 
-    GripperWithBox(const std::vector<double>& degrees, double kg, double sideMetres, double boxFriction, bool isArmFirm)
-        : scene(modelAngles(degrees)), side(sideMetres), friction(boxFriction), gripperBody(scene.body("gripper_link")),
+    GripperWithBox(const std::vector<double>& degrees, double kg, double sideMetres, double boxFriction, bool isArmFirm,
+                   bool letsThingsSleep = false)
+        : scene(modelAngles(degrees), kArmMotors, letsThingsSleep), side(sideMetres), friction(boxFriction), gripperBody(scene.body("gripper_link")),
           jawBody(scene.body("moving_jaw_so101_v1_link")), jawHinge(scene.hinge(kGripper)),
           placeInGripper{{-0.0064 + side / 2, 0, -0.085}, {}} {
         if (isArmFirm) stiffenArm();
@@ -513,6 +515,113 @@ void testGrippingHeavyBoxes() {
     CHECK(under.isBetween && over.isBetween);
     CHECK_MSG(under.isHeld && under.slidMetres < 0.001, number(under.slidMetres));
     CHECK_MSG(!over.isHeld, number(over.slidMetres));
+}
+
+struct ProtectedGrip {
+    std::vector<double> newtons, drives, goals;
+    size_t actedAt = 0;
+    int changes = 0;
+    bool wasAsleepBefore = false, isHeld = false;
+
+    double newtonsBefore() const { return newtons[actedAt - 1]; }
+    double mostNewtonsBefore() const { return *std::max_element(newtons.begin(), newtons.begin() + actedAt); }
+    double mostNewtonsAfter() const { return *std::max_element(newtons.begin() + actedAt, newtons.end()); }
+    double leastNewtonsAfter() const { return *std::min_element(newtons.begin() + actedAt, newtons.end()); }
+    bool isOverloadedAtLastGoal(size_t step) const {
+        const physics::OverloadProtection protection;
+        return drives[step] > protection.aboveDrive && std::fabs(goals[step] - goals.back()) <= protection.newGoalRadians;
+    }
+    double overloadedSecondsBefore() const {
+        size_t first = actedAt;
+        while (first > 0 && isOverloadedAtLastGoal(first - 1)) --first;
+        return (actedAt - first) * kStep;
+    }
+    double longestOverloadSeconds() const {
+        long now = 0, longest = 0;
+        for (size_t i = 0; i < drives.size(); ++i) longest = std::max(longest, now = isOverloadedAtLastGoal(i) ? now + 1 : 0);
+        return longest * kStep;
+    }
+};
+
+ProtectedGrip gripAtFullForce(GripperWithBox& gripper, const physics::OverloadProtection& protection, double seconds) {
+    const double kSecondsOnPlate = 1.5, kShut = -10 * kRadiansPerDegree, kSpeed = 60 * kRadiansPerDegree;
+    ArmScene& scene = gripper.scene;
+    for (int k = 0; k < kJointCount; ++k) {
+        physics::Motor motor = servoMotor(kArmMotors.kind, kArmMotors.volts, kArmMotors.gears[k].gear);
+        motor.protection = protection;
+        scene.world.setMotor(scene.hinge(k), motor);
+    }
+    gripper.addPlateUnderBox(kSecondsOnPlate);
+    ProtectedGrip grip;
+    double goal = scene.world.angle(gripper.jawHinge);
+    for (long i = 0; i < stepsIn(seconds); ++i) {
+        goal = std::max(kShut, goal - kSpeed * kStep);
+        scene.world.setGoal(gripper.jawHinge, {goal, goal > kShut ? -kSpeed : 0});
+        const bool wasProtected = scene.world.isProtected(gripper.jawHinge), wasAsleep = scene.world.isAsleep(gripper.box);
+        scene.world.step();
+        grip.newtons.push_back(gripper.forceOfFinger(gripper.jawBody));
+        grip.goals.push_back(goal);
+        grip.drives.push_back(std::fabs(scene.world.drive(gripper.jawHinge)));
+        if (scene.world.isProtected(gripper.jawHinge) == wasProtected) continue;
+        if (grip.changes++ == 0) grip.actedAt = i, grip.wasAsleepBefore = wasAsleep;
+    }
+    grip.isHeld = gripper.isPressedByBothFingers();
+    return grip;
+}
+
+void testGripProtectsItself() {
+    test("arm: a gripper that protects itself loosens its grip on a box after 2 s, also when the grip was asleep");
+    for (bool letsThingsSleep : {false, true}) {
+        double leastWhenSudden = 0;
+        for (double fallSeconds : {0.0, 0.1}) {
+            GripperWithBox gripper({0, 0, 0, 0, 90, 45}, 0.02, 0.02, kPlastic.friction, false, letsThingsSleep);
+            physics::OverloadProtection protection;
+            protection.fallSeconds = fallSeconds;
+            const ProtectedGrip grip = gripAtFullForce(gripper, protection, 20);
+            CHECK_MSG(grip.changes == 1, number(grip.changes) + " changes");
+            if (grip.changes != 1) continue;
+            std::printf("      %s, in %.1f s: from %.1f to %.1f N, least %.1f N\n", letsThingsSleep ? "asleep" : "awake ", fallSeconds,
+                        grip.newtonsBefore(), grip.newtons.back(), grip.leastNewtonsAfter());
+            CHECK(grip.wasAsleepBefore == letsThingsSleep);
+            CHECK_NEAR(grip.overloadedSecondsBefore(), 2, 0.025);
+            CHECK_MSG(grip.mostNewtonsAfter() < 1.005 * grip.newtonsBefore(), number(grip.mostNewtonsAfter()));
+            CHECK_MSG(grip.newtons.back() < 0.6 * grip.newtonsBefore(), number(grip.newtons.back()));
+            CHECK_MSG(grip.newtons.back() > 0.2 * grip.newtonsBefore(), number(grip.newtons.back()));
+            CHECK(grip.isHeld);
+            if (fallSeconds == 0) leastWhenSudden = grip.leastNewtonsAfter();
+            if (fallSeconds > 0) CHECK_MSG(grip.leastNewtonsAfter() > 1.3 * leastWhenSudden, number(leastWhenSudden));
+        }
+    }
+}
+
+void testRandomGripsProtectThemselves() {
+    test("arm: whatever its gripper holds, its force does not jump up when it lets go, and it keeps no more than its share");
+    std::mt19937 random(11);
+    const auto between = [&](double low, double high) { return low + (high - low) * (random() / 4294967296.0); };
+    int acted = 0, held = 0;
+    const int kTries = 24;
+    for (int i = 0; i < kTries; ++i) {
+        const double kg = between(0.005, 0.2), side = between(0.012, 0.03), friction = between(0.2, 0.8);
+        const std::vector<double> degrees{0, 0, 0, between(-15, 15), between(75, 105), 50};
+        GripperWithBox gripper(degrees, kg, side, friction, false, i % 2);
+        physics::OverloadProtection protection;
+        protection.driveLeft = between(0, 0.4);
+        protection.fallSeconds = i % 3 ? between(0, 0.3) : 0;
+        const ProtectedGrip grip = gripAtFullForce(gripper, protection, 6);
+        const std::string what = number(kg * 1000) + " g, " + number(side * 1000) + " mm, friction " + number(friction);
+        CHECK_MSG(grip.changes <= 1, what + ": " + number(grip.changes) + " changes");
+        CHECK_MSG(grip.changes > 0 || grip.longestOverloadSeconds() < 2.025, what + ": never acted");
+        if (grip.changes == 0) continue;
+        ++acted, held += grip.isHeld;
+        CHECK_MSG(grip.overloadedSecondsBefore() > 1.99, what + ": after " + number(grip.overloadedSecondsBefore()) + " s");
+        CHECK_MSG(grip.newtons[grip.actedAt] < 1.005 * grip.newtonsBefore(), what + ": " + number(grip.newtons[grip.actedAt]) + " N");
+        CHECK_MSG(grip.mostNewtonsAfter() <= grip.mostNewtonsBefore(), what + ": " + number(grip.mostNewtonsAfter()) + " N");
+        const size_t fallen = grip.actedAt + stepsIn(protection.fallSeconds) + 1;
+        const double mostDrive = *std::max_element(grip.drives.begin() + fallen, grip.drives.end());
+        CHECK_MSG(mostDrive <= protection.driveLeft + 1e-9, what + ": " + number(mostDrive) + " of " + number(protection.driveLeft));
+    }
+    std::printf("      it acted in %d of %d grips, and %d still held\n", acted, kTries, held);
+    CHECK_MSG(acted > kTries / 2, number(acted) + " grips");
 }
 
 double widestHingeGap(const ArmScene& scene) {
@@ -723,6 +832,8 @@ void testArm() {
     testSwinging();
     testGrippingLightBoxes();
     testGrippingHeavyBoxes();
+    testGripProtectsItself();
+    testRandomGripsProtectThemselves();
     testHits();
     testSameness();
     testFollowing();

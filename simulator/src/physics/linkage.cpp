@@ -287,7 +287,7 @@ bool Linkage::updateSaturatedMotors() {
             const double stallImpulse = motor.stallTorque() * substepSeconds_;
             double resistance = motor.torqueLostPerSpeed() * substepSeconds_;
             if (own.saturatedDriveSign) {
-                driveImpulses[i] = own.saturatedDriveSign * motor.maxDrive * stallImpulse;
+                driveImpulses[i] = own.saturatedDriveSign * own.maxDrive() * stallImpulse;
             } else {
                 const double perSpeed = motor.drivePerRadian * substepSeconds_ + motor.drivePerRadianPerSecond;
                 driveImpulses[i] = stallImpulse * (motor.drivePerRadian * (own.goal.angle - anglesBefore_[i]) + perSpeed * own.goal.speed);
@@ -308,7 +308,7 @@ bool Linkage::updateSaturatedMotors() {
             Hinge& own = hinge(i);
             if (!own.motor || own.isOnPath) continue;
             const double drive = wantedDrive(i);
-            const int saturatedSign = drive > own.motor->maxDrive ? 1 : drive < -own.motor->maxDrive ? -1 : 0;
+            const int saturatedSign = drive > own.maxDrive() ? 1 : drive < -own.maxDrive() ? -1 : 0;
             if (saturatedSign == own.saturatedDriveSign) continue;
             own.saturatedDriveSign = saturatedSign;
             hasSpeedPerImpulse_ = false;
@@ -626,7 +626,7 @@ void Linkage::end(bool wasImpact) {
         own.drive = own.motorTorque = 0;
         own.frictionTorque = own.isOnPath ? 0 : own.dryFrictionImpulse / substepSeconds_ - own.friction.perSpeed * speeds_[i];
         if (own.motor && !own.isOnPath) {
-            own.drive = std::clamp(wantedDrive(i), -own.motor->maxDrive, own.motor->maxDrive);
+            own.drive = std::clamp(wantedDrive(i), -own.maxDrive(), own.maxDrive());
             own.motorTorque = own.motor->stallTorque() * own.drive - own.motor->torqueLostPerSpeed() * speeds_[i];
         }
         if (hasRailFriction(i)) own.railForceNewtons = railForceOf(i);

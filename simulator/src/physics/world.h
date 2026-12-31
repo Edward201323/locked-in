@@ -124,6 +124,7 @@ public:
     double frictionTorque(int hinge) const { return hinges_[hinge].frictionTorque; }
     double volts(int supply) const { return supplies_[supply].volts; }
     double drive(int hinge) const { return hinges_[hinge].drive; }
+    bool isProtected(int hinge) const { return hinges_[hinge].overload.protection.has_value(); }
 
 private:
     struct Body {
@@ -225,6 +226,7 @@ private:
     void endPassingOnceApart();
     void setVelocitiesAlongPaths();
     void updateSupplyVolts();
+    void protectMotors();
     std::vector<MovingShape> movingPieces() const;
     bool mayMeet(const PlacedPiece& pieceA, const PlacedPiece& pieceB) const;
     bool arePassing(int pieceA, int pieceB) const;
