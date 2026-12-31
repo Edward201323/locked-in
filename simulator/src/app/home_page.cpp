@@ -26,6 +26,7 @@ void drawTools(Column& column, ToolInHand& inHand, SceneEditor& editor) {
             inHand.take(entry.tool);
             if (entry.tool == Tool::Select) editor.selectNothing();
             editor.notice = {};
+            if (entry.tool != Tool::Select && editor.physicsMovesThings()) editor.sayNothingIsMovedByHand();
         }
         left += width + kGap;
     }

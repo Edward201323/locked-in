@@ -10,6 +10,8 @@ namespace {
 
 const Color kFits{0.16f, 0.80f, 0.33f, 0.62f};
 const Color kDoesNotFit{0.95f, 0.22f, 0.17f, 0.62f};
+const double kBallSize = 0.6;
+const float kBallCovers = 0.75f;
 
 const char* const kVertex = R"(#version 410 core
 layout(location = 0) in vec3 aPosition;
@@ -54,6 +56,13 @@ void SeeThrough::show(const PartToPlace& held, const SceneItems& scene, const st
     listDrawItems(shown_, false, {}, items_);
     items_.pop_back();
     color_ = held.fits() ? kFits : kDoesNotFit;
+}
+
+void SeeThrough::showBall(const DrawItem& marker) {
+    items_ = {marker};
+    items_[0].model = marker.model * scaling({kBallSize, kBallSize, kBallSize});
+    const Vec3 color = marker.material.color;
+    color_ = {static_cast<float>(color.x), static_cast<float>(color.y), static_cast<float>(color.z), kBallCovers};
 }
 
 const SeeThrough::Uploaded& SeeThrough::uploaded(int meshIndex, const MeshList& meshes) {

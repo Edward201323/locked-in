@@ -380,14 +380,17 @@ def changed_while_playing(check, root, port):
             "Off": (SWITCH, ["click-on Off"]),
             "delete": (SWITCH, ["key delete"]),
         }
+        moves = ("Turned", "Knob width", "Off")
         steps = [*begin, "click-on Play physics", "wait 2", "state later", "click-on Reset", "wait 0.1", "state reset"]
         for name, (which, tried) in tries.items():
+            back = {"off": "click-on Undo", "on": "click-on Reset" if name in moves else "click-on Undo"}
             for mode in ("off", "on"):
                 steps += [
                     *SCROLL_MENU_TO_TOP, f"click-on {which}", "wait 0.1",
                     *([] if mode == "off" else ["click-on Play physics", "wait-for physics playing 5", "wait 0.3"]),
                     *tried, "wait 0.1", f"state {name} {mode}",
-                    "click-on Undo", "wait 0.1", f"state {name} {mode} undone",
+                    *(SCROLL_MENU_TO_TOP if back[mode] == "click-on Reset" else []), back[mode], "wait 0.1",
+                    f"state {name} {mode} undone",
                 ]
         run = simulate(folder, port, [*steps, "quit"], STUDIO_STYLE, timeout=150)
         check.ran_clean(run)
@@ -434,13 +437,20 @@ def changed_while_playing(check, root, port):
                 scene_without_physics(plain) != scene_without_physics(start),
                 plain["settings"],
             )
+            if name in moves:
+                check(
+                    f"{how}, {name}: ... but not while physics is on, which goes on",
+                    state["physics"] == "playing" and scene_without_physics(state) == scene_without_physics(start),
+                    (state["physics"], state["settings"], start["settings"]),
+                )
+            else:
+                check(
+                    f"{how}, {name}: ... while physics is on too, which that resets",
+                    state["physics"] == "off" and scene_without_physics(state) == scene_without_physics(plain),
+                    (state["physics"], state["settings"], plain["settings"]),
+                )
             check(
-                f"{how}, {name}: ... while physics is on too, which that resets",
-                state["physics"] == "off" and scene_without_physics(state) == scene_without_physics(plain),
-                (state["physics"], state["settings"], plain["settings"]),
-            )
-            check(
-                f"{how}, {name}: ... in one step to undo",
+                f"{how}, {name}: ... and one step puts it back",
                 scene_without_physics(undone) == scene_without_physics(start),
                 undone["settings"],
             )

@@ -89,15 +89,14 @@ std::vector<ThingButton> buttonsFor(const Part& part, const MenuState& menu, con
     if (grabber.isAtWork() && !part.robot) {
         all.push_back({Action::StopGrabbing, "Stop grabbing", "Stop", look(ButtonKind::Stop, true)});
     } else if (held == &part) {
-        all.push_back({Action::LetGo, "Let go", "Let go", look(ButtonKind::Main, true)});
+        const std::string whyNot = grabber.whyNotLetGo();
+        all.push_back({Action::LetGo, "Let go", "Let go", look(ButtonKind::Main, whyNot.empty()), whyNot});
     } else if (Grabber::canBeTaken(part) && controls.hand.chosen()) {
         const std::string inGripper = held ? controls.hand.chosen()->name + " holds " + held->name + ". Let go of it first." : "";
-        const std::string whyNot = held ? inGripper : grabber.whyNot(menu.moveRealArm);
-        const bool canBegin = whyNot.empty() && (controls.physics.isOn() || !editor.isBusy());
-        ThingButton grab{Action::Grab, "Grab", "Grab", look(ButtonKind::Main, canBegin), whyNot};
-        grab.look.saysWhyNot = !whyNot.empty();
-        all.push_back(grab);
+        const std::string whyNot = held ? inGripper : grabber.whyNot(menu.moveRealArm, menu.physicsWanted);
+        all.push_back({Action::Grab, "Grab", "Grab", look(ButtonKind::Main, whyNot.empty()), whyNot});
     }
+    for (ThingButton& button : all) button.look.saysWhyNot = !button.whyNot.empty();
     if (!editor.isAsPlaced()) return all;
     const bool canChange = !editor.isLocked(part), hangs = editor.selectedHangsInTheAir();
     all.push_back({Action::Copy, "Copy", "Copy", look(ButtonKind::Plain, !editor.cannotChange())});
@@ -133,13 +132,15 @@ bool isPressed(Ui& ui, const ThingButton& button, double left, double top, doubl
     return ui.button(left, top, width, kThingButtonHeight, button.label, look);
 }
 
-void press(const ThingButton& button, const Part& part, MenuState& menu, const RecordingList& recordings, SceneControls& controls) {
+void press(const ThingButton& button, const Part& part, MenuState& menu, SceneControls& controls) {
     SceneEditor& editor = controls.editor;
+    if (!button.whyNot.empty()) {
+        editor.notice = {button.whyNot, true};
+        return;
+    }
     switch (button.action) {
         case ThingButton::Action::Grab:
-            if (button.whyNot.empty()) return beginGrab(menu, controls, recordings, part);
-            editor.notice = {button.whyNot, true};
-            return;
+            return beginGrab(menu, controls, part);
         case ThingButton::Action::StopGrabbing:
             return controls.grabber.stop();
         case ThingButton::Action::LetGo:
@@ -160,8 +161,7 @@ void press(const ThingButton& button, const Part& part, MenuState& menu, const R
 
 }
 
-void drawThingButtons(Ui& ui, const ViewOfScene& view, MenuState& menu, const RecordingList& recordings, SceneControls& controls,
-                      const std::optional<ScreenPoint>& ball) {
+void drawThingButtons(Ui& ui, const ViewOfScene& view, MenuState& menu, SceneControls& controls, const std::optional<ScreenPoint>& ball) {
     menu.buttonsAtThing.reset();
     menu.thingOnScreen.reset();
     const Part* const part = partToChange(menu, controls.editor);
@@ -181,7 +181,7 @@ void drawThingButtons(Ui& ui, const ViewOfScene& view, MenuState& menu, const Re
         if (isPressed(ui, row.buttons[i], left, place.top + kEdge, row.widths[i])) pressed = &row.buttons[i];
         left += row.widths[i] + kBetween;
     }
-    if (pressed) press(*pressed, *part, menu, recordings, controls);
+    if (pressed) press(*pressed, *part, menu, controls);
 }
 
 void drawThingButtonsWithoutRoomInView(Column& column, PageContext& context) {
@@ -201,5 +201,5 @@ void drawThingButtonsWithoutRoomInView(Column& column, PageContext& context) {
         left += row.widths[i] + kBetween;
     }
     column.y += kThingButtonHeight + 2 * kBetween;
-    if (pressed) press(*pressed, *part, context.menu, context.recordings, controls);
+    if (pressed) press(*pressed, *part, context.menu, controls);
 }

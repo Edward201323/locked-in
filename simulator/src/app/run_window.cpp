@@ -235,6 +235,7 @@ struct Frame {
     bool sessionMovesChosenArm;
     bool targetActive;
     TargetGrab targetGrab;
+    bool ballIsInWristView;
     std::vector<Mat4> linksInHand;
     const Progress* renderProgress;
 };
@@ -437,7 +438,7 @@ int RunningWindow::run() {
             passOnWhatUiSaid(frame);
         }
 
-        captures_.updateVideo(renderer_, frame.pixels.width, frame.pixels.height, frame.start, toast_);
+        if (!frame.ballIsInWristView) captures_.updateVideo(renderer_, frame.pixels.width, frame.pixels.height, frame.start, toast_);
         ++stats_.frames;
         testScript_.saveRequestedShot(renderer_, frame.pixels.width, frame.pixels.height);
         const double now = glfwGetTime();
@@ -561,7 +562,8 @@ void RunningWindow::moveTarget(Frame& frame) {
         }
         moveTargetToTip(target_, arm_, hand_.sliders().goal);
     }
-    target_.shown = frame.targetActive && !camera_.looksFromWrist();
+    target_.shown = frame.targetActive && !(camera_.looksFromWrist() && captures_.takesWholeWindow());
+    frame.ballIsInWristView = target_.shown && camera_.looksFromWrist();
 }
 
 void RunningWindow::moveArmsAsWanted(const Frame& frame) {
@@ -596,7 +598,7 @@ SceneView RunningWindow::prepareSceneSeenFrom(const Viewpoint& from, const Frame
     const SceneView scene{from.eye, from.target, from.verticalFovRadians, lightRigIndex_, from.up, layout_.lampAt};
     updateTargetMarker(target_, frame.targetGrab.hovered, sceneItems_.targetMarker);
     followLayout(layout_, physics_, renderer_.meshes(), sceneItems_);
-    listDrawItems(sceneItems_, target_.shown, linkPosesInRoom_, drawItems_);
+    listDrawItems(sceneItems_, target_.shown && !frame.ballIsInWristView, linkPosesInRoom_, drawItems_);
     return scene;
 }
 
@@ -630,6 +632,8 @@ void RunningWindow::drawPartToPlace(const Frame& frame, const SceneView& scene) 
     const std::optional<PartToPlace>& held = editor_.partToPlace();
     if (held && held->pointedAt && !camera_.looksFromWrist()) {
         seeThrough_.show(*held, sceneItems_, armOnScreen_.modelJoints, renderer_.meshes());
+    } else if (frame.ballIsInWristView) {
+        seeThrough_.showBall(sceneItems_.targetMarker);
     } else {
         seeThrough_.showNothing();
     }
@@ -686,7 +690,7 @@ void RunningWindow::drawInterface(Frame& frame) {
     const bool isAsked = isQuestion(currentTask(menu_, session_));
     const bool isDragging = target_.grabbed || menu_.inHand.holdsSomething();
     if (scenePageIsShown(menu_) && !editor_.partToPlace() && !isAsked && !isDragging) {
-        drawThingButtons(ui_, viewOfScene(frame.view), menu_, recordings_, sceneControls_, targetOnScreen(target_, camera_, frame.view));
+        drawThingButtons(ui_, viewOfScene(frame.view), menu_, sceneControls_, targetOnScreen(target_, camera_, frame.view));
     }
     ui_.end();
 }
@@ -716,7 +720,7 @@ void RunningWindow::followWhatMenuAsked(const Frame& frame) {
 void RunningWindow::passOnWhatUiSaid(const Frame& frame) {
     const std::string unmatchedLabel = ui_.takeUnmatchedScriptLabel();
     if (!unmatchedLabel.empty()) testScript_.fail("nothing on screen is labelled \"" + unmatchedLabel + "\"");
-    if (captures_.pictureRequest == PictureRequest::WholeWindow) {
+    if (captures_.pictureRequest == PictureRequest::WholeWindow && !frame.ballIsInWristView) {
         captures_.savePicture(renderer_, frame.pixels.width, frame.pixels.height, frame.start, toast_);
     }
     input_.textFieldFocused = ui_.editing();

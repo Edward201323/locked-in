@@ -631,7 +631,8 @@ def changes_while_playing(check, root, port):
             steps += [
                 *([] if mode == "off" else ["click-on Play physics", "wait 0.3"]), *tried, "wait 0.1",
                 f"state {name} {mode}",
-                "click-on Undo", "wait 0.1", f"state {name} {mode} undone",
+                "click-on Reset" if (name, mode) == ("how far", "on") else "click-on Undo", "wait 0.1",
+                f"state {name} {mode} undone",
                 f"click-on {DOOR}", "wait 0.1",
             ]
     run = simulate(folder, port, [*steps, "quit"], STUDIO_STYLE, timeout=150)
@@ -643,13 +644,20 @@ def changes_while_playing(check, root, port):
             scene_without_physics(plain) != scene_without_physics(run["start"]),
             plain["openings"],
         )
+        if name == "how far":
+            check(
+                f"{name}: ... but not while physics is on, which goes on",
+                state["physics"] == "playing" and scene_without_physics(state) == scene_without_physics(run["start"]),
+                (state["physics"], state["openings"], run["start"]["openings"]),
+            )
+        else:
+            check(
+                f"{name}: ... while physics is on too, which that resets",
+                state["physics"] == "off" and scene_without_physics(state) == scene_without_physics(plain),
+                (state["physics"], state["openings"], plain["openings"]),
+            )
         check(
-            f"{name}: ... while physics is on too, which that resets",
-            state["physics"] == "off" and scene_without_physics(state) == scene_without_physics(plain),
-            (state["physics"], state["openings"], plain["openings"]),
-        )
-        check(
-            f"{name}: ... in one step to undo",
+            f"{name}: ... and one step puts it back",
             scene_without_physics(undone) == scene_without_physics(run["start"]),
             undone["openings"],
         )
@@ -673,8 +681,8 @@ def changes_while_playing(check, root, port):
     )
     check(
         "the slider had shut it by some",
-        openings_by_name(run["how far on"])[DOOR].set < 0.55,
-        openings_by_name(run["how far on"])[DOOR],
+        openings_by_name(run["how far off"])[DOOR].set < 0.55,
+        openings_by_name(run["how far off"])[DOOR],
     )
 
 

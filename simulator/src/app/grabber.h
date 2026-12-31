@@ -18,7 +18,8 @@ public:
     const Part* thingHeld() const;
     const Part* thingWanted() const;
     bool isAtWork() const;
-    std::string whyNot(bool realArmIsWanted) const;
+    std::string whyNot(bool realArmIsWanted, bool physicsIsWanted) const;
+    std::string whyNotLetGo() const;
 
     void grab(const Part& thing);
     void letGo();
@@ -29,10 +30,9 @@ private:
     struct Asked {
         int arm = 0;
         int thing = 0;
-        bool beganPhysics = false;
     };
     const Grabbing* grabbing() const;
-    void sayHowItWent();
+    void sayWhatItDoes();
 
     const Arm& arm_;
     ArmSession& session_;
@@ -42,4 +42,5 @@ private:
     std::optional<Asked> asked_;
     int saidOfArm_ = 0;
     Grab::Doing said_ = Grab::Doing::Nothing;
+    std::string saidWords_;
 };

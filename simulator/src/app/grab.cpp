@@ -28,8 +28,8 @@ const double kDegreesPerSecond = 40;
 const double kJawDegreesPerSecond = 60;
 const double kMetresPerSecond = 0.06;
 const double kLongestWaitSeconds = 1.2;
-const double kUnheldSeconds = 0.25;
-const int kMostTries = 2;
+const double kSureAfterSeconds = 0.25;
+const double kLeastNewtons = 0.05;
 
 double smooth(double share) {
     share = std::clamp(share, 0.0, 1.0);
@@ -421,6 +421,7 @@ std::string Grab::take(const GrabScene& scene, const std::vector<double>& joints
     beginFrom(now, joints);
     doing_ = Doing::Nothing;
     whatWentWrong_.clear();
+    wasStopped_ = false;
     tries_ = 0;
     return planTake(scene, now);
 }
@@ -442,6 +443,7 @@ void Grab::beginPuttingDown(const std::vector<double>& now, const std::vector<do
     const double kSlowMetres = 0.004, kPastTouchMetres = 0.006, kSlowMetresPerSecond = 0.015;
     const double jaw = told[jaw_];
     beginFrom(now, told);
+    wasStopped_ = false;
     wanted_[jaw_] = jaw;
     const std::vector<double> over = way.back();
     for (std::vector<double>& pose : way) pose[jaw_] = jaw;
@@ -485,27 +487,28 @@ std::string Grab::letGo(const GrabScene& scene, const std::vector<double>& joint
 
 double Grab::jawAngle(const GrabScene& scene) const { return angleOf(scene, jaw_); }
 
-bool Grab::isPressedByFingers(const GrabScene& scene) const {
+Grab::Pressed Grab::pressedNow(const GrabScene& scene) const {
     const int jawBody = scene.arm.bodyOfLink[arm_.robot.joints[jaw_].child], handBody = scene.arm.bodyOfLink[arm_.gripperLink];
-    bool byJaw = false, byHand = false;
+    Pressed pressed;
     for (const physics::PressedPoint& point : scene.world.pressedPoints()) {
         if (point.bodyA != scene.thing && point.bodyB != scene.thing) continue;
         const int other = point.bodyA == scene.thing ? point.bodyB : point.bodyA;
-        byJaw = byJaw || (other == jawBody && point.normalNewtons > 0);
-        byHand = byHand || (other == handBody && point.normalNewtons > 0);
+        if (other == jawBody) pressed.byJawNewtons += point.normalNewtons;
+        if (other == handBody) pressed.byHandNewtons += point.normalNewtons;
+        if (!isOfArm(scene, other)) pressed.byOthersNewtons += point.normalNewtons;
     }
-    return byJaw && byHand;
+    return pressed;
 }
 
-bool Grab::isOnSomething(const GrabScene& scene) const {
-    const double kLeastNewtons = 0.05;
-    double newtons = 0;
-    for (const physics::PressedPoint& point : scene.world.pressedPoints()) {
-        if (point.bodyA != scene.thing && point.bodyB != scene.thing) continue;
-        const int other = point.bodyA == scene.thing ? point.bodyB : point.bodyA;
-        if (!isOfArm(scene, other)) newtons += point.normalNewtons;
-    }
-    return newtons > kLeastNewtons;
+bool Grab::isPressedByFingers(const GrabScene& scene) const {
+    const Pressed pressed = pressedNow(scene);
+    return pressed.byJawNewtons > kLeastNewtons && pressed.byHandNewtons > kLeastNewtons;
+}
+
+bool Grab::isOnSomething(const GrabScene& scene) const { return pressedNow(scene).byOthersNewtons > kLeastNewtons; }
+
+bool Grab::isCarried(const GrabScene& scene) const {
+    return isPressedByFingers(scene) && pressedNow(scene).byOthersNewtons <= 0;
 }
 
 void Grab::learnSag(const GrabScene& scene, const std::vector<double>& before) {
@@ -527,19 +530,30 @@ bool Grab::isWhereItShould(const GrabScene& scene) const {
 }
 
 void Grab::stop(const GrabScene& scene) {
-    const bool wasMoving = isMoving();
+    if (!isMoving()) return;
     legs_.clear();
-    if (wasMoving) doing_ = isPressedByFingers(scene) ? Doing::Holding : Doing::Nothing;
-    unheldSeconds_ = 0;
+    wasStopped_ = true;
+    whatWentWrong_.clear();
+    doing_ = isCarried(scene) ? Doing::Holding : Doing::Nothing;
+    otherwiseSeconds_ = 0;
+}
+
+void Grab::noticeWhetherItIsHeld(const GrabScene& scene) {
+    const bool isPutDown = doing_ == Doing::TurningDown || doing_ == Doing::PuttingDown;
+    const bool shouldBeHeld = doing_ == Doing::Holding || isPutDown;
+    if (!shouldBeHeld && !(wasStopped_ && legs_.empty())) return;
+    const bool isAsSaid = shouldBeHeld ? isPressedByFingers(scene) : !isCarried(scene);
+    otherwiseSeconds_ = isAsSaid ? 0 : otherwiseSeconds_ + kStep;
+    if (otherwiseSeconds_ <= kSureAfterSeconds) return;
+    otherwiseSeconds_ = 0;
+    legs_.clear();
+    doing_ = shouldBeHeld ? Doing::Nothing : Doing::Holding;
+    whatWentWrong_ = shouldBeHeld ? "fell out of the gripper." : "";
 }
 
 void Grab::step(const GrabScene& scene) {
-    if (legs_.empty()) {
-        if (doing_ != Doing::Holding) return;
-        unheldSeconds_ = isPressedByFingers(scene) ? 0 : unheldSeconds_ + kStep;
-        if (unheldSeconds_ > kUnheldSeconds) doing_ = Doing::Nothing;
-        return;
-    }
+    noticeWhetherItIsHeld(scene);
+    if (legs_.empty()) return;
     const Leg& leg = legs_.front();
     const std::vector<double> before = wanted_;
     legSeconds_ += kStep;
@@ -564,9 +578,9 @@ void Grab::step(const GrabScene& scene) {
     if (isDone || waited_ > kLongestWaitSeconds) legIsDone(scene);
 }
 
-void Grab::tryAgainOrGiveUp(const GrabScene& scene) {
+void Grab::tryAgainOrGiveUp(const GrabScene& scene, const std::string& why) {
     ++tries_;
-    whatWentWrong_ = tries_ < kMostTries ? "" : "slipped out of the gripper.";
+    whatWentWrong_ = why;
     begin({Doing::Opening, wanted_, std::nullopt, std::max(grasp_.jaw, jawAngle(scene)), 0.6});
 }
 
@@ -589,7 +603,7 @@ void Grab::legIsDone(const GrabScene& scene) {
         case Doing::GoingThere: {
             const double kGoneTooFar = 0.02;
             const Vec3 gone = scene.world.pose(scene.thing).position - grasp_.thingAt;
-            if (length(gone) > kGoneTooFar) return tryAgainOrGiveUp(scene);
+            if (length(gone) > kGoneTooFar) return tryAgainOrGiveUp(scene, "moved away before the gripper got there.");
             grasp_.down.to = grasp_.down.to + Vec3{gone.x, gone.y, 0};
             begin({Doing::ComingDown, wanted_, grasp_.down, jawNow, secondsAlong(grasp_.down.from.z - grasp_.down.to.z)});
             return;
@@ -598,15 +612,16 @@ void Grab::legIsDone(const GrabScene& scene) {
             begin({Doing::Closing, wanted_, std::nullopt, jawLimits_.lower, (jawNow - jawLimits_.lower) / kRadiansPerDegree / kJawDegreesPerSecond});
             return;
         case Doing::Closing:
-            if (!isPressedByFingers(scene)) return tryAgainOrGiveUp(scene);
+            if (!isPressedByFingers(scene)) return tryAgainOrGiveUp(scene, "was not caught by both fingers.");
             thingWasAt_ = scene.world.pose(scene.thing).position.z;
             begin({Doing::Lifting, wanted_, lineFromHere(kUp * kTestLiftMetres), jawNow, secondsAlong(kTestLiftMetres)});
             return;
         case Doing::Lifting: {
             const bool isUp = scene.world.pose(scene.thing).position.z > thingWasAt_ + kTestLiftMetres / 2;
-            if (!isUp || !isPressedByFingers(scene)) return tryAgainOrGiveUp(scene);
+            if (!isUp || !isPressedByFingers(scene)) return tryAgainOrGiveUp(scene, "slipped out of the gripper.");
             doing_ = Doing::Holding;
-            unheldSeconds_ = 0;
+            whatWentWrong_.clear();
+            otherwiseSeconds_ = 0;
             return;
         }
         case Doing::TurningDown:
@@ -614,7 +629,6 @@ void Grab::legIsDone(const GrabScene& scene) {
             wanted_[jaw_] = jawAngle(scene);
             began_[jaw_] = wanted_[jaw_];
             begin({Doing::Opening, wanted_, std::nullopt, jawAngle(scene) + 9 * kRadiansPerDegree, 0.5});
-            tries_ = kMostTries;
             return;
         case Doing::Opening: {
             const double kAside = 0.004;
@@ -626,7 +640,8 @@ void Grab::legIsDone(const GrabScene& scene) {
         }
         case Doing::Leaving:
             doing_ = Doing::Nothing;
-            if (tries_ > 0 && tries_ < kMostTries) whatWentWrong_ = planTake(scene, wanted_);
+            if (!triesAgain()) return;
+            if (const std::string why = planTake(scene, wanted_); !why.empty()) whatWentWrong_ = why;
             return;
         case Doing::Nothing:
         case Doing::Holding:

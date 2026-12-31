@@ -109,11 +109,9 @@ void stopRecordingTheWorld(ArmSession& session, SceneControls& controls) {
     pressPause(session, controls);
 }
 
-void beginGrab(MenuState& menu, SceneControls& controls, const RecordingList& recordings, const Part& thing) {
-    menu.physicsWanted = true;
+void beginGrab(MenuState& menu, SceneControls& controls, const Part& thing) {
     menu.openList = OpenList::None;
     controls.editor.letGoOfPartToPlace();
-    beginJobs(controls, recordings);
     controls.grabber.grab(thing);
 }
 

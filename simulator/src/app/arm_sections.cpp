@@ -162,7 +162,7 @@ void drawThingsToGrab(Column& column, PageContext& context) {
     drawOpenList(column, column.left, column.width, things.size(), [&](size_t i, double left, double top, double width) {
         if (column.ui.row(left, top, width, kRowHeight, "Grab " + things[i]->name, false)) wanted = things[i];
     });
-    if (wanted) beginGrab(context.menu, context.sceneControls, context.recordings, *wanted);
+    if (wanted) beginGrab(context.menu, context.sceneControls, *wanted);
 }
 
 void drawArmActions(Column& column, PageContext& context) {
@@ -171,14 +171,15 @@ void drawArmActions(Column& column, PageContext& context) {
     Grabber& grabber = controls.grabber;
     ArmInHand& hand = controls.hand;
     const Part& robot = *hand.chosen();
-    const std::string whyNot = grabber.whyNot(menu.moveRealArm);
-    const bool canGrab = whyNot.empty() && (controls.physics.isOn() || !controls.editor.isBusy());
+    const bool wouldLetGo = !grabber.isAtWork() && grabber.thingHeld();
+    const std::string whyNot = wouldLetGo ? grabber.whyNotLetGo() : grabber.whyNot(menu.moveRealArm, menu.physicsWanted);
+    const bool canGrab = whyNot.empty();
     const bool isMovedOnScreen = hand.movedBy() == ArmInHand::MovedBy::Job || hand.movedBy() == ArmInHand::MovedBy::Placing;
     const bool canRest = isMovedOnScreen && hand.slidersUsable() && !(menu.moveRealArm && robot.followsArm);
     NamedButton grab{"Grab a thing", {ButtonKind::Plain, canGrab}};
+    if (wouldLetGo) grab = {"Let go", {ButtonKind::Main, canGrab}};
     grab.look.saysWhyNot = !whyNot.empty();
     if (grabber.isAtWork()) grab = {"Stop grabbing", {ButtonKind::Stop, true}};
-    if (!grabber.isAtWork() && grabber.thingHeld()) grab = {"Let go", {ButtonKind::Main, true}};
     enum { kGrab, kRest, kWristView };
     const int pressed = column.buttonRow({grab, {"Back to rest", {ButtonKind::Plain, canRest}}, {"Wrist view (5)", {}}});
     if (pressed == kRest) hand.goToRest();
@@ -186,15 +187,15 @@ void drawArmActions(Column& column, PageContext& context) {
     if (pressed == kGrab) {
         if (grabber.isAtWork()) {
             grabber.stop();
-        } else if (grabber.thingHeld()) {
-            grabber.letGo();
         } else if (!whyNot.empty()) {
             controls.editor.notice = {whyNot, true};
+        } else if (wouldLetGo) {
+            grabber.letGo();
         } else {
             openOrClose(menu, OpenList::Grab);
         }
     }
-    if (!canGrab || grabber.isAtWork() || grabber.thingHeld()) {
+    if (!canGrab || grabber.isAtWork() || wouldLetGo) {
         if (menu.openList == OpenList::Grab) menu.openList = OpenList::None;
     }
     if (menu.openList == OpenList::Grab) drawThingsToGrab(column, context);

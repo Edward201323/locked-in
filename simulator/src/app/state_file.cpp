@@ -408,7 +408,7 @@ void writeGrab(std::ostream& out, const StateSources& from) {
     out << "grab=" << wordsFor(grabbing ? grabbing->grab.doing() : Grab::Doing::Nothing) << "\n";
     out << "grab_thing=" << (thing ? thing->name : "") << "\n";
     out << "grab_at_work=" << from.controls.grabber.isAtWork() << "\n";
-    out << "grab_why_not=" << from.controls.grabber.whyNot(from.menu.moveRealArm) << "\n";
+    out << "grab_why_not=" << from.controls.grabber.whyNot(from.menu.moveRealArm, from.menu.physicsWanted) << "\n";
 }
 
 void writeStats(std::ostream& out, const StateSources& from) {

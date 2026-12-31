@@ -52,6 +52,13 @@ std::string baseNameOf(const std::filesystem::path& path) {
     return name.empty() ? "part" : name;
 }
 
+bool isMoved(const Part& before, const Part& after) {
+    const auto differ = [](Vec3 a, Vec3 b) { return a.x != b.x || a.y != b.y || a.z != b.z; };
+    return before.xMetres != after.xMetres || before.yMetres != after.yMetres || before.upMetres != after.upMetres ||
+           differ(before.turnDegrees, after.turnDegrees) || differ(before.sizeMetres, after.sizeMetres) ||
+           before.opening.share != after.opening.share;
+}
+
 std::string withoutNumber(const std::string& name) {
     const size_t dash = name.find_last_not_of("0123456789");
     const bool endsInNumber = dash != std::string::npos && dash > 0 && dash + 1 < name.size() && name[dash] == '-';
@@ -183,6 +190,16 @@ bool SceneEditor::refusesToChange() {
     if (refusesAsWorldIsLocked()) return true;
     if (physicsIsInUse()) physics_.reset();
     return false;
+}
+
+void SceneEditor::sayNothingIsMovedByHand() {
+    notice = {"While physics is on, nothing is moved by hand. Press Reset to move things, or Keep to go on from here.", true};
+}
+
+bool SceneEditor::refusesToMove() {
+    if (!physicsMovesThings()) return refusesToChange();
+    if (!refusesAsWorldIsLocked()) sayNothingIsMovedByHand();
+    return true;
 }
 
 bool SceneEditor::refusesAsWorldIsLocked() {
@@ -386,7 +403,7 @@ SceneLayout SceneEditor::layoutAsFarAsItFits(const SceneLayout& before, const Pa
 
 void SceneEditor::changeSelected(const Part& changed, EditId edit, HowFar howFar) {
     const Part* const part = selected();
-    if (!part || *part == changed || refusesToChange()) return;
+    if (!part || *part == changed || (isMoved(*part, changed) ? refusesToMove() : refusesToChange())) return;
     const Vec3 way{changed.xMetres - part->xMetres, changed.yMetres - part->yMetres, changed.upMetres - part->upMetres};
     if (howFar == HowFar::AsFarAsItFits && length(way) > 0) {
         const std::optional<int> stoppedBy = moveSelectedUntilBlocked(way, edit);
@@ -434,7 +451,7 @@ void SceneEditor::dragSelectedTo(double xMetres, double yMetres, EditId edit) {
     const Part* const part = selected();
     if (!part) return;
     const Vec3 way{kPartXMetres.nearestTo(xMetres) - part->xMetres, kPartYMetres.nearestTo(yMetres) - part->yMetres, 0};
-    if (length(way) < kSmallestMoveMetres || refusesToChange()) return;
+    if (length(way) < kSmallestMoveMetres || refusesToMove()) return;
     if (isLocked(*part)) {
         notice = {kLockedWords, true};
         return;
@@ -468,7 +485,7 @@ void SceneEditor::slideSelected(Vec3 from, Vec3 along, double metres, EditId edi
         wayThere.high = std::min(wayThere.high, std::max(toLow, toHigh));
     }
     const double wanted = std::clamp(metres - dot(now - from, along), std::min(wayThere.low, 0.0), std::max(wayThere.high, 0.0));
-    if (std::fabs(wanted) < kSmallestMoveMetres || refusesToChange()) return;
+    if (std::fabs(wanted) < kSmallestMoveMetres || refusesToMove()) return;
     if (isLocked(*part)) {
         notice = {kLockedWords, true};
         return;
@@ -477,7 +494,7 @@ void SceneEditor::slideSelected(Vec3 from, Vec3 along, double metres, EditId edi
 }
 
 void SceneEditor::putSelectedDown() {
-    if (selected() && !refusesToChange()) moveSelectedUntilBlocked({0, 0, -selected()->upMetres}, kWholeEdit);
+    if (selected() && !refusesToMove()) moveSelectedUntilBlocked({0, 0, -selected()->upMetres}, kWholeEdit);
 }
 
 bool SceneEditor::poseArm(int id, const std::vector<double>& modelJoints, EditId edit) {

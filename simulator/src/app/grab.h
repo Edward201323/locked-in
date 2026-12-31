@@ -33,10 +33,13 @@ public:
     bool isMoving() const { return !legs_.empty(); }
     const std::vector<double>& joints() const { return lead_; }
     const std::string& whatWentWrong() const { return whatWentWrong_; }
+    bool triesAgain() const { return !whatWentWrong_.empty() && tries_ < kMostTries; }
+    bool wasStopped() const { return wasStopped_; }
 
     static constexpr double kWidestMetres = 0.06;
 
 private:
+    static constexpr int kMostTries = 2;
     using Pieces = std::vector<physics::Placed>;
     struct Line {
         Vec3 from, to, across;
@@ -100,11 +103,17 @@ private:
 
     void begin(Leg leg);
     void legIsDone(const GrabScene& scene);
-    void tryAgainOrGiveUp(const GrabScene& scene);
+    void tryAgainOrGiveUp(const GrabScene& scene, const std::string& why);
     void learnSag(const GrabScene& scene, const std::vector<double>& before);
     bool isWhereItShould(const GrabScene& scene) const;
+    struct Pressed {
+        double byJawNewtons = 0, byHandNewtons = 0, byOthersNewtons = 0;
+    };
+    Pressed pressedNow(const GrabScene& scene) const;
     bool isPressedByFingers(const GrabScene& scene) const;
     bool isOnSomething(const GrabScene& scene) const;
+    bool isCarried(const GrabScene& scene) const;
+    void noticeWhetherItIsHeld(const GrabScene& scene);
     double jawAngle(const GrabScene& scene) const;
     void add(Doing doing, const std::vector<std::vector<double>>& way);
 
@@ -119,7 +128,8 @@ private:
     std::string whatWentWrong_;
     std::deque<Leg> legs_;
     std::vector<double> lead_, wanted_, began_, sag_;
-    double legSeconds_ = 0, waited_ = 0, unheldSeconds_ = 0;
+    double legSeconds_ = 0, waited_ = 0, otherwiseSeconds_ = 0;
+    bool wasStopped_ = false;
     double thingWasAt_ = 0;
     Grasp grasp_;
     int tries_ = 0;

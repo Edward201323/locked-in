@@ -288,9 +288,11 @@ def beside_the_thing(check, root, port):
             run["nothing"]["buttons_at_thing"],
         )
 
+    play = ["click-on Play physics", "wait-for physics playing 20", "wait 0.1"]
     first = simulate(folder, port, [
         *open_and_wait("things"), "click-on near", "wait 0.1", "state near",
         "click-on high", "wait 0.1", "state high",
+        "click-on near", *play, "state near_playing",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(first)
@@ -312,7 +314,7 @@ def beside_the_thing(check, root, port):
             for step in (
                 f"click-on {name}",
                 "wait 0.1",
-                press(name, words),
+                *([*play, press("near_playing", words)] if words == "Grab" else [press(name, words)]),
                 "wait 0.6",
                 f"state {words}",
                 *(["click-on Reset"] if words == "Grab" else ["click-on Undo"]),
@@ -490,7 +492,8 @@ def keeps_the_grip(check, root, port):
     ]
     write_scene(folder, "holds", parts)
     run = simulate(folder, port, [
-        *open_and_wait("holds"), "click-on cube", "wait 0.1", "click-on Grab", "wait-for grab holding 25", "wait 3",
+        *open_and_wait("holds"), "click-on cube", "wait 0.1", "click-on Play physics",
+        "wait-for physics playing 20", "click-on Grab", "wait-for grab holding 25", "wait 3",
         "state held",
         "click-on Keep", "wait 0.4", "state kept",
         *save_as("kept"), "click-on Play physics", "wait 6", "state again",
@@ -1566,7 +1569,7 @@ def physics_waits_for_save(check, root, port):
             waiting["chosen_moving"] == waiting["scene_busy"] == "1" and test_play_arm.pose_in_degrees(waiting)[0] < 90,
             waiting["status"],
         )
-        if pick: check.equal(f"{what}: the arm could otherwise grab the cube", waiting["grab_why_not"], "")
+        if pick: check.equal(f"{what}: only Play is missing for a grab", waiting["grab_why_not"], "Press Play first.")
         check(
             f"{what}: the arm goes on without starting physics, a recording or a grab",
             (

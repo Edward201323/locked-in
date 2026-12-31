@@ -32,6 +32,10 @@ public:
     FilmTook addToFilm(Renderer& renderer, int width, int height, double seconds);
     void endFilm(const std::string& whyEarly, Toast& toast);
 
+    bool takesWholeWindow() const {
+        return video.filming() || videoToggleRequested || pictureRequest == PictureRequest::WholeWindow;
+    }
+
     PictureRequest pictureRequest = PictureRequest::None;
     bool videoToggleRequested = false;
     VideoWriter video;
