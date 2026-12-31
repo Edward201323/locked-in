@@ -325,6 +325,19 @@ void testLedStraight() {
         }
     }
 
+    test("led: where what leads it leaps by more than 30 degrees, an arm is there at once and stays");
+    const int panJoint = armFiles().arm.jointMaps[0].modelJoint;
+    ArmLedBy leapt(std::vector<double>(armFiles().arm.robot.joints.size(), 0.0));
+    leapt.lead.stepsUntilNext = 4;
+    for (int step = 0; step < 60; ++step) leapt.step();
+    leapt.lead.joints[panJoint] = 60 * kRadiansPerDegree;
+    double farthestOff = 0;
+    for (int step = 0; step < 240; ++step) {
+        leapt.step();
+        farthestOff = std::max(farthestOff, std::fabs(60 - leapt.scene.world.angle(leapt.scene.hinge(0)) / kRadiansPerDegree));
+    }
+    CHECK_MSG(farthestOff < 0.5, number(farthestOff) + " degrees off");
+
     test("led: after long rests an arm sets off for its next target as quickly as before");
     ArmLedBy nudged(std::vector<double>(armFiles().arm.robot.joints.size(), 0.0));
     nudged.lead.stepsUntilNext = 4;

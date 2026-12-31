@@ -94,7 +94,6 @@ void LedArm::putUntouchedJawBackOnPath(physics::World& world) {
 
 void LedArm::beginAiming(const std::vector<double>& motorGoals) {
     for (size_t joint = 0; joint < goals_.size(); ++joint) goals_[joint] = {motorGoals[joint], 0};
-    wentStraight_ = false;
 }
 
 void LedArm::beforeStep(physics::World& world, const ArmLead& lead) {
