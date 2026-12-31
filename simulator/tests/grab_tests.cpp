@@ -779,6 +779,19 @@ void testGrabOfCups() {
         CHECK_MSG(carried.isPutDown, "at " + std::to_string(bearing) + ": " + carried.said);
     }
 
+    test("grab: a broad metal can, which is as wide everywhere, isn't gripped anew to be a little safer");
+    Part can = usualThing(PartShape::Cylinder, {0.05, 0.05, 0.017});
+    can.densityKgPerM3 = 7850;
+    can.friction = 0.35;
+    can.xMetres = 0.2366232;
+    can.yMetres = -0.1628815;
+    can.turnDegrees.z = 111.5448;
+    CHECK_MSG(liftCarryAndPutDown(can).isPutDown, liftCarryAndPutDown(can).said);
+    can.xMetres = shoulderInRoom().x + 0.16;
+    can.yMetres = shoulderInRoom().y;
+    can.turnDegrees.z = 0;
+    CHECK_MSG(liftCarryAndPutDown(can).isPutDown, liftCarryAndPutDown(can).said);
+
     test("grab: light tubs and small light solids are put down upright");
     isCarriedFromAnywhere(PartShape::Bin, {0.05, 0.04, 0.03}, 8, 0);
     isCarriedFromAnywhere(PartShape::Cylinder, {0.015, 0.015, 0.02}, 8, 0, 1, 1);

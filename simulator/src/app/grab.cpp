@@ -465,7 +465,7 @@ std::string Grab::whyItWouldSlip(const GrabScene& scene, const Reach& reach, dou
 
 std::string Grab::findGrasp(const GrabScene& scene, const std::vector<double>& joints, Grasp& found) const {
     const int kMostWaysTried = 25;
-    const double kTipsBelowWidthMetres = 0.05;
+    const double kTipsBelowWidthMetres = 0.05, kNarrowerMetres = 0.005;
     const double kLeastSqueezeDegrees = 1.7, kSqueezeDegreesPerKg = 850;
     const Pieces thing = piecesOf(scene, true), others = piecesOf(scene, false);
     const std::vector<Vec3> directions = directionsAcross(thing, mat3Of(scene.world.pose(scene.thing).turn));
@@ -477,7 +477,8 @@ std::string Grab::findGrasp(const GrabScene& scene, const std::vector<double>& j
     const double top = farthest(thing, kUp);
     std::string whyNone;
     Lifts lifts;
-    bool isInReach = false, canHold = false, hasRoom = false, hasTight = false;
+    bool isInReach = false, canHold = false, hasRoom = false;
+    std::optional<double> tightMetres;
     const auto firstDeep = std::stable_partition(shallow.begin(), shallow.end(), [&](const Grip& grip) {
         return deep.front().tips < load.centre.z && grip.right - grip.left < kTipsBelowWidthMetres;
     });
@@ -492,6 +493,8 @@ std::string Grab::findGrasp(const GrabScene& scene, const std::vector<double>& j
         std::sort(reaches.begin(), reaches.end(), [](const Reach& a, const Reach& b) { return a.seconds < b.seconds; });
         for (Reach& reach : reaches) {
             Grasp& grasp = reach.grasp;
+            const double wide = reach.grip.right - reach.grip.left;
+            if (tightMetres && wide > *tightMetres - kNarrowerMetres) continue;
             if (!fitJaw(scene, reach.there, thing, reach.grip, grasp.jaw)) continue;
             const Squeeze touch = squeezeAt(scene, reach, thing);
             bool isTight = false;
@@ -500,7 +503,6 @@ std::string Grab::findGrasp(const GrabScene& scene, const std::vector<double>& j
                 continue;
             }
             canHold = true;
-            if (isTight && hasTight) continue;
             grasp.above[jaw_] = grasp.jaw;
             if (!isLineFree(scene, grasp.down, grasp.jaw, grasp.above, {others, thing, kFreeBesideThingMetres})) continue;
             hasRoom = true;
@@ -512,13 +514,13 @@ std::string Grab::findGrasp(const GrabScene& scene, const std::vector<double>& j
                 found = grasp;
                 found.way = *way;
                 if (!isTight) return "";
-                hasTight = true;
+                tightMetres = wide;
                 continue;
             }
             if (++waysTried == kMostWaysTried) break;
         }
     }
-    if (hasTight) return "";
+    if (tightMetres) return "";
     if (!isInReach) return "is out of reach of a gripper that points down.";
     if (hasRoom) return "can't be reached: something is in the way.";
     return canHold || whyNone.empty() ? "has no room beside it for the gripper." : whyNone;
