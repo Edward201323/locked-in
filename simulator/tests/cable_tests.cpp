@@ -3,7 +3,9 @@
 #include <atomic>
 #include <filesystem>
 #include <memory>
+#include <set>
 
+#include "app/arm_session.h"
 #include "app/scene_physics.h"
 #include "arm_cables.h"
 #include "scene_file.h"
@@ -22,6 +24,9 @@ const std::map<std::string, Pose> kPoses = {
     {"up", {0, 0, -1.4, 0, 0.8, 0.3}},
     {"down", {-0.6, -0.3, 0.7, 1.1, -0.7, 0.6}},
 };
+
+// Past the limits of the model the arm itself covers plugs, so there no wire can stay out of it.
+enum class Travel { OfModel, OfSliders };
 
 struct ArmWithCables {
     SceneWithArm scene{true};
@@ -46,13 +51,27 @@ struct ArmWithCables {
         return servos;
     }
 
-    std::vector<double> randomJoints(Random& random) const {
+    std::vector<double> randomJoints(Random& random, Travel travel) const {
         std::vector<double> joints = robot->foldedJoints;
-        for (size_t i = 0; i < joints.size(); ++i) {
-            const Joint& joint = robot->robot->joints[i];
-            if (joint.type == JointType::Revolute) joints[i] = random.between(joint.lower, joint.upper);
+        for (int k = 0; k < kJointCount; ++k) {
+            const auto [low, high] = travelOf(k, travel);
+            joints[scene.arm.jointMaps[k].modelJoint] = random.between(low, high);
         }
         return joints;
+    }
+
+    std::vector<double> jointsAtEnd(bool isLowest) const {
+        std::vector<double> joints = robot->foldedJoints;
+        for (int k = 0; k < kJointCount; ++k) joints[scene.arm.jointMaps[k].modelJoint] = isLowest ? travelOf(k, Travel::OfSliders).first : travelOf(k, Travel::OfSliders).second;
+        return joints;
+    }
+
+    std::pair<double, double> travelOf(int k, Travel travel) const {
+        const ArmToModelJoint& map = scene.arm.jointMaps[k];
+        const Joint& joint = robot->robot->joints[map.modelJoint];
+        if (travel == Travel::OfModel) return {joint.lower, joint.upper};
+        return {std::min(joint.lower, map.offsetRadians + map.scale * kLowestOfAnyArm[k]),
+                std::max(joint.upper, map.offsetRadians + map.scale * kHighestOfAnyArm[k])};
     }
 };
 
@@ -91,6 +110,7 @@ void lookForWiresInPlastic(const std::vector<double>& joints, const std::string&
         parts.push_back(body);
     }
     const std::vector<Mat4> pieces = arm().cables->roomFromPieces(arm().servosAt(joints));
+    CHECK(pieces.size() == kCablesOfArm * kPiecesOfCable);
     std::array<bool, kCablesOfArm> isInside{};
     for (size_t i = 0; i < pieces.size(); ++i) {
         const int cable = static_cast<int>(i) / kPiecesOfCable, number = static_cast<int>(i) % kPiecesOfCable;
@@ -141,29 +161,30 @@ void testStayingOutOfPlastic() {
     test("cables: no wire is more than 0.2 mm inside the arm while each joint goes through all of its travel that the arm lets it, in five poses");
     const int kAngles = 187;
     Depths depths;
-    std::map<std::string, int> posesOf;
+    std::set<std::string> swept;
     for (const auto& [name, pose] : kPoses) {
         CHECK_MSG(canArmTake(modelJointsFor(arm().scene.arm, pose)), name);
-        for (int moved = 0; moved < kAngleCount; ++moved) {
+        for (int moved = 0; moved < kJointCount; ++moved) {
             const int joint = arm().scene.arm.jointMaps[moved].modelJoint;
-            const Joint& travel = arm().robot->robot->joints[joint];
+            const auto [low, high] = arm().travelOf(moved, Travel::OfModel);
             for (int i = 0; i < kAngles; ++i) {
                 std::vector<double> joints = modelJointsFor(arm().scene.arm, pose);
-                joints[joint] = travel.lower + (travel.upper - travel.lower) * i / (kAngles - 1);
+                joints[joint] = low + (high - low) * i / (kAngles - 1);
                 if (!canArmTake(joints)) continue;
-                ++posesOf[name];
+                swept.insert(name + ", " + kStreamedJointNames[moved]);
                 lookForWiresInPlastic(joints, name + ", " + kStreamedJointNames[moved] + " " + number(joints[joint] / kRadiansPerDegree), depths);
             }
         }
     }
-    for (const auto& [name, poses] : posesOf) CHECK_MSG(poses > 240, name + ": " + std::to_string(poses));
+    CHECK(swept.size() == kPoses.size() * kJointCount);
+    CHECK_MSG(depths.poses > 4000, std::to_string(depths.poses));
     checkMostPosesInside(depths, {0, 0, 0, 0, 0});
 
     test("cables: nor in random poses that the arm can take, apart from the wrist roll's, which touches in up to 3 of 10");
     Random random(1331);
     Depths anywhere;
     while (anywhere.poses < 1000) {
-        const std::vector<double> joints = arm().randomJoints(random);
+        const std::vector<double> joints = arm().randomJoints(random, Travel::OfModel);
         if (canArmTake(joints)) lookForWiresInPlastic(joints, "random pose " + std::to_string(anywhere.poses), anywhere);
     }
     checkMostPosesInside(anywhere, {0, 0, 0, 0, 0.3});
@@ -175,27 +196,30 @@ double lengthOf(const CableLine& line) {
     return metres;
 }
 
-double farFromAPlug(const Mat4& roomFromServo, Vec3 point) {
-    double nearest = 1;
-    for (const double side : {-1.0, 1.0}) {
-        nearest = std::min(nearest, length(point - transformPoint(roomFromServo, {kPlugInServo.x, side * kPlugInServo.y, kPlugInServo.z})));
-    }
-    return nearest;
+double farFromPlug(const Mat4& roomFromServo, double side, Vec3 point) {
+    return length(point - transformPoint(roomFromServo, {kPlugInServo.x, side * kPlugInServo.y, kPlugInServo.z}));
+}
+
+double sideOfPlug(const Mat4& roomFromServo, Vec3 point) {
+    return farFromPlug(roomFromServo, 1, point) < farFromPlug(roomFromServo, -1, point) ? 1 : -1;
 }
 
 void testLengthAndPlugs() {
-    test("cables: each keeps its length and stays at both plugs in the folded pose and random ones, wherever the arm stands");
+    test("cables: each keeps its length and stays at both plugs folded, at both ends of the travel and in random poses, wherever the arm stands");
     Random random(7);
     const std::array<CableLine, kCablesOfArm> folded = arm().cables->linesInRoom(arm().servosAt(arm().robot->foldedJoints));
+    const ServoPlaces foldedServos = arm().servosAt(arm().robot->foldedJoints);
     for (int i = 0; i < 500; ++i) {
-        ServoPlaces servos = arm().servosAt(i == 0 ? arm().robot->foldedJoints : arm().randomJoints(random));
+        ServoPlaces servos = arm().servosAt(i == 0 ? arm().robot->foldedJoints : i < 3 ? arm().jointsAtEnd(i == 1) : arm().randomJoints(random, Travel::OfSliders));
         const Mat4 place = translation(random.direction() * 0.5) * rotationAboutAxis(random.direction(), random.between(0, 6));
         for (Mat4& servo : servos) servo = place * servo;
         const std::array<CableLine, kCablesOfArm> lines = arm().cables->linesInRoom(servos);
         for (int cable = 0; cable < kCablesOfArm; ++cable) {
             CHECK_NEAR(lengthOf(lines[cable]) / lengthOf(folded[cable]), 1, 0.01);
-            CHECK(farFromAPlug(servos[cable], lines[cable].points.front()) < 0.0002);
-            CHECK(farFromAPlug(servos[cable + 1], lines[cable].points.back()) < 0.0002);
+            const double first = sideOfPlug(foldedServos[cable], folded[cable].points.front());
+            const double last = sideOfPlug(foldedServos[cable + 1], folded[cable].points.back());
+            CHECK(farFromPlug(servos[cable], first, lines[cable].points.front()) < 0.0002);
+            CHECK(farFromPlug(servos[cable + 1], last, lines[cable].points.back()) < 0.0002);
         }
     }
 
@@ -207,7 +231,7 @@ void testNoJumps() {
     test("cables: when all joints move a little, no wire jumps");
     Random random(99);
     for (int i = 0; i < 400; ++i) {
-        const std::vector<double> from = arm().randomJoints(random), towards = arm().randomJoints(random);
+        const std::vector<double> from = arm().randomJoints(random, Travel::OfSliders), towards = arm().randomJoints(random, Travel::OfSliders);
         const double kLargestTurn = 0.002, kMostMetresPerRadian = 1.2;
         std::vector<double> to = from;
         double turnedInAll = 0;

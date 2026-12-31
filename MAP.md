@@ -65,7 +65,7 @@ From here to the part about `streamer/`, paths begin in `simulator/`, or in the 
 - `control_part.cpp`: a push button, a switch and a knob, as parts: how it is set is `Opening::share`, how hard it resists `Part::resistance`. `control_mesh.cpp`: base, what moves, pointer, lights; `looksOfControl` in `part_looks.cpp`.
 - `moving_piece.cpp`: what things that open share with buttons, switches and knobs.
 - `robot_model.cpp`: robots as parts (`RobotModel`). `app/arm_model.h`: the arm as the program has it (`Arm`), and its folded pose (`kFoldedPose`).
-- `arm_cables.cpp`: the cables from servo to servo (`ArmCables`), only for the eye: 16 pieces each, whose places come from the tables of shapes in `model/cables.txt` by the angle of the joint. `tools/make_cables.py` works these out, so that no loop is inside the arm. Switched on for each arm by `Part::hasCables`.
+- `arm_cables.cpp`: the cables from servo to servo (`ArmCables`), only for the eye: 16 pieces each, whose places come from the tables of shapes in `model/cables.txt` by the angle of the joint. `tools/make_cables.py` works these out, so that no loop is inside the arm, apart from the wrist roll's in about 1 of 5 random poses. Switched on for each arm by `Part::hasCables`.
 
 ## Parts in the 3D view (`src/app/`)
 - `scene_items.cpp`: what is drawn of the scene.

@@ -37,8 +37,11 @@ int main(int argc, char** argv) {
         return checkInverseKinematics(arm, options.inverseKinematicsTrials, options.urdf);
     }
 
-    arm.cables = ArmCables::load(std::filesystem::path(options.urdf).parent_path() / "cables.txt", error);
-    if (!arm.cables) return failWith(error);
+    const std::filesystem::path cables = std::filesystem::path(options.urdf).parent_path() / "cables.txt";
+    if (std::filesystem::exists(cables)) {
+        arm.cables = ArmCables::load(cables, error);
+        if (!arm.cables) return failWith(error);
+    }
 
     MeshFiles meshFiles;
     if (!loadArmMeshes(arm, options.normals, meshFiles, error)) return failWith(error);

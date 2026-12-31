@@ -389,7 +389,7 @@ void listDrawItems(const SceneItems& sceneItems, bool showTargetMarker, const st
         }
     }
     for (const Part& part : sceneItems.shown.parts) {
-        if (part.hasCables) addCablesOf(part, sceneItems, linkPosesInRoom, drawItems);
+        if (part.hasCables && sceneItems.cables) addCablesOf(part, sceneItems, linkPosesInRoom, drawItems);
     }
     drawItems.push_back(sceneItems.room);  // Stays last: the tracer and SeeThrough take the last item for the room.
 }

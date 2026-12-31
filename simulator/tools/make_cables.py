@@ -3,6 +3,7 @@ import argparse
 import concurrent.futures
 import copy
 import dataclasses
+import hashlib
 import json
 import pathlib
 import struct
@@ -25,6 +26,8 @@ PLUG_MM = np.array([-1.6, 5.2, -19.3])
 HALF_RIBBON_MM = 1.95
 BEYOND_ENDS = np.radians(1)
 FIELD_STEP_MM, FIELD_MARGIN_MM = 0.5, 12.0
+SLIDERS_LOW, SLIDERS_HIGH = np.array([-1.92, -1.75, -1.69, -1.66, -2.74]), np.array([1.92, 1.75, 1.69, 1.66, 2.84])
+FROM_ARM_TO_MODEL = np.radians([0, -8.5, -6.4, 2, 15])
 FOLDED = np.radians([1.58, -93.28 - 8.5, 95.60 - 6.4, 78.73 + 2, 86.37 + 15, 0.13 * 122.2 - 10])
 
 
@@ -141,7 +144,8 @@ _FIELDS = {}
 
 def field(link: int) -> Field:
     if link not in _FIELDS:
-        kept = pathlib.Path(tempfile.gettempdir()) / f"so101-field-{LINKS[link]}-{FIELD_STEP_MM}.npz"
+        shapes = b"".join((MODEL / "assets" / mesh).read_bytes() + at.tobytes() for name, mesh, at in VISUALS if name == LINKS[link])
+        kept = pathlib.Path(tempfile.gettempdir()) / f"so101-field-{hashlib.sha256(shapes).hexdigest()[:16]}-{FIELD_STEP_MM}.npz"
         if kept.exists():
             stored = np.load(kept)
             made = Field.__new__(Field)
@@ -470,7 +474,8 @@ SIDES = [np.array(v, float) / np.linalg.norm(v) for v in np.ndindex(3, 3, 3) for
 
 def own_angles(cable: int, count: int) -> np.ndarray:
     joint = JOINT[CABLES[cable]]
-    return np.linspace(min(joint.low, FOLDED[cable]) - BEYOND_ENDS, max(joint.high, FOLDED[cable]) + BEYOND_ENDS, count)
+    low, high = SLIDERS_LOW[cable] + FROM_ARM_TO_MODEL[cable], SLIDERS_HIGH[cable] + FROM_ARM_TO_MODEL[cable]
+    return np.linspace(min(joint.low, low) - BEYOND_ENDS, max(joint.high, high) + BEYOND_ENDS, count)
 
 
 def try_one(job):
@@ -546,12 +551,17 @@ def lines_of(cable: int, table: np.ndarray) -> list[str]:
 
 
 def make(cables, workers: int):
-    blocks = ["cable" + block for block in FILE.read_text().split("cable")[1:]]
+    made = {}
     with concurrent.futures.ProcessPoolExecutor(workers) as pool:
         for cable, (table, stored, halfway) in zip(cables, pool.map(solve_loop, cables)):
-            blocks[cable] = "\n".join(lines_of(cable, table)) + "\n"
+            made[cable] = "\n".join(lines_of(cable, table)) + "\n"
             print(CABLES[cable], json.dumps(stored), "halfway between, in other poses:", json.dumps(halfway), flush=True)
-    FILE.write_text("".join(blocks))
+    blocks = ["cable" + block for block in FILE.read_text().split("cable")[1:]]
+    for cable, block in made.items():
+        blocks[cable] = block
+    whole = FILE.with_suffix(".new")
+    whole.write_text("".join(blocks))
+    whole.replace(FILE)
 
 
 def main():

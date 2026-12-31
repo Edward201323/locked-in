@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import itertools
+import pathlib
 import sys
 
 from menu_state import controls, numbers
@@ -14,6 +15,7 @@ from test_play_loose import FOLDED_JOINTS, robot_xml
 from test_traced import WAIT_UNTIL_TRACED
 
 SWITCH = "Cables"
+MODEL = pathlib.Path(__file__).resolve().parent / "model"
 BESIDE_THE_ARM = part_xml("block", "box", (0.05, 0.05, 0.05), (0.30, -0.15, 0.03))
 STYLE_STEPS = {"studio": [], "traced": ["click-on View", "click-on Traced", "click-on Home", WAIT_UNTIL_TRACED]}
 
@@ -127,7 +129,18 @@ def in_every_short_order(check, root, port):
     check("... also while physics plays", "playing" in played, played)
 
 
-SCENARIOS = [each_arm_has_its_own, seen_but_not_picked, in_every_short_order]
+def another_robot_file(check, root, port):
+    folder, opened = begin(root, "other")
+    model = folder / "model"
+    model.mkdir()
+    (model / "assets").symlink_to(MODEL / "assets")
+    (model / "arm.urdf").write_text((MODEL / "so101_new_calib.urdf").read_text())
+    run = simulate(folder, port, [*opened, *switch(ONE), "state on", "quit"], [*STUDIO_STYLE, "--urdf", str(model / "arm.urdf")])
+    check.ran_clean(run)
+    check("without shapes of cables beside it the program starts", "on" in run.states, run.err[-300:])
+
+
+SCENARIOS = [another_robot_file, each_arm_has_its_own, seen_but_not_picked, in_every_short_order]
 
 
 if __name__ == "__main__":
