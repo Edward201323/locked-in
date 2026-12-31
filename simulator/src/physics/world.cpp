@@ -15,20 +15,23 @@ const double kStillSpeed = 0.003;
 const double kStillSecondsUntilAsleep = 0.5;
 
 void updateOverload(Hinge& hinge) {
-    const double kGoalSettlesSeconds = 0.5;
     Overload& overload = hinge.overload;
     if (!hinge.motor || !hinge.motor->protection) {
         overload = {};
         return;
     }
     const OverloadProtection& plan = *hinge.motor->protection;
-    if (std::fabs(hinge.goal.angle - overload.goalAngle) > plan.newGoalRadians) {
+    const double goalStep = hinge.goal.angle - overload.goalAngleBefore;
+    const bool newGoalMovesOn = goalStep * overload.newGoalStep > 0;
+    if (newGoalMovesOn || std::fabs(hinge.goal.angle - overload.goalAngle) > plan.newGoalRadians) {
         overload = {};
-        overload.goalAngle = hinge.goal.angle;
+        overload.goalAngle = overload.goalAngleBefore = hinge.goal.angle;
+        overload.newGoalStep = goalStep;
         return;
     }
+    overload.goalAngleBefore = hinge.goal.angle;
+    overload.newGoalStep = 0;
     if (!overload.protection) {
-        overload.goalAngle += (hinge.goal.angle - overload.goalAngle) * World::kStepSeconds / kGoalSettlesSeconds;
         overload.seconds = std::fabs(hinge.drive) > plan.aboveDrive ? overload.seconds + World::kStepSeconds : 0;
         if (overload.seconds < plan.afterSeconds - World::kStepSeconds / 2) return;
         overload.protection = {std::fabs(hinge.drive), 0};

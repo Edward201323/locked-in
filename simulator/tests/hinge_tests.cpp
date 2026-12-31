@@ -850,25 +850,42 @@ void testNewGoalStartsClockAgain() {
 }
 
 void testSmoothNewGoalStartsClockAgain() {
-    test("motor: a new goal that comes smoothly gives it another 2 s as well, whenever it comes");
-    const double kMoveSeconds = 0.25;
-    for (long stepsBefore = 240; stepsBefore <= 520; stepsBefore += 5) {
-        for (double degrees : {2.0, -2.0, 6.0}) {
-            PressingLever pressing(protectedMotor(0.2), true);
-            for (long i = 0; i < stepsBefore; ++i) pressing.lever.world.step();
-            const bool isInTime = stepsBefore <= 420;
-            double least = 1;
-            for (long i = 1; i <= stepsIn(1.9); ++i) {
-                const double seconds = std::min(kMoveSeconds, i * kStep);
-                const double speed = seconds < kMoveSeconds ? degrees * kRadiansPerDegree / kMoveSeconds : 0;
-                pressing.lever.world.setGoal(pressing.lever.hinge, {PressingLever::kGoal + degrees * kRadiansPerDegree * seconds / kMoveSeconds, speed});
-                pressing.lever.world.step();
-                if (isInTime || i > stepsIn(kMoveSeconds)) least = std::min(least, pressing.drive());
+    test("motor: a new goal that comes smoothly, fast or slowly, gives it another 2 s as well, whenever it comes");
+    for (double moveSeconds : {0.25, 0.5, 1.0}) {
+        for (double degrees : {1.5, 2.0, -2.0, 6.0}) {
+            for (long stepsBefore = 240; stepsBefore <= 520; stepsBefore += 7) {
+                PressingLever pressing(protectedMotor(0.2), true);
+                for (long i = 0; i < stepsBefore; ++i) pressing.lever.world.step();
+                const double secondsUntilNew = moveSeconds * 1.25 / std::fabs(degrees);
+                const bool isNewInTime = stepsBefore * kStep + secondsUntilNew < 1.98;
+                double least = 1;
+                for (long i = 1; i <= stepsIn(moveSeconds + 1.9); ++i) {
+                    pressing.moveGoal(degrees * std::min(1.0, i * kStep / moveSeconds));
+                    pressing.lever.world.step();
+                    if (isNewInTime || i > stepsIn(moveSeconds)) least = std::min(least, pressing.drive());
+                }
+                const std::string what = number(degrees) + " degrees in " + number(moveSeconds) + " s after " + number(stepsBefore) + " steps";
+                CHECK_MSG(least > 1 - 1e-9, what + ": " + number(least));
+                CHECK_MSG(std::fabs(1.9 + pressing.secondsUntilProtected(1) - 2) < 0.02, what);
             }
-            const std::string what = number(degrees) + " degrees after " + number(stepsBefore) + " steps";
-            CHECK_MSG(least > 1 - 1e-9, what + ": " + number(least));
-            CHECK_MSG(pressing.secondsUntilProtected(1) < 0.4, what);
         }
+    }
+}
+
+void testProtectionWhileGoalCreeps() {
+    test("motor: while its goal creeps on it does not switch on and off, and once the goal stands still it lets go after 2 s");
+    for (double degreesPerSecond : {0.1, 0.3, 0.7, 5.0}) {
+        PressingLever pressing(protectedMotor(0.2), true);
+        int changes = 0;
+        for (long i = 0; i < stepsIn(20); ++i) {
+            const bool before = pressing.isProtected();
+            pressing.moveGoal(degreesPerSecond * i * kStep);
+            pressing.lever.world.step();
+            changes += pressing.isProtected() != before;
+        }
+        CHECK_MSG(changes <= 2, number(degreesPerSecond) + " degrees per second: " + number(changes) + " changes");
+        CHECK(!pressing.isProtected());
+        CHECK_NEAR(pressing.secondsUntilProtected(3), 2, 0.02);
     }
 }
 
@@ -967,6 +984,7 @@ void testMotorProtection() {
     testProtectionNeedsLongOverload();
     testNewGoalStartsClockAgain();
     testSmoothNewGoalStartsClockAgain();
+    testProtectionWhileGoalCreeps();
     testProtectionDoesNotFlutter();
     testProtectionSwitchedOff();
     testProtectedMotorPutElsewhere();

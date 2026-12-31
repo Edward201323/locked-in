@@ -17,7 +17,8 @@ struct Overload {
         double driveBefore = 0;
         double seconds = 0;
     };
-    double goalAngle = 0;
+    double goalAngle = 0, goalAngleBefore = 0;
+    double newGoalStep = 0;
     double seconds = 0;
     std::optional<Protection> protection;
     double maxDrive = std::numeric_limits<double>::infinity();
