@@ -26,7 +26,7 @@ USAGE = """Builds a branch without a window and runs those of its tests that nee
   python tests/windows/run.py FOLDER                 a folder as it is, also what isn't committed yet
 """
 HERE = pathlib.Path(__file__).resolve().parent
-RUNS = pathlib.Path(os.environ.get("SO101_RUNS", HERE.parents[2] / "msi-runs"))
+RUNS = pathlib.Path(os.environ.get("SO101_RUNS", HERE.parents[2] / "msi-runs")).resolve()
 TOOLS = pathlib.Path(os.environ.get("SO101_TOOLS", pathlib.Path.home() / "OneDrive/Documents/Claude Remote/tools"))
 # The python.exe of a venv starts another one, which takes longer and forgets its priority.
 PYTHON = pathlib.Path(re.search(r"^home = (.+)$", (TOOLS / "venv/pyvenv.cfg").read_text(encoding="utf8"), re.M)[1]) / "python.exe"
@@ -247,7 +247,7 @@ def run_job(job: Job, out: pathlib.Path) -> Job:
     try:
         done = subprocess.run([str(word) for word in job.command], capture_output=True, text=True, encoding="utf8", errors="replace",
                               env=environment, stdin=subprocess.DEVNULL, timeout=LONGEST_SECONDS,
-                              creationflags=priority, cwd=out.parent / "tree")
+                              creationflags=priority)
         job.code, job.said = done.returncode, done.stdout + done.stderr
     except subprocess.TimeoutExpired as late:
         job.code, job.said = 1, f"{(late.stdout or b'').decode(errors='replace')}\nstopped after {LONGEST_SECONDS} s"
@@ -282,13 +282,13 @@ def understand(job: Job, out: pathlib.Path) -> None:
         ended = re.search(r"^(\d+) tests, \d+ checks, (\d+) failed", job.said, re.M)
         if not ended or not int(ended[1]) or int(ended[1]) != job.passed + len(job.failed):
             job.failed.append(("it ran to its end", job.said.strip()[-300:]))
-        elif int(ended[2]) != lines or bool(job.code) != bool(lines):
+        elif int(ended[2]) != lines or job.code != bool(lines):
             job.failed.append(("it says what failed", f"{ended[2]} checks failed, {lines} of them are named, and it ended with {job.code}"))
         return
-    job.passed = len(re.findall(r"^ok  ", job.said, re.M)) or (not job.code)
     job.failed = [(line, "") for line in re.findall(r"^FAIL +(.+)$", job.said, re.M)]
     was_cut_short = not job.code and SAID_AT_THE_END.get(job.group, "passed") not in job.said
     if was_cut_short or (job.code and not job.failed): job.failed.append(("it ran to its end", job.said.strip()[-600:] or "it said nothing"))
+    job.passed = len(re.findall(r"^ok  ", job.said, re.M)) or not job.failed
 
 
 def excuse(job: Job, what: str, seen: str) -> str:
@@ -330,6 +330,7 @@ def report(jobs: list[Job], not_run: dict[str, str], skipped: list[Job], changed
         for job in mine:
             ran_through = all(excuse(job, *failed) for failed in job.failed)
             reasons = {needs_the_mac.WHY[need] for need in job.needs}
+            if group == "alone": reasons.add(needs_the_mac.WHY["speed"])
             for what, seen in job.failed:
                 why = excuse(job, what, seen)
                 if why: reasons.add(why)
@@ -383,6 +384,8 @@ def main() -> int:
     pack_modules()
     put_files(files, run / "tree")
     print(f"Building {source}", flush=True)
+    # What a branch writes to a relative path must not land in the folder this was started in.
+    os.chdir(run / "tree")
     made = build(run)
     print(f"Built in {time.perf_counter() - began:.0f} s", flush=True)
 

@@ -87,7 +87,7 @@ CHECKS = {
     "arm physics: the_arm_is_sent_the_same": {"recording: the arm on screen stood where it was placed, to the last digit, though": (
         TOO_SHORT, [r"^\(\(0\.0000, 0\.0000, -?0\.0000\), \(-?0\.000\d, -?0\.000\d, -?0\.000\d\)\)$"],
     )},
-    "several arms: only_one_reaches_the_real_arm_by_recording": {": the motors were on": TOO_SHORT},
+    "several arms: only_one_reaches_the_real_arm_by_recording": {": the motors were on": (TOO_SHORT, [r"^None$"])},
     "touches: off_until_asked": {
         "... and not while it is on": PICTURE,
         "the dot is where they touch, in the color of what holds": PICTURE,
