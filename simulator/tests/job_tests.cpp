@@ -1,5 +1,8 @@
 #include <mach/mach.h>
 
+#include <algorithm>
+#include <numeric>
+
 #include "job_tests.h"
 #include "pathtracer_testing.h"
 #include "pathtracer/metal_exposure.h"
@@ -425,28 +428,40 @@ void testMovingShadow() {
 }
 
 struct LevelsOff {
-    double mean = 0, rootMeanSquare = 0;
+    double mean = 0, meanInBrightHalf = 0, meanInDarkHalf = 0, rootMeanSquare = 0;
 };
 
-LevelsOff levelsOffWhereDifferent(const BgraPicture& moving, const BgraPicture& finished, const BgraPicture& withoutThing) {
-    const int kLeastLevelsApart = 8;
-    double sum = 0, squares = 0;
-    int count = 0;
+bool isPaintedGreen(const unsigned char* bgr) { return bgr[1] > 1.6 * std::max(bgr[0], bgr[2]) && bgr[1] > 20; }
+
+LevelsOff levelsOffWherePaintedGreen(const BgraPicture& moving, const BgraPicture& finished, const BgraPicture& painted) {
+    struct Pixel {
+        int finished, off;
+    };
+    std::vector<Pixel> pixels;
     for (int y = 0; y < finished.height; ++y) {
         for (int x = 0; x < finished.width; ++x) {
-            if (std::abs(finished.greenAt(x, y) - withoutThing.greenAt(x, y)) < kLeastLevelsApart) continue;
-            const double off = moving.pixelAtSamePlaceAs(finished, x, y)[1] - finished.greenAt(x, y);
-            sum += off;
-            squares += off * off;
-            ++count;
+            if (!isPaintedGreen(painted.pixelAt(x, y))) continue;
+            const int green = finished.greenAt(x, y);
+            pixels.push_back({green, moving.pixelAtSamePlaceAs(finished, x, y)[1] - green});
         }
     }
-    CHECK_MSG(count > 20000, "only " + number(count) + " pixels show the thing");
-    return {sum / std::max(count, 1), std::sqrt(squares / std::max(count, 1))};
+    CHECK_MSG(pixels.size() > 20000, "only " + number(pixels.size()) + " pixels show the thing");
+    if (pixels.size() < 2) return {};
+    const auto half = pixels.begin() + static_cast<std::ptrdiff_t>(pixels.size() / 2);
+    std::nth_element(pixels.begin(), half, pixels.end(), [](const Pixel& a, const Pixel& b) { return a.finished < b.finished; });
+    const auto meanOf = [](auto from, auto to) {
+        return std::accumulate(from, to, 0.0, [](double sum, const Pixel& pixel) { return sum + pixel.off; }) / (to - from);
+    };
+    const double squares = std::accumulate(pixels.begin(), pixels.end(), 0.0, [](double sum, const Pixel& pixel) {
+        return sum + static_cast<double>(pixel.off) * pixel.off;
+    });
+    return {meanOf(pixels.begin(), pixels.end()), meanOf(half, pixels.end()), meanOf(pixels.begin(), half),
+            std::sqrt(squares / pixels.size())};
 }
 
 void testThinPrintedCup() {
     test("job: a printed cup with thin walls keeps its brightness when it stops moving", [] {
+        const double kEnoughMsForFullSize = 80;
         const View view = viewOf({0.03, -0.22, 0.13}, {0, 0, 0.02}, 0.36, 1280, 800);
         DrawItem table, cup, stick;
         MeshList meshes;
@@ -457,19 +472,22 @@ void testThinPrintedCup() {
         stick.meshIndex = meshes.add(makeSlab({0.004, 0.004, 0.09, 0.001, 0.0005}));
         stick.role = Role::Object;
         StudioSet set;
-        const auto sceneAt = [&](int i, bool hasCup = true) {
+        const auto sceneAt = [&](int i) {
             cup.model = translation({0.0004 * (i - kMovingPictures), 0, 0.03});
             stick.model = translation({0.03, -0.045, 0.03});
-            std::vector<DrawItem> items = {table, stick};
-            if (hasCup) items.push_back(cup);
-            return Scene{set.arrange(items, meshes, 0), view};
+            return Scene{set.arrange({table, stick, cup}, meshes, 0), view};
         };
         MetalPreview preview;
-        renderWhileMoving(preview, sceneAt, kUsualBudgetMs);
-        const FinishedPicture finished(sceneAt(kMovingPictures)), withoutCup(sceneAt(kMovingPictures, false));
-        const LevelsOff off = levelsOffWhereDifferent(pictureOf(preview), finished.picture(), withoutCup.picture());
-        CHECK_MSG(std::fabs(off.mean) < 1, "it gets " + number(-off.mean) + " levels brighter when it stops");
-        CHECK_MSG(off.rootMeanSquare < 4, "it is " + number(off.rootMeanSquare) + " levels off while it moves");
+        renderWhileMoving(preview, sceneAt, kEnoughMsForFullSize);
+        const FinishedPicture finished(sceneAt(kMovingPictures));
+        cup.paint = Vec3{0.1, 0.9, 0.1};
+        const FinishedPicture painted(sceneAt(kMovingPictures));
+        const LevelsOff off = levelsOffWherePaintedGreen(pictureOf(preview), finished.picture(), painted.picture());
+        const std::string found = number(off.mean) + " levels off, " + number(off.meanInBrightHalf) + " where it is bright, " +
+                                  number(off.meanInDarkHalf) + " where it is dark, root mean square " + number(off.rootMeanSquare);
+        CHECK_MSG(std::fabs(off.mean) < 1, found);
+        CHECK_MSG(std::fabs(off.meanInBrightHalf) < 1.5 && std::fabs(off.meanInDarkHalf) < 1.5, found);
+        CHECK_MSG(off.rootMeanSquare < 4, found);
     });
 }
 

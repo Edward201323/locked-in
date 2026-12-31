@@ -509,7 +509,8 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
     const float kReachOverSpreadOfMetal = 1.0f;
     const float kFewPictures = 8.0f;
     ReusableLight light = {matteLightIn.read(at), restIn.read(at), withSquaredNoises(guideIn.read(at)), float2(0.0f)};
-    light.matte.w = max(reachIn.read(at).y - 1.0f, 0.0f);
+    const float shareAndOneIfTranslucent = reachIn.read(at).y;
+    light.matte.w = shareAndOneIfTranslucent > 0.0f ? max(shareAndOneIfTranslucent - 1.0f, 0.0f) : 1.0f;
     const SeenSurface own = unpacked(surfaces.read(at).xy);
     const float alpha = shineIn.read(at).y;
     const float imageNearness =
@@ -1109,6 +1110,7 @@ kernel void previewSmoothFineLamps(uint2 at [[thread_position_in_grid]],
 
 namespace pathtracer {
 
+constant float kFreePathOfPlasticProfileMetres = 0.0006f;
 constant float4 kPlasticProfileWidthsMetres = float4(0.000067f, 0.000296f, 0.000785f, 0.0019f);
 constant float4 kPlasticProfileShares = float4(0.13f, 0.265f, 0.385f, 0.20f);
 
@@ -1149,9 +1151,10 @@ kernel void previewAddFineLamps(uint2 at [[thread_position_in_grid]],
         const float kPixelsAround = 9.4f;
         const float stretch =
             max(kAddedByPreviewWithinMetres * own.inverseDepth / (kPixelsAround * pixelWidthOverDepth), 1.0f);
+        const float narrower = kFreePathOfPlasticProfileMetres / freePathWithPigment(scatterAlbedoFor(matteColor.read(at).xyz));
         const float ownWidth = stretch * pixelWidthOverDepth / own.inverseDepth;
         const float ownCosine = max(abs(dot(normalize(point), own.normal)), 0.2f);
-        float weightSum = shareLeavingPlasticWithinArea(ownWidth * ownWidth / ownCosine);
+        float weightSum = shareLeavingPlasticWithinArea(square(ownWidth * narrower) / ownCosine);
         float2 sum = lamps * weightSum;
         for (int ring = 0; ring < 3; ++ring) {
             const float kPixelsForEach[3] = {1.0f, 5.8f, 28.0f};
@@ -1164,11 +1167,12 @@ kernel void previewAddFineLamps(uint2 at [[thread_position_in_grid]],
                 if (other.ownerAndFlag != own.ownerAndFlag) continue;
                 const float2 otherUnshadowed = unshadowed.read(uint2(neighbour)).xy;
                 const float3 direction = directionThroughFinePixel(preview, view, uint2(neighbour));
-                const float3 otherPoint = direction / other.inverseDepth;
+                const float way = length(direction / other.inverseDepth - point);
+                if (way > kAddedByPreviewWithinMetres) continue;
                 const float cosine = max(abs(dot(normalize(direction), other.normal)), 0.2f);
                 const float width = pixelWidthOverDepth / other.inverseDepth;
                 const float area = kPixelsForEach[ring] * stretch * stretch * width * width / cosine;
-                const float weight = plasticDiffusionProfilePerSquareMetre(length(otherPoint - point)) * area;
+                const float weight = plasticDiffusionProfilePerSquareMetre(way * narrower) * square(narrower) * area;
                 sum += lampLightAt(lampIn, otherUnshadowed, uint2(neighbour)) * weight;
                 weightSum += weight;
             }

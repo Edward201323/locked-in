@@ -1,6 +1,7 @@
 #include "studio_set.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 
 #include "../styles/studio/geometry.h"
@@ -15,8 +16,6 @@ namespace pathtracer {
 
 namespace {
 
-const float kMeanFreePathInPlasticMetres = 0.0006f;
-
 const Look kZincPlatedSteel{vec3(0.74f, 0.745f, 0.765f), vec3(0), 0.14f, 1, kPlain};
 const Look kDullCrossRecess{vec3(0.14f, 0.14f, 0.145f), vec3(0), 0.50f, 1, kPlain};
 const Look kLinoleumTable{vec3(0), vec3(0), 0.27f, 0, kLinoleumOnPlywood};
@@ -24,8 +23,11 @@ const Look kLinoleumTable{vec3(0), vec3(0), 0.27f, 0, kLinoleumOnPlywood};
 static_assert(kTableCornerRadiusOnChipMetres == static_cast<float>(kTableCornerRadiusMetres));
 
 float3 colorThatSixMillimetresKeep(float3 color) {
-    const float kAddedForLightLostThroughTheBack = 0.14f;
-    return color * (vec3(1.0f) + (vec3(1.0f) - color) * kAddedForLightLostThroughTheBack);
+    const auto kept = [](float share) {
+        const float kThickness = 5.1f, absorbing = 1.0f - share * share;
+        return std::min(share * (1.0f + absorbing * std::exp(-kThickness * absorbing / std::max(share, 1e-3f))), 1.0f);
+    };
+    return vec3(kept(color.x), kept(color.y), kept(color.z));
 }
 
 std::shared_ptr<const Shape> shapeFrom(const studio::MeshData& mesh) {
@@ -100,8 +102,8 @@ Look lookOf(const DrawItem& item, const Shape* shape, Vec3 printedAlong) {
         look.kind = kPrinted;
         look.patternAlong = toFloat(printedAlong);
         if (shape && shape->closed()) {
-            look.scatterDistanceMetres = kMeanFreePathInPlasticMetres;
             look.scatterAlbedo = scatterAlbedoFor(colorThatSixMillimetresKeep(look.color));
+            look.scatterDistanceMetres = freePathWithPigment(look.scatterAlbedo);
         }
     }
     if (item.role == Role::Servo) {
