@@ -550,18 +550,14 @@ def lines_of(cable: int, table: np.ndarray) -> list[str]:
     ]
 
 
-def make(cables, workers: int):
-    made = {}
+def make(cables, workers: int, new_file: pathlib.Path):
+    blocks = ["cable" + block for block in FILE.read_text().split("cable")[1:]]
     with concurrent.futures.ProcessPoolExecutor(workers) as pool:
         for cable, (table, stored, halfway) in zip(cables, pool.map(solve_loop, cables)):
-            made[cable] = "\n".join(lines_of(cable, table)) + "\n"
+            blocks[cable] = "\n".join(lines_of(cable, table)) + "\n"
             print(CABLES[cable], json.dumps(stored), "halfway between, in other poses:", json.dumps(halfway), flush=True)
-    blocks = ["cable" + block for block in FILE.read_text().split("cable")[1:]]
-    for cable, block in made.items():
-        blocks[cable] = block
-    whole = FILE.with_suffix(".new")
-    whole.write_text("".join(blocks))
-    whole.replace(FILE)
+    with new_file.open("x") as out:
+        out.write("".join(blocks))
 
 
 def main():
@@ -571,12 +567,15 @@ def main():
     parser.add_argument("--lengths", type=float, nargs="+")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--checked", type=int, default=12)
+    parser.add_argument("--to", type=pathlib.Path, help="the new file that make writes")
     options = parser.parse_args()
+    if options.what == "make" and (options.to is None or options.to.exists()):
+        parser.error("make needs --to with a file that does not exist yet")
     for link in range(len(LINKS)):
         field(link)
     cables = options.cable or list(range(len(LOOPS)))
     if options.what == "make":
-        make(cables, options.workers)
+        make(cables, options.workers, options.to)
         return
     for cable in cables:
         for found in search(cable, options.lengths or [LOOPS[cable].length], options.workers, options.checked)[:8]:

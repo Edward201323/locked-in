@@ -132,7 +132,7 @@ From here to the part about `streamer/`, paths begin in `simulator/`, or in the 
 - `make_app.sh`, `make_icon.py`: the Mac app and its icon.
 - `name_after_branch.sh`: macOS names a program in the Dock after its file, so each build also makes `build/named/BRANCH`.
 - `physics_film.cpp`: films of the physics.
-- `make_cables.py make`: works out the cables in `model/cables.txt` again, for when the arm's model changes, all but the wrist roll's. `search` tries other lengths, plugs and sides.
+- `make_cables.py make --to FILE`: works out the cables of `model/cables.txt` again into a new file, for when the arm's model changes, all but the wrist roll's. `search` tries other lengths, plugs and sides.
 - `arm_opens.py`, `arm_uses.py` (in `simulator/`): work out recordings in which the arm opens a box or a cabinet by its handle, or uses a button, a switch and a knob, for the tests in Python. `make_default_worlds.py` takes from `arm_opens.py` where the arm reaches a handle. The tests in C++ have their own: `tests/arm_opens.h`, which the film uses too, and `tests/arm_uses.h`.
 
 ## streamer/ (Python; talks to the arm through LeRobot)
