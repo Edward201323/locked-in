@@ -44,6 +44,7 @@ SUITES = [
     ("several arms", [[PYTHON, str(SIM / "test_arms.py")]]),
     ("grab", [[PYTHON, str(SIM / "test_grab.py")]]),
     ("recordings", [[PYTHON, str(SIM / "test_recordings.py")]]),
+    ("waits", [[PYTHON, str(ROOT / "tests" / "test_waits.py")]]),
     ("turns", [[PYTHON, str(ROOT / "tests" / "test_turn.py")]]),
     ("alone", [[PYTHON, str(SIM / "test_menu.py"), "--alone"], [PYTHON, str(SIM / "test_play.py"), "--alone"]]),
 ]

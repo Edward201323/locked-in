@@ -13,6 +13,8 @@ import threading
 import time
 import traceback
 
+from menu_steps import JOINT_NAMES
+
 HERE = pathlib.Path(__file__).resolve().parent
 STREAMER = HERE.parent / "streamer"
 SIMULATOR = HERE / "build" / "simulator"
@@ -189,6 +191,28 @@ def free_port() -> int:
         return sock.getsockname()[1]
 
 
+ARM_IS_SENT_OFF_BY = (*(f"slide {joint} " for joint in JOINT_NAMES), "click-on Back to rest", "dragball ")
+NOTHING_TO_WAIT_FOR_AFTER = (
+    "wait-for chosen_moving 0", "wait-for source None", "wait-for motors_on 0", "click-on Reset",
+    "click-on Do not save", "click-on SO-101", "dragball 0 0",
+)
+ARM_ON_SCREEN_STANDS = {"chosen_moving": "0", "motors_on": "0", "source": "None", "with_real_arm": "0"}
+SECONDS_OF_A_WAIT_FOR_THE_ARM = 1
+
+
+def looks_that_trust_a_fixed_wait(steps: list[str], states: dict) -> list[str]:
+    found, sent_off_by, longest_wait = [], "", 0
+    for step in steps:
+        verb, _, rest = step.partition(" ")
+        if step.startswith(NOTHING_TO_WAIT_FOR_AFTER): sent_off_by = ""
+        elif step.startswith(ARM_IS_SENT_OFF_BY): sent_off_by, longest_wait = step, 0
+        elif verb == "wait": longest_wait = max(longest_wait, float(rest))
+        elif verb == "state" and sent_off_by and longest_wait >= SECONDS_OF_A_WAIT_FOR_THE_ARM:
+            if ARM_ON_SCREEN_STANDS.items() <= states.get(rest, {}).items():
+                found.append(f"'state {rest}' comes a fixed 'wait {longest_wait:g}' after '{sent_off_by}'")
+    return found
+
+
 def simulate(folder: pathlib.Path, port: int, steps: list[str], args=(), timeout: float = 120) -> Run:
     script = []
     for step in steps:
@@ -206,7 +230,14 @@ def simulate(folder: pathlib.Path, port: int, steps: list[str], args=(), timeout
         command += ["--do", "; ".join(script)]
     started = time.perf_counter()
     done = subprocess.run(command + [str(a) for a in args], capture_output=True, text=True, timeout=timeout)
-    return Run(folder, done, time.perf_counter() - started)
+    run = Run(folder, done, time.perf_counter() - started)
+    trusting = looks_that_trust_a_fixed_wait(steps, run.states)
+    if trusting:
+        raise AssertionError(
+            f"{'; '.join(trusting)}. With late pictures the arm would not be there yet. Wait for it with "
+            "*WAIT_UNTIL_ARM_ARRIVES from menu_steps.py, and after that as long as you like."
+        )
+    return run
 
 
 class Checks:
