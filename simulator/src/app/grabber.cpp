@@ -116,6 +116,7 @@ void Grabber::putRightHere() {
 
 void Grabber::stop() {
     asked_.reset();
+    chooser_.end();
     if (hand_.chosen()) physics_.stopGrabbing(hand_.chosen()->id);
 }
 

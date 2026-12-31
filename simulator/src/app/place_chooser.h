@@ -43,7 +43,8 @@ private:
         physics::Pose inHand;
         Mat4 inRoom;
         std::optional<double> heading;
-        std::optional<Vec3> pointedAt, lookedAt;
+        int turnsToMake = 0;
+        std::optional<Vec3> mouseAt, pointedAt, lookedAt;
         GrabPlace seen;
         std::optional<ChosenPlace> place;
         Surroundings allAround;
@@ -58,6 +59,7 @@ private:
     bool wasMovedInRoom() const;
     bool pointsElsewhere() const;
     void look(const SceneLayout& layout);
+    std::optional<GrabPlace> lookNow(bool isQuick) const;
     void show(const SceneLayout& layout, const GrabPlace& seen, bool isChecked);
     void startCheck(const ArmCollision& collision);
     void readCheck(const SceneLayout& layout);

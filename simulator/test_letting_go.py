@@ -2,6 +2,7 @@
 
 import itertools
 import math
+import pathlib
 import sys
 
 from menu_state import controls
@@ -18,6 +19,7 @@ import play_on_arm
 TABLE_TOP_CM = TABLE_TOP_METRES * 100
 WAIT_UNTIL_CHECKED = ["wait 0.1", "wait-for place_is_checked 1 5"]
 LOOK_FROM_HOME = ["key 1", "wait 0.1", "wait-for gliding 0 5"]
+LOOK_FROM_ABOVE = ["key 4", "wait 0.1", "wait-for gliding 0 5"]
 CLICK = ["press-there", "wait 1.4"]
 POINT_AT_THE_SKY = ["point-at 20 20 100"]
 
@@ -74,6 +76,7 @@ def brings_it_there(check, root, port):
     check.ran_clean(run)
     for name, (where, goal, _) in goals.items():
         seen, carried, now = ChosenPlace(run[f"{name} pointed"]), run[f"{name} carried"], places(run[name])[name]
+        rose = (now.z - places(run["start"])[name].z) * 100
         check(f"{name}: the place is free", seen.looks == "free" and math.dist(seen.place[:2], goal[:2]) < 0.8, seen)
         check(
             f"{name}: the place stays marked while the arm carries it there",
@@ -83,8 +86,8 @@ def brings_it_there(check, root, port):
         )
         check(
             f"{name}: it stands {where}, upright and within 10 mm of the place that was shown",
-            away_from(seen.place, now) < 10 and (name == "ball" or now.lean_degrees() < 3),
-            (away_from(seen.place, now), now.lean_degrees()),
+            away_from(seen.place, now) < 10 and abs(rose - (seen.place[2] - TABLE_TOP_CM)) < 0.2 and (name == "ball" or now.lean_degrees() < 3),
+            (away_from(seen.place, now), rose, seen.place, now.lean_degrees()),
         )
         check(
             f"{name}: at the end nothing is marked, and it says so",
@@ -150,8 +153,9 @@ def turns_and_ends_by_itself(check, root, port):
     folder, opened = begin_world(root, "turns", [long_block])
     place = (14, -13, TABLE_TOP_CM)
     run = simulate(folder, port, [
-        *opened, *PLAY, *grab("a"), "click-on Let go", *point_at((10.5, 5, TABLE_TOP_CM), "as shown"),
-        "key r", *WAIT_UNTIL_CHECKED, "state turned there",
+        *opened, *PLAY, *grab("a"), "click-on Let go", *LOOK_FROM_ABOVE, *point_at((14, 9, TABLE_TOP_CM), "not turned"), *point_at((2, 27, TABLE_TOP_CM), "as shown"),
+        "key r", *WAIT_UNTIL_CHECKED, "state turned there", *POINT_AT_THE_SKY, "wait 0.2", "key r", "wait 0.2",
+        *point_at((2, 27, TABLE_TOP_CM), "turned unseen"), "key r", *WAIT_UNTIL_CHECKED, *LOOK_FROM_HOME,
         *point_at((6, 16, TABLE_TOP_CM), "impossible"), "key r", *WAIT_UNTIL_CHECKED, "state possible", "key esc", "wait 0.1", "click-on a", "wait 0.1",
         "click-on Let go", *point_at(place, "as it is"), "shot as it is",
         "key r", *WAIT_UNTIL_CHECKED, "state turned", "shot turned", "key r", *WAIT_UNTIL_CHECKED, "state turned twice",
@@ -174,11 +178,10 @@ def turns_and_ends_by_itself(check, root, port):
         "... and that is how it is put down",
         apart(stands_at, after.turn) < 5 and away_from(after.place, down) < 10 and down.lean_degrees() < 3, (stands_at, after, down),
     )
-    check(
-        "R turns on from what is shown, also where the arm first turned it by itself",
-        abs(math.remainder(ChosenPlace(run["turned there"]).turn - ChosenPlace(run["as shown"]).turn - 90, 360)) < 1,
-        (ChosenPlace(run["as shown"]), ChosenPlace(run["turned there"])),
-    )
+    straight, shown, turned, unseen = (ChosenPlace(run[name]) for name in ("not turned", "as shown", "turned there", "turned unseen"))
+    check("the arm turns it by itself where only that is free", shown.looks == "free" and apart(shown.turn, straight.turn) > 20, (straight, shown))
+    check("... R turns on from what is shown", abs(math.remainder(turned.turn - shown.turn - 90, 360)) < 1, (shown, turned))
+    check("... also while the mouse is on nothing", abs(math.remainder(unseen.turn - turned.turn - 90, 360)) < 1, (turned, unseen))
     possible, impossible = ChosenPlace(run["possible"]), ChosenPlace(run["impossible"])
     check(
         "a place that is only free with another turn says so",
@@ -237,13 +240,51 @@ def stays_off_the_real_arm(check, root, port):
     ], STUDIO_STYLE)
     check.ran_clean(run)
     check.equal("the arm holds after Stop, and has let go after the delivery", (run["stopped"]["grab"], run["delivered"]["grab"]), ("holding", "nothing"))
-    taken = [recording_file(folder, f"take-0{n}") for n in (1, 2, 3)]
-    for_the_arm = [(len(sample_lines(file.read_text())) > 0, play_on_arm.may_move_arm(file)) for file in taken]
+    seen = for_the_real_arm(folder, "take-01", "take-02", "take-03")
     check(
         "after Stop and after the delivery a recording of the arm that Grab has moved has nothing for the real arm, and one has again once the sliders move it",
-        for_the_arm == [(False, False), (False, False), (True, True)], for_the_arm,
+        seen == [(False, False), (False, False), (True, True)], seen,
     )
     state_after(check, run)
+
+
+def for_the_real_arm(folder, *names) -> list:
+    files = [recording_file(folder, name) for name in names]
+    return [(len(sample_lines(file.read_text())) > 0, play_on_arm.may_move_arm(file)) for file in files]
+
+
+def makers_in(folder, name: str) -> list:
+    return [line.split()[-1] for line in recording_file(folder, name).read_text().splitlines() if line.startswith("#w made_by")]
+
+
+def deliver(place: tuple, state: str) -> list:
+    return ["click-on Let go", *point_at(place, state), "press-there", "wait-for grab carrying 5", WAIT_UNTIL_LET_GO, "wait 0.5"]
+
+
+def keeps_off_it_after_keep(check, root, port):
+    folder, opened = begin_world(root, "kept", [block_xml("a", 0.18, 0.0)], usual=(*arms_xml({ONE: ("sliders",)}), LARGE_TABLE_XML))
+    run = simulate(folder, port, [
+        *opened, *PLAY, *grab("a"), *deliver((17, -13, TABLE_TOP_CM), "place"), "click-on Pause physics", "wait 0.1", "click-on Keep", "wait 0.4", "state kept",
+        *RECORD_WORLD, "wait 0.7", *STOP_AND_SAVE, "click-on Reset", "wait 0.2",
+        *PLAY, "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.4", "wait 1", *RECORD_WORLD, "wait 0.7", *STOP_AND_SAVE, "state end", "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    check.equal("the world is kept as it is after the delivery", run["kept"]["status"], "Kept. All starts from here now. Undo takes it back.")
+    seen = for_the_real_arm(folder, "take-01", "take-02")
+    check("what Grab led it to has nothing for the real arm after Keep either, and has again once the sliders move it", seen == [(False, False), (True, True)], seen)
+
+
+def keeps_off_it_after_a_recording(check, root, port):
+    moves = [(1000 + i / 60, [0.3 * min(1, i / 60) + REST_POSE[0], *REST_POSE[1:]]) for i in range(90)]
+    folder = make_folder(root, "ended", {"moves": moves})
+    write_scene(folder, "world", [block_xml("a", 0.18, 0.2)], usual=(add_job(robot_xml(ONE, 0.0, 0.0, anchored=True), "recording", "moves"), LARGE_TABLE_XML))
+    move_recordings_to_world(folder, "world")
+    run = simulate(folder, port, [
+        *open_and_wait("world"), *ON_SCREEN_ONLY, *PLAY, "wait 3", *RECORD_WORLD, "wait 0.7", *STOP_AND_SAVE, "state end", "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    seen = for_the_real_arm(folder, "take-01")
+    check("where a recording has left the arm, there is nothing for the real arm", seen == [(False, False)], (seen, makers_in(folder, "take-01")))
 
 
 def ends_with_what_else_is_done(check, root, port):
@@ -261,6 +302,7 @@ def ends_with_what_else_is_done(check, root, port):
     for name in ("question", "wrist", "other"): check.equal(f"a place is shown before the {name}", ChosenPlace(run[f"before the {name}"]).looks, "free")
     check("Enter in a question answers only that", (run["question"]["letting_go"], run["deleted"]["grab"], run["deleted"]["recordings"]) == ("", "holding", ""), (run["question"]["letting_go"], run["deleted"]["grab"], run["deleted"]["recordings"]))
     check.equal("turned by the wrist, the thing was moved", (run["wrist"]["letting_go"], run["wrist"]["status"]), ("", "a was moved. Press \"Let go\" again to choose a place."))
+    check.equal("b can't be grabbed while a is held", (run["refused"]["grab"], bool(run["refused"]["status"])), ("holding", True))
     check.equal("the reason for a red place is said, whatever was said before", run["red"]["status"], "That is out of reach for SO-101.")
 
 
@@ -276,30 +318,38 @@ def another_arm_is_chosen(check, root, port):
     check.equal("a place is shown", ChosenPlace(run["choosing"]).looks, "free")
     check.equal("with another arm chosen, choosing ends", run["other"]["letting_go"], "")
     check("... and a click carries nothing", run["clicked"]["marked_place"] == "" and places(run["clicked"])["a"].distance_to(places(run["other"])["a"]) < 0.002, run["clicked"]["marked_place"])
-    check("the place stays marked with another arm chosen", run["carried"]["marked_place"], run["carried"]["marked_place"])
+    marks = [[float(word) for word in run[name]["marked_place"].split()] for name in ("carried", "both")]
+    check("the place stays marked where it is with another arm chosen, and with a new thing in the hand", all(mark and math.dist(mark, ChosenPlace(run["again"]).place) < 0.05 for mark in marks), marks)
 
 
-def sees_what_moves(check, root, port):
-    over_it = [0.89599758, 0.178373892, 0.0378363501, 1.46245218, 0.690905568, 0.0]
-    seconds, leaves_at = 20, 13
-    leaving = [
-        (1000 + i / 60, [a + (b - a) * min(1, max(0, (i / 60 - leaves_at) / 4)) for a, b in zip(over_it, REST_POSE)])
-        for i in range(seconds * 60 + 1)
-    ]
-    folder = make_folder(root, "leaving", {"leaving": leaving})
-    start = "0.89599758 0.0300209057 -0.073864722 1.49735877 0.952704955 0 -0.174532925"
-    write_scene(folder, "world", [block_xml("a", 0.18, 0.0)], usual=(
-        robot_xml(ONE, 0.0, 0.0, anchored=True), add_job(robot_xml(TWO, 0.0, 0.32, joints=start, anchored=True), "recording", "leaving"), LARGE_TABLE_XML,
-    ))
+OVER_THE_PLACE = [0.89599758, 0.178373892, 0.0378363501, 1.46245218, 0.690905568, 0.0]
+
+
+def with_a_moving_arm(root, name: str, begins: list, ends: list, moves_at: float, moving: str) -> pathlib.Path:
+    moves = [(1000 + i / 60, [a + (b - a) * min(1, max(0, (i / 60 - moves_at) / 4)) for a, b in zip(begins, ends)]) for i in range(20 * 60 + 1)]
+    folder = make_folder(root, name, {"moves": moves})
+    arm = lambda name: robot_xml(name, 0.0, 0.32 if name == moving else 0.0, joints=None if name == ONE else FOLDED_JOINTS, anchored=True)
+    arms = [add_job(arm(name), "recording", "moves") if name == moving else arm(name) for name in (ONE, TWO)]
+    write_scene(folder, "world", [block_xml("a", 0.18, 0.0)], usual=(*arms, LARGE_TABLE_XML))
     move_recordings_to_world(folder, "world")
-    place = (14, 16, TABLE_TOP_CM)
+    return folder
+
+
+def sees_what_moves(check, root, port, name="leaves", moving=TWO, comes=False):
+    ways = [REST_POSE, OVER_THE_PLACE] if comes else [OVER_THE_PLACE, REST_POSE]
+    folder = with_a_moving_arm(root, name, *ways, 13, moving)
     run = simulate(folder, port, [
-        *open_and_wait("world"), *ON_SCREEN_ONLY, "key 4", "wait 0.1", "wait-for gliding 0 5", *PLAY, *grab("a"),
-        "click-on Let go", *point_at(place, "in the way"), "wait 11", *WAIT_UNTIL_CHECKED, "state gone", "quit",
+        *open_and_wait("world"), *ON_SCREEN_ONLY, *LOOK_FROM_ABOVE, *PLAY, f"click-on {TWO if moving == ONE else ONE}", "wait 0.1", *grab("a"),
+        "click-on Let go", *point_at((14, 16, TABLE_TOP_CM), "before"), "wait 11", *WAIT_UNTIL_CHECKED, "state after", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
-    check.equal("a place that another arm covers is red", ChosenPlace(run["in the way"]).looks, "red")
-    check.equal("... and green once that arm has left, with the mouse at rest", ChosenPlace(run["gone"]).looks, "free")
+    covered, free = ("after", "before") if comes else ("before", "after")
+    check.equal("a place that another arm covers is red", ChosenPlace(run[covered]).looks, "red")
+    check.equal("... and green while that arm is away, with the mouse at rest all the time", ChosenPlace(run[free]).looks, "free")
+
+
+def sees_the_tied_arm_leave(check, root, port): sees_what_moves(check, root, port, "tied-leaves", moving=ONE)
+def sees_the_tied_arm_come(check, root, port): sees_what_moves(check, root, port, "tied-comes", moving=ONE, comes=True)
 
 
 def count_pixels(path, color: int) -> int:
@@ -332,8 +382,6 @@ SLOWLY = ["click-on Speed", "click-on ¼×", "wait 0.1"]
 
 
 class Moment:
-    """What the program should be doing, as a person would say it who watches it."""
-
     def __init__(self, doing="nothing", is_paused=False, points="nowhere", is_marked=False, is_off=True, says=""):
         self.doing, self.is_paused, self.points, self.is_marked = doing, is_paused, points, is_marked
         self.is_off, self.says = is_off and doing == "nothing", says
@@ -384,7 +432,6 @@ STEPS = {
 
 
 def orders(length: int, may_begin=lambda _: True) -> list:
-    """Every order of so many actions, from every moment they can begin in."""
     reached, ahead, all_orders = {}, [Moment()], {}
     while ahead:
         now = ahead.pop()
@@ -433,6 +480,13 @@ def walk_through(wanted: list) -> list:
     return walk
 
 
+WHILE_IT_CARRIES = {"lifting", "carrying", "turning down", "putting down", "opening", "leaving"}
+
+
+def is_at(place: tuple, words: str) -> bool:
+    return bool(words) and math.dist([float(word) for word in words.split()], place) < 0.2
+
+
 def follows(check, root, port, name: str, wanted: list, timeout=120):
     folder, opened = begin_world(root, name, [block_xml("a", 0.15, -0.14)])
     walk = walk_through(wanted)
@@ -442,6 +496,7 @@ def follows(check, root, port, name: str, wanted: list, timeout=120):
         "quit",
     ], STUDIO_STYLE, timeout=timeout)
     check.ran_clean(run)
+    check.equal(f"{name}: there is a state after each action", sum(str(n) in run.states for n in range(len(walk))), len(walk))
     wrong, before = [], None
     for n, (action, should) in enumerate(walk):
         if str(n) not in run.states: break
@@ -449,8 +504,8 @@ def follows(check, root, port, name: str, wanted: list, timeout=120):
         chosen, is_playing = ChosenPlace(state), not should.is_paused
         looks = {"green": "free", "red": "red", "nowhere": "hidden"}[should.points] if should.doing == "choosing" else "none"
         saw = {
-            "doing": "carrying" if state["grab_at_work"] == "1" else "choosing" if state["letting_go"] else state["grab"],
-            "looks": chosen.looks.removeprefix("looks_"), "is_marked": bool(state["marked_place"]),
+            "doing": ("carrying" if state["grab"] in WHILE_IT_CARRIES else state["grab"]) if state["grab_at_work"] == "1" else "choosing" if state["letting_go"] else state["grab"],
+            "looks": chosen.looks.removeprefix("looks_"), "is_marked": is_at(GREEN, state["marked_place"]),
             "physics": state["physics"], "says": state["status"] if should.says else "",
             "goes back": action != "reset" and before is not None and physics_seconds(state) < physics_seconds(before),
         }
@@ -475,7 +530,8 @@ def every_action_while(doing: str, is_paused: bool):
 
 SCENARIOS = [
     brings_it_there, says_why_not, turns_and_ends_by_itself, slips_and_does_not_stay, stays_off_the_real_arm, ends_with_what_else_is_done,
-    another_arm_is_chosen, sees_what_moves, is_seen,
+    keeps_off_it_after_keep, keeps_off_it_after_a_recording,
+    another_arm_is_chosen, sees_what_moves, sees_the_tied_arm_leave, sees_the_tied_arm_come, is_seen,
     *(every_action_while(doing, is_paused) for doing in ("holding", "choosing", "carrying") for is_paused in (False, True)),
 ]
 

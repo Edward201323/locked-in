@@ -245,6 +245,7 @@ add_executable(simulator_tests
   src/app/led_arm.cpp
   src/app/part_touches.cpp
   src/app/piece_work.cpp
+  src/app/place_chooser.cpp
   src/app/recording_check.cpp
   src/app/recording_list.cpp
   src/app/scene_list.cpp

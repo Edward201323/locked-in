@@ -46,10 +46,12 @@ public:
 
     bool areOn() const { return !atWork_.empty(); }
     bool isPlaying(int part) const;
+    bool isLedByRecording(int part) const;
     bool playSomething() const;
     bool isLed(int part) const;
     void lead(int part, const std::vector<double>& joints);
     bool followerIsPlaying() const { return isPlaying(follower_); }
+    bool followerIsLedByRecording() const { return isLedByRecording(follower_); }
     void leadFrom(const Part& robot, const std::vector<double>& joints);
     void advance(double seconds);
     double seconds() const { return seconds_; }

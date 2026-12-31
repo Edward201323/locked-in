@@ -46,7 +46,6 @@ struct Grabbing {
     Grab grab;
     int thing = 0;
     std::shared_ptr<const RobotModel> robot;
-    std::vector<double> ledTo;
 };
 
 Part standingAt(const physics::Pose& place, const Part& part, double floorZ);
@@ -137,6 +136,7 @@ private:
     void recordStep(const physics::World& world);
     void recordWithoutPhysics(double seconds);
     MadeBy makerOfLead(int part, const SceneRobot& robot) const;
+    void noteWhatGrabLeads(int part, const SceneRobot& robot, const std::vector<double>& lead);
     std::vector<double> jointsAtStart(int part, const std::vector<double>& usual) const;
     Mat4 placeOfBody(int body) const;
     void noteWhoTippedOver();
@@ -156,6 +156,10 @@ private:
     RobotJoints robotJoints_;
     std::vector<int> tippedOver_;
     std::map<int, Grabbing> grabs_;
+    struct LeftByGrab {
+        std::vector<double> lead, stands;
+    };
+    std::map<int, LeftByGrab> leftByGrab_;
     struct HeldAtStart {
         std::vector<double> joints, motorGoals;
     };

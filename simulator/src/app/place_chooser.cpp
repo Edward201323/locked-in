@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <utility>
 
 namespace {
 
@@ -55,14 +56,16 @@ void PlaceChooser::begin(int arm, int thing) {
 }
 
 void PlaceChooser::turn() {
-    if (!choosing_ || !choosing_->place) return;
-    choosing_->heading = choosing_->seen.heading() + M_PI / 2;
+    if (!choosing_) return;
+    ++choosing_->turnsToMake;
     choosing_->lookedAt.reset();
     choosing_->isClicked = false;
 }
 
 bool PlaceChooser::pointAt(const std::optional<Vec3>& inRoom) {
-    if (!choosing_ || choosing_->isClicked) return false;
+    if (!choosing_) return false;
+    choosing_->mouseAt = inRoom;
+    if (choosing_->isClicked) return false;
     choosing_->pointedAt = inRoom;
     return inRoom && pointsElsewhere();
 }
@@ -71,6 +74,8 @@ PlaceChooser::Surroundings PlaceChooser::surroundings() const {
     Surroundings now;
     for (const auto& [part, place] : physics_.moved()) now.parts.push_back(middleOf(place));
     for (const auto& [robot, joints] : physics_.robotJoints()) now.joints.insert(now.joints.end(), joints.begin(), joints.end());
+    const std::vector<double> ofFollower = physics_.armJoints().value_or(std::vector<double>{});
+    now.joints.insert(now.joints.end(), ofFollower.begin(), ofFollower.end());
     return now;
 }
 
@@ -110,8 +115,15 @@ void PlaceChooser::look(const SceneLayout& layout) {
     choosing_->place.reset();
     choosing_->lookedAt = choosing_->pointedAt;
     choosing_->allAround = surroundings();
-    const std::optional<GrabPlace> seen = physics_.lookAtPlace(choosing_->arm, {*choosing_->pointedAt, choosing_->heading}, true);
-    if (seen) show(layout, *seen, false);
+    if (choosing_->turnsToMake) {
+        const std::optional<GrabPlace> before = lookNow(true);
+        if (before) choosing_->heading = before->heading() + std::exchange(choosing_->turnsToMake, 0) * M_PI / 2;
+    }
+    if (const std::optional<GrabPlace> seen = lookNow(true)) show(layout, *seen, false);
+}
+
+std::optional<GrabPlace> PlaceChooser::lookNow(bool isQuick) const {
+    return physics_.lookAtPlace(choosing_->arm, {*choosing_->pointedAt, choosing_->heading}, isQuick);
 }
 
 void PlaceChooser::startCheck(const ArmCollision& collision) {
@@ -125,7 +137,11 @@ void PlaceChooser::startCheck(const ArmCollision& collision) {
 void PlaceChooser::readCheck(const SceneLayout& layout) {
     if (!check_.valid() || check_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
     const GrabPlace seen = check_.get();
-    if (choosing_ && choosing_->place && lookChecked_ == looks_) show(layout, seen, true);
+    if (!choosing_ || !choosing_->place || lookChecked_ != looks_) return;
+    if (!hasSomethingMoved()) return show(layout, seen, true);
+    if (!choosing_->isClicked) return;
+    choosing_->allAround = surroundings();
+    if (const std::optional<GrabPlace> now = lookNow(false)) show(layout, *now, true);
 }
 
 bool PlaceChooser::goThereIfChecked() {
@@ -157,6 +173,7 @@ PlaceChooser::Ended PlaceChooser::follow(const SceneLayout& layout, const ArmCol
         choosing_->lookedAt.reset();
         return Ended::No;
     }
+    if (!physics_.isPlaying()) choosing_->isClicked = false;
     if (goThereIfChecked()) return Ended::Goes;
     const bool isUnchecked = choosing_->place && !choosing_->place->isChecked;
     if (pointsElsewhere() || (!choosing_->isClicked && hasSomethingMoved())) {
@@ -169,7 +186,9 @@ PlaceChooser::Ended PlaceChooser::follow(const SceneLayout& layout, const ArmCol
 }
 
 void PlaceChooser::takeThere(const SceneLayout& layout) {
-    if (!choosing_ || !choosing_->pointedAt) return;
+    if (!choosing_ || !choosing_->mouseAt) return;
+    choosing_->isClicked = false;
+    choosing_->pointedAt = choosing_->mouseAt;
     const bool isShownRed = choosing_->place && !choosing_->place->isFree && !pointsElsewhere();
     if (isShownRed) return;
     if (pointsElsewhere() || hasSomethingMoved()) look(layout);

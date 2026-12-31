@@ -105,6 +105,11 @@ bool ArmJobs::isPlaying(int part) const {
     return found != atWork_.end() && found->second.plays;
 }
 
+bool ArmJobs::isLedByRecording(int part) const {
+    const auto found = atWork_.find(part);
+    return found != atWork_.end() && (found->second.plays || found->second.played);
+}
+
 bool ArmJobs::playSomething() const {
     return std::any_of(atWork_.begin(), atWork_.end(), [](const auto& each) { return each.second.plays != nullptr; });
 }
