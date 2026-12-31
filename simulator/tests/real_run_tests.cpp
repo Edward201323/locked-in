@@ -302,6 +302,13 @@ double degreesBehindAtTheEnd(bool hadPauses) {
     return target - arm.scene.world.angle(arm.scene.hinge(0)) / kRadiansPerDegree;
 }
 
+double firstSpeedOfJump(double sign, double degreesPerSecondBefore) {
+    StraightWay way;
+    double target = 0;
+    for (int step = 0; step < 120; ++step) way.goalOnTheWayTo(target -= sign * degreesPerSecondBefore * kStep * kRadiansPerDegree, 1);
+    return sign * way.goalOnTheWayTo(target + sign * 2 * kRadiansPerDegree, 1).speed / kRadiansPerDegree;
+}
+
 struct Stops {
     double degreesPerSecond = 48;
     int stepsPerTarget = 1, stepsOfRamp = 0;
@@ -405,6 +412,12 @@ void testLedStraight() {
             const double spring = fastestAfterTurningBack(joint, kDegreesPerSecond, jump + kDegreesTheSpringTrails, Way::Spring);
             CHECK_MSG(straight < 1.2 * spring, "joint " + number(joint) + ", " + number(jump) + " degrees back: " + number(straight) + " degrees/s, spring " + number(spring));
         }
+    }
+
+    test("led: how fast an arm goes one way doesn't let it set off faster the other way");
+    for (const double sign : {1.0, -1.0}) {
+        const double turningBack = firstSpeedOfJump(sign, 50), fromRest = firstSpeedOfJump(sign, 0);
+        CHECK_MSG(turningBack < fromRest + 0.1, number(turningBack) + " degrees/s, from rest " + number(fromRest));
     }
 
     test("led: where what leads it leaps by more than 30 degrees, an arm is there at once and stays");
