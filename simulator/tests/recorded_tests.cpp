@@ -256,6 +256,32 @@ size_t howManySame(const std::vector<Moment>& a, const std::vector<Moment>& b) {
     return same;
 }
 
+int targetsHeldAsLongAsTold(const RecordedWorld& world, size_t part) {
+    int targets = 0, wrong = 0;
+    const long firstWhole = 10, last = world.steps - 20;
+    long step = firstWhole;
+    const auto isSameTarget = [&](long a, long b) { return world.leadAt(part, a)->joints == world.leadAt(part, b)->joints; };
+    while (isSameTarget(step, step - 1)) ++step;
+    while (step < last) {
+        const long next = step + world.leadAt(part, step)->stepsUntilNext.value_or(1);
+        wrong += !isSameTarget(step, next - 1) || isSameTarget(step, next);
+        ++targets;
+        for (++step; step < last && isSameTarget(step, step - 1);) ++step;
+    }
+    CHECK_MSG(wrong == 0, std::to_string(wrong) + " of " + std::to_string(targets));
+    return targets;
+}
+
+std::string asMadeBefore(const std::string& file, const std::string& older) {
+    std::istringstream lines(readFile(file));
+    std::string kept;
+    for (std::string line; std::getline(lines, line);) {
+        if (line.rfind("#w steps_until_next ", 0) != 0) kept += line + "\n";
+    }
+    writeFile(older, kept);
+    return older;
+}
+
 void testFromPlay(const std::string& folder) {
     const double kSeconds = 6;
     const Recorded recorded = recordRun(busyWorld(folder), folder + "/busy.txt", 0, kSeconds);
@@ -273,6 +299,28 @@ void testFromPlay(const std::string& folder) {
     const std::vector<Moment> again = runAgain(world, recorded.moments.size() - 3);
     CHECK_MSG(howManySame(again, recorded.moments) == again.size(),
               std::to_string(howManySame(again, recorded.moments)) + " of " + std::to_string(again.size()));
+
+    test("recorded: an arm knows with each target how many steps go by until the next one, however unevenly pictures come");
+    CHECK(targetsHeldAsLongAsTold(*world, world->indexOf(kFollower)) > 300);
+    const int kSecondOnceOpened = 3;
+    CHECK(targetsHeldAsLongAsTold(*world, world->indexOf(kSecondOnceOpened)) > 300);
+
+    test("recorded: one from before arms went straight runs again as it was made, on the spring that trails behind");
+    const auto older = opened(asMadeBefore(recorded.file, folder + "/older.txt"));
+    if (!older) return;
+    const size_t follower = world->indexOf(kFollower);
+    CHECK(world->leadAt(follower, 300)->stepsUntilNext && !older->leadAt(follower, 300)->stepsUntilNext);
+    const std::vector<Moment> trailing = runAgain(older, again.size()), once = runAgain(older, again.size());
+    CHECK_MSG(howManySame(trailing, once) == once.size(), std::to_string(howManySame(trailing, once)));
+    const int pan = start().arm.jointMaps[0].modelJoint;
+    double farthestBehind = 0;
+    for (size_t i = 0; i < again.size(); ++i) {
+        const double behind = std::fabs(again[i].joints.at(kFollower)[pan] - trailing[i].joints.at(kFollower)[pan]);
+        farthestBehind = std::max(farthestBehind, behind / kRadiansPerDegree);
+    }
+    const double kSpringSeconds = 2.0 / 60, kFastestDegreesPerSecond = 0.7 * 1.7 / kRadiansPerDegree;
+    const double trails = farthestBehind / (kSpringSeconds * kFastestDegreesPerSecond);
+    CHECK_MSG(trails > 0.4 && trails < 1.2, number(trails) + " of how far the spring trails");
 
     test("recorded: a recording that was cut off in the middle replays up to there");
     const std::string whole = readFile(recorded.file);
@@ -353,6 +401,7 @@ void testWithoutPhysics(const std::string& folder) {
     const auto world = opened(file);
     if (!world) return;
     CHECK(!world->beganWithPlay && std::fabs(world->seconds() - 3) < 0.02);
+    CHECK(world->leadAt(world->indexOf(kFollower), 300)->stepsUntilNext.value_or(0) == 4);
     ScenePhysics replay;
     replay.replay(world);
     replay.pause();

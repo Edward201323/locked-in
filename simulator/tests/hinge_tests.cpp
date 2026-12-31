@@ -697,6 +697,301 @@ void testMotorGoals() {
     testMotorSleepsAndWakes();
 }
 
+struct PressingLever {
+    static constexpr double kGoal = 1;
+    Lever lever;
+    int wall = 0;
+    long overloadedSteps = 0;
+
+    PressingLever(const Motor& motor, bool letsThingsSleep) : lever(motor, 0.2, 0, false, letsThingsSleep) {
+        wall = lever.world.add(bodyOf(box({0.04, 0.1, 0.04}), {{0.15, 0, -0.031}, {}}, {}, Motion::Still));
+        lever.world.setGoal(lever.hinge, {kGoal, 0});
+    }
+    double drive() const { return lever.world.drive(lever.hinge); }
+    bool isProtected() const { return lever.world.isProtected(lever.hinge); }
+    double wallNewtons() const {
+        double newtons = 0;
+        for (const Touch& touch : lever.world.touches()) newtons += touch.forceNewtons;
+        return newtons;
+    }
+    void moveGoal(double degrees) { lever.world.setGoal(lever.hinge, {kGoal + degrees * kRadiansPerDegree, 0}); }
+    void run(double seconds) {
+        for (long i = stepsIn(seconds); i > 0; --i) step();
+    }
+    void step() {
+        lever.world.step();
+        if (std::fabs(drive()) > 0.8) ++overloadedSteps;
+    }
+    double secondsUntilProtected(double mostSeconds) {
+        for (long i = 1; i <= stepsIn(mostSeconds); ++i) {
+            step();
+            if (isProtected()) return i * kStep;
+        }
+        return mostSeconds;
+    }
+};
+
+Motor protectedMotor(double driveLeft, double fallSeconds = 0) {
+    Motor motor = someMotor();
+    motor.protection = OverloadProtection{};
+    motor.protection->driveLeft = driveLeft;
+    motor.protection->fallSeconds = fallSeconds;
+    return motor;
+}
+
+void testOverloadedMotorLetsGo() {
+    test("motor: overloaded for 2 s it protects itself and presses with the share that is left, also when it was asleep");
+    for (bool letsThingsSleep : {false, true}) {
+        for (double driveLeft : {0.25, 0.2, 0.0}) {
+            PressingLever pressing(protectedMotor(driveLeft), letsThingsSleep);
+            const World& world = pressing.lever.world;
+            pressing.run(1.9);
+            const double before = pressing.wallNewtons();
+            CHECK_NEAR(pressing.drive(), 1, 1e-9);
+            CHECK(!pressing.isProtected() && world.isAsleep(pressing.lever.rod) == letsThingsSleep);
+            CHECK_NEAR(1.9 + pressing.secondsUntilProtected(1), 2, 0.05);
+            CHECK_MSG(pressing.overloadedSteps == stepsIn(2), number(pressing.overloadedSteps) + " steps");
+            CHECK(!world.isAsleep(pressing.lever.rod));
+            CHECK_MSG(pressing.drive() <= driveLeft + 1e-9, number(pressing.drive()));
+            pressing.lever.run(3);
+            CHECK(world.isAsleep(pressing.lever.rod) == letsThingsSleep);
+            CHECK_NEAR(pressing.wallNewtons() / before, driveLeft, 0.02);
+        }
+    }
+}
+
+void testProtectedMotorWaitsForNewGoal() {
+    test("motor: once it has protected itself, only a goal that moved by more than 1.25 degrees gives it its full force back");
+    for (bool letsThingsSleep : {false, true}) {
+        PressingLever pressing(protectedMotor(0.2), letsThingsSleep);
+        pressing.lever.run(4);
+        for (double degrees : {1.2, -1.2, 1.24, -1.24}) {
+            pressing.moveGoal(degrees);
+            pressing.lever.world.step();
+            CHECK(pressing.isProtected());
+            pressing.lever.run(3);
+            CHECK(pressing.isProtected());
+            CHECK_NEAR(pressing.drive(), 0.2, 1e-9);
+        }
+        pressing.moveGoal(1.26);
+        pressing.lever.run(1);
+        CHECK(!pressing.isProtected());
+        CHECK_NEAR(pressing.drive(), 1, 1e-9);
+        CHECK_NEAR(1 + pressing.secondsUntilProtected(2), 2, 0.05);
+    }
+}
+
+void testProtectionFallsSlowly() {
+    test("motor: its force falls in the time that is set, evenly and in full");
+    for (double fallSeconds : {0.1, 1.0}) {
+        PressingLever pressing(protectedMotor(0.2, fallSeconds), true);
+        pressing.lever.run(1.9);
+        double newtons = pressing.wallNewtons();
+        pressing.secondsUntilProtected(1);
+        double off = 0, mostRise = pressing.wallNewtons() - newtons;
+        newtons = pressing.wallNewtons();
+        for (double seconds = kStep; seconds < 1.5 * fallSeconds; seconds += kStep) {
+            const double expected = 1 - 0.8 * std::min(1.0, seconds / fallSeconds);
+            off = std::max(off, std::fabs(pressing.drive() - expected));
+            pressing.lever.run(kStep);
+            mostRise = std::max(mostRise, pressing.wallNewtons() - newtons);
+            newtons = pressing.wallNewtons();
+        }
+        CHECK_MSG(mostRise < 1e-3, number(mostRise) + " N more in one step");
+        CHECK_MSG(off < 0.8 * 1.01 * kStep / fallSeconds, number(off));
+        CHECK_NEAR(pressing.drive(), 0.2, 1e-9);
+    }
+}
+
+void testProtectionNeedsLongOverload() {
+    test("motor: it does not protect itself under a load that it can bear, nor when it is overloaded only for a while");
+    for (double share : {0.75, 0.85}) {
+        Lever loaded(protectedMotor(0.2), share * kStallTorque / (kGravity * Lever::kMiddle));
+        loaded.run(1.9);
+        CHECK(!loaded.world.isProtected(loaded.hinge));
+        loaded.run(3);
+        CHECK(loaded.world.isProtected(loaded.hinge) == (share > 0.8));
+    }
+    for (double maxDrive : {0.8, 0.801}) {
+        Motor motor = protectedMotor(0.2);
+        motor.maxDrive = maxDrive;
+        PressingLever pressing(motor, false);
+        pressing.lever.run(3);
+        CHECK_MSG(pressing.isProtected() == (maxDrive > 0.8), number(maxDrive));
+    }
+    Motor weaker = protectedMotor(0.2);
+    weaker.maxDrive = 0.7;
+    PressingLever pressing(protectedMotor(0.2), false);
+    for (int i = 0; i < 5; ++i) {
+        pressing.lever.run(1.7);
+        CHECK(!pressing.isProtected());
+        pressing.lever.world.setMotor(pressing.lever.hinge, weaker);
+        pressing.lever.run(0.2);
+        pressing.lever.world.setMotor(pressing.lever.hinge, protectedMotor(0.2));
+    }
+}
+
+void testNewGoalStartsClockAgain() {
+    test("motor: a goal that comes while it is overloaded gives it another 2 s, so it goes there with all its force");
+    for (long stepsBefore = stepsIn(2) - 24; stepsBefore <= stepsIn(2) + 2; ++stepsBefore) {
+        for (double driveLeft : {0.2, 0.0}) {
+            PressingLever pressing(protectedMotor(driveLeft), true);
+            for (long i = 0; i < stepsBefore; ++i) pressing.lever.world.step();
+            pressing.lever.world.setGoal(pressing.lever.hinge, {-1, 0});
+            bool wasProtected = false;
+            for (long i = 0; i < stepsIn(1.9); ++i) {
+                pressing.lever.world.step();
+                wasProtected = wasProtected || pressing.isProtected();
+            }
+            CHECK_MSG(!wasProtected, number(stepsBefore) + " steps before the new goal");
+            CHECK_NEAR(pressing.lever.angle(), -1, 0.05);
+        }
+    }
+}
+
+void testSmoothNewGoalStartsClockAgain() {
+    test("motor: a new goal that comes smoothly, fast or slowly, gives it another 2 s as well, whenever it comes");
+    for (double moveSeconds : {0.25, 0.5, 1.0}) {
+        for (double degrees : {1.5, 2.0, -2.0, 6.0}) {
+            for (long stepsBefore = 240; stepsBefore <= 520; stepsBefore += 7) {
+                PressingLever pressing(protectedMotor(0.2), true);
+                for (long i = 0; i < stepsBefore; ++i) pressing.lever.world.step();
+                const double secondsUntilNew = moveSeconds * 1.25 / std::fabs(degrees);
+                const bool isNewInTime = stepsBefore * kStep + secondsUntilNew < 1.98;
+                double least = 1;
+                for (long i = 1; i <= stepsIn(moveSeconds + 1.9); ++i) {
+                    pressing.moveGoal(degrees * std::min(1.0, i * kStep / moveSeconds));
+                    pressing.lever.world.step();
+                    if (isNewInTime || i > stepsIn(moveSeconds)) least = std::min(least, pressing.drive());
+                }
+                const std::string what = number(degrees) + " degrees in " + number(moveSeconds) + " s after " + number(stepsBefore) + " steps";
+                CHECK_MSG(least > 1 - 1e-9, what + ": " + number(least));
+                CHECK_MSG(std::fabs(1.9 + pressing.secondsUntilProtected(1) - 2) < 0.02, what);
+            }
+        }
+    }
+}
+
+void testProtectionWhileGoalCreeps() {
+    test("motor: while its goal creeps on it does not switch on and off, and once the goal stands still it lets go after 2 s");
+    for (double degreesPerSecond : {0.1, 0.3, 0.7, 5.0}) {
+        PressingLever pressing(protectedMotor(0.2), true);
+        int changes = 0;
+        for (long i = 0; i < stepsIn(20); ++i) {
+            const bool before = pressing.isProtected();
+            pressing.moveGoal(degreesPerSecond * i * kStep);
+            pressing.lever.world.step();
+            changes += pressing.isProtected() != before;
+        }
+        CHECK_MSG(changes <= 2, number(degreesPerSecond) + " degrees per second: " + number(changes) + " changes");
+        CHECK(!pressing.isProtected());
+        CHECK_NEAR(pressing.secondsUntilProtected(3), 2, 0.02);
+    }
+}
+
+void testProtectionDoesNotFlutter() {
+    test("motor: it does not switch on and off while its goal stands still or shakes by 1.2 degrees, once it has come there");
+    const int kPhases = 8;
+    const double kComesFromDegrees = 6, kComesInSeconds = 0.25;
+    for (double shakesPerSecond : {0.0, 0.1, 1.0, 5.0}) {
+        for (int phase = 0; phase < kPhases; ++phase) {
+            PressingLever pressing(protectedMotor(0.2), true);
+            int changes = 0;
+            for (long i = 0; i < stepsIn(20); ++i) {
+                const bool before = pressing.isProtected();
+                const double turns = shakesPerSecond * i * kStep + static_cast<double>(phase) / kPhases;
+                const double stillToGo = std::max(0.0, 1 - i * kStep / kComesInSeconds);
+                pressing.moveGoal(0.6 * std::sin(2 * M_PI * turns) - kComesFromDegrees * stillToGo);
+                pressing.lever.world.step();
+                changes += pressing.isProtected() != before;
+            }
+            CHECK_MSG(changes == 1, number(shakesPerSecond) + " shakes per second: " + number(changes) + " changes");
+        }
+    }
+}
+
+void testProtectionSwitchedOff() {
+    test("motor: without protection it presses with all it has for as long as it likes, and taking the protection away frees it");
+    PressingLever unprotected(someMotor(), true);
+    unprotected.lever.run(10);
+    CHECK(!unprotected.isProtected());
+    CHECK_NEAR(unprotected.drive(), 1, 1e-9);
+
+    PressingLever pressing(protectedMotor(0.2), true);
+    pressing.lever.run(4);
+    CHECK(pressing.isProtected());
+    pressing.lever.world.setMotor(pressing.lever.hinge, someMotor());
+    pressing.lever.run(4);
+    CHECK(!pressing.isProtected());
+    CHECK_NEAR(pressing.drive(), 1, 1e-9);
+
+    test("motor: protection that never acts changes no motion, to the last bit");
+    const auto swing = [](const Motor& motor) {
+        Lever lever(motor, 0.4);
+        std::vector<double> all;
+        for (long i = 0; i < stepsIn(6); ++i) {
+            lever.world.setGoal(lever.hinge, {std::sin(i * kStep * 3), 0});
+            lever.world.step();
+            CHECK(!lever.world.isProtected(lever.hinge));
+            all.insert(all.end(), {lever.angle(), lever.world.turningSpeed(lever.hinge), lever.world.drive(lever.hinge)});
+        }
+        return all;
+    };
+    CHECK(swing(someMotor()) == swing(protectedMotor(0.2)));
+}
+
+void testProtectedMotorPutElsewhere() {
+    test("motor: put somewhere else it has its full force again");
+    PressingLever pressing(protectedMotor(0.2), false);
+    pressing.lever.run(3);
+    CHECK(pressing.isProtected());
+    pressing.lever.world.putAt(pressing.lever.hinge, 0);
+    CHECK(!pressing.isProtected());
+    pressing.moveGoal(0);
+    pressing.lever.world.step();
+    CHECK_NEAR(pressing.drive(), 1, 1e-9);
+}
+
+void testProtectionChangedWhileItActs() {
+    test("motor: once it has let go, a slower fall set afterwards does not give it any force back");
+    for (long stepsAfter : {1, 6, 24, 480}) {
+        PressingLever pressing(protectedMotor(0.2), true);
+        pressing.secondsUntilProtected(3);
+        for (long i = 0; i < stepsAfter; ++i) pressing.lever.world.step();
+        pressing.lever.world.setMotor(pressing.lever.hinge, protectedMotor(0.2, 1));
+        double most = 0;
+        for (long i = 0; i < stepsIn(1.5); ++i) {
+            pressing.lever.world.step();
+            most = std::max(most, std::fabs(pressing.drive()));
+        }
+        CHECK_MSG(most <= 0.2 + 1e-9, number(most));
+    }
+}
+
+void testProtectionAsItComes() {
+    test("motor: with nothing else set, protection lets go to 20 % at once, as the makers' sheets say");
+    Motor motor = someMotor();
+    motor.protection = OverloadProtection{};
+    PressingLever pressing(motor, true);
+    CHECK_NEAR(pressing.secondsUntilProtected(3), 2, 0.1);
+    CHECK_NEAR(pressing.drive(), 0.2, 1e-9);
+}
+
+void testMotorProtection() {
+    testOverloadedMotorLetsGo();
+    testProtectedMotorWaitsForNewGoal();
+    testProtectionFallsSlowly();
+    testProtectionNeedsLongOverload();
+    testNewGoalStartsClockAgain();
+    testSmoothNewGoalStartsClockAgain();
+    testProtectionWhileGoalCreeps();
+    testProtectionDoesNotFlutter();
+    testProtectionSwitchedOff();
+    testProtectedMotorPutElsewhere();
+    testProtectionChangedWhileItActs();
+    testProtectionAsItComes();
+}
+
 struct Sweeper {
     Chain chain{{{0, 0, 0.0155}, {}}};
 
@@ -819,5 +1114,6 @@ void testMotors() {
     testMotorPower();
     testMotorLoads();
     testMotorGoals();
+    testMotorProtection();
     testHingePaths();
 }
