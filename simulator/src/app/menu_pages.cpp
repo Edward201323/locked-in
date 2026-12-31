@@ -385,15 +385,15 @@ void drawPictureAndVideoButtons(Column& column, Captures& captures) {
 
 void drawLensChoice(Column& column, SceneControls& controls) {
     Captures& captures = controls.captures;
-    const std::string whySharp = whyPictureStaysSharp(controls);
-    const int picked = column.choice({"Sharp", "f/8", "f/4"}, whySharp.empty() ? static_cast<int>(captures.lens) : 0, whySharp.empty());
+    const int picked = column.choice({"Sharp", "f/8", "f/4"}, static_cast<int>(captures.lens));
     if (picked >= 0) captures.lens = static_cast<Lens>(picked);
-    if (!whySharp.empty()) {
+    const std::string whySharp = whyPictureStaysSharp(controls);
+    if (captures.lens == Lens::Sharp) {
+        column.note("f/8 and f/4 blur saved pictures, but only in Traced and not from the wrist.");
+    } else if (!whySharp.empty()) {
         column.note(whySharp);
-    } else if (captures.lens != Lens::Sharp) {
-        column.note("Drawn anew, so not quite what the window shows. The gripper is in focus, or else the middle. Videos stay sharp.");
     } else {
-        return;
+        column.note("Blurred, so not quite what the window shows. The gripper is in focus, or else the middle.");
     }
     column.y += kGap;
 }
