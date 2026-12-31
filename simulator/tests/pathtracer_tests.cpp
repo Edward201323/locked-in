@@ -7,6 +7,7 @@
 #include "normals.h"
 #include "pathtracer/screws_and_pinholes.h"
 #include "pathtracer_testing.h"
+#include "styles/studio/light_rig.h"
 
 namespace {
 
@@ -963,6 +964,34 @@ void testRoundSoftbox() {
     });
 }
 
+void testDaylightSun() {
+    test("light: the sun of Daylight is a round disc as wide as the real one", [] {
+        const double kRealSunDegrees = 0.533;
+        const int kDaylight = studio::lightRigNamed("Daylight");
+        MeshList meshes;
+        DrawItem table;
+        table.meshIndex = meshes.add(makeSlab({0.52, 0.40, 0.03, kTableCornerRadiusMetres, 0.003}));
+        table.role = Role::Platform;
+        const auto world = StudioSet().arrange({table}, meshes, kDaylight);
+        CHECK(world->room.softboxCount == 1);
+        const Softbox& sun = world->room.softboxes[0];
+        const float3 eye = vec3(0.08f, 0, 0.12f);
+        const float3 across = simd::normalize(sun.halfAcross), up = simd::normalize(sun.halfUp);
+        const float distance = simd::length(sun.centre - eye);
+        const auto isSeenAt = [&](double degreesFromMiddle, double turn) {
+            const float away = distance * static_cast<float>(std::tan(degreesFromMiddle * kTwoPi / 360));
+            const float3 place = sun.centre + (across * static_cast<float>(std::cos(turn)) +
+                                               up * static_cast<float>(std::sin(turn))) * away;
+            return softboxHitBy(sun, {eye, simd::normalize(place - eye)}).probabilityDensity > 0;
+        };
+        for (int i = 0; i < 16; ++i) {
+            const double turn = kTwoPi * i / 16;
+            CHECK_MSG(isSeenAt(0.98 * kRealSunDegrees / 2, turn), "smaller than the real sun at " + number(turn));
+            CHECK_MSG(!isSeenAt(1.02 * kRealSunDegrees / 2, turn), "larger than the real sun at " + number(turn));
+        }
+    });
+}
+
 void testLampWidthForShadowEdges() {
     test("light: the moving view takes a lamp to be as wide for shadow edges as its light is spread", [] {
         const double kAllSpot = 1, kNoSpot = 0;
@@ -1051,6 +1080,7 @@ void testLight(const std::string& meshes) {
     testRoomLightOnFloor();
     testSoftboxPower();
     testRoundSoftbox();
+    testDaylightSun();
     testLampWidthForShadowEdges();
     testWhiteArmParts(meshes);
     testSceneInOtherSizes();
