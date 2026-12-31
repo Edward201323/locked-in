@@ -477,6 +477,61 @@ void testOakStrokesFromNear() {
     });
 }
 
+struct Difference {
+    double mean, spread;
+};
+
+Difference differenceOnPrint(const BgraPicture& one, const BgraPicture& other) {
+    const int kHalf = 60;
+    const double count = square(2.0 * kHalf);
+    double sum = 0, squares = 0;
+    for (int y = other.height / 2 - kHalf; y < other.height / 2 + kHalf; ++y) {
+        for (int x = other.width / 2 - kHalf; x < other.width / 2 + kHalf; ++x) {
+            const double brighter = one.pixelAtSamePlaceAs(other, x, y)[1] - other.greenAt(x, y);
+            sum += brighter;
+            squares += brighter * brighter;
+        }
+    }
+    return {sum / count, std::sqrt(std::max(squares / count - square(sum / count), 0.0))};
+}
+
+void testPrintLinesWhileMoving() {
+    test("job: patterns: while the camera moves, print lines pass by from near, do not flicker from further away, and keep their brightness", [] {
+        const auto world = emptyStudio(0.25f);
+        Look plastic{vec3(0.7f), vec3(0, 0, 1), 0.5f, 0, kPrinted};
+        plastic.scatterDistanceMetres = 0.0002f;
+        plastic.scatterAlbedo = scatterAlbedoFor(plastic.color);
+        world->place(world->add(ball(0.03f, 48).shape()), translation({0, 0, 0.03}), plastic);
+        addSoftbox(*world, studioSoftbox());
+        world->finish();
+        const struct {
+            const char* name;
+            double distance, leastChange, mostChange;
+        } cases[] = {{"from 6 cm: ", 0.06, 0.75, 1.5}, {"from 20 cm: ", 0.20, 0, 0.9}};
+        for (const auto& [name, distance, leastChange, mostChange] : cases) {
+            const auto sceneAt = [&world, distance = distance](int i) {
+                const Vec3 target{0.0003 * (i - kMovingPictures), 0, 0.035};
+                const Vec3 back = normalize(Vec3{0.3, -1, 0.35}) * (0.03 + distance);
+                return Scene{world, viewOf(target + back, target, 0.5, 1280, 800)};
+            };
+            MetalPreview preview;
+            renderWhileMoving(preview, sceneAt, 5);
+            const FinishedPicture finished(sceneAt(kMovingPictures));
+            const double brighter = differenceOnPrint(pictureOf(preview), finished.picture()).mean;
+            CHECK_MSG(std::fabs(brighter) < 0.6, name + number(brighter) + " levels brighter while moving");
+            const int kCompared = 10;
+            double change = 0;
+            for (int i = kMovingPictures + 1; i <= kMovingPictures + kCompared; ++i) {
+                const std::vector<unsigned char> before = copyOf(pictureOf(preview));
+                const int width = preview.width(), height = preview.height();
+                CHECK(render(preview, sceneAt(i), 5, PreviewKind::WhileMoving));
+                change += differenceOnPrint(pictureOf(preview), {before.data(), width, height}).spread / kCompared;
+            }
+            CHECK_MSG(change > leastChange && change < mostChange, name + number(change) + " levels of change from one picture to the next");
+        }
+    });
+}
+
 void testGrainOfDraggedThing() {
     test("job: patterns: the grain of a thing that is dragged is nearly as sharp as when it is let go", [] {
         const View view = viewOf({0.02, -0.20, 0.12}, {0, 0, 0.03}, 0.5, 1280, 800);
@@ -729,6 +784,7 @@ void testSharpness() {
     testMirroringTableEdge();
     testOakStrokesFromNear();
     testGrainOfDraggedThing();
+    testPrintLinesWhileMoving();
     testMetalWithoutBlotches();
     testScrewFromNear();
     testOtherColorOrShape();

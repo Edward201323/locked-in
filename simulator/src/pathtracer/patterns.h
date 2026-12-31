@@ -70,6 +70,8 @@ inline float visibleShareOfDetail(float pixelMetres, float sizeMetres) {
     return 1.0f - smoothstep(0.35f, 0.9f, pixelMetres / sizeMetres);
 }
 
+inline float leanOfArmsPrintLines() { return 0.50f; }
+
 inline float3 inAxesWithZAlongPattern(float3 inPartMetres, float3 along) {
     return vec3(dot(inPartMetres, along.zxy), dot(inPartMetres, along.yzx), dot(inPartMetres, along));
 }

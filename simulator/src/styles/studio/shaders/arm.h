@@ -359,7 +359,7 @@ struct PrintedRows {
     float extraRoughness;
 };
 
-PrintedRows printedRowsHere(vec3 smoothNormal) {
+PrintedRows printedRowsHere(vec3 smoothNormal, float lean) {
     const float kNozzleStrokeMetres = 0.00042;
     const float kLayerHeightMetres = 0.0002;
     vec3 facet = normalize(cross(dFdx(vLocal), dFdy(vLocal)));
@@ -369,7 +369,7 @@ PrintedRows printedRowsHere(vec3 smoothNormal) {
     vec2 slopeAndShade = slopeAndShadeOfPrintedRows(acrossRows, isFlatTop ? kNozzleStrokeMetres : kLayerHeightMetres);
     vec3 slopeDirection = mat3(uModel) * acrossRows;
     slopeDirection -= smoothNormal * dot(slopeDirection, smoothNormal);
-    vec3 normal = normalize(smoothNormal + slopeDirection * slopeAndShade.x * 0.16);
+    vec3 normal = normalize(smoothNormal + slopeDirection * slopeAndShade.x * lean);
     float grazing = 1.0 - abs(dot(smoothNormal, uTowardMainLight));
     float brightness =
         1.0 + (0.008 + 0.030 * grazing) * slopeAndShade.y + 1.1 * dot(normal - smoothNormal, uTowardMainLight);
@@ -462,13 +462,14 @@ void main() {
     float unblockedHighlight = lightAndUnblockedHighlight.a;
     float extraRoughness = 0.0;
     bool isPrinted = uPrintedAlong != vec3(0.0);
+    bool isScrew = vHeadPositionAndIsScrew.z > 0.5;
     if (isPrinted) {
-        PrintedRows rows = printedRowsHere(normal);
+        const float kLeanOnScrews = 0.16;
+        PrintedRows rows = printedRowsHere(normal, isScrew ? kLeanOnScrews : leanOfArmsPrintLines());
         normal = rows.normal;
         light *= rows.brightness;
         extraRoughness = rows.extraRoughness;
     }
-    bool isScrew = vHeadPositionAndIsScrew.z > 0.5;
     if (isScrew) unblockedHighlight = 1.0;
     vec3 smoothNormal = normal;
     vec3 colorOfObject = colorOfPatternAndLeanNormal(normal);

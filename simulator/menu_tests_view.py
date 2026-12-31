@@ -679,7 +679,7 @@ def ball_from_the_wrist(check, root, port):
 def rendering(check, root, port):
     folder = make_folder(root, "rendering", {"wave": wave_samples(4)})
 
-    def picture(name, *pose, view=(-55, 17)):
+    def picture(name, *pose, view=(-55, 17), camera=None):
         path = folder / f"{name}.png"
         done = subprocess.run([
             str(SIMULATOR),
@@ -689,9 +689,7 @@ def rendering(check, root, port):
             "400",
             "--pose",
             *[str(v) for v in pose],
-            "--view",
-            str(view[0]),
-            str(view[1]),
+            *(["--camera", *map(str, camera)] if camera else ["--view", str(view[0]), str(view[1])]),
             "--after",
             "0.3",
             "--screenshot",
@@ -720,6 +718,20 @@ def rendering(check, root, port):
         "the same pose from the same place is drawn exactly the same, every pixel",
         differing(first, second)[0] == 0,
         differing(first, second),
+    )
+
+    screw = picture("screw", *up, camera=(0.05, -0.35, 0.12, 0.0645, 0, 0.121, 1.5))
+
+    def change_to_next_pixel(across, down):
+        green = [row[3 * across[0] + 1:3 * across[1] + 1:3] for row in screw[2][down[0]:down[1]]]
+        steps = [abs(a - b) for row in green for a, b in zip(row, row[1:])]
+        return sum(steps) / len(steps)
+
+    on_plastic, on_screw = change_to_next_pixel((32, 160), (50, 300)), change_to_next_pixel((275, 400), (115, 150))
+    check(
+        "from close up, the plastic of the arm shows its print lines, and the metal head of a screw does not get them",
+        on_plastic > 4 and on_screw < 14,
+        (on_plastic, on_screw),
     )
 
     def pixel(x, y):
