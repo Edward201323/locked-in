@@ -50,6 +50,7 @@ struct Options {
     std::string jointMap = DEFAULT_JOINT_MAP;
     std::string font = DEFAULT_FONT;
     std::string normals = DEFAULT_NORMALS;
+    std::string roomPhoto = DEFAULT_ROOM_PHOTO;
     std::string defaultWorlds = DEFAULT_WORLDS;
     std::string streamerDir = DEFAULT_STREAMER_DIR;
     std::vector<std::string> armCableFiles{"/dev/tty.usbmodem*", "/dev/ttyACM*"};

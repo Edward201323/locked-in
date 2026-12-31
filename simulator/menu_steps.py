@@ -1,5 +1,5 @@
 STYLE_LABELS = "Traced|Studio"
-LIGHT_LABELS = "Studio|Daylight|Desk lamp"
+LIGHT_LABELS = "Studio|Daylight|Desk lamp|Room"
 GRID_LABEL = "10 cm grid (G)"
 JOINT_LABELS = "Shoulder pan|Shoulder lift|Elbow|Wrist flex|Wrist roll|Gripper"
 ARM_LABELS = "Hold still|Sliders|Recording|" + JOINT_LABELS + "|Grab a thing|Back to rest|Wrist view (5)"
