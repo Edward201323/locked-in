@@ -80,6 +80,7 @@ public:
     std::string letGo(int robot);
     std::optional<GrabPlace> lookAtPlace(int robot, const PlaceWish& wish, bool isQuick) const;
     std::optional<GrabPlace> putAt(int robot, const PlaceWish& wish);
+    std::optional<physics::Pose> thingInGripper(int robot) const;
     std::optional<int> partOfBody(int body) const;
     void stopGrabbing(int robot);
     const Grabbing* grabbingOf(int robot) const;

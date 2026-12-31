@@ -6,12 +6,13 @@
 #include "../mesh_list.h"
 #include "../scene.h"
 #include "../ui.h"
-#include "scene_editor.h"
 #include "scene_items.h"
 
 class SeeThrough {
 public:
-    void show(const PartToPlace& held, const SceneItems& scene, const std::vector<double>& followerJoints, MeshList& meshes);
+    enum class Looks { Fits, MayFit, DoesNotFit };
+
+    void show(Part part, Looks looks, const SceneItems& scene, const std::vector<double>& followerJoints, MeshList& meshes);
     void showBall(const DrawItem& marker);
     void showNothing() { items_.clear(); }
     void draw(int width, int height, const SceneView& from, const std::vector<DrawItem>& scene, const MeshList& meshes);

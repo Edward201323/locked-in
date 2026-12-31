@@ -67,9 +67,6 @@ bool pressOrReleaseLamp(ToolInHand& inHand, const Pointer& pointer, const ViewOf
 
 bool releaseInView(const Grip& grip, const ViewOfScene& view, SceneEditor& editor) {
     const PressInView* const press = std::get_if<PressInView>(&grip);
-    if (editor.partToPlace()) {
-        return press && isStillThere(view.camera.freeView, press->cameraBefore) && editor.putPartToPlaceDown();
-    }
     if (const LevelDrag* const drag = std::get_if<LevelDrag>(&grip)) return drag->isClickSoFar;
     if (const ArrowDrag* const arrow = std::get_if<ArrowDrag>(&grip); arrow && arrow->isClickSoFar && arrow->partBehind) {
         editor.select(*arrow->partBehind);
@@ -82,10 +79,6 @@ bool releaseInView(const Grip& grip, const ViewOfScene& view, SceneEditor& edito
 }
 
 void pressInView(ToolInHand& inHand, const Pointer& pointer, const ViewOfScene& view, SceneEditor& editor) {
-    if (editor.partToPlace()) {
-        inHand.grip = PressInView{std::nullopt, view.camera.freeView};
-        return;
-    }
     editor.editsEnded();
     const Ray ray = rayThrough(pointer.x, pointer.y, view.camera, view.size);
     const bool moves = inHand.tool == Tool::Move && !editor.cannotChange();
@@ -127,19 +120,24 @@ bool pressOrReleaseInView(ToolInHand& inHand, CanBePicked usable, const Pointer&
         inHand.grip = {};
         return false;
     }
+    if (editor.partToPlace()) return isClickedInView(inHand, pointer, view) && editor.putPartToPlaceDown();
     if (!pointer.down) return releaseInView(std::exchange(inHand.grip, {}), view, editor);
     if (pointer.pressedNow) pressInView(inHand, pointer, view, editor);
     return false;
 }
 
-void pointPartToPlace(SceneEditor& editor, bool isInView, const Pointer& pointer, const ViewOfScene& view) {
-    if (!isInView) {
-        editor.pointPartToPlaceAt(std::nullopt);
-        return;
-    }
+std::optional<Vec3> pointedAtInRoom(const Pointer& pointer, const ViewOfScene& view, const std::vector<int>& seenThrough) {
     const Ray ray = rayThrough(pointer.x, pointer.y, view.camera, view.size);
-    const std::optional<PartUnderRay> found = partUnderRay(ray, view.items, view.linkPosesInRoom, view.meshes);
-    editor.pointPartToPlaceAt(found ? found->at : onLevelPlane(ray, view.items.shown.floorZ));
+    const std::optional<PartUnderRay> found = partUnderRay(ray, view.items, view.linkPosesInRoom, view.meshes, seenThrough);
+    return found ? found->at : onLevelPlane(ray, view.items.shown.floorZ);
+}
+
+bool isClickedInView(ToolInHand& inHand, const Pointer& pointer, const ViewOfScene& view) {
+    if (pointer.pressedNow) inHand.grip = PressInView{std::nullopt, view.camera.freeView};
+    if (pointer.down) return false;
+    const Grip released = std::exchange(inHand.grip, {});
+    const PressInView* const press = std::get_if<PressInView>(&released);
+    return press && isStillThere(view.camera.freeView, press->cameraBefore);
 }
 
 void dragWithTool(ToolInHand& inHand, const Pointer& pointer, const ViewCamera& camera, ViewSize view,

@@ -920,6 +920,85 @@ void testPuttingDownWideThings() {
     CHECK_MSG(puts >= 25, std::to_string(puts));
 }
 
+struct Taken {
+    std::string what, why, said;
+    bool isFree = false, isMoving = false, isStillInTheGripper = false, staysAsItWas = true, saysItStayed = false;
+    double awayMetres = 1, leanDegrees = 180;
+};
+
+Taken takenToARandomPlace(unsigned seed) {
+    const double kLongestSeconds = 1, kMostAwayMetres = 0.33;
+    std::mt19937 random(seed);
+    Trial trial = possibleTrial(seed);
+    Part block = usualThing(PartShape::Box, {0.05, 0.05, 0.03}), wall = usualThing(PartShape::Box, {0.02, 0.12, 0.15});
+    block.id = kThingId + 1;
+    wall.id = kThingId + 2;
+    wall.isAnchored = true;
+    for (Part* const other : {&block, &wall}) {
+        do {
+            const double away = between(random, 0.12, 0.35), aside = between(random, -M_PI / 2, M_PI / 2);
+            other->xMetres = shoulderInRoom().x + away * std::cos(aside);
+            other->yMetres = shoulderInRoom().y + away * std::sin(aside);
+            other->turnDegrees = {0, 0, between(random, -180, 180)};
+        } while (touchesTheFoldedArm(*other) || std::hypot(other->xMetres - trial.thing.xMetres, other->yMetres - trial.thing.yMetres) < 0.13);
+    }
+    Taken taken;
+    taken.what = trial.what;
+    HeldByTheArm arm(trial.thing, {block, wall});
+    if (!arm.isHeld) return taken;
+    const Vec3 shoulder = shoulderInRoom();
+    const double away = std::sqrt(between(random, 0, kMostAwayMetres * kMostAwayMetres)), aside = between(random, -M_PI, M_PI);
+    const Vec3 at{shoulder.x + away * std::cos(aside), shoulder.y + away * std::sin(aside), startScene().layout.floorZ + trial.thing.upMetres};
+    const PlaceWish wish{at, random() % 2 ? std::optional<int>(random() % 4) : std::nullopt};
+    const Mat4 held = arm.thingAt();
+    const double secondsBefore = arm.physics.seconds();
+    const std::optional<GrabPlace> seen = arm.physics.lookAtPlace(kArmId, wish, false);
+    taken.staysAsItWas = arm.grab().doing() == Grab::Doing::Holding && length(placeOf(arm.thingAt()) - placeOf(held)) == 0 && arm.physics.seconds() == secondsBefore;
+    if (!seen) return taken;
+    taken.isFree = seen->why == GrabPlace::Why::Nothing;
+    taken.why = std::to_string(static_cast<int>(seen->why)) + " at " + millimetres(at.x) + " " + millimetres(at.y);
+    const std::optional<GrabPlace> goes = arm.physics.putAt(kArmId, wish);
+    taken.isMoving = goes && goes->why == GrabPlace::Why::Nothing && arm.grab().isMoving();
+    if (!taken.isMoving) {
+        letTimePass(arm.physics, kLongestSeconds);
+        taken.isStillInTheGripper = arm.grab().doing() == Grab::Doing::Holding;
+        return taken;
+    }
+    arm.waitForTheArm([] {});
+    taken.said = arm.grab().whatWentWrong();
+    taken.saysItStayed = arm.grab().hasStayed();
+    letTimePass(arm.physics, 1);
+    const Mat4 now = arm.thingAt(), goal = physics::matrixOf(seen->thing);
+    taken.awayMetres = length(placeOf(now) - placeOf(goal));
+    taken.leanDegrees = std::acos(std::clamp(now.at(0, 2) * goal.at(0, 2) + now.at(1, 2) * goal.at(1, 2) + now.at(2, 2) * goal.at(2, 2), -1.0, 1.0)) / kRadiansPerDegree;
+    return taken;
+}
+
+void testTakingThingsToChosenPlaces() {
+    test("grab: random things are taken to random places: a free one is reached, any other one changes nothing");
+    const double kThereMetres = 0.01, kUprightDegrees = 5;
+    const std::vector<Taken> all = inThreads<Taken>(160, [](size_t i) { return takenToARandomPlace(static_cast<unsigned>(500 + i)); });
+    int free = 0, there = 0, refused = 0;
+    for (const Taken& taken : all) {
+        if (taken.why.empty()) continue;
+        CHECK_MSG(taken.staysAsItWas, taken.what + ", looking there changed something");
+        CHECK_MSG(taken.isMoving == taken.isFree, taken.what + ", " + taken.why);
+        if (!taken.isFree) {
+            ++refused;
+            CHECK_MSG(taken.isStillInTheGripper, taken.what + ", " + taken.why);
+            continue;
+        }
+        ++free;
+        CHECK_MSG(taken.said.empty(), taken.what + ", " + taken.why + ": " + taken.said);
+        const bool isThere = taken.awayMetres < kThereMetres && (taken.leanDegrees < kUprightDegrees || taken.what.rfind("Ball", 0) == 0);
+        there += isThere;
+        if (!isThere) std::printf("NOT THERE  %s, %s: %s mm away, leans %s\n", taken.what.c_str(), taken.why.c_str(), millimetres(taken.awayMetres).c_str(), number(taken.leanDegrees).c_str());
+        CHECK_MSG(!taken.saysItStayed || isThere, taken.what + ", " + taken.why + " is said to be put down, " + millimetres(taken.awayMetres) + " mm away");
+    }
+    CHECK_MSG(free >= 30 && refused >= 30, std::to_string(free) + " free, " + std::to_string(refused) + " not");
+    CHECK_MSG(there * 100 >= free * 95, std::to_string(there) + " of " + std::to_string(free) + " are there");
+}
+
 void testGrab() {
     test("grab: it takes hold of things that lie around it, and says no to those it can't take");
     const auto [held, refused] = runAll(200, 50, 1);
@@ -936,6 +1015,7 @@ void testGrab() {
 
     testGrabOfCups();
     testPuttingDownWideThings();
+    testTakingThingsToChosenPlaces();
 }
 
 int runGrabTrials(int things, int impossible, unsigned seed) {

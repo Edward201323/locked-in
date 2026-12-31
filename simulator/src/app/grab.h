@@ -52,6 +52,7 @@ public:
     bool triesAgain() const { return !whatWentWrong_.empty() && tries_ < kMostTries; }
     bool wasStopped() const { return wasStopped_; }
     bool hasStayed() const { return hasStayed_; }
+    physics::Pose thingInGripper(const GrabScene& scene) const;
     std::optional<physics::Pose> chosenPlace() const { return isMoving() && isPlaceChosen_ ? goesTo_ : std::nullopt; }
 
     static constexpr double kWidestMetres = 0.06;
@@ -161,8 +162,8 @@ private:
     double metresUpInReach(const GrabScene& scene, std::vector<double> joints, Vec3 from, Vec3 across, double most) const;
     bool canLeave(const GrabScene& scene, const Hanging& held, std::vector<double> joints, Vec3 at, Vec3 across, const Pieces& standing) const;
     bool isThingFreeAbove(const Hanging& held, const Pieces& leaning, double height) const;
-    std::optional<std::vector<std::vector<double>>> wayToPlace(const GrabScene& scene, const Hanging& held, const GrabPlace& place, bool isQuick,
-                                                               Lifts& lifts, GrabPlace::Why& why) const;
+    std::optional<std::vector<std::vector<double>>> wayToPlace(const GrabScene& scene, const Hanging& held, bool isQuick, Lifts& lifts,
+                                                               GrabPlace& place) const;
     GrabPlace findPlace(const GrabScene& scene, const std::vector<double>& joints, const PlaceWish& wish, bool isQuick,
                         std::vector<std::vector<double>>& way) const;
     void standStill(const GrabScene& scene);
@@ -183,7 +184,6 @@ private:
     bool isOnSomething(const GrabScene& scene) const;
     bool hangsFree(const GrabScene& scene) const;
     bool isCarried(const GrabScene& scene) const;
-    Vec3 thingSeenFromGripper(const GrabScene& scene) const;
     void noticeWhetherItIsHeld(const GrabScene& scene);
     double jawAngle(const GrabScene& scene) const;
     void add(Doing doing, const std::vector<std::vector<double>>& way);

@@ -94,6 +94,7 @@ add_executable(simulator
   src/app/grab_placing.cpp
   src/app/grab_shapes.cpp
   src/app/grabber.cpp
+  src/app/place_chooser.cpp
   src/app/arm_model.cpp
   src/app/arm_sections.cpp
   src/app/arm_session.cpp

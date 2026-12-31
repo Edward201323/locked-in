@@ -408,6 +408,18 @@ void writeGrab(std::ostream& out, const StateSources& from) {
     out << "grab=" << wordsFor(grabbing ? grabbing->grab.doing() : Grab::Doing::Nothing) << "\n";
     out << "grab_thing=" << (thing ? thing->name : "") << "\n";
     out << "grab_at_work=" << from.controls.grabber.isAtWork() << "\n";
+    const PlaceChooser& choosing = from.controls.grabber.choosing();
+    out << "letting_go=";
+    if (choosing.isOn() && !choosing.place()) out << "hidden";
+    if (choosing.place()) {
+        const ChosenPlace& place = *choosing.place();
+        out << (!place.isFree ? "red" : place.isChecked ? "free" : "looks_free") << ":" << Centimetres{{place.thing.xMetres, place.thing.yMetres, place.thing.upMetres}}
+            << ":" << place.thing.turnDegrees.z << ":" << place.whyNot;
+    }
+    out << "\nmarked_place=";
+    const std::optional<ChosenPlace> marked = choosing.isOn() ? std::nullopt : from.controls.grabber.placeToShow();
+    if (marked) out << Centimetres{{marked->thing.xMetres, marked->thing.yMetres, marked->thing.upMetres}};
+    out << "\n";
     out << "grab_why_not=" << from.controls.grabber.whyNot(from.menu.moveRealArm, from.menu.physicsWanted) << "\n";
 }
 

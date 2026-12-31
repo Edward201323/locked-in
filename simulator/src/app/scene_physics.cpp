@@ -380,6 +380,12 @@ std::string ScenePhysics::letGo(int robot) {
     return scene ? grabbing->second.grab.letGo(*scene, leadOf(robot, run_->robots.at(robot)).joints) : "is not held.";
 }
 
+std::optional<physics::Pose> ScenePhysics::thingInGripper(int robot) const {
+    const Grabbing* const grabbing = grabbingOf(robot);
+    const std::optional<GrabScene> scene = grabbing ? grabScene(robot, grabbing->thing) : std::nullopt;
+    return scene ? std::optional<physics::Pose>(grabbing->grab.thingInGripper(*scene)) : std::nullopt;
+}
+
 std::optional<int> ScenePhysics::partOfBody(int body) const {
     if (!run_ || body < 0 || body >= static_cast<int>(run_->ownerOfBody.size())) return std::nullopt;
     return run_->ownerOfBody[body].partId;

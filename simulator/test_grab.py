@@ -15,6 +15,7 @@ from test_play_arm import ON_SCREEN_ONLY, PRETEND_SERVOS, pose_in_degrees
 
 WAIT_UNTIL_HELD = "wait-for grab holding 25"
 WAIT_UNTIL_LET_GO = "wait-for grab_at_work 0 25"
+LET_GO_HERE = ["click-on Let go", "wait 0.1", "key enter", "wait-for grab_at_work 1 5"]
 PLAY = ["click-on Play physics", "wait-for physics playing 20"]
 
 
@@ -25,7 +26,7 @@ def each_by_the_button(check, root, port, name: str):
         steps += [
             f"click-on {which}", "wait 0.1", f"state before{n}",
             "click-on Grab", WAIT_UNTIL_HELD, "wait 0.5", f"state held{n}",
-            f"shot held{n}", "click-on Let go", WAIT_UNTIL_LET_GO, "wait 0.5", f"state down{n}",
+            f"shot held{n}", *LET_GO_HERE, WAIT_UNTIL_LET_GO, "wait 0.5", f"state down{n}",
         ]
     run = simulate(make_folder(root, "grab-" + name.replace(" ", "-"), {}), port, [*steps, "quit"], STUDIO_STYLE)
     check.ran_clean(run)
@@ -152,7 +153,7 @@ def is_ended_by_hand(check, root, port):
         "wait 1", "state stopped_later",
         "click-on Reset", "wait 0.2", *PLAY, "click-on Grab", WAIT_UNTIL_HELD, "state held",
         "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.62", "wait 2.5", "state carried",
-        "shot carried", "click-on Let go", WAIT_UNTIL_LET_GO, "wait 0.8", "state down",
+        "shot carried", *LET_GO_HERE, WAIT_UNTIL_LET_GO, "wait 0.8", "state down",
         "click-on Reset", "wait 0.3", "state undone",
         *PLAY, "click-on Grab a thing", "wait 0.1", "click-on Grab b", WAIT_UNTIL_HELD, "state from_the_arm",
         "slide Gripper 0.9", "wait 1.5", "state opened_by_hand",
@@ -246,7 +247,7 @@ def the_chosen_arm(check, root, port):
     run = simulate(folder, port, [
         *opened, f"click-on {TWO}", "wait 0.1", "click-on mine", "wait 0.1", "state start",
         *PLAY, "click-on Grab", WAIT_UNTIL_HELD, "state held",
-        "shot held", "click-on Let go", WAIT_UNTIL_LET_GO, "wait 0.5", "state down",
+        "shot held", *LET_GO_HERE, WAIT_UNTIL_LET_GO, "wait 0.5", "state down",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -382,7 +383,7 @@ def only_while_physics_plays(check, root, port):
         "click-on Play physics", WAIT_UNTIL_HELD, "wait 0.3", "click-on Pause physics", "wait 0.1", "state held",
         "click-on Let go", "wait 0.8", "state still_held",
         "click-on Select", "click-on SO-101", "wait 0.1", "click-on Let go", "wait 0.8", "state still_held_by_the_arm",
-        "click-on Play physics", "wait 0.2", "click-on Let go", WAIT_UNTIL_LET_GO, "wait 0.3", "state down",
+        "click-on Play physics", "wait 0.2", *LET_GO_HERE, WAIT_UNTIL_LET_GO, "wait 0.3", "state down",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -436,7 +437,7 @@ def says_what_the_arm_does(check, root, port):
     }
     folder, opened = begin_world(root, "words", [block_xml("a", 0.18, 0.0)])
     seen = [step for doing in on_its_way for step in (
-        f"wait-for grab {doing} 25", "wait 0.05", f"state {doing}", *(["click-on Let go"] if doing == "holding" else []),
+        f"wait-for grab {doing} 25", "wait 0.05", f"state {doing}", *(LET_GO_HERE if doing == "holding" else []),
     )]
     run = simulate(folder, port, [
         *opened, "click-on a", "wait 0.1", *PLAY, "state start", "click-on Grab", *seen,

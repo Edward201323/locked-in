@@ -64,4 +64,5 @@ struct PartUnderRay {
     Vec3 at;
 };
 std::optional<PartUnderRay> partUnderRay(const Ray& ray, const SceneItems& sceneItems,
-                                         const std::vector<Mat4>& linkPosesInRoom, const MeshList& meshes);
+                                         const std::vector<Mat4>& linkPosesInRoom, const MeshList& meshes,
+                                         const std::vector<int>& seenThrough = {});
