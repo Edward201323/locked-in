@@ -368,7 +368,6 @@ def in_any_order(check, root, port):
     for action in (actions[n] for n in order):
         stays_sharp = from_wrist or in_studio
         if action in ("f/4", "Sharp"):
-            if stays_sharp: continue
             lens = 4 if action == "f/4" else None
             steps.append(f"click-on {action}")
         elif action == "picture":
@@ -417,8 +416,37 @@ def says_why_it_stays_sharp(check, root, port):
     )
 
 
+def page_stays_in_place(check, root, port):
+    folder = make_folder(root, "in_place", {})
+    look_around = lambda lens: [
+        "click-on Style: Traced", "wait 0.3", f"state traced{lens}", "key 5", WAIT_FOR_CAMERA, f"state wrist{lens}", "key 1",
+        WAIT_FOR_CAMERA, "click-on Style: Studio", "wait 0.3", f"state studio{lens}",
+    ]
+    run = simulate(folder, port, [
+        *OPEN_VIEW_PAGE, *look_around(0), "click-on Style: Traced", "wait 0.3", "key 5", WAIT_FOR_CAMERA, "click-on f/4",
+        "wait 0.1", "state picked_from_wrist", "key p", "wait 0.3", "key 1", WAIT_FOR_CAMERA, "click-on Style: Studio",
+        "wait 0.3", "click-on f/8", "wait 0.1", "state picked_in_studio", "key p", "wait 0.3",
+        *look_around(1), "click-on Style: Traced", "wait 0.3", "key p", "wait 0.1", WAIT_UNTIL_SAVED, "quit",
+    ], ["--size", 900, 600, *FEW_SAMPLES])
+    check.ran_clean(run)
+    states = [f"{view}{lens}" for lens in (0, 1) for view in ("traced", "wrist", "studio")]
+    place_of_touches = lambda name: [(text.left, text.top) for text in menu_texts(run[name]) if text.words == "Show touches"]
+    check("the last thing on the page is in view", len(place_of_touches("traced0")) == 1, place_of_touches("traced0"))
+    check.equal(
+        "it is in the same place in every style, from the wrist and with a lens",
+        {name: place_of_touches(name) for name in states},
+        {name: place_of_touches("traced0") for name in states},
+    )
+    check.equal(
+        "a lens can be picked from the wrist and in Studio",
+        (run["picked_from_wrist"]["lens"], run["picked_in_studio"]["lens"]),
+        ("2", "1"),
+    )
+    check.equal("... and blurs only the picture of the free view in Traced", [s.f_number for s in saved_by(run)], [None, None, 8])
+
+
 SCENARIOS = [
-    [sharp_until_asked, sharp_in_each_new_world, says_why_it_stays_sharp],
+    [sharp_until_asked, sharp_in_each_new_world, says_why_it_stays_sharp, page_stays_in_place],
     [soft_behind_the_gripper, focus_goes_with_the_gripper, sharp_where_it_says, without_the_ball],
     [moment_of_the_click, loose_arm, other_arm_or_the_middle],
     [many_clicks, in_any_order],
