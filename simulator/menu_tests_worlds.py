@@ -1,6 +1,7 @@
 import os
 import pathlib
 import re
+import time
 
 from camera import all_close
 from menu_state import (
@@ -288,6 +289,12 @@ def build_limits(check, root, port):
         "state room_again",
         "quit",
     ], STUDIO_STYLE + ["--frame-log", log])
+    seconds_to_close = time.time() - (folder / "states" / "room_again.txt").stat().st_mtime
+    check(
+        "it closes soon, though it is still working out the shapes of big parts",
+        seconds_to_close < 10,
+        f"{seconds_to_close:.1f} s",
+    )
     check.ran_clean(run)
     check(
         "a file of triangles that all lie in one place becomes a part",
