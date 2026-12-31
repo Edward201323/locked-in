@@ -250,8 +250,12 @@ inline bool continuePathFrom(METAL_THREAD const Tracer& tracer, METAL_CONSTANT c
         const float3 position = path.ray.origin + path.ray.direction * min(distance, 1e6f);
         if (distance >= kNoHitDistanceMetres ||
             (!room.hasPhoto && bounce > 0 && position.z - room.paperFloorZMetres > room.paperWallHeightMetres)) {
-            addLight(path, path.throughput, path.throughputViaFirstSurfaceMatte,
-                     lightBesideBackground(room, path.ray.direction));
+            const bool isAddedByPreview =
+                room.hasPhoto && bounce == 0 && path.firstReflection != FirstReflection::Both;
+            if (!isAddedByPreview) {
+                addLight(path, path.throughput, path.throughputViaFirstSurfaceMatte,
+                         lightBesideBackground(room, path.ray.direction));
+            }
             return false;
         }
         surface = backgroundAt(room, position, bounce > 0);

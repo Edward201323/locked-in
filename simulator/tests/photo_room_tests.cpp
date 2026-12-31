@@ -109,6 +109,38 @@ void testBoardShadesFloor() {
     });
 }
 
+void testKnownColors() {
+    test("room photo: curtain, window, wall and ceiling have the colors that OpenCV reads from the photo", [] {
+        struct Known {
+            const char* what;
+            int column, row;
+            float3 color;
+        };
+        const Known kKnown[] = {{"curtain", 1060, 540, vec3(0.0297f, 0.0319f, 0.0352f)},
+                                {"window", 1202, 472, vec3(41.6f, 50.7f, 59.7f)},
+                                {"wall", 1500, 540, vec3(0.393f, 0.345f, 0.314f)},
+                                {"ceiling", 500, 60, vec3(0.700f, 0.617f, 0.545f)}};
+        const int kWidth = 2048, kHeight = 1024, kReach = 10;
+        const auto world = photoRoom();
+        for (const Known& known : kKnown) {
+            float3 sum = vec3(0);
+            for (int y = known.row - kReach; y <= known.row + kReach; ++y) {
+                for (int x = known.column - kReach; x <= known.column + kReach; ++x) {
+                    const double toLeft = (kWindowColumn - x - 0.5) / kWidth * kTwoPi;
+                    const double up = (0.5 - (y + 0.5) / kHeight) * kTwoPi / 2;
+                    sum += colorSeen(*world, kCamera,
+                                     vec3(static_cast<float>(std::cos(up) * std::cos(toLeft)),
+                                          static_cast<float>(std::cos(up) * std::sin(toLeft)),
+                                          static_cast<float>(std::sin(up))));
+                }
+            }
+            const float3 seen = sum / static_cast<float>(square(2 * kReach + 1) * kPictureOverPhoto);
+            CHECK_MSG(simd::all(simd::abs(seen - known.color) < 0.08f * known.color),
+                      std::string(known.what) + ": " + number(seen.x) + ", " + number(seen.y) + ", " + number(seen.z));
+        }
+    });
+}
+
 void testSeesPhoto() {
     test("room photo: from where it was taken it looks as it was, with its left on the left", [] {
         const auto world = photoRoom();
@@ -240,6 +272,7 @@ void testSeenFromBehindWall() {
 void testPhotoRoom() {
     testReadsHdr();
     testBoardShadesFloor();
+    testKnownColors();
     testSeesPhoto();
     testEmptyFloorLooksLikePhoto();
     testBoardDarkensCard();

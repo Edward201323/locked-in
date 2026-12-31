@@ -1166,6 +1166,8 @@ kernel void previewAddFineLamps(uint2 at [[thread_position_in_grid]],
     if (seen.ownerAndFlag == kPaperOwner && !isEmpty(seen)) {
         const float3 position = view.eye + directionThroughFinePixel(preview, view, at) / seen.inverseDepth;
         glow = backgroundAt(room, position, false).glow;
+    } else if (isEmpty(seen) && room.hasPhoto) {
+        glow = lightBesideBackground(room, directionThroughFinePixel(preview, view, at));
     }
     light.write(toNearestHalf4(float4(light.read(at).xyz + sum * matteColor.read(at).xyz + shine + glow, 1.0f)), at);
 }

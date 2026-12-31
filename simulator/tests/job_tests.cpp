@@ -440,29 +440,34 @@ void testMovingShadow() {
     });
 }
 
+void checkPhotoRoomWhileMoving(Vec3 eye, Vec3 target) {
+    const int kWidth = 1280, kHeight = 800;
+    const double kEnoughMsForFullSize = 80;
+    MeshList meshes;
+    DrawItem board;
+    board.meshIndex = meshes.add(makeSlab({0.6, 0.4, 0.03, kTableCornerRadiusMetres, 0.003}));
+    board.model = translation({0.09, 0, -0.35});
+    board.role = Role::Object;
+    board.material = {{0.5, 0.5, 0.5}, 0.6, 0, Pattern::None};
+    const auto world = photoRoomWith({board}, meshes);
+    const auto sceneAt = [&](int i) {
+        return Scene{world, viewOf(eye, target + Vec3{0, 0.004 * (i - kMovingPictures), 0}, 1.0, kWidth, kHeight)};
+    };
+    MetalPreview preview;
+    renderWhileMoving(preview, sceneAt, kEnoughMsForFullSize);
+    const FinishedPicture finished(sceneAt(kMovingPictures));
+    const double off = meanLevelsOff(pictureOf(preview), finished.picture());
+    CHECK_MSG(off < 2, number(off) + " levels off");
+    const double worst = worstPatchOff(pictureOf(preview), finished.picture());
+    CHECK_MSG(worst < 4, number(worst) + " levels off in the worst patch");
+}
+
 void testPhotoRoomWhileMoving() {
-    test("job: the photo of the room and a shadow on its floor look as in the finished picture while the camera moves", [] {
-        const int kWidth = 1280, kHeight = 800;
-        const double kEnoughMsForFullSize = 80;
-        MeshList meshes;
-        DrawItem board;
-        board.meshIndex = meshes.add(makeSlab({0.6, 0.4, 0.03, kTableCornerRadiusMetres, 0.003}));
-        board.model = translation({0.09, 0, -0.35});
-        board.role = Role::Object;
-        board.material = {{0.5, 0.5, 0.5}, 0.6, 0, Pattern::None};
-        const auto world = photoRoomWith({board}, meshes);
-        const auto sceneAt = [&](int i) {
-            const Vec3 target{0.1, 0.004 * (i - kMovingPictures), -0.45};
-            return Scene{world, viewOf({1.5, -1.1, 0.5}, target, 1.0, kWidth, kHeight)};
-        };
-        MetalPreview preview;
-        renderWhileMoving(preview, sceneAt, kEnoughMsForFullSize);
-        const FinishedPicture finished(sceneAt(kMovingPictures));
-        const double off = meanLevelsOff(pictureOf(preview), finished.picture());
-        CHECK_MSG(off < 2, number(off) + " levels off");
-        const double worst = worstPatchOff(pictureOf(preview), finished.picture());
-        CHECK_MSG(worst < 4, number(worst) + " levels off in the worst patch");
-    });
+    test("job: the photo of the room and a shadow on its floor look as in the finished picture while the camera moves",
+         [] { checkPhotoRoomWhileMoving({1.5, -1.1, 0.5}, {0.1, 0, -0.45}); });
+    test("job: from outside, the photo of the room and what is around it look as in the finished picture while the "
+         "camera moves",
+         [] { checkPhotoRoomWhileMoving({-5.5, 1.2, 1.2}, {0.1, 0, 0.35}); });
 }
 
 void testMirroringTableEdge() {
