@@ -65,6 +65,7 @@ From here to the part about `streamer/`, paths begin in `simulator/`, or in the 
 - `control_part.cpp`: a push button, a switch and a knob, as parts: how it is set is `Opening::share`, how hard it resists `Part::resistance`. `control_mesh.cpp`: base, what moves, pointer, lights; `looksOfControl` in `part_looks.cpp`.
 - `moving_piece.cpp`: what things that open share with buttons, switches and knobs.
 - `robot_model.cpp`: robots as parts (`RobotModel`). `app/arm_model.h`: the arm as the program has it (`Arm`), and its folded pose (`kFoldedPose`).
+- `arm_cables.cpp`: the cables from servo to servo (`ArmCables`), only for the eye: 16 pieces each, whose places come from the tables of shapes in `model/cables.txt` by the angle of the joint. `tools/make_cables.py` works these out, so that no loop is inside the arm. Switched on for each arm by `Part::hasCables`.
 
 ## Parts in the 3D view (`src/app/`)
 - `scene_items.cpp`: what is drawn of the scene.
@@ -131,6 +132,7 @@ From here to the part about `streamer/`, paths begin in `simulator/`, or in the 
 - `make_app.sh`, `make_icon.py`: the Mac app and its icon.
 - `name_after_branch.sh`: macOS names a program in the Dock after its file, so each build also makes `build/named/BRANCH`.
 - `physics_film.cpp`: films of the physics.
+- `make_cables.py make`: works out the cables in `model/cables.txt` again, for when the arm's model changes, all but the wrist roll's. `search` tries other lengths, plugs and sides.
 - `arm_opens.py`, `arm_uses.py` (in `simulator/`): work out recordings in which the arm opens a box or a cabinet by its handle, or uses a button, a switch and a knob, for the tests in Python. `make_default_worlds.py` takes from `arm_opens.py` where the arm reaches a handle. The tests in C++ have their own: `tests/arm_opens.h`, which the film uses too, and `tests/arm_uses.h`.
 
 ## streamer/ (Python; talks to the arm through LeRobot)
@@ -181,6 +183,7 @@ No arm:
 | `simulator/test_placing.py [words]` | a new thing follows the mouse in green or red and is put down by a click, taking one and letting go of it leaves physics on, dragged things climb onto low ones and come down again, and the arrows of Move slide what is picked along one line |
 | `simulator/test_lamp.py [words]` | the desk lamp that can be moved: picked, dragged, typed, undone and saved, and that shadows and highlights follow it in both looks |
 | `simulator/test_grid.py [words]` | the 10 cm grid of each thing: its box, G, saved, copied and undone, and that its lines lie where they should in both looks, from the wrist and in old worlds |
+| `simulator/test_cables.py [words]` | the cables in the real program: the switch of each arm, saved, copied and undone, seen in both looks, gone when off, and that a click on one picks what is behind it. That they stay out of the plastic, keep their length, never jump and change no physics: `simulator_tests cables` (`tests/cable_tests.cpp`) |
 | `simulator/test_openables.py [words]` | things that open, in the real program: each from the Toolbox, every property changed, undone, copied, saved and opened again, their smallest sizes, picking and dragging one as open as it is, what lies in it, that a change while physics is on resets it first, and that the arm opens all three by their handles in a recording that `simulator/arm_opens.py` works out |
 | `simulator/test_controls.py [words]` | a push button, a switch and a knob, in the real program: each from the Toolbox, every property changed, undone, copied, saved and opened again, that a change while physics is on resets it first, and that the arm uses each at three spots in a recording that `simulator/arm_uses.py` works out, with Reset, Replay and Run again |
 | `simulator/test_real_grip.py [words]` | the gripper on screen holds things while it follows the real arm, in the real program, where a pretend hand moves a pretend arm: it carries a box and opens a door, all is as measured with physics off, and what the real arm is sent is the same while the one on screen holds a box |

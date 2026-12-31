@@ -302,6 +302,8 @@ inline Surface surfaceOf(METAL_THREAD const Found& found, METAL_DEVICE const Pla
         applyScratches(found, placement, surface);
     } else if (look.kind == kOakBoard && isSeenSharply) {
         surface.matte = oakColor(look.color, placeInPattern(found, placement), patternBlurMetres);
+    } else if (look.kind == kCable) {
+        surface.matte = cableColor(found.localPosition.x);
     }
     if (look.gridOn != kNoGrid && isSeenSharply) applyGrid(found, placement, surface);
 

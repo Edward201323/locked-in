@@ -1,5 +1,6 @@
 #include <csignal>
 #include <cstdio>
+#include <filesystem>
 #include <memory>
 #include <string>
 
@@ -8,6 +9,7 @@
 #include "app/command_checks.h"
 #include "app/options.h"
 #include "app/run_window.h"
+#include "arm_cables.h"
 #include "robot_model.h"
 #include "scene_layout.h"
 
@@ -34,6 +36,9 @@ int main(int argc, char** argv) {
     if (options.inverseKinematicsTrials > 0) {
         return checkInverseKinematics(arm, options.inverseKinematicsTrials, options.urdf);
     }
+
+    arm.cables = ArmCables::load(std::filesystem::path(options.urdf).parent_path() / "cables.txt", error);
+    if (!arm.cables) return failWith(error);
 
     MeshFiles meshFiles;
     if (!loadArmMeshes(arm, options.normals, meshFiles, error)) return failWith(error);

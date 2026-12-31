@@ -8,7 +8,7 @@ struct Ray {
     float3 origin, direction;
 };
 
-enum LookKind { kPlain, kPrinted, kServo, kLinoleumOnPlywood, kWood, kBrushedMetal, kOakBoard };
+enum LookKind { kPlain, kPrinted, kServo, kLinoleumOnPlywood, kWood, kBrushedMetal, kOakBoard, kCable };
 
 enum GridOn { kNoGrid, kGridOnTop, kGridOnAllFaces };
 

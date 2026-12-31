@@ -17,7 +17,7 @@ enum class Role {
 constexpr double kTableCornerRadiusMetres = 0.03;
 constexpr double kTableEdgeRadiusMetres = 0.004;
 
-enum class Pattern { None, WoodGrain, Brushed, Oak, Linoleum };
+enum class Pattern { None, WoodGrain, Brushed, Oak, Linoleum, Cable };
 
 struct GridLines {
     enum class On { Nothing, Top, AllFaces };

@@ -389,6 +389,7 @@ vec3 colorOfPatternAndLeanNormal(inout vec3 normal) {
     float pixelMetres = length(fwidth(place.xy));
     if (uPattern == kWoodGrain) return woodColor(uColor, place, pixelMetres);
     if (uPattern == kOak) return oakColor(uColor, place, pixelMetres);
+    if (uPattern == kCable) return cableColor(vLocal.x);
     if (uPattern != kBrushed) return uColor;
     vec3 along = normalize(mat3(uModel) * uPatternAlong);
     float lean = leanOfScratches(place, pixelMetres);
