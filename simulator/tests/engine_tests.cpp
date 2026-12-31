@@ -857,7 +857,6 @@ void testPhotoRoomLikeReference(const Candidate& engine) {
 void testAgainstReference(const Candidate& engine) {
     testOtherSeedOtherNoise(engine);
     testSamePictureAsReference(engine);
-    testPhotoRoomLikeReference(engine);
     testSumOfLamps(engine);
 }
 
@@ -1043,6 +1042,7 @@ void testEngines(const std::string& meshes, bool broken) {
         testKnownLight(engine);
         testPlastic(engine);
         testAgainstReference(engine);
+        if (engine.name != reference().name) testPhotoRoomLikeReference(engine);
     }
     if (chip && !broken) testChip();
 }

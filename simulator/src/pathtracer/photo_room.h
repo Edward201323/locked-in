@@ -1,5 +1,6 @@
 #pragma once
 
+#include "lamps.h"
 #include "paper.h"
 #include "scene_types.h"
 
@@ -104,6 +105,12 @@ inline float distanceToBackground(METAL_CONSTANT const Room& room, Ray ray) {
 
 inline Surface backgroundAt(METAL_CONSTANT const Room& room, float3 position, bool windowIsCountedAsLamp) {
     return room.hasPhoto ? photoSurfaceAt(room, position, windowIsCountedAsLamp) : paperSurfaceAt(room, position);
+}
+
+inline float3 lightBesideBackground(METAL_CONSTANT const Room& room, float3 direction) {
+    const float kShareOfPhotoBrightness = 0.38f;
+    return room.hasPhoto ? room.skyColor * (kShareOfPhotoBrightness * room.photoBrightness)
+                         : skyRadianceToward(room, direction);
 }
 
 inline bool isPictureOnWall(METAL_CONSTANT const Room& room, METAL_THREAD const Surface& background) {

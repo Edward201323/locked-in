@@ -251,7 +251,7 @@ inline bool continuePathFrom(METAL_THREAD const Tracer& tracer, METAL_CONSTANT c
         if (distance >= kNoHitDistanceMetres ||
             (!room.hasPhoto && bounce > 0 && position.z - room.paperFloorZMetres > room.paperWallHeightMetres)) {
             addLight(path, path.throughput, path.throughputViaFirstSurfaceMatte,
-                     skyRadianceToward(room, path.ray.direction));
+                     lightBesideBackground(room, path.ray.direction));
             return false;
         }
         surface = backgroundAt(room, position, bounce > 0);

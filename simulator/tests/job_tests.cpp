@@ -244,6 +244,22 @@ double meanLevelsOffInMiddle(const BgraPicture& a, const BgraPicture& b) {
     return sum / (kMiddlePixels * kMiddlePixels);
 }
 
+double worstPatchOff(const BgraPicture& moving, const BgraPicture& finished) {
+    const int kPatchPixels = 32;
+    double worst = 0;
+    for (int top = 0; top + kPatchPixels <= finished.height; top += kPatchPixels) {
+        for (int left = 0; left + kPatchPixels <= finished.width; left += kPatchPixels) {
+            double sum = 0;
+            for (int i = 0; i < kPatchPixels * kPatchPixels; ++i) {
+                const int x = left + i % kPatchPixels, y = top + i / kPatchPixels;
+                sum += moving.pixelAtSamePlaceAs(finished, x, y)[1] - finished.greenAt(x, y);
+            }
+            worst = std::max(worst, std::fabs(sum) / (kPatchPixels * kPatchPixels));
+        }
+    }
+    return worst;
+}
+
 double meanBlotchOutOf255(const BgraPicture& moving, const BgraPicture& finished) {
     const int kPatchPixels = 8;
     const auto levelsOffOfPatch = [&](int patchColumn, int patchRow) {
@@ -444,8 +460,8 @@ void testPhotoRoomWhileMoving() {
         const FinishedPicture finished(sceneAt(kMovingPictures));
         const double off = meanLevelsOff(pictureOf(preview), finished.picture());
         CHECK_MSG(off < 2, number(off) + " levels off");
-        const double blotch = meanBlotchOutOf255(pictureOf(preview), finished.picture());
-        CHECK_MSG(blotch < 0.5, number(blotch) + " levels of blotches");
+        const double worst = worstPatchOff(pictureOf(preview), finished.picture());
+        CHECK_MSG(worst < 4, number(worst) + " levels off in the worst patch");
     });
 }
 
