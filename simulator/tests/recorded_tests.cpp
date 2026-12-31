@@ -6,6 +6,7 @@
 #include <limits>
 #include <sstream>
 
+#include "app/arm_session.h"
 #include "app/recorded_world.h"
 #include "app/scene_physics.h"
 #include "part_file.h"
@@ -425,34 +426,36 @@ void testMovesForTheRealArm(const std::string& folder) {
     CHECK(!record(MadeBy::Nothing, MadeBy::Nothing));
 }
 
-void testJawForTheRealArm(const std::string& folder) {
-    test("recorded: a jaw that presses a thin wall is told to go beyond closed, and the real arm only to close");
+void testRangeForTheRealArm(const std::string& folder) {
+    test("recorded: an arm that is told to go beyond its range, like a jaw that presses a thin wall, sends the real arm to the end of it");
     const SceneWithArm& from = start();
-    const std::string file = folder + "/pressing.txt";
-    Pose pressing = kFoldedPose;
-    pressing[kJointCount - 1] = -0.08;
-    ScenePhysics physics;
-    std::string error;
-    physics.followerIsLedBy = MadeBy::Sliders;
-    physics.leadArm({modelJointsFor(from.arm, pressing), false});
-    CHECK(physics.record(file, from.layout, {}, error));
-    for (int picture = 0; picture < 60; ++picture) physics.letTimePass(1.0 / 60);
-    physics.finishRecording();
-    CHECK(addSamplesOfTiedArm(file, from.arm, error) && error.empty());
-    std::ifstream in(file);
-    int samples = 0;
-    for (std::string line; std::getline(in, line);) {
-        if (line.empty() || line[0] == '#') continue;
-        std::istringstream words(line);
-        double number = 0, when = 0;
-        Pose pose{};
-        words >> number >> when;
-        for (double& value : pose) words >> value;
-        CHECK_MSG(words && pose[kJointCount - 1] >= 0 && pose[kJointCount - 1] <= 1, line);
-        for (int k = 0; k + 1 < kJointCount; ++k) CHECK_MSG(std::fabs(pose[k] - pressing[k]) < 0.0001, line);
-        ++samples;
+    const std::string file = folder + "/beyond.txt";
+    for (const double beyond : {-0.08, 0.08}) {
+        const Pose end = beyond < 0 ? kLowestOfAnyArm : kHighestOfAnyArm;
+        Pose told = end;
+        for (double& value : told) value += beyond;
+        ScenePhysics physics;
+        std::string error;
+        physics.followerIsLedBy = MadeBy::Sliders;
+        physics.leadArm({modelJointsFor(from.arm, told), false});
+        CHECK(physics.record(file, from.layout, {}, error));
+        for (int picture = 0; picture < 60; ++picture) physics.letTimePass(1.0 / 60);
+        physics.finishRecording();
+        CHECK(addSamplesOfTiedArm(file, from.arm, error) && error.empty());
+        std::ifstream in(file);
+        int samples = 0;
+        for (std::string line; std::getline(in, line);) {
+            if (line.empty() || line[0] == '#') continue;
+            std::istringstream words(line);
+            double number = 0, when = 0;
+            Pose pose{};
+            words >> number >> when;
+            for (double& value : pose) words >> value;
+            for (int k = 0; k < kJointCount; ++k) CHECK_MSG(words && std::fabs(pose[k] - end[k]) < 0.0001, line);
+            ++samples;
+        }
+        CHECK_MSG(samples > 50, std::to_string(samples));
     }
-    CHECK_MSG(samples > 50, std::to_string(samples));
 }
 
 void testEvenMovesForTheRealArm(const std::string& folder) {
@@ -493,7 +496,7 @@ void testRecordedWorlds(const std::string& scratch) {
     const std::string folder = scratch + "/recorded";
     fs::create_directories(folder);
     testFromPlay(folder);
-    testJawForTheRealArm(folder);
+    testRangeForTheRealArm(folder);
     testFromTheMiddle(folder);
     testWithoutPhysics(folder);
     testSize(folder);

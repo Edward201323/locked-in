@@ -423,8 +423,15 @@ double hardestMotorOfArm(const ScenePhysics& physics, const Arm& arm) {
     return most;
 }
 
+double lowestPointOf(const Part& thing, const Mat4& at) {
+    const Vec3 half = thing.sizeMetres * 0.5;
+    const bool isRound = thing.shape == PartShape::Cup || thing.shape == PartShape::Cylinder;
+    const double aside = isRound ? half.x * std::hypot(at.at(2, 0), at.at(2, 1)) : half.x * std::fabs(at.at(2, 0)) + half.y * std::fabs(at.at(2, 1));
+    return at.at(2, 3) - aside - half.z * std::fabs(at.at(2, 2));
+}
+
 Carried liftCarryAndPutDown(const Part& thing, const std::vector<Part>& inIt = {}) {
-    const double kLiftMetres = 0.1, kLeastLiftMetres = 0.085, kLongestSeconds = 40, kMostLeanDegrees = 5, kSameHeightMetres = 0.002;
+    const double kLiftMetres = 0.1, kLeastLiftMetres = 0.085, kLongestSeconds = 40, kMostLeanDegrees = 5, kSameHeightMetres = 0.002, kMostOffTheQuarterDegrees = 15, kMostDroppedMetres = 0.002;
     const SceneWithArm& scene = startScene();
     const SceneLayout layout = sceneWith(thing, inIt);
     const std::vector<double> folded = modelJointsFor(scene.arm, kFoldedPose);
@@ -459,13 +466,17 @@ Carried liftCarryAndPutDown(const Part& thing, const std::vector<Part>& inIt = {
     letTimePass(physics, 1);
     if (!isHolding()) return endedWhile("carrying");
     carried.said = physics.letGo(kArmId);
-    carried.isRefused = !carried.said.empty();
-    if (carried.isRefused) return carried;
+    carried.isKept = !carried.said.empty();
+    if (carried.isKept) return carried;
+    while (physics.grabbingOf(kArmId)->grab.doing() < Grab::Doing::Opening && physics.grabbingOf(kArmId)->grab.isMoving()) physics.letTimePass(kPictureSeconds);
+    const double droppedMetres = lowestPointOf(thing, physics.moved().at(kThingId)) - lowestPointOf(thing, before);
     waitForTheArm();
     letTimePass(physics, 1);
     const Mat4 after = physics.moved().at(kThingId);
     const Vec3 shoulder = shoulderInRoom(), from = placeOf(before) - shoulder, to = placeOf(after) - shoulder;
     carried.turnedDegrees = std::fabs(std::remainder(std::atan2(to.y, to.x) - std::atan2(from.y, from.x), 2 * M_PI)) / kRadiansPerDegree;
+    if (std::fabs(carried.turnedDegrees - 90) > kMostOffTheQuarterDegrees) return endedWhile("turned " + std::to_string(carried.turnedDegrees));
+    if (droppedMetres > kMostDroppedMetres) return endedWhile("let go " + std::to_string(droppedMetres) + " m above the table");
     carried.isPutDown = degreesFromUpright(after) < kMostLeanDegrees && std::fabs(after.at(2, 3) - before.at(2, 3)) < kSameHeightMetres &&
                         !physics.grabbingOf(kArmId)->grab.isMoving() && !isHolding();
     for (const Part& part : inIt) carried.movedInThing.push_back(transformPoint(inverse(after), placeOf(physics.moved().at(part.id))));
@@ -508,7 +519,7 @@ Part usualThing(PartShape shape, Vec3 size) {
 
 const Vec3 kWhiteCup{0.038, 0.038, 0.036}, kWideCup{0.1, 0.1, 0.07}, kSmallBin{0.13, 0.13, 0.05}, kLargeBin{0.16, 0.16, 0.06};
 
-void isCarriedFromAnywhere(PartShape shape, Vec3 size, int places, int mostRefused, double timesHeavier = 1, int mostTippedOver = 0) {
+void isCarriedFromAnywhere(PartShape shape, Vec3 size, int places, int mostRefused, double timesHeavier = 1, int mostFailed = 0) {
     std::vector<Part> things;
     std::vector<std::string> what;
     std::mt19937 random(static_cast<unsigned>(std::lround(1000 * size.x)));
@@ -519,21 +530,18 @@ void isCarriedFromAnywhere(PartShape shape, Vec3 size, int places, int mostRefus
         what.push_back(putInReach(things.back(), random));
     }
     const std::vector<Carried> all = inThreads<Carried>(things.size(), [&](size_t k) { return liftCarryAndPutDown(things[k]); });
-    const double kMostOffTheQuarterDegrees = 15;
-    int refused = 0, kept = 0, tippedOver = 0;
-    std::string whichTipped;
+    int refused = 0, kept = 0, failed = 0;
+    std::string whichFailed;
     for (int i = 0; i < places; ++i) {
         refused += all[i].isRefused;
         kept += all[i].isKept;
         if (!all[i].isRefused && !all[i].isKept && !all[i].isPutDown) {
-            ++tippedOver;
-            whichTipped += what[i] + ": " + all[i].said + " | ";
+            ++failed;
+            whichFailed += what[i] + ": " + all[i].said + " | ";
         }
         CHECK_MSG(all[i].hardestMotor < kMostMotorShare, what[i] + ": a motor of the arm works at " + std::to_string(all[i].hardestMotor));
-        const bool isTurned = std::fabs(all[i].turnedDegrees - 90) < kMostOffTheQuarterDegrees;
-        CHECK_MSG(!all[i].isPutDown || isTurned, what[i] + ": turned " + std::to_string(all[i].turnedDegrees));
     }
-    CHECK_MSG(tippedOver <= mostTippedOver, whichTipped);
+    CHECK_MSG(failed <= mostFailed, whichFailed);
     CHECK_MSG(kept <= places / 8, what[0] + ", and elsewhere: " + std::to_string(kept) + " could not be put down");
     CHECK_MSG(refused <= mostRefused, what[0] + ", and elsewhere: " + std::to_string(refused) + " of " + std::to_string(places) + " refused");
 }
@@ -718,13 +726,17 @@ void testGrabOfCups() {
     const Carried metal = liftCarryAndPutDown(cube);
     CHECK_MSG(metal.isPutDown, metal.said);
 
+    test("grab: a metal cube of 5 cm, 981 g, is too heavy and not too slippery");
+    cube.sizeMetres = {0.05, 0.05, 0.05};
+    CHECK_MSG(liftCarryAndPutDown(cube).said == "is too heavy for this grip.", liftCarryAndPutDown(cube).said);
+
     test("grab: light tubs and small light solids are put down upright");
     isCarriedFromAnywhere(PartShape::Bin, {0.05, 0.04, 0.03}, 8, 0);
     isCarriedFromAnywhere(PartShape::Cylinder, {0.015, 0.015, 0.02}, 8, 0, 1, 1);
     isCarriedFromAnywhere(PartShape::Box, {0.012, 0.012, 0.012}, 8, 0, 1, 1);
 
     test("grab: a block that stands in a loose metal cup doesn't weigh as much as the cup");
-    Part inner = inFrontOfTheArm(usualThing(PartShape::Box, {0.03, 0.03, 0.055})), outer = inFrontOfTheArm(usualThing(PartShape::Cup, {0.1, 0.1, 0.055}));
+    Part inner = inFrontOfTheArm(usualThing(PartShape::Box, {0.03, 0.03, 0.055})), outer = inFrontOfTheArm(usualThing(PartShape::Cup, {0.13, 0.13, 0.055}));
     outer.id = kThingId + 1;
     outer.densityKgPerM3 = 7850;
     inner.upMetres += 0.003;
@@ -748,6 +760,12 @@ void testGrabOfCups() {
         blocks.back().upMetres = bin.upMetres + 0.005;
     }
     CHECK(isHeldWhenStoppedInTheAir(bin, blocks));
+    Part heavy = blocks[0];
+    heavy.xMetres = bin.xMetres;
+    heavy.sizeMetres = {0.04, 0.04, 0.04};
+    heavy.densityKgPerM3 = 7850;
+    const Carried loaded = liftCarryAndPutDown(bin, {heavy});
+    CHECK_MSG(loaded.isRefused && loaded.said == "is too heavy for this grip.", loaded.said);
     const Carried full = liftCarryAndPutDown(bin, blocks);
     CHECK_MSG(full.isPutDown, full.said);
     for (const Vec3 block : full.movedInThing) {

@@ -434,7 +434,7 @@ Grab::Squeeze Grab::squeezeAt(const GrabScene& scene, const Reach& reach, const 
 }
 
 std::string Grab::whyItWouldSlip(const GrabScene& scene, const Reach& reach, double top, const Load& load, double leanRadians) const {
-    const double kUsualFriction = 0.4, kReserveToLift = 1.65, kReserveAgainstPull = 1.4, kReserveOfLean = 1.05;
+    const double kUsualFriction = 0.4, kSlippery = 0.3, kReserveToLift = 1.65, kReserveAgainstPull = 1.4, kReserveOfLean = 1.05;
     const Grip& grip = reach.grip;
     const double overlap = std::min(top - grip.tips, kFingerHeightMetres);
     const double hingeAt = linksAt(scene, reach.there)[arm_.robot.joints[jaw_].child].at(2, 3);
@@ -447,7 +447,7 @@ std::string Grab::whyItWouldSlip(const GrabScene& scene, const Reach& reach, dou
                weight * aside / overlap * kReserveAgainstPull <= newtons;
     };
     if (holds(load.friction)) return "";
-    return holds(kUsualFriction) ? "is too slippery to hold." : "is too heavy for this grip.";
+    return load.friction < kSlippery && holds(kUsualFriction) ? "is too slippery to hold." : "is too heavy for this grip.";
 }
 
 std::string Grab::findGrasp(const GrabScene& scene, const std::vector<double>& joints, Grasp& found) const {
