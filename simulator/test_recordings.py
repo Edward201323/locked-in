@@ -8,11 +8,11 @@ from menu_state import controls, menu_texts
 from menu_steps import FOCUS_PART_NAME, OPEN_REAL_ARM_SECTION, PICK_ARM, RECORDING_LABELS, play_recording
 from scene_files import TABLE_TOP_METRES, moved_parts, open_and_wait, part_xml, places, write_scene
 from simulator_run import (
-    STREAMER, STUDIO_STYLE, chosen_scenarios, make_folder, move_recordings_to_world, run_in_turns, simulate,
+    REST_POSE, STREAMER, STUDIO_STYLE, chosen_scenarios, make_folder, move_recordings_to_world, run_in_turns, simulate,
 )
 from test_arms import (
-    ARM_PLACES, LARGE_TABLE_XML, ONE, REST_DEGREES, THREE, TWO, arms_xml, jobs_by_arm, largest_joint_difference,
-    poses_in_degrees, recording,
+    ARM_PLACES, LARGE_TABLE_XML, ONE, REST_DEGREES, THREE, TWO, WAIT_UNTIL_ARM_ARRIVES, arms_xml, jobs_by_arm,
+    largest_joint_difference, poses_in_degrees, recording,
 )
 from test_grab import WAIT_UNTIL_HELD, begin_world, block_xml
 from test_play_arm import ON_SCREEN_ONLY, PRETEND_SERVOS
@@ -425,15 +425,17 @@ def one_arm_of_it_as_a_job(check, root, port):
 def two_arms_never_share_a_name(check, root, port):
     folder = make_folder(root, "names", {})
     write_scene(folder, "world", [], usual=(*arms_xml({ONE: ("",), TWO: ("sliders",)}), LARGE_TABLE_XML))
+    pan_at_85_percent = 1.344
+    goal_of_slider = " ".join(f"{round(angle, 5):.9g}" for angle in (pan_at_85_percent, *REST_POSE[1:]))
     call_it = lambda name: [FOCUS_PART_NAME, "wait 0.1", f"type ^{name}", "wait 0.1"]
     run = simulate(folder, port, [
         *open_and_wait("world"), *ON_SCREEN_ONLY, f"click-on {TWO}", "wait 0.1", *call_it(ONE), "state taken",
         "key enter", "wait 0.1", "state kept",
         "state start",
-        *RECORD_WORLD, "wait 0.2", "slide Shoulder pan 0.85", "wait 3", "state moved",
+        *RECORD_WORLD, "wait 0.2", "slide Shoulder pan 0.85", *WAIT_UNTIL_ARM_ARRIVES, "state moved",
         *STOP_AND_SAVE, "click-on Reset", "wait 0.2", f"click-on {TWO}", "wait 0.1", *play_recording("take-01"),
         "state given",
-        "click-on Play physics", "wait 5", "state played",
+        "click-on Play physics", f"wait-for slider_goal {goal_of_slider} 60", "wait 0.2", "state played",
         "click-on Reset", "wait 0.2", *call_it("left arm"), "key enter", "wait 0.1", "state free",
         "quit",
     ], STUDIO_STYLE)
