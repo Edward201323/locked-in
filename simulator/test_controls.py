@@ -11,6 +11,7 @@ from menu_steps import GO_TO_WORLD_PAGE, WAIT_FOR_FILES, add_from_toolbox, save_
 from scene_files import open_and_wait, places
 from simulator_run import STUDIO_STYLE, chosen_scenarios, make_folder, run_in_turns, simulate, write_recording
 from test_openables import SCROLL_MENU_TO_TOP, WHITE_HSB
+from test_play import MOVES_NOTHING_WORDS
 from test_play_arm import ON_SCREEN_ONLY, REST_DEGREES, duration
 from test_recordings import RECORD_WORLD, SHOW_RECORDINGS_LIST, STOP_AND_SAVE, show_recording
 
@@ -443,14 +444,15 @@ def changed_while_playing(check, root, port):
                     state["physics"] == "playing" and scene_without_physics(state) == scene_without_physics(start),
                     (state["physics"], state["settings"], start["settings"]),
                 )
-            else:
-                check(
-                    f"{how}, {name}: ... while physics is on too, which that resets",
-                    state["physics"] == "off" and scene_without_physics(state) == scene_without_physics(plain),
-                    (state["physics"], state["settings"], plain["settings"]),
-                )
+                check.equal(f"{how}, {name}: ... and it says so", state["status"], MOVES_NOTHING_WORDS)
+                continue
             check(
-                f"{how}, {name}: ... and one step puts it back",
+                f"{how}, {name}: ... while physics is on too, which that resets",
+                state["physics"] == "off" and scene_without_physics(state) == scene_without_physics(plain),
+                (state["physics"], state["settings"], plain["settings"]),
+            )
+            check(
+                f"{how}, {name}: ... in one step to undo",
                 scene_without_physics(undone) == scene_without_physics(start),
                 undone["settings"],
             )

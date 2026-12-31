@@ -533,20 +533,24 @@ def nothing_is_moved_by_hand_meanwhile(check, root, port):
     begin = ["click-on Play physics", "wait-for physics playing 20", "wait 0.4"]
     steps = [*opened, "state start"]
     for mode in ("playing", "paused"):
-        steps += [*begin, *(["click-on Pause physics", "wait 0.1"] if mode == "paused" else [])]
+        fresh = [*begin, *(["click-on Pause physics", "wait 0.1"] if mode == "paused" else [])]
         for name, (thing, tried) in tries.items():
+            forgets_words = ["click-on Reset", "wait 0.1", *fresh] if name.startswith("dragging") else ["click-on Select"]
             steps += [
-                f"click-on {thing}", "wait 0.1", f"state {mode} before {name}", *tried, "wait 0.1", f"state {mode} {name}",
+                *forgets_words, f"click-on {thing}", "wait 0.1", f"state {mode} before {name}",
+                *tried, "wait 0.1", f"state {mode} {name}",
             ]
         steps += ["click-on Reset", "wait 0.1"]
     steps += [
         *begin, "click-on SO-101", "wait 0.1", "state arm_before", "slide Shoulder pan 0.7", "wait 1", "state arm_slid",
         "dragball 40 -20", "wait 1.6", "state arm_pulled",
+        "click-on Pause physics", "wait 0.1", "slide Shoulder pan 0.3", "wait 0.5", "state arm_paused",
+        "click-on Play physics", "wait 1.5", "state arm_after_pause",
         "click-on Reset", "wait 0.1", "click-on shelf", "wait 0.1", *type_in("Part X", "10"), "wait 0.1", "state after_reset",
         *begin, "wait 1", "click-on Keep", "wait 0.2", "state kept", "click-on box", "wait 0.1",
         *type_in("Part Y", "-20"), "wait 0.1", "state after_keep",
-        *begin, "click-on Reset", "wait 0.1", "click-on shelf", "wait 0.1", "state before_a_drag", "dragpart shelf 80 -40",
-        "wait 0.5", "key space", "wait-for physics playing 20", "wait 0.2", "state begun_in_a_drag",
+        *begin, "click-on Reset", "wait 0.1", "click-on shelf", "wait 0.1", "state before_a_drag",
+        "dragpart shelf 80 -40", "wait 1.6", "state whole_drag", "click-on Undo", "wait 0.1", "dragpart shelf 80 -40", "wait 0.5", "key space", "wait-for physics playing 20", "wait 0.2", "state begun_in_a_drag",
         "wait 1.2", "state after_the_drag",
         "quit",
     ]
@@ -569,7 +573,11 @@ def nothing_is_moved_by_hand_meanwhile(check, root, port):
             )
             if mode == "paused":
                 check(f"{mode}, {name}: ... or jumps back", not moved_parts(before, after), moved_parts(before, after))
-            check.equal(f"{mode}, {name}: ... and it says what helps", after["status"], MOVES_NOTHING_WORDS)
+            check(
+                f"{mode}, {name}: ... and it says what helps",
+                before["status"] != after["status"] == MOVES_NOTHING_WORDS,
+                (before["status"], after["status"]),
+            )
     poses = [numbers(run[name], "chosen_pose") for name in ("arm_before", "arm_slid", "arm_pulled")]
     check(
         "the slider and the ball move the arm while physics plays",
@@ -578,6 +586,15 @@ def nothing_is_moved_by_hand_meanwhile(check, root, port):
             and all(max(abs(a - b) for a, b in zip(one, other)) > 0.1 for one, other in zip(poses, poses[1:]))
         ),
         poses,
+    )
+    check(
+        "a slider moved during a pause resets nothing, and the arm goes there after Play",
+        (
+            run["arm_paused"]["physics"] == "paused"
+            and run["arm_after_pause"]["physics"] == "playing"
+            and abs(numbers(run["arm_after_pause"], "chosen_pose")[0] - numbers(run["arm_paused"], "chosen_pose")[0]) > 0.1
+        ),
+        [(run[name]["physics"], run[name]["chosen_pose"]) for name in ("arm_paused", "arm_after_pause")],
     )
     check.near("after Reset the same field moves it", things(run["after_reset"])["shelf"].place[0], 10, 0.01)
     check(
@@ -588,13 +605,16 @@ def nothing_is_moved_by_hand_meanwhile(check, root, port):
         ),
         (things(run["kept"])["box"].place, things(run["after_keep"])["box"].place),
     )
+    shelf_at = lambda name: things(run[name])["shelf"].place
+    gone = lambda name: math.dist(shelf_at(name), shelf_at("before_a_drag"))
     check(
-        "a drag that was under way when Play was pressed ends there",
+        "a drag that was under way when Play was pressed ends there, short of where it would have gone",
         (
             run["after_the_drag"]["physics"] == "playing"
-            and run["after_the_drag"]["parts"] == run["begun_in_a_drag"]["parts"] != run["before_a_drag"]["parts"]
+            and run["after_the_drag"]["parts"] == run["begun_in_a_drag"]["parts"]
+            and 0.5 < gone("after_the_drag") < gone("whole_drag") - 0.5
         ),
-        (run["after_the_drag"]["physics"], run["before_a_drag"]["parts"], run["after_the_drag"]["parts"]),
+        (run["after_the_drag"]["physics"], gone("after_the_drag"), gone("whole_drag")),
     )
 
 
@@ -605,7 +625,8 @@ def random_moves_change_nothing(check, root, port):
         folder, opened = moving_world(root, f"random-moves-{seed}")
         steps, tried, is_playing = [*opened, "state start", "click-on Play physics", "wait-for physics playing 20"], [], True
         for n in range(tries):
-            if chance.random() < 0.3:
+            is_pressed = chance.random() < 0.3
+            if is_pressed:
                 steps += ["click-on " + ("Pause physics" if is_playing else "Play physics"), "wait 0.1"]
                 is_playing = not is_playing
             thing = chance.choice(("shelf", "box", "ball", "SO-101"))
@@ -616,21 +637,22 @@ def random_moves_change_nothing(check, root, port):
                 fields = [field for field in FIELDS_THAT_MOVE if thing != "SO-101" or field.startswith(("Part X", "Part Y", "Turn"))]
                 field = chance.choice(fields)
                 doing = type_in(field, f"{chance.uniform(*FIELDS_THAT_MOVE[field]):.1f}")
-            tried.append((thing, doing, is_playing))
+            tried.append((thing, doing, is_playing, is_pressed))
             steps += [f"click-on {thing}", "wait 0.1", *doing, "wait 0.1", f"state {n}"]
         run = simulate(folder, port, [*steps, "quit"], STUDIO_STYLE, timeout=240)
         check.ran_clean(run)
         states = [run[str(n)] for n in range(tries)]
         for n, state in enumerate(states):
-            seconds = [physics_seconds(one) for one in states[max(n - 1, 0):n + 1]]
+            went_on = physics_seconds(state) - (physics_seconds(states[n - 1]) if n else 0)
+            is_playing, is_pressed = tried[n][2:]
             check(
                 f"seed {seed}, try {n}: nothing was changed, and time went on or stood",
                 (
                     state["parts"] == run["start"]["parts"]
-                    and state["physics"] == ("playing" if tried[n][2] else "paused")
-                    and seconds == sorted(seconds)
+                    and state["physics"] == ("playing" if is_playing else "paused")
+                    and (went_on > 0 if is_playing or is_pressed else went_on == 0)
                 ),
-                (tried[n], state["physics"], seconds),
+                (tried[n], state["physics"], went_on),
             )
 
 

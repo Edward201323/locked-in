@@ -15,6 +15,7 @@ from menu_state import ShownPart, check_tidy, controls, materials, menu_texts, n
 from menu_steps import GO_TO_WORLD_PAGE, WAIT_FOR_FILES, add_from_toolbox, save_as, set_material, set_table, type_in
 from scene_files import ARM_XML, TABLE_TOP_METRES, open_and_wait, places, write_scene
 from simulator_run import STUDIO_STYLE, chosen_scenarios, make_folder, run_in_turns, simulate
+from test_play import MOVES_NOTHING_WORDS
 from test_play_arm import REST_DEGREES, duration, on_screen_only, pose_in_degrees
 
 LID, DOOR, DRAWER = "box-with-lid-1", "door-cabinet-1", "drawer-cabinet-1"
@@ -650,14 +651,15 @@ def changes_while_playing(check, root, port):
                 state["physics"] == "playing" and scene_without_physics(state) == scene_without_physics(run["start"]),
                 (state["physics"], state["openings"], run["start"]["openings"]),
             )
-        else:
-            check(
-                f"{name}: ... while physics is on too, which that resets",
-                state["physics"] == "off" and scene_without_physics(state) == scene_without_physics(plain),
-                (state["physics"], state["openings"], plain["openings"]),
-            )
+            check.equal(f"{name}: ... and it says so", state["status"], MOVES_NOTHING_WORDS)
+            continue
         check(
-            f"{name}: ... and one step puts it back",
+            f"{name}: ... while physics is on too, which that resets",
+            state["physics"] == "off" and scene_without_physics(state) == scene_without_physics(plain),
+            (state["physics"], state["openings"], plain["openings"]),
+        )
+        check(
+            f"{name}: ... in one step to undo",
             scene_without_physics(undone) == scene_without_physics(run["start"]),
             undone["openings"],
         )

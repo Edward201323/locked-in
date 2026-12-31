@@ -602,8 +602,8 @@ def wrist_view(check, root, port):
 
 
 def ball_in_view(picture, state: dict) -> bool:
-    (x, y), (width, _, rows) = numbers(state, "ik_ball_at"), png_pixels(picture)
-    scale = width / numbers(state, "window")[0]
+    (x, y), (_, height, rows) = numbers(state, "ik_ball_at"), png_pixels(picture)
+    scale = height / numbers(state, "window")[1]
     red, green, blue = rows[int(y * scale)][3 * int(x * scale):][:3]
     return red > 1.25 * green and green > 1.25 * blue
 

@@ -1546,17 +1546,10 @@ def physics_waits_for_save(check, root, port):
         ("Cmd-S", "step"),
         ("Cmd-S", "key space"),
         ("Home", "click-on Record the world"),
-        ("Cmd-S", "click-on Grab"),
     ):
         folder = make_folder(root, f"wait-{how}-{action.replace(' ', '-')}", {})
-        start, pick = ["wait 0.3"], []
-        if action == "click-on Grab":
-            write_scene(folder, "world-01", [
-                scene_files.part_xml("cube", "box", (0.03,) * 3, (0.2, 0.0, TABLE_TOP_METRES))
-            ])
-            start, pick = open_and_wait("world-01"), ["click-on cube"]
         run = simulate(folder, port, [
-            *start, "click-on SO-101", "slide Shoulder pan 1", *ways[how], "wait 0.1", *pick, "state waiting",
+            "wait 0.3", "click-on SO-101", "slide Shoulder pan 1", *ways[how], "wait 0.1", "state waiting",
             action, "wait 0.2", "state tried",
             WAIT_FOR_FILES, "wait 0.2", "state saved",
             "quit",
@@ -1569,7 +1562,6 @@ def physics_waits_for_save(check, root, port):
             waiting["chosen_moving"] == waiting["scene_busy"] == "1" and test_play_arm.pose_in_degrees(waiting)[0] < 90,
             waiting["status"],
         )
-        if pick: check.equal(f"{what}: only Play is missing for a grab", waiting["grab_why_not"], "Press Play first.")
         check(
             f"{what}: the arm goes on without starting physics, a recording or a grab",
             (

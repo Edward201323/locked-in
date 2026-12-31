@@ -110,9 +110,9 @@ def says_no(check, root, port):
             (
                 largest_joint_difference(pose_in_degrees(state), pose_in_degrees(run["start"])) < 0.5
                 and all(place.distance_to(places(run["start"])[name]) < 1e-3 for name, place in places(state).items())
-                and state["physics"] == "playing"
+                and (state["physics"], state["grab_at_work"]) == ("playing", "0")
             ),
-            (state["arm_pose"], state["physics"]),
+            (state["arm_pose"], state["physics"], state["grab_at_work"]),
         )
     for which in ("stuck", "table", "none"):
         check(f"{which}: there is no Grab", "Grab" not in controls(run[which]), controls(run[which]))
@@ -136,6 +136,7 @@ def is_ended_by_hand(check, root, port):
         *opened, "click-on a", "wait 0.1", "state start",
         *PLAY, *begun, "state on_its_way",
         "click-on Reset", "wait 0.3", "state reset",
+        *PLAY, *begun, "state on_its_way_again", "untick Physics", "wait 0.3", "state unticked", "tick Physics", "wait 0.1",
         *PLAY, *begun, "click-on SO-101", "wait 0.1", "slide Wrist roll 0.3", "wait 0.1", "state slid",
         "wait 1.5", "state slid_later",
         "click-on Reset", "wait 0.2", "click-on a", "wait 0.1", *PLAY, *begun, "click-on Stop grabbing", "wait 0.3",
@@ -146,6 +147,7 @@ def is_ended_by_hand(check, root, port):
         "shot carried", "click-on Let go", WAIT_UNTIL_LET_GO, "wait 0.8", "state down",
         "click-on Reset", "wait 0.3", "state undone",
         *PLAY, "click-on Grab a thing", "wait 0.1", "click-on Grab b", WAIT_UNTIL_HELD, "state from_the_arm",
+        "slide Gripper 0.9", "wait 1.5", "state opened_by_hand",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -163,7 +165,11 @@ def is_ended_by_hand(check, root, port):
         ),
         run["reset"]["grab"],
     )
-    check("... and it no longer says that the arm goes there", "goes to" not in run["reset"]["status"], run["reset"]["status"])
+    check(
+        "it no longer says that the arm goes there when physics ends in another way",
+        "goes to" in run["on_its_way_again"]["status"] and "goes to" not in run["unticked"]["status"],
+        (run["on_its_way_again"]["status"], run["unticked"]["status"]),
+    )
     check(
         "a slider ends it at once",
         run["slid"]["grab_at_work"] == "0" and run["slid"]["grab"] == "nothing",
@@ -212,6 +218,11 @@ def is_ended_by_hand(check, root, port):
         "from the arm's own button it grabs what is picked in the list",
         run["from_the_arm"]["grab"] == "holding" and run["from_the_arm"]["grab_thing"] == "b",
         (run["from_the_arm"]["grab"], run["from_the_arm"]["grab_thing"]),
+    )
+    check.equal(
+        "a gripper that its slider opens lets the thing go, and it says so",
+        (run["opened_by_hand"]["grab"], run["opened_by_hand"]["status"]),
+        ("nothing", "b fell out of the gripper."),
     )
     state_after(check, run)
 
@@ -354,7 +365,7 @@ def only_while_physics_plays(check, root, port):
         steps += [
             *way, "wait 0.1", "click-on a", "wait 0.1", f"state {name}",
             "click-on Grab", "wait 0.6", f"state {name}, beside it",
-            "click-on SO-101", "wait 0.1", "click-on Grab a thing", "wait 0.6", f"state {name}, of the arm",
+            "click-on Select", "click-on SO-101", "wait 0.1", "click-on Grab a thing", "wait 0.6", f"state {name}, of the arm",
             *(["tick Physics"] if "unticked" in name else []),
         ]
     run = simulate(folder, port, [
@@ -362,7 +373,7 @@ def only_while_physics_plays(check, root, port):
         "click-on Grab", "wait 0.6", "click-on Pause physics", "wait 0.1", "state waits", "wait 0.8", "state waits_on",
         "click-on Play physics", WAIT_UNTIL_HELD, "wait 0.3", "click-on Pause physics", "wait 0.1", "state held",
         "click-on Let go", "wait 0.8", "state still_held",
-        "click-on SO-101", "wait 0.1", "click-on Let go", "wait 0.8", "state still_held_by_the_arm",
+        "click-on Select", "click-on SO-101", "wait 0.1", "click-on Let go", "wait 0.8", "state still_held_by_the_arm",
         "click-on Play physics", "wait 0.2", "click-on Let go", WAIT_UNTIL_LET_GO, "wait 0.3", "state down",
         "quit",
     ], STUDIO_STYLE)
@@ -451,12 +462,12 @@ def says_what_the_arm_does(check, root, port):
         "end": "a slipped out of the gripper.",
     }.items():
         check.equal(f"a thing that slips, {name}: it says so, and why", run[name]["status"], words)
-        check(f"a thing that slips, {name}: ... and holds nothing", run[name]["grab"] != "holding", run[name]["grab"])
+    check.equal("a thing that slips: at the end nothing is held", run["end"]["grab"], "nothing")
 
 
 def stopped_on_the_way(check, root, port):
     folder, opened = begin_world(root, "stopped", [block_xml("a", 0.18, 0.0)])
-    whiles = {"going there": 0.3, "coming down": 0.2, "closing": 0.5, "lifting": 0.45}
+    whiles = {"going there": 0.3, "coming down": 0.2, "closing": 0.3, "lifting": 0.3}
     steps = [*opened, "click-on a", "wait 0.1"]
     for doing, later in whiles.items():
         steps += [

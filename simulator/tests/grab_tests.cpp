@@ -284,6 +284,7 @@ double lowestPointAboveTable(const Part& thing, const Mat4& at) {
 
 struct Stopped {
     std::string during;
+    bool isRefused = false;
     bool saysItHolds = false;
     double metresAboveTable = 0;
     std::string wrongOnTheWay;
@@ -301,7 +302,10 @@ Stopped runAndStop(const Trial& trial, double afterSeconds) {
     letTimePass(physics, 0.5);
     Stopped stopped;
     const auto selfDepth = [&](const std::vector<Mat4>& links) { return collision.selfPenetrationWithMarginMetres(links); };
-    if (!physics.grab(*layout.arm(), kThingId, scene.arm, selfDepth).empty()) return stopped;
+    if (!physics.grab(*layout.arm(), kThingId, scene.arm, selfDepth).empty()) {
+        stopped.isRefused = true;
+        return stopped;
+    }
     const auto doing = [&] { return physics.grabbingOf(kArmId)->grab.doing(); };
     const auto aboveTable = [&] { return lowestPointAboveTable(trial.thing, physics.moved().at(kThingId)); };
     const double kSurelyUpMetres = 0.001, kSettlesSeconds = 0.6;
@@ -378,6 +382,11 @@ Count stopAtRandomMoments(int things, unsigned seed) {
     }
     for (std::thread& thread : threads) thread.join();
     Count right;
+    const auto many = [&](auto&& is) { return static_cast<int>(std::count_if(all.begin(), all.end(), is)); };
+    const int refused = many([](const Stopped& one) { return one.isRefused; });
+    const int held = many([&](const Stopped& one) { return one.saysItHolds && one.metresAboveTable > kUpMetres; });
+    CHECK_MSG(refused <= things / 20, std::to_string(refused) + " were refused");
+    CHECK_MSG(held >= things / 10, std::to_string(held) + " were stopped with the thing in the air");
     for (int k = 0; k < things; ++k) {
         const Stopped& stopped = all[k];
         const bool isWrong = (stopped.saysItHolds && stopped.metresAboveTable < kOnTheTableMetres) ||
