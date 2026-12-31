@@ -36,7 +36,7 @@ void addLight(Room& room, int lightRigIndex, const std::optional<Vec3>& lampAt) 
     for (const studio::Softbox& softbox : rig.softboxes) {
         room.softboxes[room.softboxCount] =
             makeSoftbox(softbox.centre, softbox.halfAcross, softbox.halfUp, softbox.radiance,
-                        softbox.spot.shareOfPower, softbox.spot.sigmaOverHalfSize);
+                        softbox.spot.shareOfPower, softbox.spot.sigmaOverHalfSize, softbox.isRound);
         ++room.softboxCount;
     }
     room.wallLight = toFloat(rig.wallLight);

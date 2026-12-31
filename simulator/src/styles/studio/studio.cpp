@@ -481,6 +481,7 @@ void StudioStyle::drawEnvironment() {
         setVector(programs_.environment, ("uBoxHalfUp" + index).c_str(), boxes[i].halfUp);
         setVector(programs_.environment, ("uBoxRadiance" + index).c_str(), boxes[i].radiance);
         setInteger(programs_.environment, ("uBoxIsAllSpot" + index).c_str(), boxes[i].spot.shareOfPower == 1);
+        setInteger(programs_.environment, ("uBoxIsRound" + index).c_str(), boxes[i].isRound);
         setNumber(programs_.environment, ("uSpotSigma" + index).c_str(), boxes[i].spot.sigmaOverHalfSize);
     }
     unsigned int framebuffer;

@@ -451,9 +451,58 @@ void testTinyClosedBall(const Candidate& engine) {
     });
 }
 
+void testRoundLamp(const Candidate& engine) {
+    test(engine.name + ": a round lamp gives as much light as a square one of the same power, none of it from corners",
+         [&] {
+             const double kFarAwayMetres = 5;
+             const auto lightFarBelow = [&](bool isRound) {
+                 World world = floorUnderLampOfPowerFour(kFarAwayMetres, isRound);
+                 world.finish();
+                 return measureLight(picturesOfSeveralSeeds(engine, std::make_shared<World>(world),
+                                                            viewOfPoint({0, 0, 0}, {0.3, -0.2, 0.5}), 20000, 1),
+                                     0)
+                     .mean;
+             };
+             const double round = lightFarBelow(true), square = lightFarBelow(false);
+             CHECK_MSG(std::fabs(round / square - 1) < 0.01,
+                       "far below, a round lamp gives " + number(round / square) + " of the square one's light");
+             World lampOverMirror;
+             TriangleSoup mirror;
+             mirror.addQuad(vec3(-3, -3, 0), vec3(3, -3, 0), vec3(3, 3, 0), vec3(-3, 3, 0));
+             lampOverMirror.place(lampOverMirror.add(mirror.shape()), Mat4(), {vec3(1), vec3(0), 0, 1, kPlain});
+             addSoftbox(lampOverMirror, makeSoftbox({0, 0, 1}, {kRoundLampRadius, 0, 0}, {0, kRoundLampRadius, 0},
+                                                    {4, 4, 4}, 0, 0.3, true));
+             lampOverMirror.finish();
+             const double kDiscRadiance = 4 * 4 / (kTwoPi / 2);
+             const auto shareOfDiscSeenInMirror = [&](double x, double y) {
+                 return measureLight(picturesOfSeveralSeeds(engine, std::make_shared<World>(lampOverMirror),
+                                                            viewOfPoint({x, y - 0.6, 0}, {x, y - 1.2, 1}), 2000, 2),
+                                     0)
+                            .mean / kDiscRadiance;
+             };
+             for (const double side : {-1.0, 1.0}) {
+                 const double onDisc = shareOfDiscSeenInMirror(0.25 * side, 0.25);
+                 const double inCorner = shareOfDiscSeenInMirror(0.45 * side, 0.45);
+                 CHECK_MSG(onDisc > 0.95 && onDisc < 1.05, "in a mirror, the disc shines " + number(onDisc) + " of its light");
+                 CHECK_MSG(inCorner < 0.05, "in a mirror, a corner beside the disc shines " + number(inCorner));
+             }
+             for (const double sheetHeight : {0.0, 0.4}) {
+                 World world = floorUnderLampOfPowerFour(1, true);
+                 if (sheetHeight > 0) coverLeftHalfOfFloor(world, static_cast<float>(sheetHeight));
+                 world.finish();
+                 for (const double x : {-0.28, -0.2, 0.0, 0.2, 0.28}) {
+                     const double wanted = kFloorBrdf * lambertDiscLight(x, 1, sheetHeight);
+                     checkMeanLight(engine, world, viewOfPoint({x, 0, 0}, {x + 0.02, -0.1, 0.2}), 20000, 1, wanted,
+                                    0.004, 0, "sheet at " + number(sheetHeight) + ", floor at " + number(x) + ": ");
+                 }
+             }
+         });
+}
+
 void testKnownLight(const Candidate& engine) {
     testWhiteThingsInEvenRoom(engine);
     testSoftboxAndShadow(engine);
+    testRoundLamp(engine);
     testTinyClosedBall(engine);
 }
 

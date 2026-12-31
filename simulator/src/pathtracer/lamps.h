@@ -12,10 +12,16 @@ struct ClothPoint {
 
 inline ClothPoint clothPointAt(METAL_CONSTANT const Softbox& softbox, float u, float v) {
     const float kAreaInUv = 4.0f;
+    ClothPoint point;
+    if (softbox.isRound > 0.0f) {
+        const bool isOnDisc = u * u + v * v <= 1.0f;
+        point.probabilityDensity = isOnDisc ? 1.0f / kPi : 0.0f;
+        point.brightnessOverAverage = isOnDisc ? kAreaInUv / kPi : 0.0f;
+        return point;
+    }
     const float spotDensity = exp(-0.5f * (u * u + v * v) / square(softbox.spotSigmaOverHalfSize)) /
                               (2.0f * kPi * square(softbox.spotSigmaOverHalfSize));
     const float evenDensity = (1.0f - softbox.spotShareOfPower) * (1.0f / kAreaInUv);
-    ClothPoint point;
     point.probabilityDensity = evenDensity + softbox.spotShareOfPower * spotDensity;
     point.brightnessOverAverage =
         kAreaInUv * (evenDensity + softbox.spotShareOfPower * spotDensity / softbox.shareOfSpotOnCloth);
@@ -24,6 +30,12 @@ inline ClothPoint clothPointAt(METAL_CONSTANT const Softbox& softbox, float u, f
 
 inline float quarterAreaOf(METAL_CONSTANT const Softbox& softbox) {
     return length(softbox.halfAcross) * length(softbox.halfUp);
+}
+
+inline float lampWidthForShadowEdgesMetres(METAL_CONSTANT const Softbox& softbox) {
+    if (softbox.isRound > 0.0f) return 0.5f * sqrt(quarterAreaOf(softbox));
+    const float share = softbox.spotShareOfPower;
+    return sqrt(quarterAreaOf(softbox) / (share / square(softbox.spotSigmaOverHalfSize) + (1.0f - share) * 3.0f));
 }
 
 struct LampLight {
@@ -45,7 +57,11 @@ inline LampLight noLampLight(float3 direction, float distance) {
 inline LampLight sampleSoftbox(METAL_CONSTANT const Softbox& softbox, float3 from, METAL_THREAD Random& random) {
     float2 pair = nextRandomPair(random);
     float u, v;
-    if (chooseAndReuse(pair, softbox.spotShareOfPower)) {
+    if (softbox.isRound > 0.0f) {
+        const float r = sqrt(pair.x);
+        u = r * cos(2.0f * kPi * pair.y);
+        v = r * sin(2.0f * kPi * pair.y);
+    } else if (chooseAndReuse(pair, softbox.spotShareOfPower)) {
         const float r = softbox.spotSigmaOverHalfSize * sqrt(-2.0f * log(max(1.0f - pair.x, 1e-12f)));
         u = r * cos(2.0f * kPi * pair.y);
         v = r * sin(2.0f * kPi * pair.y);
@@ -78,6 +94,7 @@ inline LampLight softboxHitBy(METAL_CONSTANT const Softbox& softbox, Ray ray) {
     const float v = dot(fromCentre, softbox.halfUp) / dot(softbox.halfUp, softbox.halfUp);
     if (max(abs(u), abs(v)) > 1.0f) return light;
     const ClothPoint point = clothPointAt(softbox, u, v);
+    if (point.probabilityDensity <= 0.0f) return light;
     light.radiance = softbox.radiance * point.brightnessOverAverage;
     light.distance = distance;
     light.probabilityDensity = point.probabilityDensity / quarterAreaOf(softbox) * distance * distance / facing;
