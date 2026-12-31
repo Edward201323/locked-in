@@ -513,6 +513,7 @@ std::string Grab::findGrasp(const GrabScene& scene, const std::vector<double>& j
                 if (squeeze == kFullVoltageDegrees) grasp.shut = std::min(grasp.shut, jawLimits_.lower);
                 found = grasp;
                 found.way = *way;
+                found.isTight = isTight;
                 if (!isTight) return "";
                 tightMetres = wide;
                 continue;
@@ -736,7 +737,7 @@ bool Grab::isCarried(const GrabScene& scene) const {
 }
 
 void Grab::learnSag(const GrabScene& scene, const std::vector<double>& before) {
-    const double kSeconds = 0.15, kSlowRadiansPerSecond = 4 * kRadiansPerDegree;
+    const double kSeconds = 0.15, kSlowRadiansPerSecond = 16 * kRadiansPerDegree;
     if (doing_ == Doing::Closing || doing_ == Doing::Opening) return;
     for (const IkJoint& joint : chain_) {
         const int k = joint.jointIndex;
@@ -857,11 +858,13 @@ void Grab::legIsDone(const GrabScene& scene) {
         case Doing::ComingDown:
             begin({Doing::Closing, wanted_, std::nullopt, grasp_.shut, (jawNow - grasp_.shut) / kRadiansPerDegree / kJawDegreesPerSecond});
             return;
-        case Doing::Closing:
+        case Doing::Closing: {
+            const double kGentler = 2;
             if (!isPressedByFingers(scene)) return tryAgainOrGiveUp(scene, "was not caught by both fingers.");
             thingWasAt_ = scene.world.pose(scene.thing).position.z;
-            begin({Doing::Lifting, wanted_, lineFromHere(kUp * kTestLiftMetres), jawNow, secondsAlong(kTestLiftMetres)});
+            begin({Doing::Lifting, wanted_, lineFromHere(kUp * kTestLiftMetres), jawNow, secondsAlong(kTestLiftMetres) * (grasp_.isTight ? kGentler : 1)});
             return;
+        }
         case Doing::Lifting: {
             const bool isUp = scene.world.pose(scene.thing).position.z > thingWasAt_ + kTestLiftMetres / 2;
             if (!isUp || !isPressedByFingers(scene)) return tryAgainOrGiveUp(scene, "slipped out of the gripper.");

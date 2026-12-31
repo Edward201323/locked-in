@@ -61,6 +61,7 @@ private:
         Vec3 thingAt;
         std::vector<double> above;
         std::vector<std::vector<double>> way;
+        bool isTight = false;
     };
     struct Grip {
         Vec3 across;
