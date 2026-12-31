@@ -2,6 +2,7 @@
 
 #include "lamps.h"
 #include "paper.h"
+#include "photo_room.h"
 #include "plastic.h"
 #include "reflection.h"
 #include "surfaces.h"
@@ -90,7 +91,9 @@ inline void addLampsHit(METAL_CONSTANT const Room& room, float distanceToSurface
         if (lamp.probabilityDensity <= 0.0f || lamp.distance >= distanceToSurface) continue;
         const float share =
             powerHeuristic(path.directionProbabilityDensity, lamp.probabilityDensity * path.lamps.probability[i]);
-        addLight(path, path.throughput, path.throughputViaFirstSurfaceMatte, lamp.radiance * share);
+        const float3 radiance =
+            room.hasPhoto ? photoWindowLightAt(room, path.ray.origin + path.ray.direction * lamp.distance) : lamp.radiance;
+        addLight(path, path.throughput, path.throughputViaFirstSurfaceMatte, radiance * share);
     }
 }
 
@@ -238,19 +241,23 @@ inline bool continuePathFrom(METAL_THREAD const Tracer& tracer, METAL_CONSTANT c
 
     const float3 toEye = -path.ray.direction;
     Surface surface;
+    bool isPictureOnWall = false;
     if (hitsThing) {
         const bool isPreviewsMirrorImage = bounce > 0 && path.firstReflection != FirstReflection::Both;
         surface = surfaceOf(found, *placement, room, toEye, isSeenSharply(path, bounce) && !isPreviewsMirrorImage);
     } else {
-        if (room.hasPaper) distance = distanceToPaper(room, path.ray);
+        if (room.hasPaper) {
+            distance = room.hasPhoto ? distanceToPhotoRoom(room, path.ray) : distanceToPaper(room, path.ray);
+        }
         const float3 position = path.ray.origin + path.ray.direction * min(distance, 1e6f);
         if (distance >= kNoHitDistanceMetres ||
-            (bounce > 0 && position.z - room.paperFloorZMetres > room.paperWallHeightMetres)) {
+            (!room.hasPhoto && bounce > 0 && position.z - room.paperFloorZMetres > room.paperWallHeightMetres)) {
             addLight(path, path.throughput, path.throughputViaFirstSurfaceMatte,
                      skyRadianceToward(room, path.ray.direction));
             return false;
         }
-        surface = paperSurfaceAt(room, position);
+        surface = room.hasPhoto ? photoSurfaceAt(room, position, bounce > 0) : paperSurfaceAt(room, position);
+        isPictureOnWall = room.hasPhoto && brightest(surface.matte) <= 0.0f;
     }
     if (bounce == 0) {
         path.skipsLampGlint = path.firstReflection == FirstReflection::Shine && hasSatinShine(surface);
@@ -265,7 +272,7 @@ inline bool continuePathFrom(METAL_THREAD const Tracer& tracer, METAL_CONSTANT c
     if (bounce > 0 || path.firstReflection == FirstReflection::Both) {
         addLight(path, path.throughput, path.throughputViaFirstSurfaceMatte, surface.glow);
     }
-    if (bounce >= mostBounces) return false;
+    if (bounce >= mostBounces || isPictureOnWall) return false;
 
     Reflection reflection = reflectionOf(surface, toEye, coatReflectance);
     if (bounce == 0 && path.firstReflection != FirstReflection::Both) {

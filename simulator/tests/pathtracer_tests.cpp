@@ -5,8 +5,10 @@
 #include "engine_tests.h"
 #include "job_tests.h"
 #include "normals.h"
+#include "pathtracer/room_photo.h"
 #include "pathtracer/screws_and_pinholes.h"
 #include "pathtracer_testing.h"
+#include "photo_room_tests.h"
 #include "styles/studio/light_rig.h"
 
 namespace {
@@ -1356,6 +1358,7 @@ int main(int argc, char** argv) {
 #else
     const std::string meshes;
 #endif
+    useRoomPhoto(TEST_ROOM_PHOTO);
     const double started = seconds();
     if (!broken) {
         testTrees(meshes);
@@ -1364,6 +1367,7 @@ int main(int argc, char** argv) {
         testPatterns();
         testLight(meshes);
         testExposure();
+        testPhotoRoom();
     }
     testEngines(meshes, broken);
     if (!broken) testJob();

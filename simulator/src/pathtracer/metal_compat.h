@@ -39,6 +39,7 @@ using std::exp;
 using std::floor;
 using std::fmod;
 using std::isfinite;
+using std::ldexp;
 using std::log;
 using std::pow;
 using std::sin;

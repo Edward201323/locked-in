@@ -8,6 +8,7 @@
 #include "../styles/studio/materials.h"
 #include "parallel.h"
 #include "plastic.h"
+#include "room_photo.h"
 #include "screws_and_pinholes.h"
 #include "surfaces.h"
 
@@ -165,6 +166,7 @@ std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& ite
     for (const DrawItem& item : items) {
         if (item.role == Role::Platform) {
             addPaperAroundTable(world->room, item, meshes[item.meshIndex]);
+            if (studio::lightRigs()[lightRigIndex].isPhotoOfRoom) addRoomPhoto(world->room);
             place(prepared_.at(item.meshIndex).shape, item, lookOfTable(item));
             continue;
         }

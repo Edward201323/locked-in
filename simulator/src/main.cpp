@@ -8,6 +8,7 @@
 #include "app/command_checks.h"
 #include "app/options.h"
 #include "app/run_window.h"
+#include "pathtracer/room_photo.h"
 #include "robot_model.h"
 #include "scene_layout.h"
 
@@ -26,6 +27,7 @@ int main(int argc, char** argv) {
     putPythonOnPath();
     if (!parseOptions(argc, argv, options)) return 2;
     std::signal(SIGPIPE, SIG_IGN);
+    pathtracer::useRoomPhoto(options.roomPhoto);
 
     std::string error;
     Arm arm;

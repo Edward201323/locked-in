@@ -65,6 +65,7 @@ public:
 
     bool addNewShapes(const World& world);
     ThingsOnChip arrange(const World& world);
+    void bindRoom(id<MTLComputeCommandEncoder> encoder, const Room& room);
 
 private:
     struct ShapeOnChip {
@@ -83,11 +84,11 @@ private:
     id<MTLDevice> device_;
     id<MTLCommandQueue> queue_;
     id<MTLLibrary> library_;
-    id<MTLResidencySet> shapesInMemory_;
-    id<MTLBuffer> coatReflectance_;
+    id<MTLResidencySet> shapesInMemory_, photoInMemory_;
+    id<MTLBuffer> coatReflectance_, photoTexels_;
     std::string whyUnavailable_;
     double samplesPerMs_ = 100000;
-    std::mutex shapesMutex_;
+    std::mutex shapesMutex_, photoMutex_;
     std::map<const Shape*, ShapeOnChip> shapes_;
     SimulatedFailures failures_;
 };

@@ -272,6 +272,7 @@ void useBundledFilesWhereDefaultsAreMissing(Options& options) {
     useBundledIfMissing(options.jointMap, "joint_map.txt");
     useBundledIfMissing(options.font, "assets/font.pgm");
     useBundledIfMissing(options.normals, "normals.bin");
+    useBundledIfMissing(options.roomPhoto, "assets/small_empty_room_1_2k.hdr");
     useBundledIfMissing(options.defaultWorlds, "default_worlds");
 }
 

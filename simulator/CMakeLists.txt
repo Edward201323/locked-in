@@ -54,7 +54,7 @@ endforeach()
 
 file(GLOB PATHTRACER_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/*.mm")
 set(SHADER_SOURCE "")
-foreach(name metal_compat.h random.h scene_types.h reflection.h lamps.h paper.h patterns.h surfaces.h plastic.h path.h camera_ray.h
+foreach(name metal_compat.h random.h scene_types.h reflection.h lamps.h paper.h photo_room.h patterns.h surfaces.h plastic.h path.h camera_ray.h
     film_curve.h shader_types.h trace.metal denoise.metal sample_plan.metal develop.metal preview.metal)
   set(path "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/${name}")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
@@ -204,6 +204,7 @@ target_compile_definitions(simulator PRIVATE
   DEFAULT_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
   DEFAULT_FONT="${CMAKE_CURRENT_SOURCE_DIR}/assets/font.pgm"
   DEFAULT_NORMALS="${NORMALS_FILE}"
+  DEFAULT_ROOM_PHOTO="${CMAKE_CURRENT_SOURCE_DIR}/assets/small_empty_room_1_2k.hdr"
   DEFAULT_WORLDS="${CMAKE_CURRENT_SOURCE_DIR}/default_worlds"
   DEFAULT_STREAMER_DIR="${STREAMER_DIR}"
   DEFAULT_PYTHON_DIR="${PYTHON_DIR}"
@@ -298,6 +299,7 @@ target_compile_definitions(simulator_tests PRIVATE
   DEFAULT_JOINT_MAP=""
   DEFAULT_FONT=""
   DEFAULT_NORMALS=""
+  DEFAULT_ROOM_PHOTO=""
   DEFAULT_WORLDS=""
   DEFAULT_STREAMER_DIR="/nowhere"
 )
@@ -306,6 +308,7 @@ add_executable(pathtracer_tests
   tests/pathtracer_tests.cpp
   tests/engine_tests.cpp
   tests/job_tests.cpp
+  tests/photo_room_tests.cpp
   src/mesh_list.cpp
   src/normals.cpp
   ${NORMALS_PARTS}
@@ -315,7 +318,10 @@ add_executable(pathtracer_tests
 )
 target_link_libraries(pathtracer_tests PRIVATE pathtracer)
 target_compile_options(pathtracer_tests PRIVATE -Wall -Wextra)
-target_compile_definitions(pathtracer_tests PRIVATE TEST_MESHES="${CMAKE_CURRENT_SOURCE_DIR}/model/assets")
+target_compile_definitions(pathtracer_tests PRIVATE
+  TEST_MESHES="${CMAKE_CURRENT_SOURCE_DIR}/model/assets"
+  TEST_ROOM_PHOTO="${CMAKE_CURRENT_SOURCE_DIR}/assets/small_empty_room_1_2k.hdr"
+)
 
 file(GLOB PHYSICS_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/physics/*.cpp")
 add_library(physics STATIC ${PHYSICS_SOURCES})

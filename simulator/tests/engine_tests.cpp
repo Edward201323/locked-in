@@ -842,9 +842,22 @@ void testSumOfLamps(const Candidate& engine) {
     });
 }
 
+void testPhotoRoomLikeReference(const Candidate& engine) {
+    test(engine.name + ": the room of the photo as the reference shows it, but for the noise", [&] {
+        auto world = std::make_shared<World>(*photoRoom());
+        world->place(world->add(ball(0.12f, 24).shape()), translation({0.1, 0, 0.12}), kLightPlastic);
+        world->place(world->add(ball(0.10f, 24).shape()), translation({-0.2, 0.2, 0.1}),
+                     {vec3(0.9f), vec3(0), 0.2f, 1, kPlain});
+        world->finish();
+        const View view = viewOf({0.9, -0.8, 0.5}, {0, 0, 0}, 1.0, 96, 64);
+        compareEngines(engine, reference(), world, view, 2048, "two balls in the room: ");
+    });
+}
+
 void testAgainstReference(const Candidate& engine) {
     testOtherSeedOtherNoise(engine);
     testSamePictureAsReference(engine);
+    testPhotoRoomLikeReference(engine);
     testSumOfLamps(engine);
 }
 

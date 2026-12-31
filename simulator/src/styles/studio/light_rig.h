@@ -40,6 +40,7 @@ struct LightRig {
     double skyAtHorizon, skyAddedOverhead;
     Vec3 wallLight;
     bool lampCanBeMoved = false;
+    bool isPhotoOfRoom = false;
 };
 
 const std::vector<LightRig>& lightRigs();
