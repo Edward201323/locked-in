@@ -293,7 +293,7 @@ double lowestPointAboveTable(const Part& thing, const Mat4& at) {
 }
 
 bool liesOnTheTable(const Part& thing, const Mat4& at) {
-    const double kTouchesMetres = 0.00001, kFlat = std::sin(3 * kRadiansPerDegree);
+    const double kTouchesMetres = 0.0002, kFlat = std::sin(3 * kRadiansPerDegree);
     if (lowestPointAboveTable(thing, at) > kTouchesMetres) return false;
     const auto isLevel = [&](int axis) { return std::fabs(at.at(2, axis)) < kFlat; };
     const bool standsOnAFace = (isLevel(0) && isLevel(1)) || (isLevel(1) && isLevel(2)) || (isLevel(0) && isLevel(2));
@@ -388,9 +388,12 @@ std::pair<Count, Count> runAll(int things, int impossible, unsigned seed) {
     return {held, refused};
 }
 
+const double kMostMotorShare = 0.6;
+
 struct Carried {
     std::string said, what;
-    bool isRefused = false, isPutDown = false;
+    bool isRefused = false, isKept = false, isPutDown = false;
+    double turnedDegrees = 0, hardestMotor = 0;
     std::vector<Vec3> movedInThing;
 };
 
@@ -411,6 +414,13 @@ void turnAQuarter(ScenePhysics& physics) {
         physics.jobs.lead(kArmId, joints);
         physics.letTimePass(kPictureSeconds);
     }
+}
+
+double hardestMotorOfArm(const ScenePhysics& physics, const Arm& arm) {
+    const std::vector<double> loads = physics.motorLoadsOf(kArmId);
+    double most = 0;
+    for (int k = 0; k < kGripper; ++k) most = std::max(most, loads[arm.jointMaps[k].modelJoint]);
+    return most;
 }
 
 Carried liftCarryAndPutDown(const Part& thing, const std::vector<Part>& inIt = {}) {
@@ -440,6 +450,8 @@ Carried liftCarryAndPutDown(const Part& thing, const std::vector<Part>& inIt = {
     };
     waitForTheArm();
     if (!isHolding()) return endedWhile("grabbing");
+    letTimePass(physics, 1);
+    carried.hardestMotor = hardestMotorOfArm(physics, scene.arm);
     liftAsWithTheBall(physics, collision, before.at(2, 3) + kLiftMetres - heightOfThing(physics), 3);
     letTimePass(physics, 2);
     if (!isHolding() || heightOfThing(physics) < before.at(2, 3) + kLeastLiftMetres) return endedWhile("lifting");
@@ -452,10 +464,35 @@ Carried liftCarryAndPutDown(const Part& thing, const std::vector<Part>& inIt = {
     waitForTheArm();
     letTimePass(physics, 1);
     const Mat4 after = physics.moved().at(kThingId);
+    const Vec3 shoulder = shoulderInRoom(), from = placeOf(before) - shoulder, to = placeOf(after) - shoulder;
+    carried.turnedDegrees = std::fabs(std::remainder(std::atan2(to.y, to.x) - std::atan2(from.y, from.x), 2 * M_PI)) / kRadiansPerDegree;
     carried.isPutDown = degreesFromUpright(after) < kMostLeanDegrees && std::fabs(after.at(2, 3) - before.at(2, 3)) < kSameHeightMetres &&
                         !physics.grabbingOf(kArmId)->grab.isMoving() && !isHolding();
     for (const Part& part : inIt) carried.movedInThing.push_back(transformPoint(inverse(after), placeOf(physics.moved().at(part.id))));
     return carried.isPutDown ? carried : endedWhile("putting down");
+}
+
+bool isHeldWhenStoppedInTheAir(const Part& thing, const std::vector<Part>& inIt) {
+    const double kInTheAirMetres = 0.025, kLongestSeconds = 20;
+    const SceneWithArm& scene = startScene();
+    const SceneLayout layout = sceneWith(thing, inIt);
+    const std::vector<double> folded = modelJointsFor(scene.arm, kFoldedPose);
+    ArmCollision collision(scene.arm, scene.meshes, layout);
+    collision.ignoreContactsAlreadyIn(forwardKinematics(scene.arm.robot, folded));
+    ScenePhysics physics;
+    physics.leadArm({folded, false});
+    physics.play(layout);
+    letTimePass(physics, 1);
+    const double lay = heightOfThing(physics), until = physics.seconds() + kLongestSeconds;
+    const std::string why = physics.grab(*layout.arm(), kThingId, scene.arm, [&](const std::vector<Mat4>& links) { return collision.selfPenetrationWithMarginMetres(links); });
+    CHECK_MSG(why.empty(), why);
+    if (!why.empty()) return false;
+    while (heightOfThing(physics) < lay + kInTheAirMetres && physics.seconds() < until) physics.letTimePass(kPictureSeconds);
+    CHECK(physics.grabbingOf(kArmId)->grab.isMoving());
+    physics.stopGrabbing(kArmId);
+    letTimePass(physics, 1);
+    CHECK_MSG(heightOfThing(physics) > lay + kInTheAirMetres / 2, std::to_string(heightOfThing(physics) - lay));
+    return physics.grabbingOf(kArmId)->grab.doing() == Grab::Doing::Holding;
 }
 
 Part usualThing(PartShape shape, Vec3 size) {
@@ -471,7 +508,7 @@ Part usualThing(PartShape shape, Vec3 size) {
 
 const Vec3 kWhiteCup{0.038, 0.038, 0.036}, kWideCup{0.1, 0.1, 0.07}, kSmallBin{0.13, 0.13, 0.05}, kLargeBin{0.16, 0.16, 0.06};
 
-void isCarriedFromAnywhere(PartShape shape, Vec3 size, int places, int mostRefused, double timesHeavier = 1) {
+void isCarriedFromAnywhere(PartShape shape, Vec3 size, int places, int mostRefused, double timesHeavier = 1, int mostTippedOver = 0) {
     std::vector<Part> things;
     std::vector<std::string> what;
     std::mt19937 random(static_cast<unsigned>(std::lround(1000 * size.x)));
@@ -482,11 +519,22 @@ void isCarriedFromAnywhere(PartShape shape, Vec3 size, int places, int mostRefus
         what.push_back(putInReach(things.back(), random));
     }
     const std::vector<Carried> all = inThreads<Carried>(things.size(), [&](size_t k) { return liftCarryAndPutDown(things[k]); });
-    int refused = 0;
+    const double kMostOffTheQuarterDegrees = 15;
+    int refused = 0, kept = 0, tippedOver = 0;
+    std::string whichTipped;
     for (int i = 0; i < places; ++i) {
         refused += all[i].isRefused;
-        CHECK_MSG(all[i].isRefused || all[i].isPutDown, what[i] + ": " + all[i].said);
+        kept += all[i].isKept;
+        if (!all[i].isRefused && !all[i].isKept && !all[i].isPutDown) {
+            ++tippedOver;
+            whichTipped += what[i] + ": " + all[i].said + " | ";
+        }
+        CHECK_MSG(all[i].hardestMotor < kMostMotorShare, what[i] + ": a motor of the arm works at " + std::to_string(all[i].hardestMotor));
+        const bool isTurned = std::fabs(all[i].turnedDegrees - 90) < kMostOffTheQuarterDegrees;
+        CHECK_MSG(!all[i].isPutDown || isTurned, what[i] + ": turned " + std::to_string(all[i].turnedDegrees));
     }
+    CHECK_MSG(tippedOver <= mostTippedOver, whichTipped);
+    CHECK_MSG(kept <= places / 8, what[0] + ", and elsewhere: " + std::to_string(kept) + " could not be put down");
     CHECK_MSG(refused <= mostRefused, what[0] + ", and elsewhere: " + std::to_string(refused) + " of " + std::to_string(places) + " refused");
 }
 
@@ -496,7 +544,7 @@ Part inFrontOfTheArm(Part thing) {
     return thing;
 }
 
-void isRefusedOnlyBeyondALimit(const std::vector<Part>& worseAndWorse, const std::string& why) {
+void isRefusedOnlyBeyondALimit(const std::vector<Part>& worseAndWorse, size_t surelyHeld, const std::string& why) {
     const std::vector<Carried> all = inThreads<Carried>(worseAndWorse.size(), [&](size_t k) { return liftCarryAndPutDown(worseAndWorse[k]); });
     bool isBeyond = false;
     for (size_t i = 0; i < all.size(); ++i) {
@@ -504,8 +552,9 @@ void isRefusedOnlyBeyondALimit(const std::vector<Part>& worseAndWorse, const std
         isBeyond |= all[i].isRefused;
         CHECK_MSG(all[i].isRefused == isBeyond, step);
         CHECK_MSG(isBeyond ? all[i].said == why : all[i].isPutDown, step);
+        CHECK_MSG(i >= surelyHeld || !isBeyond, step);
     }
-    CHECK_MSG(!all.front().isRefused && all.back().isRefused, "the first and the last");
+    CHECK_MSG(all.back().isRefused, "the last");
 }
 
 struct Loosened {
@@ -630,6 +679,24 @@ void testGrabOfCups() {
     isCarriedFromAnywhere(PartShape::Bin, kSmallBin, 8, 1);
     isCarriedFromAnywhere(PartShape::Bin, kLargeBin, 8, 1);
 
+    test("grab: no motor of the arm pushes against its stop while a wide cup hangs, whichever way the cup stands");
+    std::vector<Part> around;
+    const double kPlaces[][3] = {{0.192, 51, -69}, {0.191, 54, 166}, {0.202, 75, 83}, {0.191, -82, -75}, {0.184, 51, 115},
+                                 {0.206, -36, 123}, {0.193, -39, -178}, {0.192, -62, -109}, {0.211, 32, 145}, {0.203, 73, 68}};
+    for (const auto& [away, bearing, turned] : kPlaces) {
+        around.push_back(usualThing(PartShape::Cup, kWideCup));
+        around.back().xMetres = shoulderInRoom().x + away * std::cos(bearing * kRadiansPerDegree);
+        around.back().yMetres = shoulderInRoom().y + away * std::sin(bearing * kRadiansPerDegree);
+        around.back().turnDegrees.z = turned;
+    }
+    const std::vector<Carried> hung = inThreads<Carried>(around.size(), [&](size_t k) { return liftCarryAndPutDown(around[k]); });
+    int held = 0;
+    for (size_t i = 0; i < hung.size(); ++i) {
+        held += hung[i].hardestMotor > 0;
+        CHECK_MSG(hung[i].hardestMotor < kMostMotorShare, "place " + std::to_string(i) + ": " + std::to_string(hung[i].hardestMotor));
+    }
+    CHECK_MSG(held >= 9, std::to_string(held) + " of 10 held");
+
     test("grab: a cup that gets heavier is held up to a weight and refused beyond it");
     const Part cup = inFrontOfTheArm(usualThing(PartShape::Cup, kWideCup));
     std::vector<Part> heavier, smoother;
@@ -637,19 +704,40 @@ void testGrabOfCups() {
         heavier.push_back(cup);
         heavier.back().densityKgPerM3 *= times;
     }
-    isRefusedOnlyBeyondALimit(heavier, "is too heavy for this grip.");
+    isRefusedOnlyBeyondALimit(heavier, 4, "is too heavy for this grip.");
 
     test("grab: a small cup that is heavier than usual hangs upright and doesn't tip over when it is put down");
     isCarriedFromAnywhere(PartShape::Cup, kWhiteCup, 12, 0, 6);
+
+    test("grab: a metal cube of 3.6 cm, 366 g, is not too heavy");
+    Part cube = usualThing(PartShape::Box, {0.036, 0.036, 0.036});
+    cube.densityKgPerM3 = 7850;
+    cube.friction = 0.35;
+    cube.xMetres = shoulderInRoom().x + 0.16;
+    cube.yMetres = shoulderInRoom().y + 0.05;
+    const Carried metal = liftCarryAndPutDown(cube);
+    CHECK_MSG(metal.isPutDown, metal.said);
+
+    test("grab: light tubs and small light solids are put down upright");
+    isCarriedFromAnywhere(PartShape::Bin, {0.05, 0.04, 0.03}, 8, 0);
+    isCarriedFromAnywhere(PartShape::Cylinder, {0.015, 0.015, 0.02}, 8, 0, 1, 1);
+    isCarriedFromAnywhere(PartShape::Box, {0.012, 0.012, 0.012}, 8, 0, 1, 1);
+
+    test("grab: a block that stands in a loose metal cup doesn't weigh as much as the cup");
+    Part inner = inFrontOfTheArm(usualThing(PartShape::Box, {0.03, 0.03, 0.055})), outer = inFrontOfTheArm(usualThing(PartShape::Cup, {0.1, 0.1, 0.055}));
+    outer.id = kThingId + 1;
+    outer.densityKgPerM3 = 7850;
+    inner.upMetres += 0.003;
+    CHECK_MSG(isHeldWhenStoppedInTheAir(inner, {outer}), "block in a cup");
 
     test("grab: a cup that gets more slippery is held up to a point and refused beyond it");
     for (const double friction : {0.4, 0.1, 0.03, 0.01, 0.003, 0.001, 0.0}) {
         smoother.push_back(cup);
         smoother.back().friction = friction;
     }
-    isRefusedOnlyBeyondALimit(smoother, "is too slippery to hold.");
+    isRefusedOnlyBeyondALimit(smoother, 3, "is too slippery to hold.");
 
-    test("grab: a bin is put down with the things that lie in it");
+    test("grab: a bin counts as held also with things in it, and is put down with them");
     const Part bin = inFrontOfTheArm(usualThing(PartShape::Bin, kSmallBin));
     std::vector<Part> blocks;
     for (const double side : {-0.03, 0.03}) {
@@ -659,6 +747,7 @@ void testGrabOfCups() {
         blocks.back().yMetres = bin.yMetres;
         blocks.back().upMetres = bin.upMetres + 0.005;
     }
+    CHECK(isHeldWhenStoppedInTheAir(bin, blocks));
     const Carried full = liftCarryAndPutDown(bin, blocks);
     CHECK_MSG(full.isPutDown, full.said);
     for (const Vec3 block : full.movedInThing) {

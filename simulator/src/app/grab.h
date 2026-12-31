@@ -133,11 +133,12 @@ private:
     void learnSag(const GrabScene& scene, const std::vector<double>& before);
     bool isWhereItShould(const GrabScene& scene) const;
     struct Pressed {
-        double byJawNewtons = 0, byHandNewtons = 0, byOthersNewtons = 0;
+        double byJawNewtons = 0, byHandNewtons = 0;
     };
     Pressed pressedNow(const GrabScene& scene) const;
     bool isPressedByFingers(const GrabScene& scene) const;
     bool isOnSomething(const GrabScene& scene) const;
+    bool hangsFree(const GrabScene& scene) const;
     bool isCarried(const GrabScene& scene) const;
     Vec3 thingSeenFromGripper(const GrabScene& scene) const;
     void noticeWhetherItIsHeld(const GrabScene& scene);
@@ -147,7 +148,7 @@ private:
     const Arm& arm_;
     const ArmPieces& pieces_;
     const SelfDepth selfDepth_;
-    std::vector<IkJoint> chain_;
+    std::vector<IkJoint> chain_, mayBeTold_;
     int jaw_ = -1;
     IkJoint jawLimits_;
 

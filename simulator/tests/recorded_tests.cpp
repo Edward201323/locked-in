@@ -4,6 +4,7 @@
 #include <cstring>
 #include <filesystem>
 #include <limits>
+#include <sstream>
 
 #include "app/recorded_world.h"
 #include "app/scene_physics.h"
@@ -424,6 +425,36 @@ void testMovesForTheRealArm(const std::string& folder) {
     CHECK(!record(MadeBy::Nothing, MadeBy::Nothing));
 }
 
+void testJawForTheRealArm(const std::string& folder) {
+    test("recorded: a jaw that presses a thin wall is told to go beyond closed, and the real arm only to close");
+    const SceneWithArm& from = start();
+    const std::string file = folder + "/pressing.txt";
+    Pose pressing = kFoldedPose;
+    pressing[kJointCount - 1] = -0.08;
+    ScenePhysics physics;
+    std::string error;
+    physics.followerIsLedBy = MadeBy::Sliders;
+    physics.leadArm({modelJointsFor(from.arm, pressing), false});
+    CHECK(physics.record(file, from.layout, {}, error));
+    for (int picture = 0; picture < 60; ++picture) physics.letTimePass(1.0 / 60);
+    physics.finishRecording();
+    CHECK(addSamplesOfTiedArm(file, from.arm, error) && error.empty());
+    std::ifstream in(file);
+    int samples = 0;
+    for (std::string line; std::getline(in, line);) {
+        if (line.empty() || line[0] == '#') continue;
+        std::istringstream words(line);
+        double number = 0, when = 0;
+        Pose pose{};
+        words >> number >> when;
+        for (double& value : pose) words >> value;
+        CHECK_MSG(words && pose[kJointCount - 1] >= 0 && pose[kJointCount - 1] <= 1, line);
+        for (int k = 0; k + 1 < kJointCount; ++k) CHECK_MSG(std::fabs(pose[k] - pressing[k]) < 0.0001, line);
+        ++samples;
+    }
+    CHECK_MSG(samples > 50, std::to_string(samples));
+}
+
 void testEvenMovesForTheRealArm(const std::string& folder) {
     test("recorded: the moves for the real arm go as evenly as the arm on screen, however unevenly pictures came");
     const SceneWithArm& from = start();
@@ -462,6 +493,7 @@ void testRecordedWorlds(const std::string& scratch) {
     const std::string folder = scratch + "/recorded";
     fs::create_directories(folder);
     testFromPlay(folder);
+    testJawForTheRealArm(folder);
     testFromTheMiddle(folder);
     testWithoutPhysics(folder);
     testSize(folder);
