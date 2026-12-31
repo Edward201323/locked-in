@@ -58,7 +58,7 @@ int film(const std::string& folder, const std::string& file, Options& options) {
 
 }
 
-int main(int count, char** words) {
+int run(int count, char** words) {
     const std::vector<std::string> told(words + 1, words + count);
     Options options{{"seed", "101"}, {"draws", "100"}, {"zeros", "today"}, {"only", ""}};
     std::vector<std::string> plain;
@@ -85,4 +85,13 @@ int main(int count, char** words) {
     if (what == "film" && plain.size() == 3) return film(plain[1], plain[2], options);
     std::fprintf(stderr, "%s", kHelp);
     return 2;
+}
+
+int main(int count, char** words) {
+    try {
+        return run(count, words);
+    } catch (const std::exception& trouble) {
+        std::fprintf(stderr, "%s. If the moves were recorded by an older record_moves.py, record them again\n", trouble.what());
+        return 2;
+    }
 }

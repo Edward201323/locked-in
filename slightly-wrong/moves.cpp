@@ -232,6 +232,8 @@ std::vector<Planning> recordedMoves(const std::filesystem::path& folder) {
     std::vector<Planning> all;
     for (const std::filesystem::path& file : files) {
         const Told told = toldAtTheTopOf(file);
+        for (const char* name : {"what", "move", "thing", "part", "wanted", "anchored"}) (void)told.at(name);
+        if (told.at("what") == "push") (void)told.at("begins");
         all.push_back({told.at("move"), told.at("thing"), [file] { return recordedMove(file); }});
     }
     return all;

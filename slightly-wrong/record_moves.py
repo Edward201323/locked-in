@@ -146,21 +146,13 @@ def record_push(folder: pathlib.Path, beside: int) -> None:
     ), samples)
 
 
-def is_recorded_here(file: pathlib.Path) -> bool:
-    return file.suffix == ".txt" and file.is_file() and file.read_text(errors="replace").startswith("# so101-angles v1\n# what ")
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description="Records the moves that arm_opens.py and arm_uses.py make, and a push.")
     parser.add_argument("folder", type=pathlib.Path)
     folder = parser.parse_args().folder
     folder.mkdir(parents=True, exist_ok=True)
-    earlier = list(folder.iterdir())
-    others = [file.name for file in earlier if not is_recorded_here(file)]
-    if others:
-        parser.error(f"{folder} holds something else, such as {others[0]}. Name a new folder")
-    for file in earlier:
-        file.unlink()
+    if any(folder.iterdir()):
+        parser.error(f"{folder} is not empty")
     jobs = [
         *((record_opening, folder, name) for name in OPENINGS),
         *((record_use, folder, job, number) for job in USES for number in range(len(SPOTS))),

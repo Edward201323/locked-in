@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <set>
 
 #include "measure.h"
 
@@ -60,6 +61,9 @@ void everyMoveWorksWhenNothingIsWrong(Checks& checks, const std::vector<Planned>
         {"push at the middle", 1}, {"push 10 mm beside the middle", 1}, {"push 15 mm beside the middle", 1},
     };
     for (const auto& [move, least] : meant) checks.hold(worked[move].second >= least, move + ": at least " + std::to_string(least) + " things are there");
+    std::set<std::pair<std::string, std::string>> names;
+    for (const Planned& one : moves) names.insert({one.move.name, one.move.thing});
+    checks.hold(names.size() == moves.size(), "no move is there twice");
     for (const Planned& one : moves) {
         if (one.move.what != What::Push) continue;
         checks.hold(one.right.firstTouchSeconds.value_or(0) >= one.move.beginsAtSeconds, one.move.name + ": the hand first touches the block when the push has begun");
@@ -153,17 +157,24 @@ const std::vector<Spoilt> kSpoilt{
     {What::Stack, "ends more than 10 mm away", [](Run& run) { run.end.thing = movedAside(run.end.thing, 0.011); }},
     {What::Push, "knocked over", [](Run& run) { run.end.thing = knockedOver(run.end.thing); }},
     {What::Push, "pushed less than half of the way", [](Run& run) { run.end.thing = movedAside(run.begin.thing, 0.029); }},
+    {What::Push, "pushed less than half of the way", [](Run& run) {
+         for (Moment& moment : run.moments) moment.thing = movedAside(run.end.thing, -0.029);
+     }},
     {What::Push, "ends more than 10 mm away", [](Run& run) { run.end.thing = movedAside(run.end.thing, 0.02); }},
     {What::Open, "stays shut", [](Run& run) { run.mostShare = run.end.share = 0; }},
     {What::Open, "opened, but not far enough", [](Run& run) { run.mostShare *= 0.5; }},
     {What::Open, "opened, but not far enough", [](Run& run) { run.fullyOpen *= 0.5; }},
     {What::Open, "opened too far", [](Run& run) { run.mostShare *= 2; }},
     {What::Open, "falls shut again", [](Run& run) { run.end.share = 0; }},
+    {What::Open, "opened, but not by the handle", [](Run& run) {
+         const double almostShut = modelJointsFor(program().arm, {0, 0, 0, 0, 0, 0.07})[modelJointOf(kGripper)];
+         for (Moment& moment : run.moments) moment.jaw = std::max(moment.jaw, almostShut);
+     }},
     {What::Open, "still moving at the end", [](Run& run) { run.endShareSpeed = -0.01; }},
     {What::Open, "opened, but not by the handle", [](Run& run) { for (Moment& moment : run.moments) moment.handleFromFingertipsMetres += 0.03; }},
     {What::Press, "touched, but not pressed", [](Run& run) { run.mostShare = 0; }},
     {What::Press, "pressed, but not far enough", [](Run& run) { run.mostShare = 0.2; }},
-    {What::Press, "on, but too shortly", [](Run& run) { run.stepsOn = stepsIn(0.29); }},
+    {What::Press, "on, but too shortly", [](Run& run) { run.mostStepsOn = stepsIn(0.29); }},
     {What::Press, "does not spring back", [](Run& run) { run.end.share = 1; }},
     {What::Flip, "stays on its side", [](Run& run) { for (Moment& moment : run.moments) moment.share = run.begin.share; run.end.share = run.begin.share; }},
     {What::Flip, "flips back", [](Run& run) { run.end.share = run.begin.share; }},
@@ -225,6 +236,8 @@ void errorsAreAsLargeAsTheyShouldBe(Checks& checks) {
     spread("jaw's zero in degrees", Kind::JawZero, kZerosToday, 1.5, [](const Errors& errors) { return errors.armOffDegrees[kGripper]; });
     between("friction on plastic", Kind::Friction, 0.12, 0.38, [](const Errors& errors) { return errors.frictionOnPlastic; });
     between("times the weight", Kind::Weight, 0.5, 2, [](const Errors& errors) { return errors.weightTimes; });
+    between("share of the own force", Kind::OwnForce, 0, 1, [](const Errors& errors) { return errors.ownForceShare; });
+    between("share of the bottom it stands on", Kind::Standing, 0.541, 1, [](const Errors& errors) { return errors.standsOnShare; });
     between("times the squeeze", Kind::Squeeze, 0.2, 1, [](const Errors& errors) { return errors.squeezeTimes; });
 }
 

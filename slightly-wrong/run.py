@@ -110,15 +110,15 @@ def costs_most(rows: Rows, move: str, things: list[str], is_guess: dict[str, boo
     wrong = rows.table(move, things, EVERYTHING)
     names = [setting for setting in rows.settings if setting.startswith(ALL_BUT)]
     gains = {name: rows.table(move, things, name) - wrong for name in names}
-    best = max(names, key=lambda name: gains[name].mean())
     held_for_all_at_once = 5 / len(names) / 2
-    low = np.percentile(resampled_means(gains[best]), held_for_all_at_once)
+    lows = {name: np.percentile(resampled_means(gains[name]), held_for_all_at_once) for name in names}
+    best = max(names, key=lambda name: (gains[name].mean(), lows[name]))
+    low = lows[best]
     if low <= 0:
         return "none clear"
 
     def is_as_good(name: str) -> bool:
-        helps = np.percentile(resampled_means(gains[name]), held_for_all_at_once) > 0
-        return helps and np.percentile(resampled_means(gains[best] - gains[name]), held_for_all_at_once) <= 0
+        return lows[name] > 0 and np.percentile(resampled_means(gains[best] - gains[name]), held_for_all_at_once) <= 0
 
     as_good = sorted(filter(is_as_good, names), key=lambda name: -gains[name].mean())
     errors = [(name.removeprefix(ALL_BUT), 100 * gains[name].mean()) for name in as_good]
@@ -200,6 +200,7 @@ def main() -> int:
     say("Building")
     program = build(arguments.tinyxml2)
     say("Recording the moves")
+    shutil.rmtree(MOVES, ignore_errors=True)
     recorded = answer_of(sys.executable, HERE / "record_moves.py", MOVES)
     say(recorded)
     say("Checking")

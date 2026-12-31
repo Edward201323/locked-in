@@ -85,7 +85,9 @@ Verdict judgePush(const Move& move, const Run& right, const Run& run) {
     const Part& block = *move.subject.layout.find(move.subject.thing);
     const Vec3 meant{block.xMetres + move.pushedBy.x, block.yMetres + move.pushedBy.y, 0};
     const Vec3 target = move.besideMetres == 0 ? meant : right.end.thing.position;
-    const double off = acrossMetres(run.end.thing.position, target), moved = acrossMetres(run.end.thing.position, run.begin.thing.position);
+    const double off = acrossMetres(run.end.thing.position, target);
+    const size_t before = stepsIn(move.beginsAtSeconds) / kStepsPerMoment;
+    const double moved = acrossMetres(run.end.thing.position, run.moments.at(before).thing.position);
     Failures failures;
     failures.add(!wasTouched(run), "the gripper never touches it");
     failures.add(tiltDegreesBetween(run.begin.thing, run.end.thing) >= kUprightDegrees, "knocked over");
@@ -103,7 +105,7 @@ Verdict judgeOpen(const Move& move, const Run& run) {
     bool isPulled = false;
     for (size_t i = 0; i < run.moments.size() && (i + 1) * kStepsPerMoment < run.stepOfMostShare; ++i) {
         const Moment& moment = run.moments[i];
-        if (moment.share * run.fullyOpen < kHandleMovesFrom * move.wanted || moment.jaw > kShutJaw) continue;
+        if (moment.share * run.fullyOpen < kHandleMovesFrom * move.wanted || moment.jaw >= kShutJaw) continue;
         isPulled = true;
         farthest = std::max(farthest, moment.handleFromFingertipsMetres);
     }
@@ -124,7 +126,7 @@ Verdict judgePress(const Move& move, const Run& run) {
     failures.add(!wasTouched(run), "the gripper never touches it");
     failures.add(run.mostShare == 0, "touched, but not pressed");
     failures.add(!isOnAt(button, run.mostShare), "pressed, but not far enough");
-    failures.add(run.stepsOn * kStep < kLeastSecondsOn, "on, but too shortly");
+    failures.add(run.mostStepsOn * kStep < kLeastSecondsOn, "on, but too shortly");
     failures.add(run.end.share >= kSprungBackShare, "does not spring back");
     return verdictOf(move, failures, 100 * run.mostShare, "% pressed");
 }

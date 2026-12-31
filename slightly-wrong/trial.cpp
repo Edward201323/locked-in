@@ -153,9 +153,10 @@ void Trial::step(const Joints& lead) {
     if (newtons > 0 && !run_.firstTouchSeconds) run_.firstTouchSeconds = steps_ * kStep;
     if (moving_) {
         const double share = moving_->shareIn(bodies_.world);
-        if (share > run_.mostShare) run_.mostShare = share, run_.stepOfMostShare = steps_;
+        if (share > run_.mostShare) run_.mostShare = share, run_.stepOfMostShare = steps_ + 1;
         const Part& thing = *subject_.layout.find(subject_.thing);
-        run_.stepsOn += isControl(thing) && isOnAt(thing, share);
+        stepsOn_ = isControl(thing) && isOnAt(thing, share) ? stepsOn_ + 1 : 0;
+        run_.mostStepsOn = std::max(run_.mostStepsOn, stepsOn_);
         run_.endShareSpeed = (share - shareBefore_) / kStep;
         shareBefore_ = share;
     }

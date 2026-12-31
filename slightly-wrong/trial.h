@@ -40,7 +40,7 @@ struct Run {
     std::optional<Moment> held;
     double mostShare = 0, mostArmOnThingNewtons = 0;
     double endShareSpeed = 0;
-    size_t stepOfMostShare = 0, stepsOn = 0;
+    size_t stepOfMostShare = 0, mostStepsOn = 0;
     double fullyOpen = 0;
     std::optional<double> firstTouchSeconds;
     bool thingTouchesOther = false;
@@ -80,6 +80,7 @@ private:
     Run run_;
     long steps_ = 0;
     double shareBefore_ = 0;
+    size_t stepsOn_ = 0;
     std::unique_ptr<WorldRecorder> film_;
 };
 
