@@ -47,25 +47,27 @@ SCENARIOS = {
 }
 
 CHECKS = {
-    "unit tests: urdf": {"the real arm's meshes and materials": ("expects paths that begin with /, as on the Mac", ["meshPath[0] == '/'"])},
+    "unit tests: urdf": {"the real arm's meshes and materials": ("expects paths that begin with /, as on the Mac", [r"meshPath\[0\] == '/'"])},
     "unit tests: scenes": {
         "a scene that cannot be saved": (FILES_OF_THE_MAC, [
-            "!saveScene(path, saved, error)", 'contains(error, "Could not save scene")', "filesIn(path) == before",
+            r"!saveScene\(path, saved, error\)", r'contains\(error, "Could not save scene"\)', r"filesIn\(path\) == before",
         ]),
-        "a scene with anything wrong is not opened": ("opens a file whose name Windows doesn't allow", ['the file of part <4> & "more" is missing']),
+        "a scene with anything wrong is not opened": ("opens a file whose name Windows doesn't allow", [r'the file of part <4> & "more" is missing']),
     },
     "unit tests: worlds": {
-        "a copy that is called off or fails": (FILES_OF_THE_MAC, ['worlds / "unreadable"', "names() == before"]),
-        "the one saved last comes first": (FILES_OF_THE_MAC, ["list.names.size() == 5", 'list.names[3] == "old"']),
-        "each world that was saved is whole": (FILES_OF_THE_MAC, ["child > 0"]),
-        "whenever the program is killed while they move": (FILES_OF_THE_MAC, ["inTheMiddle > 2"]),
-        "what cannot be moved stays": (FILES_OF_THE_MAC, ["Recordings(loose, locked, error)", 'everythingIn(loose).count("stuck.txt")']),
+        "a copy that is called off or fails": (FILES_OF_THE_MAC, [r'worlds / "unreadable"', r"names\(\) == before"]),
+        "the one saved last comes first": (FILES_OF_THE_MAC, [r"list\.names\.size\(\) == 5", r'list\.names\[3\] == "old"']),
+        "each world that was saved is whole": (FILES_OF_THE_MAC, [r"child > 0", r"copiesSeen > 20 && inTheMiddle > 5 \| 0 copies, 0 unfinished"]),
+        "whenever the program is killed while they move": (FILES_OF_THE_MAC, [r"inTheMiddle > 2"]),
+        "what cannot be moved stays": (FILES_OF_THE_MAC, [r"Recordings\(loose, locked, error\)", r'everythingIn\(loose\)\.count\("stuck\.txt"\)']),
     },
     "unit tests: normal store": {"a store can be replaced while others read it": (FILES_OF_THE_MAC, [
-        "least == 0 && most <= 2", "failed == 0", '(closed + "/normals.bin"',
+        r"least == 0 && most <= 2", r"failed == 0", r'\(closed \+ "/normals\.bin"',
     ])},
-    "unit tests: touching": {"are quick to check": (SPEED, ["milliseconds < 30"])},
-    "armed recording": {"a whole path that file": "expects paths that begin with /, as on the Mac"},
+    "unit tests: touching": {"are quick to check": (SPEED, [r"milliseconds < 30"])},
+    "armed recording": {"a whole path that file": ("expects paths that begin with /, as on the Mac", [
+        r"file: \['([^']+\\\\streamer\\\\recordings\\\\wave\.txt)', '\1', 'C:\\\\a world\\\\recordings\\\\wave\.txt'\]$",
+    ])},
     "menu: tabs": {"in a low window the wheel scrolls the menu": PICTURE},
     "menu: build_table": {"a square table leaves no black holes": PICTURE},
     "menu: command_line": {"--screenshot with samples arriving is of the pose they give": PICTURE},
@@ -78,11 +80,13 @@ CHECKS = {
     "menu: wrist_view": {
         "... which is lit in the menu": PICTURE,
         "the box is drawn where the wrist's camera sees it": PICTURE,
-        "the simulator finished without a failed step": (TRACED, ["waited in vain for traced=done"]),
+        "the simulator finished without a failed step": (TRACED, [r"waited in vain for traced=done"]),
     },
-    "worlds: those_of_no_world": {"... nor while one is about to be made": JUST_THEN},
+    "worlds: those_of_no_world": {"... nor while one is about to be made": (JUST_THEN, [r"\['take-01', 'wave', 'demo'\]"])},
     "arm physics: shows_who_cannot": {"its load is written in red": PICTURE},
-    "arm physics: the_arm_is_sent_the_same": {"recording: the arm on screen stood where it was placed, to the last digit, though": TOO_SHORT},
+    "arm physics: the_arm_is_sent_the_same": {"recording: the arm on screen stood where it was placed, to the last digit, though": (
+        TOO_SHORT, [r"^\(\(0\.0000, 0\.0000, -?0\.0000\), \(-?0\.000\d, -?0\.000\d, -?0\.000\d\)\)$"],
+    )},
     "several arms: only_one_reaches_the_real_arm_by_recording": {": the motors were on": TOO_SHORT},
     "touches: off_until_asked": {
         "... and not while it is on": PICTURE,

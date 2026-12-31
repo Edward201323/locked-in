@@ -41,6 +41,10 @@ SCENARIOS_AT_ONCE, PROGRAMS_AT_ONCE = 48, 10
 PRIORITY = {
     "scenario": subprocess.ABOVE_NORMAL_PRIORITY_CLASS, "script": subprocess.HIGH_PRIORITY_CLASS, "program": subprocess.NORMAL_PRIORITY_CLASS,
 }
+PYTHON_SETTINGS = {
+    # With one thread for each core of the computer, numpy asks for 800 MB in every Python.
+    "PYTHONPATH": PYTHON_PATH, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1", "OPENBLAS_NUM_THREADS": "1",
+}
 LONGEST_SECONDS = 1500
 # A program that gets no memory ends at once, and its tests count as failed.
 LEAST_FREE_BYTES, SECONDS_BETWEEN_STARTS = 3 * 2 ** 30, 0.05
@@ -49,7 +53,7 @@ one_starts_at_a_time = threading.Lock()
 # These measure real time themselves, and fail beside the others.
 TIMED = ["physics: pieces"]
 PARTS_OF_PROGRAMS = {"unit tests": "unit_tests.cpp", "physics": "physics_tests.cpp"}
-FILES_OF_PATH_TRACER = ["pathtracer_tests.cpp", "engine_tests.cpp", "job_tests.cpp"]
+SAID_AT_THE_END = {"forward kinematics": "kinematics agree to within", "inverse kinematics": "when other starting shapes are tried"}
 
 
 @dataclasses.dataclass
@@ -163,19 +167,17 @@ def load(path: pathlib.Path):
     return module
 
 
-def scenarios_in(script: pathlib.Path, options: list[str]) -> list[str]:
-    text = script.read_text(encoding="utf8")
-    names, alone = (
-        re.findall(r"\w+", listed[1]) if (listed := re.search(rf"^{of} = [\[(](.*?)[\])]", text, re.M | re.S)) else []
-        for of in ("SCENARIOS", "ALONE")
-    )
-    if "--alone" in options: return [name for name in names if name in alone]
-    if "--shared" in options: return [name for name in names if name not in alone]
-    return names
+def scenarios_of(tests: pathlib.Path) -> dict[str, dict[str, list[str]]]:
+    suites = [file.stem for file in sorted(tests.glob("test_*.py")) if "SCENARIOS" in file.read_text(encoding="utf8")]
+    told = subprocess.run([PYTHON, HERE / "run_scenario.py", "--list", tests, *suites], capture_output=True, text=True, encoding="utf8",
+                          env={**os.environ, **PYTHON_SETTINGS}, stdin=subprocess.DEVNULL)
+    if told.returncode: sys.exit(f"The scenarios cannot be listed:\n{told.stderr}")
+    return json.loads(told.stdout.splitlines()[-1])
 
 
 def parts_of(source: pathlib.Path) -> list[str]:
-    names = re.findall(r'^        \{"([^"]+)", (?:\[&\]|test\w+\})', source.read_text(encoding="utf8"), re.M)
+    listed = re.search(r"\b(?:suites|parts)\b[^;{(]*\{(.*?)\n\s*\};", source.read_text(encoding="utf8"), re.S)
+    names = re.findall(r'\{\s*"([^"]+)"\s*,', listed[1]) if listed else []
     if not names: sys.exit(f"{source} no longer lists its parts the way this script reads them.")
     words = []
     for name in sorted(names, key=len):
@@ -183,12 +185,17 @@ def parts_of(source: pathlib.Path) -> list[str]:
     return words
 
 
-def parts_of_path_tracer(tests: pathlib.Path) -> list[str]:
-    names = {name for file in FILES_OF_PATH_TRACER for name in re.findall(r'\btest\("([^:"]+): ', (tests / file).read_text(encoding="utf8"))}
-    return sorted({"cpu", *names} - {name for name, _ in needs_the_mac.PARTS["path tracer"]})
+def parts_of_path_tracer(simulator: pathlib.Path) -> list[str]:
+    built_from = re.search(r"add_executable\(pathtracer_tests\s([^)]*)\)", (simulator / "CMakeLists.txt").read_text(encoding="utf8"))
+    parts = {"cpu: "}
+    for file in re.findall(r"tests/\w+\.cpp", built_from[1]):
+        for name in re.findall(r'\btest\(\s*"([^"]+)"', (simulator / file).read_text(encoding="utf8")):
+            first, colon, _ = name.partition(": ")
+            parts.add(first + colon)
+    return sorted(parts - {f"{name}: " for name, _ in needs_the_mac.PARTS["path tracer"]})
 
 
-def jobs_of(group: str, commands: list, tree: pathlib.Path, made: pathlib.Path, out: pathlib.Path) -> list[Job]:
+def jobs_of(group: str, commands: list, scenarios: dict, tree: pathlib.Path, made: pathlib.Path, out: pathlib.Path) -> list[Job]:
     tests = tree / "simulator" / "tests"
     if group in PARTS_OF_PROGRAMS:
         program = made / (pathlib.Path(commands[0][0]).name + ".exe")
@@ -196,14 +203,16 @@ def jobs_of(group: str, commands: list, tree: pathlib.Path, made: pathlib.Path, 
         for job in jobs: job.runs_first = job.key in TIMED
         return jobs
     if group == "path tracer":
-        return [Job(group, part, [made / "pathtracer_tests.exe", f"{part}:"], "program") for part in parts_of_path_tracer(tests)]
+        return [Job(group, part.strip(": "), [made / "pathtracer_tests.exe", part], "program") for part in parts_of_path_tracer(tree / "simulator")]
     jobs = []
     for command in commands:
         if pathlib.Path(command[0]).stem == "simulator":
             jobs.append(Job(group, "", [made / "simulator.exe", *command[1:]], "script"))
             continue
         script = pathlib.Path(command[1])
-        names = scenarios_in(script, command[2:])
+        listed = scenarios.get(script.stem, {"SCENARIOS": [], "ALONE": []})
+        names = [name for name in listed["SCENARIOS"]
+                 if not {"--alone", "--shared"} & {*command[2:]} or (name in listed["ALONE"]) == ("--alone" in command[2:])]
         if not names: jobs.append(Job(group, "", [PYTHON, *command[1:]], "script"))
         for name in names:
             job = Job(group, name, [], "scenario")
@@ -227,10 +236,7 @@ def wait_for_memory() -> None:
 
 def run_job(job: Job, out: pathlib.Path) -> Job:
     environment = {
-        **os.environ, "PYTHONPATH": PYTHON_PATH, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1",
-        # With one thread for each core of the computer, numpy asks for 800 MB in every Python.
-        "OPENBLAS_NUM_THREADS": "1",
-        "SO101_TRASH": str(out / "trash" / job.file), "SO101_FIRST_PORT": str(job.first_port),
+        **os.environ, **PYTHON_SETTINGS, "SO101_TRASH": str(out / "trash" / job.file), "SO101_FIRST_PORT": str(job.first_port),
     }
     priority = PRIORITY["script" if job.runs_first else job.kind]
     # Windows starts what a program of high priority starts with a normal one.
@@ -241,7 +247,7 @@ def run_job(job: Job, out: pathlib.Path) -> Job:
     try:
         done = subprocess.run([str(word) for word in job.command], capture_output=True, text=True, encoding="utf8", errors="replace",
                               env=environment, stdin=subprocess.DEVNULL, timeout=LONGEST_SECONDS,
-                              creationflags=priority)
+                              creationflags=priority, cwd=out.parent / "tree")
         job.code, job.said = done.returncode, done.stdout + done.stderr
     except subprocess.TimeoutExpired as late:
         job.code, job.said = 1, f"{(late.stdout or b'').decode(errors='replace')}\nstopped after {LONGEST_SECONDS} s"
@@ -254,31 +260,43 @@ def run_job(job: Job, out: pathlib.Path) -> Job:
 
 def understand(job: Job, out: pathlib.Path) -> None:
     report = out / f"{job.file}.json"
-    if job.kind == "scenario" and report.exists():
+    if job.kind == "scenario":
+        if not report.exists():
+            job.failed = [("it ran to its end", job.said.strip()[-600:] or "it said nothing")]
+            return
         told = json.loads(report.read_text(encoding="utf8"))
         job.needs = told["needs_a_mac"]
         job.passed = sum(ok for _, ok, _ in told["checks"])
         job.failed = [(what, seen) for what, ok, seen in told["checks"] if not ok]
+        if not told["checks"]: job.failed = [("it checks something", "no check ran")]
+        elif job.code != bool(job.failed): job.failed.append(("it ends as it should", f"it ended with {job.code}"))
         return
     if job.kind == "program":
         job.passed = len(re.findall(r"^ok    ", job.said, re.M))
         details = collections.defaultdict(list)
-        for name, line in re.findall(r"^FAIL    (.+?): (line \d+.*)$", job.said, re.M): details[name].append(line)
+        lines = 0
+        for name, line in re.findall(r"^FAIL    (.+?): (line \d+.*)$", job.said, re.M):
+            details[name].append(line)
+            lines += 1
         job.failed = [(name, "\n".join(details[name]) or "no line says why") for name in re.findall(r"^FAIL  (\S.*?) \(\d+ checks", job.said, re.M)]
         ended = re.search(r"^(\d+) tests, \d+ checks, (\d+) failed", job.said, re.M)
-        if ended and int(ended[1]) == job.passed + len(job.failed) and int(ended[1]): return
-        job.failed.append(("it ran to its end", job.said.strip()[-300:]))
+        if not ended or not int(ended[1]) or int(ended[1]) != job.passed + len(job.failed):
+            job.failed.append(("it ran to its end", job.said.strip()[-300:]))
+        elif int(ended[2]) != lines or bool(job.code) != bool(lines):
+            job.failed.append(("it says what failed", f"{ended[2]} checks failed, {lines} of them are named, and it ended with {job.code}"))
         return
     job.passed = len(re.findall(r"^ok  ", job.said, re.M)) or (not job.code)
     job.failed = [(line, "") for line in re.findall(r"^FAIL +(.+)$", job.said, re.M)]
-    if job.code and not job.failed: job.failed.append(("it ran to its end", job.said.strip()[-600:]))
+    was_cut_short = not job.code and SAID_AT_THE_END.get(job.group, "passed") not in job.said
+    if was_cut_short or (job.code and not job.failed): job.failed.append(("it ran to its end", job.said.strip()[-600:] or "it said nothing"))
 
 
 def excuse(job: Job, what: str, seen: str) -> str:
     for part, why in needs_the_mac.CHECKS.get(job.key, {}).items():
         if part not in what: continue
-        why, only = (why, []) if isinstance(why, str) else why
-        if not only or all(any(expected in line for expected in only) for line in seen.splitlines()): return why
+        if isinstance(why, str): return why
+        why, only = why
+        if all(any(re.search(expected, line) for expected in only) for line in (seen or what).splitlines()): return why
     return ""
 
 
@@ -301,14 +319,16 @@ def longest_first(jobs: list[Job], times: dict) -> list[Job]:
     return sorted(jobs, key=lambda job: -times.get(job.key, 60))
 
 
-def report(jobs: list[Job], not_run: dict[str, str], changed: list[str], source: str, seconds: float, out: pathlib.Path) -> int:
-    groups = list(dict.fromkeys([job.group for job in jobs]))
+def report(jobs: list[Job], not_run: dict[str, str], skipped: list[Job], changed: list[str], source: str, seconds: float, out: pathlib.Path) -> int:
+    groups = list(dict.fromkeys(job.group for job in [*jobs, *skipped]))
     broken, excused_unneeded, for_the_mac = [], [], collections.defaultdict(list)
+    for job in skipped: for_the_mac[job.group].append((job.name, [needs_the_mac.SCENARIOS[job.key]]))
     print(f"\n{'group':20s} {'parts':>5s} {'passed':>7s} {'failed':>7s} {'Mac':>5s}")
     for group in groups:
         mine = [job for job in jobs if job.group == group]
         real = 0
         for job in mine:
+            ran_through = all(excuse(job, *failed) for failed in job.failed)
             reasons = {needs_the_mac.WHY[need] for need in job.needs}
             for what, seen in job.failed:
                 why = excuse(job, what, seen)
@@ -317,7 +337,7 @@ def report(jobs: list[Job], not_run: dict[str, str], changed: list[str], source:
                     broken.append((job, what, seen))
                     real += 1
             for part in needs_the_mac.CHECKS.get(job.key, {}):
-                if not any(part in what for what, _ in job.failed): excused_unneeded.append(f"{job.key}: {part}")
+                if ran_through and not any(part in what for what, _ in job.failed): excused_unneeded.append(f"{job.key}: {part}")
             if reasons: for_the_mac[group].append((job.name, sorted(reasons)))
         if group in needs_the_mac.PARTS: for_the_mac[group] += needs_the_mac.PARTS[group]
         print(f"{group:20s} {len(mine):5d} {sum(job.passed for job in mine):7d} {real:7d} {len(for_the_mac[group]):5d}")
@@ -353,6 +373,12 @@ def main() -> int:
     source, files = files_of(what)
     name = pathlib.Path(what).resolve().name if pathlib.Path(what).is_dir() else what
     run = RUNS / re.sub(r"[^\w.-]+", "-", name)
+    if pathlib.Path(what).is_dir() and RUNS.resolve() in pathlib.Path(what).resolve().parents:
+        sys.exit(f"{what} lies in {RUNS}, where this command deletes files. Move it elsewhere.")
+    mark = run / "made-by-run.py.txt"
+    if run.exists() and not mark.exists(): sys.exit(f"{run} is there already and isn't from this command, which would delete what is in it. Move it away.")
+    run.mkdir(exist_ok=True)
+    mark.write_text("tests/windows/run.py deletes and replaces what is in this folder.\n", encoding="utf8")
     end_leftovers(run)
     pack_modules()
     put_files(files, run / "tree")
@@ -367,10 +393,11 @@ def main() -> int:
     unknown = [group for group in wanted if group not in suites]
     if unknown: sys.exit(f"No group is called {', '.join(unknown)}. They are: {', '.join(suites)}")
     suites = {group: commands for group, commands in suites.items() if not wanted or group in wanted}
+    scenarios = scenarios_of(run / "tree" / "simulator")
     not_run = {group: needs_the_mac.GROUPS[group] for group in suites if group in needs_the_mac.GROUPS}
-    jobs = [job for group, commands in suites.items() if group not in not_run for job in jobs_of(group, commands, run / "tree", made, out)]
-    skipped = {job.key: needs_the_mac.SCENARIOS[job.key] for job in jobs if job.key in needs_the_mac.SCENARIOS}
-    jobs = [job for job in jobs if job.key not in skipped]
+    jobs = [job for group, commands in suites.items() if group not in not_run for job in jobs_of(group, commands, scenarios, run / "tree", made, out)]
+    skipped = [job for job in jobs if job.key in needs_the_mac.SCENARIOS]
+    jobs = [job for job in jobs if job.key not in needs_the_mac.SCENARIOS]
 
     for number, job in enumerate(jobs): job.first_port = 20000 + 20 * number
 
@@ -390,7 +417,7 @@ def main() -> int:
                 mark = "ok  " if all(excuse(job, *failed) for failed in job.failed) else "FAIL"
                 print(f"[{number}/{len(jobs)}] {mark} {job.seconds:5.0f} s  {job.key}", flush=True)
     memory.write_text(json.dumps(times, indent=1))
-    code = report(jobs, {**not_run, **skipped}, changed_but_not_run_here(files), source, time.perf_counter() - began, out)
+    code = report(jobs, not_run, skipped, changed_but_not_run_here(files), source, time.perf_counter() - began, out)
     turn.close()
     return code
 

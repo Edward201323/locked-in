@@ -95,6 +95,7 @@ def watch(simulator_run, pictures) -> None:
     usual = simulator_run.simulate
 
     def simulate(folder, port, steps, *args, **kwargs):
+        if "--frame-log" in map(str, next(iter(args), kwargs.get("options", []))): needs_a_mac.add(SPEED)
         for step in steps:
             verb, _, rest = step.partition(" ")
             if verb == "wait-for" and rest.startswith("traced"): needs_a_mac.add(TRACING)
@@ -104,7 +105,20 @@ def watch(simulator_run, pictures) -> None:
     simulator_run.simulate = simulate
 
 
+def list_scenarios(folder: str, suites: list[str]) -> int:
+    sys.path.insert(0, folder)
+    sys.argv = ["list"]
+    found = {}
+    for suite in suites:
+        try: module = importlib.import_module(suite)
+        except BaseException: continue
+        found[suite] = {each: [s.__name__ for s in getattr(module, each, ())] for each in ("SCENARIOS", "ALONE")}
+    print(json.dumps(found))
+    return 0
+
+
 def main() -> int:
+    if sys.argv[1] == "--list": return list_scenarios(sys.argv[2], sys.argv[3:])
     folder, suite, name, report = sys.argv[1:]
     sys.path.insert(0, folder)
     sys.argv = [suite]

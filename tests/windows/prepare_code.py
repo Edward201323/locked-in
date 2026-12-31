@@ -10,10 +10,9 @@ CHANGES = {
          "    in.close();\n    if (!out.fail()) fs::rename(written, recording, failed);"),
         ("        fs::remove(ofWorld, ignored);", "        from.close();\n        fs::remove(ofWorld, ignored);"),
     ],
-    # The menu must live in the time of the pictures, or two quick clicks are far apart on a busy computer.
-    "src/ui.cpp": [
-        ("double secondsNow() {", "double secondsNow() {\n    return glfwGetTime();"),
-    ],
+    # A test says only the first four checks that failed. Behind those that fail on every Windows computer, others would go unseen.
+    "tests/unit_testing.h": [("if (g_testFailures <= 4) {", "{")],
+    "tests/pathtracer_testing.h": [("    if (g_testFailures > 4) return;\n", "")],
     # A path's c_str() is wide on Windows.
     "src/scene_file.cpp": [("open(path.c_str()", "_wopen(path.c_str()")],
 }

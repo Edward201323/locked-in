@@ -30,4 +30,3 @@ _LIBCPP_BEGIN_NAMESPACE_FILESYSTEM
 void resizeFileOfAnySize(const path& file, uintmax_t size);
 _LIBCPP_END_NAMESPACE_FILESYSTEM
 #define resize_file resizeFileOfAnySize
-extern "C" double glfwGetTime(void);
