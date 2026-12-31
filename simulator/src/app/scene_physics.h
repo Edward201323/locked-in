@@ -107,6 +107,7 @@ private:
         std::vector<BodyOwner> ownerOfBody;
         double seconds = 0;
         bool isPlaying = false;
+        double shareOfStepShown = 1;
     };
     struct Replay {
         std::shared_ptr<const RecordedWorld> recorded;
@@ -121,6 +122,7 @@ private:
     enum class WaitingFor { Nothing, Play, Step };
     void beginUnlessOn(const SceneLayout& placed);
     void goOn(double seconds);
+    int stepsIn(double seconds);
     void noteWhereAllIs();
     void showReplay();
     void recordStep(const physics::World& world);
@@ -133,6 +135,7 @@ private:
     void stepGrabs();
     ArmLead leadOf(int part, const SceneRobot& robot) const;
     ArmLead askedOf(int part, const SceneRobot& robot) const;
+    bool isLedEachStep(int part) const;
     const LedArm* follower() const;
 
     double clock_ = 0;
@@ -153,6 +156,7 @@ private:
     std::optional<WorldRecorder> recorder_;
     std::string recordingTrouble_;
     double notRecordedYet_ = 0;
+    int stepsOfPicture_ = 1;
     std::optional<Replay> replay_;
     std::optional<Again> again_;
 };

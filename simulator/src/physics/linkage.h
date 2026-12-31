@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <limits>
 #include <optional>
 #include <vector>
@@ -10,6 +11,18 @@
 #include "rigid.h"
 
 namespace physics {
+
+struct Overload {
+    struct Protection {
+        double driveBefore = 0;
+        double seconds = 0;
+    };
+    double goalAngle = 0, goalAngleBefore = 0;
+    double newGoalStep = 0;
+    double seconds = 0;
+    std::optional<Protection> protection;
+    double maxDrive = std::numeric_limits<double>::infinity();
+};
 
 struct Hinge {
     int body = 0;
@@ -37,6 +50,9 @@ struct Hinge {
     double dryFrictionImpulse = 0;
     double drive = 0, motorTorque = 0, frictionTorque = 0;
     std::optional<double> railForceNewtons;
+    Overload overload;
+
+    double maxDrive() const { return std::min(motor->maxDrive, overload.maxDrive); }
 };
 
 struct Twist {

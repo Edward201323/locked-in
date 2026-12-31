@@ -49,6 +49,17 @@ struct RealRun {
     bool isToFit = false;
     double idleVolts = 0, lowestVolts = 0;
     std::vector<RealRow> rows;
+
+    Ticks goalAt(double seconds) const {
+        size_t i = 0;
+        while (i + 2 < rows.size() && rows[i + 1].seconds <= seconds) ++i;
+        const double share = std::min(1.0, (seconds - rows[i].seconds) / (rows[i + 1].seconds - rows[i].seconds));
+        Ticks ticks{};
+        for (int k = 0; k < kJointCount; ++k) {
+            ticks[k] = rows[i].goal[k] + share * (rows[i + 1].goal[k] - rows[i].goal[k]);
+        }
+        return ticks;
+    }
 };
 struct RealRuns {
     Calibration calibration;
@@ -101,16 +112,7 @@ constexpr int kNoRow = -1;
 template <class AfterEachGoal>
 void replay(const RealRun& run, const Calibration& calibration, ArmScene& scene, AfterEachGoal&& afterEachGoal) {
     const std::vector<RealRow>& rows = run.rows;
-    const auto goalAt = [&](double seconds) {
-        size_t i = 0;
-        while (i + 2 < rows.size() && rows[i + 1].seconds <= seconds) ++i;
-        const double share = std::min(1.0, (seconds - rows[i].seconds) / (rows[i + 1].seconds - rows[i].seconds));
-        Ticks ticks{};
-        for (int k = 0; k < kJointCount; ++k) {
-            ticks[k] = rows[i].goal[k] + share * (rows[i + 1].goal[k] - rows[i].goal[k]);
-        }
-        return calibration.modelJoints(ticks);
-    };
+    const auto goalAt = [&](double seconds) { return calibration.modelJoints(run.goalAt(seconds)); };
     const double kSecondsPerGoal = 1 / 60.0;
     const double kMeanLagOfSteppedGoal = kSecondsPerGoal / 2;
     size_t next = 0;
