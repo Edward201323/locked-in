@@ -13,6 +13,9 @@ const double kArrivedRadians = 1e-6;
 const double kJumpRadians = 30 * kRadiansPerDegree;
 const int kUntouchedStepsUntilFree = 5;
 const int kLongestWaitSteps = 24;
+const int kStepsToMakeUpAStep = 8;
+const double kMostSpeedUpEachStep = 4 * kRadiansPerDegree;
+const double kForgetsSpeedEachStep = 1 * kRadiansPerDegree;
 
 physics::Goal followedSmoothly(physics::Goal goal, double lead) {
     const double away = lead - goal.angle;
@@ -21,26 +24,33 @@ physics::Goal followedSmoothly(physics::Goal goal, double lead) {
     return goal;
 }
 
-physics::Goal followedStraight(physics::Goal goal, double lead, int stepsLeft) {
-    const double away = lead - goal.angle;
-    if (std::fabs(away) < kArrivedRadians) return {lead, 0};
-    return {goal.angle, away / (stepsLeft * kStep)};
 }
 
+physics::Goal StraightWay::goalOnTheWayTo(double target, double stepsLeft) {
+    const double kRoundingRadians = 1e-9;
+    const double goalBefore = angle_ + behind_.angle;
+    const double away = target - angle_;
+    const double wanted = std::fabs(away) < kRoundingRadians ? 0 : away / (stepsLeft * kStep);
+    most_ = std::clamp(std::fabs(wanted), most_ - kForgetsSpeedEachStep, most_ + kMostSpeedUpEachStep);
+    behind_ = followedSmoothly(behind_, 0);
+    const double speed = std::clamp(wanted, -most_, most_) + behind_.speed;
+    angle_ += wanted * kStep;
+    behind_.angle += (speed - wanted) * kStep;
+    return {goalBefore, speed};
 }
 
 void LeadPace::beforeStep(const std::vector<double>& target, int stepsUntilNext) {
     ++stepsSinceTarget_;
     if (target == target_) {
-        stepsLeft_ = std::max(stepsLeft_ - 1, 1);
+        stepsLeft_ = std::max(stepsLeft_ - 1, 1.0);
         return;
     }
     const int waited = target_.empty() ? 0 : stepsSinceTarget_ - stepsUntilNext_;
     latestWaits_[targets_++ % latestWaits_.size()] = waited <= kLongestWaitSteps ? std::max(waited, 0) : 0;
     std::array<int, 2> longestWaits{};
     std::partial_sort_copy(latestWaits_.begin(), latestWaits_.end(), longestWaits.begin(), longestWaits.end(), std::greater<>());
-    const int waitThatCameTwice = longestWaits[1];
-    usualWait_ = std::max(waitThatCameTwice, usualWait_ - 1);
+    const double waitThatCameTwice = longestWaits[1], madeUp = stepsSinceTarget_ / static_cast<double>(kStepsToMakeUpAStep);
+    usualWait_ = std::max(waitThatCameTwice, usualWait_ - madeUp);
     target_ = target;
     stepsSinceTarget_ = 0;
     stepsUntilNext_ = std::max(stepsUntilNext, 1);
@@ -48,7 +58,7 @@ void LeadPace::beforeStep(const std::vector<double>& target, int stepsUntilNext)
 }
 
 LedArm::LedArm(ArmInWorld arm, const physics::Pose& placed, const std::vector<double>& joints)
-    : arm_(std::move(arm)), placed_(placed), jointsAtStart_(joints), motorLoadShares_(joints.size()) {
+    : arm_(std::move(arm)), placed_(placed), jointsAtStart_(joints), ways_(joints.size()), motorLoadShares_(joints.size()) {
     for (double angle : joints) goals_.push_back({angle, 0});
 }
 
@@ -84,6 +94,7 @@ void LedArm::putUntouchedJawBackOnPath(physics::World& world) {
 
 void LedArm::beginAiming(const std::vector<double>& motorGoals) {
     for (size_t joint = 0; joint < goals_.size(); ++joint) goals_[joint] = {motorGoals[joint], 0};
+    wentStraight_ = false;
 }
 
 void LedArm::beforeStep(physics::World& world, const ArmLead& lead) {
@@ -92,6 +103,8 @@ void LedArm::beforeStep(physics::World& world, const ArmLead& lead) {
     if (isOnPath_) putUntouchedJawBackOnPath(world);
     const bool goesStraight = !isOnPath_ && lead.stepsUntilNext;
     if (goesStraight) pace_.beforeStep(lead.joints, *lead.stepsUntilNext);
+    const bool beginsToGoStraight = goesStraight && !wentStraight_;
+    wentStraight_ = goesStraight;
     bool leadJumped = false;
     for (size_t joint = 0; joint < jointsAtStart_.size(); ++joint) {
         const bool mayMoveThatFast = isOnPath_ && isJaw(joint);
@@ -106,7 +119,8 @@ void LedArm::beforeStep(physics::World& world, const ArmLead& lead) {
             goal = {lead.joints[joint], 0};
             world.putAt(hinge, goal.angle);
         }
-        goal = goesStraight ? followedStraight(goal, lead.joints[joint], pace_.stepsLeft()) : followedSmoothly(goal, lead.joints[joint]);
+        if (beginsToGoStraight || leadJumped) ways_[joint] = StraightWay(goal.angle);
+        goal = goesStraight ? ways_[joint].goalOnTheWayTo(lead.joints[joint], pace_.stepsLeft()) : followedSmoothly(goal, lead.joints[joint]);
         world.setGoal(hinge, goal);
         goal.angle += goal.speed * kStep;
         if (!isOnPath_) motorLoadShares_[joint] += (std::fabs(world.drive(hinge)) - motorLoadShares_[joint]) * kStep / kReadableLoadSeconds;

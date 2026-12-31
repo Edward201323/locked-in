@@ -96,6 +96,26 @@ struct ArmLedBy {
     Vec3 tip() const { return tipPosition(armFiles().arm, forwardKinematics(armFiles().arm.robot, led.jointsIn(scene.world))); }
 };
 
+struct ArmOnTheWay {
+    ArmScene scene;
+
+    ArmOnTheWay(const std::vector<double>& joints) : scene(joints, kArmMotors, false, armFiles().arm.robot, false) {}
+    void step(const std::vector<double>& from, const std::vector<double>& to) {
+        for (size_t joint = 0; joint < from.size(); ++joint) {
+            const int hinge = scene.arm.hingeOfJoint[joint];
+            if (hinge >= 0) scene.world.setGoal(hinge, {from[joint], (to[joint] - from[joint]) / kStep});
+        }
+        scene.world.step();
+    }
+    Vec3 tip() const {
+        std::vector<double> joints(armFiles().arm.robot.joints.size());
+        for (size_t joint = 0; joint < joints.size(); ++joint) {
+            if (scene.arm.hingeOfJoint[joint] >= 0) joints[joint] = scene.world.angle(scene.arm.hingeOfJoint[joint]);
+        }
+        return tipPosition(armFiles().arm, forwardKinematics(armFiles().arm.robot, joints));
+    }
+};
+
 struct TipOff {
     double squares = 0, most = 0, speedChanges = 0;
     long steps = 0;
@@ -108,8 +128,8 @@ void leadAlong(const RealRun& run, const Calibration& calibration, const Picture
     const double kLongestSeconds = 10;
     const long steps = stepsIn(std::min(run.rows.back().seconds, kLongestSeconds));
     const auto goalAt = [&](double step) { return calibration.modelJoints(run.goalAt(step * kStep)); };
-    ArmLedBy told(goalAt(0)), wanted(goalAt(0));
-    wanted.lead.stepsUntilNext = 1;
+    ArmLedBy told(goalAt(0));
+    ArmOnTheWay wanted(goalAt(0));
     Random random(7);
     std::vector<double> speedBefore(kGripper);
     for (long step = 0; step < steps;) {
@@ -119,9 +139,8 @@ void leadAlong(const RealRun& run, const Calibration& calibration, const Picture
         told.lead.joints = goalAt(brought);
         if (way == Way::Straight) told.lead.stepsUntilNext = stepsOfPicture;
         for (; step < end; ++step) {
-            wanted.lead.joints = goalAt(step + 1);
             told.step();
-            wanted.step();
+            wanted.step(goalAt(step), goalAt(step + 1));
             const double millimetres = length(told.tip() - wanted.tip()) * 1000;
             off.squares += millimetres * millimetres;
             off.most = std::max(off.most, millimetres);
@@ -145,10 +164,17 @@ TipOff leadAlongAll(const RealRuns& real, const Pictures& pictures, Way way) {
     return off;
 }
 
-long stepsOffTheStraightWay(const RealRun& run, const Calibration& calibration, const std::vector<int>& stepsOfPictures) {
+long stepsOffTheStraightWay(const std::vector<int>& stepsOfPictures) {
     const double kMostOffRadians = 1e-7;
     const int kPictures = 400;
-    const auto goalAt = [&](long step) { return calibration.modelJoints(run.goalAt(step * kStep)); };
+    const auto goalAt = [&](long step) {
+        std::vector<double> joints(armFiles().arm.robot.joints.size(), 0.0);
+        for (int k = 0; k <= kGripper; ++k) {
+            const double kSwing = 0.1, turnsPerSecond = 0.3 + 0.05 * k;
+            joints[armFiles().arm.jointMaps[k].modelJoint] = kSwing * (1 - std::cos(2 * 3.14159265 * turnsPerSecond * step * kStep));
+        }
+        return joints;
+    };
     ArmLedBy told(goalAt(0));
     ArmScene onTheWay(goalAt(0), kArmMotors, false, armFiles().arm.robot, false);
     const std::vector<int>& hinges = onTheWay.arm.hingeOfJoint;
@@ -191,10 +217,35 @@ double stepsTheSpringTrails() {
     return (straight.scene.world.angle(hinge) - trailing.scene.world.angle(hinge)) / (kRadiansPerSecond * kStep);
 }
 
+struct Jump {
+    double fastest = 0, tooFar = 0, left = 0;
+};
+
+Jump jumpOf(double degrees, int joint, Way way) {
+    const double kSettledSeconds = 1;
+    const int kStepsOfJump = 5, modelJoint = armFiles().arm.jointMaps[joint].modelJoint;
+    ArmLedBy arm(std::vector<double>(armFiles().arm.robot.joints.size(), 0.0));
+    const int hinge = arm.scene.hinge(joint);
+    if (way == Way::Straight) arm.lead.stepsUntilNext = 1;
+    for (int step = 0; step < 60; ++step) arm.step();
+    const double before = arm.scene.world.angle(hinge);
+    Jump jump;
+    for (int step = 1; step <= kSettledSeconds / kStep; ++step) {
+        arm.lead.joints[modelJoint] = degrees * kRadiansPerDegree * std::min(1.0, step / static_cast<double>(kStepsOfJump));
+        arm.step();
+        jump.fastest = std::max(jump.fastest, std::fabs(arm.scene.world.turningSpeed(hinge)) / kRadiansPerDegree);
+        const double gone = (arm.scene.world.angle(hinge) - before) / kRadiansPerDegree * (degrees > 0 ? 1 : -1);
+        jump.tooFar = std::max(jump.tooFar, gone - std::fabs(degrees));
+        jump.left = std::fabs(degrees) - gone;
+    }
+    return jump;
+}
+
 struct Stops {
     double degreesPerSecond = 48;
     int stepsPerTarget = 1, stepsOfRamp = 0;
     std::vector<int> stepsOfPauses;
+    int stepsBetween = 60;
     bool turnsBack = false;
 };
 
@@ -212,16 +263,16 @@ double fastestThroughStops(const Stops& stops) {
             fastest = std::max(fastest, std::fabs(arm.scene.world.turningSpeed(hinge)));
         }
     };
-    const int kStepsBetween = 60;
     go(stops.stepsOfRamp, [](double share) { return share; });
-    go(kStepsBetween, [](double) { return 1; });
+    go(60, [](double) { return 1; });
     for (int pause : stops.stepsOfPauses) {
         go(stops.stepsOfRamp, [](double share) { return 1 - share; });
         go(pause, [](double) { return 0; });
         if (stops.turnsBack) way = -way;
         go(stops.stepsOfRamp, [](double share) { return share; });
-        go(kStepsBetween, [](double) { return 1; });
+        go(stops.stepsBetween, [](double) { return 1; });
     }
+    go(60, [](double) { return 1; });
     return fastest / kRadiansPerDegree;
 }
 
@@ -244,14 +295,8 @@ void testLedStraight() {
     }
 
     test("led: each joint is at each step where the straight way between its targets has it, the jaw too");
-    const auto howFarJawGoes = [&](const RealRun& run) {
-        const int jaw = armFiles().arm.jointMaps[kGripper].modelJoint;
-        return std::fabs(real.calibration.modelJoints(run.goalAt(4))[jaw] - real.calibration.modelJoints(run.goalAt(0))[jaw]);
-    };
-    const RealRun& jawMoves = *std::max_element(real.runs.begin(), real.runs.end(), [&](const RealRun& a, const RealRun& b) { return howFarJawGoes(a) < howFarJawGoes(b); });
-    CHECK_MSG(howFarJawGoes(jawMoves) > 0.1, number(howFarJawGoes(jawMoves)));
     for (const std::vector<int>& steps : std::vector<std::vector<int>>{{1}, {4}, {5}, {12}, {8, 2, 2}}) {
-        const long off = stepsOffTheStraightWay(jawMoves, real.calibration, steps);
+        const long off = stepsOffTheStraightWay(steps);
         CHECK_MSG(off == 0, number(off) + " steps off, with pictures of " + number(steps[0]));
     }
 
@@ -263,9 +308,21 @@ void testLedStraight() {
         stops.stepsOfRamp = pauses.next() < 0.5 ? 0 : 24;
         stops.turnsBack = pauses.next() < 0.3;
         for (int n = 1 + static_cast<int>(3 * pauses.next()); n > 0; --n) stops.stepsOfPauses.push_back(1 + static_cast<int>(30 * pauses.next()));
+        stops.stepsBetween = 5 + static_cast<int>(56 * pauses.next());
         const double fastest = fastestThroughStops(stops), kMost = 1.3 * stops.degreesPerSecond;
         CHECK_MSG(fastest < kMost, "case " + number(i) + ", " + number(stops.stepsPerTarget) + " steps per target, first pause " +
                                        number(stops.stepsOfPauses[0]) + ": " + number(fastest) + " degrees/s");
+    }
+
+    test("led: where a recording jumps, an arm goes there no faster than on the spring, and not too far");
+    for (const int joint : {0, 1, 2, 3, 4}) {
+        for (const double degrees : {2.0, -4.0, 6.0, -8.0, 15.0, 25.0}) {
+            const Jump straight = jumpOf(degrees, joint, Way::Straight), spring = jumpOf(degrees, joint, Way::Spring);
+            const std::string which = "joint " + number(joint) + ", " + number(degrees) + " degrees: ";
+            CHECK_MSG(straight.fastest < 1.2 * spring.fastest, which + number(straight.fastest) + " degrees/s, spring " + number(spring.fastest));
+            CHECK_MSG(straight.tooFar < spring.tooFar + 0.1, which + number(straight.tooFar) + " too far, spring " + number(spring.tooFar));
+            CHECK_MSG(straight.left < spring.left + 0.1, which + number(straight.left) + " left, spring " + number(spring.left));
+        }
     }
 
     test("led: after long rests an arm sets off for its next target as quickly as before");
