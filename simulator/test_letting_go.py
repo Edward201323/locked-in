@@ -103,13 +103,13 @@ def brings_it_there(check, root, port):
 def says_why_not(check, root, port):
     wall = part_xml("wall", "box", (0.02, 0.10, 0.26), (0.24, 0.10, TABLE_TOP_METRES), anchored=True)
     post = part_xml("post", "box", (0.04, 0.04, 0.06), (0.2, -0.1, TABLE_TOP_METRES), anchored=True)
-    rail = part_xml("rail", "box", (0.03, 0.10, 0.02), (0.145, 0.13, TABLE_TOP_METRES), anchored=True)
-    kerb = part_xml("kerb", "box", (0.03, 0.10, 0.02), (0.200, 0.13, TABLE_TOP_METRES), anchored=True)
-    folder, opened = begin_world(root, "red", [block_xml("a", 0.18, 0.0), wall, post, rail, kerb])
+    left = part_xml("left", "box", (0.04, 0.04, 0.06), (0.1395, 0.102, TABLE_TOP_METRES), anchored=True)
+    right = part_xml("right", "box", (0.04, 0.04, 0.06), (0.2005, 0.138, TABLE_TOP_METRES), anchored=True)
+    folder, opened = begin_world(root, "red", [block_xml("a", 0.18, 0.0), wall, post, left, right])
     red = {
         "too far": ((34, -18, TABLE_TOP_CM), "That is out of reach for SO-101."),
         "on the arm": ((2, 0, TABLE_TOP_CM), "a does not fit there: SO-101 is in the way."),
-        "between two things": ((17.2, 13, TABLE_TOP_CM), "a does not fit there: rail is in the way."),
+        "between two things": ((17, 12, TABLE_TOP_CM), "a does not fit there: right is in the way."),
         "behind the wall": ((29, 10, TABLE_TOP_CM), "SO-101 has no room there: wall is in the way."),
     }
     run = simulate(folder, port, [
