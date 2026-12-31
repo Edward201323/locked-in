@@ -81,7 +81,7 @@ double farthest(const std::vector<physics::Placed>& pieces, Vec3 direction) {
 }
 
 bool isHeldByCurvedSides(const std::vector<physics::Placed>& thing, Vec3 across, double wideMetres) {
-    const double kTurn = 10 * kRadiansPerDegree, kMostWiderMetres = 0.002;
+    const double kTurn = 10 * kRadiansPerDegree, kMostWiderMetres = 0.005;
     const Vec3 along{-across.y, across.x, 0};
     const auto wideAt = [&](double turn) {
         const Vec3 direction = across * std::cos(turn) + along * std::sin(turn);

@@ -425,9 +425,11 @@ double hardestMotorOfArm(const ScenePhysics& physics, const Arm& arm) {
 
 double lowestPointOf(const Part& thing, const Mat4& at) {
     const Vec3 half = thing.sizeMetres * 0.5;
+    const Vec3 down{half.x * at.at(2, 0), half.y * at.at(2, 1), half.z * at.at(2, 2)};
+    if (thing.shape == PartShape::Ball) return at.at(2, 3) - length(down);
     const bool isRound = thing.shape == PartShape::Cup || thing.shape == PartShape::Cylinder;
-    const double aside = isRound ? half.x * std::hypot(at.at(2, 0), at.at(2, 1)) : half.x * std::fabs(at.at(2, 0)) + half.y * std::fabs(at.at(2, 1));
-    return at.at(2, 3) - aside - half.z * std::fabs(at.at(2, 2));
+    const double aside = isRound ? std::hypot(down.x, down.y) : std::fabs(down.x) + std::fabs(down.y);
+    return at.at(2, 3) - aside - std::fabs(down.z);
 }
 
 Carried liftCarryAndPutDown(const Part& thing, const std::vector<Part>& inIt = {}) {
@@ -731,7 +733,7 @@ void testGrabOfCups() {
     for (const double width : {0.03725, 0.038, 0.05}) {
         cube.sizeMetres = {width, width, width};
         const Carried heavy = liftCarryAndPutDown(cube);
-        CHECK_MSG(heavy.isRefused && heavy.said == "is too heavy for this grip.", heavy.said);
+        CHECK_MSG(heavy.isRefused && heavy.said == "is too heavy for this grip.", std::to_string(width) + ": " + heavy.said);
     }
     Part smooth = cube;
     smooth.sizeMetres = {0.059, 0.059, 0.03};
@@ -742,7 +744,7 @@ void testGrabOfCups() {
         CHECK_MSG(slips.isRefused && slips.said == "is too slippery to hold.", slips.said);
     }
 
-    test("grab: heavy metal things with a curved side are carried, also if they aren't exactly round");
+    test("grab: heavy metal things with a curved side are carried, also if they aren't round");
     struct Curved {
         PartShape shape;
         Vec3 size;
@@ -750,7 +752,7 @@ void testGrabOfCups() {
     const Curved kCurved[] = {
         {PartShape::Cylinder, {0.044, 0.044, 0.027}}, {PartShape::Cylinder, {0.048, 0.048, 0.023}},
         {PartShape::Cylinder, {0.048, 0.048, 0.025}}, {PartShape::Cylinder, {0.046, 0.047, 0.025}},
-        {PartShape::Cylinder, {0.044, 0.050, 0.023}}, {PartShape::Ball, {0.045, 0.045, 0.044}},
+        {PartShape::Cylinder, {0.044, 0.050, 0.025}}, {PartShape::Cylinder, {0.036, 0.095, 0.020}}, {PartShape::Ball, {0.045, 0.045, 0.044}},
     };
     for (const Curved& curved : kCurved) {
         for (const double bearing : {-75.0, -25.0, 25.0, 75.0}) {
