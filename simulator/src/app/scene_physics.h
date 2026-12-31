@@ -1,6 +1,8 @@
 #pragma once
 
+#include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -43,6 +45,8 @@ SceneBodies bodiesOf(const SceneLayout& placed, const std::vector<double>& armJo
 struct Grabbing {
     Grab grab;
     int thing = 0;
+    std::shared_ptr<const RobotModel> robot;
+    std::vector<double> ledTo;
 };
 
 Part standingAt(const physics::Pose& place, const Part& part, double floorZ);
@@ -79,7 +83,8 @@ public:
     std::string grab(const Part& robot, int thing, const Arm& arm, Grab::SelfDepth selfDepth);
     std::string letGo(int robot);
     std::optional<GrabPlace> lookAtPlace(int robot, const PlaceWish& wish, bool isQuick) const;
-    std::optional<GrabPlace> putAt(int robot, const PlaceWish& wish);
+    std::function<GrabPlace()> checkOfPlace(int robot, const PlaceWish& wish, Grab::SelfDepth selfDepth) const;
+    void putAt(int robot, const GrabPlace& place);
     std::optional<physics::Pose> thingInGripper(int robot) const;
     std::optional<int> partOfBody(int body) const;
     void stopGrabbing(int robot);
@@ -135,7 +140,6 @@ private:
     std::vector<double> jointsAtStart(int part, const std::vector<double>& usual) const;
     Mat4 placeOfBody(int body) const;
     void noteWhoTippedOver();
-    void refuseToStandOnRobots(GrabPlace& place) const;
     std::optional<GrabScene> grabScene(int robot, int thing) const;
     void stepGrabs();
     ArmLead leadOf(int part, const SceneRobot& robot) const;

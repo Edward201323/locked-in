@@ -20,6 +20,16 @@ bool isSameAngle(double a, double b) {
     return std::fabs(a - b) < kSameRadians;
 }
 
+bool standsWhereItWasLeft(const Grabbing& grabbing, const std::optional<std::vector<double>>& joints) {
+    const std::vector<double>& left = grabbing.ledTo;
+    return joints && joints->size() == left.size() && std::equal(left.begin(), left.end(), joints->begin(), isSameAngle);
+}
+
+void refuseToStandOnRobots(GrabPlace& place, const std::vector<BodyOwner>& owners) {
+    const bool isOnRobot = place.why == GrabPlace::Why::Nothing && place.body >= 0 && owners[place.body].kind == BodyOwner::Kind::Robot;
+    if (isOnRobot) place.why = GrabPlace::Why::OnTheArm;
+}
+
 Vec3 stretchedBy(Vec3 stretch, Vec3 at) { return {at.x * stretch.x, at.y * stretch.y, at.z * stretch.z}; }
 
 class SharedStlShapes {
@@ -364,7 +374,7 @@ std::string ScenePhysics::grab(const Part& robot, int thing, const Arm& arm, Gra
     if (!scene) return "can't be moved.";
     if (jobs.isPlaying(robot.id)) return "has to wait: " + robot.name + " plays " + robot.job.recording + ".";
     const std::vector<double> joints = leadOf(robot.id, run_->robots.at(robot.id)).joints;
-    Grabbing grabbing{Grab(arm, robot.robot->armPieces.get(), std::move(selfDepth)), thing};
+    Grabbing grabbing{Grab(arm, robot.robot->armPieces.get(), std::move(selfDepth)), thing, robot.robot, joints};
     const std::string why = grabbing.grab.take(*scene, joints);
     if (!why.empty()) return why;
     grabs_.erase(robot.id);
@@ -391,25 +401,34 @@ std::optional<int> ScenePhysics::partOfBody(int body) const {
     return run_->ownerOfBody[body].partId;
 }
 
-void ScenePhysics::refuseToStandOnRobots(GrabPlace& place) const {
-    const bool isOnRobot = place.why == GrabPlace::Why::Nothing && place.body >= 0 && run_->ownerOfBody[place.body].kind == BodyOwner::Kind::Robot;
-    if (isOnRobot) place.why = GrabPlace::Why::OnTheArm;
-}
-
 std::optional<GrabPlace> ScenePhysics::lookAtPlace(int robot, const PlaceWish& wish, bool isQuick) const {
     const Grabbing* const grabbing = grabbingOf(robot);
     const std::optional<GrabScene> scene = grabbing ? grabScene(robot, grabbing->thing) : std::nullopt;
     if (!scene) return std::nullopt;
     GrabPlace place = grabbing->grab.lookAtPlace(*scene, leadOf(robot, run_->robots.at(robot)).joints, wish, isQuick);
-    refuseToStandOnRobots(place);
+    refuseToStandOnRobots(place, run_->ownerOfBody);
     return place;
 }
 
-std::optional<GrabPlace> ScenePhysics::putAt(int robot, const PlaceWish& wish) {
-    const std::optional<GrabPlace> place = lookAtPlace(robot, wish, false);
-    if (!place || place->why != GrabPlace::Why::Nothing) return place;
-    Grabbing& grabbing = grabs_.at(robot);
-    return grabbing.grab.putAt(*grabScene(robot, grabbing.thing), leadOf(robot, run_->robots.at(robot)).joints, wish);
+std::function<GrabPlace()> ScenePhysics::checkOfPlace(int robot, const PlaceWish& wish, Grab::SelfDepth selfDepth) const {
+    const Grabbing* const grabbing = grabbingOf(robot);
+    const std::optional<GrabScene> scene = grabbing ? grabScene(robot, grabbing->thing) : std::nullopt;
+    if (!scene) return {};
+    Grabbing own = *grabbing;
+    own.grab.measureSelfDepthWith(std::move(selfDepth));
+    return [own = std::move(own), wish, world = scene->world, arm = scene->arm, body = scene->thing, owners = run_->ownerOfBody,
+            joints = leadOf(robot, run_->robots.at(robot)).joints] {
+        GrabPlace place = own.grab.lookAtPlace({world, arm, body}, joints, wish, false);
+        refuseToStandOnRobots(place, owners);
+        return place;
+    };
+}
+
+void ScenePhysics::putAt(int robot, const GrabPlace& place) {
+    const auto grabbing = grabs_.find(robot);
+    if (grabbing == grabs_.end()) return;
+    const std::optional<GrabScene> scene = grabScene(robot, grabbing->second.thing);
+    if (scene) grabbing->second.grab.putAt(*scene, leadOf(robot, run_->robots.at(robot)).joints, place);
 }
 
 void ScenePhysics::stopGrabbing(int robot) {
@@ -427,7 +446,9 @@ void ScenePhysics::stepGrabs() {
     for (auto each = grabs_.begin(); each != grabs_.end();) each = jobs.isLed(each->first) ? std::next(each) : grabs_.erase(each);
     for (auto& [robot, grabbing] : grabs_) {
         if (const std::optional<GrabScene> scene = grabScene(robot, grabbing.thing)) grabbing.grab.step(*scene);
-        if (grabbing.grab.isMoving()) jobs.lead(robot, grabbing.grab.joints());
+        if (!grabbing.grab.isMoving()) continue;
+        grabbing.ledTo = grabbing.grab.joints();
+        jobs.lead(robot, grabbing.ledTo);
     }
 }
 
@@ -513,6 +534,7 @@ MadeBy ScenePhysics::makerOfLead(int part, const SceneRobot& robot) const {
     const Grabbing* const grabbing = grabbingOf(part);
     if (grabbing && grabbing->grab.isMoving()) return MadeBy::Grab;
     if (jobs.isPlaying(part)) return MadeBy::Recording;
+    if (grabbing && standsWhereItWasLeft(*grabbing, jobs.jointsOf(part))) return MadeBy::Grab;
     if (jobs.isLed(part)) return MadeBy::Sliders;
     return robot.leadAsPlaced || again_ ? MadeBy::Nothing : followerIsLedBy;
 }

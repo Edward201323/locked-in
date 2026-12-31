@@ -315,7 +315,7 @@ private:
     MenuState menu_;
     ScenePhysics physics_;
     TouchesShown touches_;
-    SeeThrough seeThrough_;
+    SeeThrough seeThrough_, markedPlaces_;
     TippingNews tippingNews_;
     SceneEditor editor_;
     ArmInHand hand_;
@@ -524,7 +524,7 @@ void RunningWindow::useMouseAndKeysInView(Frame& frame) {
 
 void RunningWindow::placeOrPickInView(const Frame& frame, CanBePicked usable, const ViewOfScene& view) {
     const Pointer& pointer = frame.pointer;
-    const bool mayPlace = scenePageIsShown(menu_) && std::exchange(sectionBefore_, menu_.section) == menu_.section;
+    const bool mayPlace = scenePageIsShown(menu_) && !isQuestion(currentTask(menu_, session_)) && std::exchange(sectionBefore_, menu_.section) == menu_.section;
     if (!mayPlace || editor_.cannotChange()) editor_.letGoOfPartToPlace();
     if (!mayPlace || editor_.partToPlace()) grabber_.giveUpChoosing();
     const bool isInView = usable == CanBePicked::All && !frame.pointerOnMenu && pointer.x < frame.view.width;
@@ -641,18 +641,23 @@ void RunningWindow::renderPicture(Frame& frame, const Viewpoint& from, const Sce
 void RunningWindow::drawPartToPlace(const Frame& frame, const SceneView& scene) {
     const std::optional<PartToPlace>& held = editor_.partToPlace();
     using Looks = SeeThrough::Looks;
-    const std::optional<ChosenPlace> chosen = grabber_.placeToShow();
+    const std::optional<ChosenPlace>& chosen = grabber_.choosing().place();
     const Looks looks = !chosen || !chosen->isFree ? Looks::DoesNotFit : chosen->isChecked ? Looks::Fits : Looks::MayFit;
     if (held && held->pointedAt && !camera_.looksFromWrist()) {
-        seeThrough_.show(held->part, held->fits() ? Looks::Fits : Looks::DoesNotFit, sceneItems_, armOnScreen_.modelJoints, renderer_.meshes());
+        seeThrough_.show({held->part}, held->fits() ? Looks::Fits : Looks::DoesNotFit, sceneItems_, armOnScreen_.modelJoints, renderer_.meshes());
     } else if (chosen && !camera_.looksFromWrist()) {
-        seeThrough_.show(chosen->thing, looks, sceneItems_, armOnScreen_.modelJoints, renderer_.meshes());
+        seeThrough_.show({chosen->thing}, looks, sceneItems_, armOnScreen_.modelJoints, renderer_.meshes());
     } else if (frame.ballIsInWristView) {
         seeThrough_.showBall(sceneItems_.targetMarker);
     } else {
         seeThrough_.showNothing();
     }
-    seeThrough_.draw(viewWidthPixelsOf(frame), frame.pixels.height, scene, drawItems_, renderer_.meshes());
+    const std::vector<Part> marked = camera_.looksFromWrist() ? std::vector<Part>{} : grabber_.marked();
+    if (marked.empty()) markedPlaces_.showNothing();
+    if (!marked.empty()) markedPlaces_.show(marked, Looks::Fits, sceneItems_, armOnScreen_.modelJoints, renderer_.meshes());
+    for (SeeThrough* const each : {&markedPlaces_, &seeThrough_}) {
+        each->draw(viewWidthPixelsOf(frame), frame.pixels.height, scene, drawItems_, renderer_.meshes());
+    }
 }
 
 void RunningWindow::followSession(const Frame& frame) {

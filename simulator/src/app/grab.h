@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <deque>
 #include <functional>
 #include <optional>
@@ -20,7 +21,7 @@ struct GrabScene {
 
 struct PlaceWish {
     Vec3 at;
-    std::optional<int> quarterTurns;
+    std::optional<double> heading;
 };
 
 struct GrabPlace {
@@ -29,6 +30,9 @@ struct GrabPlace {
     Vec3 across;
     Why why = Why::Nothing;
     int body = -1;
+    std::vector<std::vector<double>> way;
+
+    double heading() const { return std::atan2(across.y, across.x); }
 };
 
 class Grab {
@@ -41,7 +45,8 @@ public:
     std::string take(const GrabScene& scene, const std::vector<double>& joints);
     std::string letGo(const GrabScene& scene, const std::vector<double>& joints);
     GrabPlace lookAtPlace(const GrabScene& scene, const std::vector<double>& joints, const PlaceWish& wish, bool isQuick) const;
-    GrabPlace putAt(const GrabScene& scene, const std::vector<double>& joints, const PlaceWish& wish);
+    void putAt(const GrabScene& scene, const std::vector<double>& joints, const GrabPlace& place);
+    void measureSelfDepthWith(SelfDepth selfDepth) { selfDepth_ = std::move(selfDepth); }
     void step(const GrabScene& scene);
     void stop(const GrabScene& scene);
 
@@ -134,6 +139,7 @@ private:
     std::vector<Mat4> linksAt(const GrabScene& scene, const std::vector<double>& joints) const;
     physics::Pose gripperAt(const GrabScene& scene, const std::vector<double>& joints) const;
     Pieces armPieces(const GrabScene& scene, const std::vector<Mat4>& links, int onlyLink = -1) const;
+    Pieces piecesBehindGripper(const GrabScene& scene, const std::vector<Mat4>& links) const;
     int jawLink() const { return arm_.robot.joints[jaw_].child; }
     Pieces piecesOf(const GrabScene& scene, bool ofThing) const;
     Pieces piecesOf(const GrabScene& scene, const std::vector<int>& bodies, bool areWanted) const;
@@ -162,10 +168,7 @@ private:
     double metresUpInReach(const GrabScene& scene, std::vector<double> joints, Vec3 from, Vec3 across, double most) const;
     bool canLeave(const GrabScene& scene, const Hanging& held, std::vector<double> joints, Vec3 at, Vec3 across, const Pieces& standing) const;
     bool isThingFreeAbove(const Hanging& held, const Pieces& leaning, double height) const;
-    std::optional<std::vector<std::vector<double>>> wayToPlace(const GrabScene& scene, const Hanging& held, bool isQuick, Lifts& lifts,
-                                                               GrabPlace& place) const;
-    GrabPlace findPlace(const GrabScene& scene, const std::vector<double>& joints, const PlaceWish& wish, bool isQuick,
-                        std::vector<std::vector<double>>& way) const;
+    void findWay(const GrabScene& scene, const Hanging& held, bool isQuick, Lifts& lifts, GrabPlace& place) const;
     void standStill(const GrabScene& scene);
     void beginLowering(const GrabScene& scene);
     bool isWhereItWasPut(const GrabScene& scene) const;
@@ -190,7 +193,7 @@ private:
 
     const Arm& arm_;
     const ArmPieces& pieces_;
-    const SelfDepth selfDepth_;
+    SelfDepth selfDepth_;
     std::vector<IkJoint> chain_, mayBeTold_;
     int jaw_ = -1;
     IkJoint jawLimits_;

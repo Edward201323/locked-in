@@ -12,7 +12,7 @@ class SeeThrough {
 public:
     enum class Looks { Fits, MayFit, DoesNotFit };
 
-    void show(Part part, Looks looks, const SceneItems& scene, const std::vector<double>& followerJoints, MeshList& meshes);
+    void show(std::vector<Part> parts, Looks looks, const SceneItems& scene, const std::vector<double>& followerJoints, MeshList& meshes);
     void showBall(const DrawItem& marker);
     void showNothing() { items_.clear(); }
     void draw(int width, int height, const SceneView& from, const std::vector<DrawItem>& scene, const MeshList& meshes);

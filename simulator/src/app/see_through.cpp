@@ -44,12 +44,14 @@ void main() {
 
 }
 
-void SeeThrough::show(Part part, Looks looks, const SceneItems& scene, const std::vector<double>& followerJoints, MeshList& meshes) {
+void SeeThrough::show(std::vector<Part> parts, Looks looks, const SceneItems& scene, const std::vector<double>& followerJoints, MeshList& meshes) {
     static const ScenePhysics kNoPhysics;
-    if (part.followsArm) part.joints = followerJoints;
-    part.followsArm = false;
+    for (Part& part : parts) {
+        if (part.followsArm) part.joints = followerJoints;
+        part.followsArm = false;
+    }
     SceneLayout alone;
-    alone.parts = {part};
+    alone.parts = std::move(parts);
     alone.floorZ = scene.shown.floorZ;
     if (shown_.armParts.empty()) shown_.armParts = scene.armParts;
     followLayout(alone, kNoPhysics, meshes, shown_);

@@ -154,6 +154,16 @@ Grab::Pieces Grab::armPieces(const GrabScene& scene, const std::vector<Mat4>& li
     return placed;
 }
 
+Grab::Pieces Grab::piecesBehindGripper(const GrabScene& scene, const std::vector<Mat4>& links) const {
+    Pieces behind;
+    for (int link = 0; link < static_cast<int>(links.size()); ++link) {
+        if (link == arm_.gripperLink || link == jawLink()) continue;
+        const Pieces ofLink = armPieces(scene, links, link);
+        behind.insert(behind.end(), ofLink.begin(), ofLink.end());
+    }
+    return behind;
+}
+
 bool Grab::isOfArm(const GrabScene& scene, int body) const {
     const std::vector<int>& bodies = scene.arm.bodyOfLink;
     return std::find(bodies.begin(), bodies.end(), body) != bodies.end();
@@ -483,19 +493,19 @@ std::optional<std::vector<std::vector<double>>> Grab::wayTo(const GrabScene& sce
     const double kEvery = 2.5 * kRadiansPerDegree, kNearer = 0.0003;
     const physics::Pose hand = gripperAt(scene, from);
     struct Room {
-        double gap, selfDepth, fromBase = 1;
+        double gap, selfDepth, fromOwnArm = 1;
     };
     const auto roomAt = [&](const std::vector<double>& joints) {
         const std::vector<Mat4> links = linksAt(scene, joints);
         Pieces arm = armPieces(scene, links);
-        double gap = 1, fromBase = 1;
+        double gap = 1, fromOwnArm = 1;
         if (!holdsThing) gap = gapBetween(arm, free.thing, free.metres);
         if (holdsThing) {
             const Pieces along = moved(free.thing, physics::poseOf(links[arm_.gripperLink]) * inverseOf(hand));
-            if (free.ofBase) fromBase = gapBetween(along, *free.ofBase, free.metres);
+            if (free.ofBase) fromOwnArm = std::min(gapBetween(along, *free.ofBase, free.metres), gapBetween(along, piecesBehindGripper(scene, links), free.metres));
             arm.insert(arm.end(), along.begin(), along.end());
         }
-        return Room{std::min(gap, gapBetween(arm, free.others, free.metres)), selfDepth_(forwardKinematics(arm_.robot, joints)), fromBase};
+        return Room{std::min(gap, gapBetween(arm, free.others, free.metres)), selfDepth_(forwardKinematics(arm_.robot, joints)), fromOwnArm};
     };
     const auto isLegFree = [&](const std::vector<double>& start, const std::vector<double>& end) {
         double most = 0;
@@ -510,7 +520,7 @@ std::optional<std::vector<std::vector<double>>> Grab::wayTo(const GrabScene& sce
         for (int i = samples - 1; i >= 0; --i) {
             const Room now = roomAfter(i);
             if (after.gap < free.metres && after.gap < now.gap - kNearer) return false;
-            if (after.fromBase < free.metres && after.fromBase < now.fromBase - kNearer) return false;
+            if (after.fromOwnArm < free.metres && after.fromOwnArm < now.fromOwnArm - kNearer) return false;
             if (after.selfDepth > 0 && after.selfDepth > now.selfDepth + kNearer) return false;
             after = now;
         }

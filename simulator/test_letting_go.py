@@ -5,12 +5,18 @@ import math
 import sys
 
 from menu_state import controls
-from scene_files import TABLE_TOP_METRES, moved_parts, part_xml, physics_seconds, places
-from simulator_run import STUDIO_STYLE, chosen_scenarios, run_in_turns, simulate
+from pictures import png_pixels
+from scene_files import TABLE_TOP_METRES, open_and_wait, part_xml, physics_seconds, places, write_scene
+from simulator_run import STUDIO_STYLE, chosen_scenarios, make_folder, move_recordings_to_world, run_in_turns, simulate
+from test_arms import FOLDED_JOINTS, LARGE_TABLE_XML, ONE, REST_POSE, TWO, add_job, arms_xml, robot_xml
 from test_grab import PLAY, WAIT_UNTIL_HELD, WAIT_UNTIL_LET_GO, begin_world, block_xml, state_after
+from test_play_arm import ON_SCREEN_ONLY
+from test_recordings import RECORD_WORLD, STOP_AND_SAVE, recording_file, recording_page, sample_lines
+
+import play_on_arm
 
 TABLE_TOP_CM = TABLE_TOP_METRES * 100
-WAIT_UNTIL_CHECKED = "wait 0.3"
+WAIT_UNTIL_CHECKED = ["wait 0.1", "wait-for place_is_checked 1 5"]
 LOOK_FROM_HOME = ["key 1", "wait 0.1", "wait-for gliding 0 5"]
 CLICK = ["press-there", "wait 1.4"]
 POINT_AT_THE_SKY = ["point-at 20 20 100"]
@@ -32,7 +38,7 @@ def grab(name: str) -> list:
 
 
 def point_at(place: tuple, state: str) -> list:
-    return ["point-at {} {} {}".format(*place), WAIT_UNTIL_CHECKED, f"state {state}"]
+    return ["point-at {} {} {}".format(*place), *WAIT_UNTIL_CHECKED, f"state {state}"]
 
 
 def put_at(place: tuple, state: str) -> list:
@@ -118,7 +124,7 @@ def says_why_not(check, root, port):
             step for name, (place, _) in red.items()
             for step in (*point_at(place, name), f"shot {name}", *CLICK, f"state {name} clicked")
         ),
-        *POINT_AT_THE_SKY, WAIT_UNTIL_CHECKED, "state nowhere",
+        *POINT_AT_THE_SKY, *WAIT_UNTIL_CHECKED, "state nowhere",
         *point_at((23, -10, TABLE_TOP_CM), "touching the post"),
         "quit",
     ], STUDIO_STYLE)
@@ -144,11 +150,15 @@ def turns_and_ends_by_itself(check, root, port):
     folder, opened = begin_world(root, "turns", [long_block])
     place = (14, -13, TABLE_TOP_CM)
     run = simulate(folder, port, [
-        *opened, *PLAY, *grab("a"), "click-on Let go", *point_at(place, "as it is"), "shot as it is",
-        "key r", WAIT_UNTIL_CHECKED, "state turned", "shot turned", *CLICK, WAIT_UNTIL_LET_GO, "wait 0.5", "state down",
-        *grab("a"), "click-on Let go", *point_at(place, "before moving"), "click-on SO-101", "wait 0.1",
+        *opened, *PLAY, *grab("a"), "click-on Let go", *point_at((10.5, 5, TABLE_TOP_CM), "as shown"),
+        "key r", *WAIT_UNTIL_CHECKED, "state turned there",
+        *point_at((6, 16, TABLE_TOP_CM), "impossible"), "key r", *WAIT_UNTIL_CHECKED, "state possible", "key esc", "wait 0.1", "click-on a", "wait 0.1",
+        "click-on Let go", *point_at(place, "as it is"), "shot as it is",
+        "key r", *WAIT_UNTIL_CHECKED, "state turned", "shot turned", "key r", *WAIT_UNTIL_CHECKED, "state turned twice",
+        *["key r", *WAIT_UNTIL_CHECKED] * 3, "press-there", "wait-for grab carrying 5", WAIT_UNTIL_LET_GO, "wait 0.5", "state down",
+        *grab("a"), "click-on Let go", *point_at(GREEN, "before moving"), "click-on SO-101", "wait 0.1",
         "slide Shoulder pan 0.62", "wait 1", "state moved",
-        "click-on a", "wait 0.1", "click-on Let go", *point_at(place, "before opening"), "click-on SO-101", "wait 0.1",
+        "click-on a", "wait 0.1", "click-on Let go", *point_at(GREEN, "before opening"), "click-on SO-101", "wait 0.1",
         "slide Gripper 0.98", "wait 1.5", "state opened",
         "quit",
     ], STUDIO_STYLE)
@@ -156,20 +166,164 @@ def turns_and_ends_by_itself(check, root, port):
     before, after = ChosenPlace(run["as it is"]), ChosenPlace(run["turned"])
     apart = lambda a, b: abs((a - b + 90) % 180 - 90)
     check("R turns it by 90 degrees", (before.looks, after.looks) == ("free", "free") and abs(apart(before.turn, after.turn) - 90) < 1, (before, after))
+    twice = ChosenPlace(run["turned twice"])
+    check("... and once more turns it on", abs(math.remainder(twice.turn - before.turn, 360)) > 179, (before, twice))
     down = places(run["down"])["a"]
     stands_at = math.degrees(math.atan2(down.rows[1][0], down.rows[0][0]))
     check(
         "... and that is how it is put down",
         apart(stands_at, after.turn) < 5 and away_from(after.place, down) < 10 and down.lean_degrees() < 3, (stands_at, after, down),
     )
+    check(
+        "R turns on from what is shown, also where the arm first turned it by itself",
+        abs(math.remainder(ChosenPlace(run["turned there"]).turn - ChosenPlace(run["as shown"]).turn - 90, 360)) < 1,
+        (ChosenPlace(run["as shown"]), ChosenPlace(run["turned there"])),
+    )
+    possible, impossible = ChosenPlace(run["possible"]), ChosenPlace(run["impossible"])
+    check(
+        "a place that is only free with another turn says so",
+        (possible.looks, impossible.looks, impossible.why) == ("free", "red", "SO-101 can't put a down there turned like this."), (possible, impossible),
+    )
     for name, words in (("moved", "a was moved. Press \"Let go\" again to choose a place."), ("opened", "a fell out of the gripper.")):
-        state = run[name]
+        state, chose = run[name], ChosenPlace(run[f"before {name.replace('moved', 'moving').replace('opened', 'opening')}"])
+        check.equal(f"{name}: a place was shown before", chose.looks, "free")
         check(
             f"{name}: choosing ends, nothing of it stays, and it says so",
             (state["letting_go"], state["marked_place"], state["grab_at_work"], state["status"]) == ("", "", "0", words),
             (state["letting_go"], state["marked_place"], state["grab_at_work"], state["status"]),
         )
     state_after(check, run)
+
+
+def slips_and_does_not_stay(check, root, port):
+    ball = part_xml("ball", "ball", (0.03,) * 3, (0.20, 0.10, TABLE_TOP_METRES))
+    folder, opened = begin_world(root, "slips", [block_xml("a", 0.18, 0.0), ball])
+    onto_the_ball = (20, 10, TABLE_TOP_CM + 3)
+    run = simulate(folder, port, [
+        *opened, *PLAY, *grab("a"), "click-on SO-101", "wait 0.1", "slide Shoulder lift 0.515", "wait 2",
+        "click-on a", "wait 0.1", "click-on Let go", *point_at(onto_the_ball, "before"),
+        "click-on SO-101", "wait 0.1", "slide Shoulder lift 0.57", "wait 1.5", "state pressed down",
+        "slide Shoulder lift 0.4", "wait 1.5", "click-on a", "wait 0.1",
+        "click-on Let go", *point_at(onto_the_ball, "on the ball"), "press-there", "wait-for grab carrying 5",
+        WAIT_UNTIL_LET_GO, "wait 0.3", "state rolled off",
+        "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    pressed, off = run["pressed down"], run["rolled off"]
+    check.equal("a place is shown", ChosenPlace(run["before"]).looks, "free")
+    check(
+        "pressed onto the table, the thing slips in the gripper: choosing ends and it says so",
+        (pressed["letting_go"], pressed["grab"], pressed["status"])
+        == ("", "holding", "a slipped in the gripper. Press \"Let go\" again to choose a place."),
+        (pressed["letting_go"], pressed["grab"], pressed["status"]),
+    )
+    check(
+        "a block that rolled off a ball is not said to be put down",
+        (off["status"], places(off)["a"].z < places(run["on the ball"])["a"].z) == ("a did not stay where SO-101 put it down.", True),
+        off["status"],
+    )
+    state_after(check, run)
+
+
+def stays_off_the_real_arm(check, root, port):
+    folder, opened = begin_world(root, "off", [block_xml("a", 0.18, 0.0)])
+    record = [*RECORD_WORLD, "wait 0.8", *STOP_AND_SAVE]
+    run = simulate(folder, port, [
+        *opened, *PLAY, *grab("a"), "click-on Let go", *point_at(GREEN, "first"), "press-there", "wait-for grab carrying 5", "wait 1",
+        "click-on Stop grabbing", "wait 0.5", "state stopped", *record, *PLAY,
+        "click-on a", "wait 0.1", "click-on Let go", *point_at((17, -13, TABLE_TOP_CM), "again"), "press-there", "wait-for grab carrying 5", WAIT_UNTIL_LET_GO, "wait 0.5", "state delivered",
+        *record, *PLAY, "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.4", "wait 1", *record, "state end",
+        "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    check.equal("the arm holds after Stop, and has let go after the delivery", (run["stopped"]["grab"], run["delivered"]["grab"]), ("holding", "nothing"))
+    taken = [recording_file(folder, f"take-0{n}") for n in (1, 2, 3)]
+    for_the_arm = [(len(sample_lines(file.read_text())) > 0, play_on_arm.may_move_arm(file)) for file in taken]
+    check(
+        "after Stop and after the delivery a recording of the arm that Grab has moved has nothing for the real arm, and one has again once the sliders move it",
+        for_the_arm == [(False, False), (False, False), (True, True)], for_the_arm,
+    )
+    state_after(check, run)
+
+
+def ends_with_what_else_is_done(check, root, port):
+    folder, opened = begin_world(root, "else", [block_xml("a", 0.18, 0.0), block_xml("b", 0.1, 0.17)])
+    choose = lambda state: ["click-on a", "wait 0.1", "click-on Let go", *point_at((17, -13, TABLE_TOP_CM), state)]
+    run = simulate(folder, port, [
+        *opened, *RECORD_WORLD, "wait 0.5", *STOP_AND_SAVE, "click-on Reset", "wait 0.2", *PLAY, *grab("a"),
+        *choose("before the question"), *recording_page("take-01"), "click-on Delete recording", "wait 0.2", "state question",
+        "key enter", "wait 0.5", "state deleted",
+        "click-on View", "click-on Home", "wait 0.2", *choose("before the wrist"), "click-on SO-101", "wait 0.1", "slide Wrist roll 0.64", "wait 1", "state wrist",
+        *choose("before the other"), "click-on b", "wait 0.1", "click-on Grab", "wait 0.1", "state refused", *point_at(RED, "red"),
+        "key esc", "wait 0.1", "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    for name in ("question", "wrist", "other"): check.equal(f"a place is shown before the {name}", ChosenPlace(run[f"before the {name}"]).looks, "free")
+    check("Enter in a question answers only that", (run["question"]["letting_go"], run["deleted"]["grab"], run["deleted"]["recordings"]) == ("", "holding", ""), (run["question"]["letting_go"], run["deleted"]["grab"], run["deleted"]["recordings"]))
+    check.equal("turned by the wrist, the thing was moved", (run["wrist"]["letting_go"], run["wrist"]["status"]), ("", "a was moved. Press \"Let go\" again to choose a place."))
+    check.equal("the reason for a red place is said, whatever was said before", run["red"]["status"], "That is out of reach for SO-101.")
+
+
+def another_arm_is_chosen(check, root, port):
+    folder, opened = begin_world(root, "arms", [], usual=(block_xml("a", 0.18, 0.0), *arms_xml({ONE: (), TWO: ("sliders",)}), LARGE_TABLE_XML))
+    run = simulate(folder, port, [
+        *opened, *PLAY, *grab("a"), "click-on Let go", *point_at(GREEN, "choosing"), f"click-on {TWO}", "wait 0.2", "point-at {} {} {}".format(*GREEN), "wait 0.3", "state other",
+        *CLICK, "state clicked", "click-on a", "wait 0.1", f"click-on {ONE}", "wait 0.1", "click-on a", "wait 0.1", "click-on Let go", *point_at(GREEN, "again"),
+        "press-there", "wait-for grab carrying 5", f"click-on {TWO}", "wait 0.2", "state carried", "wait 0.2",
+        "click-on Toolbox", "wait 0.1", "click-on Box", "wait 0.2", "point-at 15 -15 3.03", "wait 0.2", "state both", "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    check.equal("a place is shown", ChosenPlace(run["choosing"]).looks, "free")
+    check.equal("with another arm chosen, choosing ends", run["other"]["letting_go"], "")
+    check("... and a click carries nothing", run["clicked"]["marked_place"] == "" and places(run["clicked"])["a"].distance_to(places(run["other"])["a"]) < 0.002, run["clicked"]["marked_place"])
+    check("the place stays marked with another arm chosen", run["carried"]["marked_place"], run["carried"]["marked_place"])
+
+
+def sees_what_moves(check, root, port):
+    over_it = [0.89599758, 0.178373892, 0.0378363501, 1.46245218, 0.690905568, 0.0]
+    seconds, leaves_at = 20, 13
+    leaving = [
+        (1000 + i / 60, [a + (b - a) * min(1, max(0, (i / 60 - leaves_at) / 4)) for a, b in zip(over_it, REST_POSE)])
+        for i in range(seconds * 60 + 1)
+    ]
+    folder = make_folder(root, "leaving", {"leaving": leaving})
+    start = "0.89599758 0.0300209057 -0.073864722 1.49735877 0.952704955 0 -0.174532925"
+    write_scene(folder, "world", [block_xml("a", 0.18, 0.0)], usual=(
+        robot_xml(ONE, 0.0, 0.0, anchored=True), add_job(robot_xml(TWO, 0.0, 0.32, joints=start, anchored=True), "recording", "leaving"), LARGE_TABLE_XML,
+    ))
+    move_recordings_to_world(folder, "world")
+    place = (14, 16, TABLE_TOP_CM)
+    run = simulate(folder, port, [
+        *open_and_wait("world"), *ON_SCREEN_ONLY, "key 4", "wait 0.1", "wait-for gliding 0 5", *PLAY, *grab("a"),
+        "click-on Let go", *point_at(place, "in the way"), "wait 11", *WAIT_UNTIL_CHECKED, "state gone", "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    check.equal("a place that another arm covers is red", ChosenPlace(run["in the way"]).looks, "red")
+    check.equal("... and green once that arm has left, with the mouse at rest", ChosenPlace(run["gone"]).looks, "free")
+
+
+def count_pixels(path, color: int) -> int:
+    _, _, rows = png_pixels(path)
+    return sum(row[i + color] > 1.5 * max(row[i + (color + 1) % 3], row[i + (color + 2) % 3]) for row in rows for i in range(0, len(row), 3))
+
+
+def is_seen(check, root, port):
+    folder, opened = begin_world(root, "seen", [block_xml("a", 0.15, -0.14)])
+    run = simulate(folder, port, [
+        *opened, *LOOK_FROM_HOME, *PLAY, *grab("a"), "click-on Let go",
+        *POINT_AT_THE_SKY, *WAIT_UNTIL_CHECKED, "shot nowhere", *point_at(RED, "red"), "shot red", *point_at(GREEN, "green"), "shot green",
+        "press-there", "wait-for grab carrying 5", "wait 0.3", "shot carried",
+        "click-on Toolbox", "wait 0.1", "click-on Box", "wait 0.2", "point-at 20 -16 3.03", "wait 0.2", "shot both", "key esc", "wait 0.1",
+        WAIT_UNTIL_LET_GO, "wait 0.5", "shot down", "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    least = 200
+    red, green = ({name: count_pixels(folder / f"{name}.png", color) for name in ("nowhere", "red", "green", "carried", "both", "down")} for color in (0, 1))
+    check("a place it can't go to is drawn in red", red["red"] > red["nowhere"] + least and green["red"] < green["nowhere"] + least, (red, green))
+    check("a place it can go to is drawn in green", green["green"] > green["nowhere"] + least, green)
+    check("... and stays so while the arm carries it there", green["carried"] > green["nowhere"] + least, green)
+    check("... also beside a new thing in the hand, which is as large", green["both"] > green["carried"] + least, green)
+    check("... until it stands there", green["down"] < green["nowhere"] + least, green)
 
 
 GREEN, RED = (20, 16, TABLE_TOP_CM), (34, -18, TABLE_TOP_CM)
@@ -217,7 +371,9 @@ STEPS = {
         "click-on SO-101", "wait 0.1", "slide Shoulder lift 0.25", "wait 1.5", "click-on a", "wait 0.1", *SLOWLY,
     ],
     "play": ["click-on Play physics"], "pause": ["click-on Pause physics"], "reset": ["click-on Reset", "wait 0.1"],
-    "r": ["key r"], "esc": ["key esc", "wait 0.1", "click-on a"], "enter": ["key enter"], "stop": ["click-on Stop grabbing"],
+    "r": ["key r"], "esc": ["key esc", "wait 0.1", "click-on a"], "enter": ["key enter"], "stop": [
+        "click-on Stop grabbing", "wait 0.1", "click-on Speed", "click-on 1×", "wait 1", *SLOWLY,
+    ],
     "let go": ["click-on Let go"], "arrive": ["click-on Speed", "click-on 1×", WAIT_UNTIL_LET_GO], "click": CLICK,
     "look from the wrist and back": [
         "key 5", "wait 0.1", "wait-for gliding 0 5", *LOOK_FROM_HOME,
@@ -318,7 +474,8 @@ def every_action_while(doing: str, is_paused: bool):
 
 
 SCENARIOS = [
-    brings_it_there, says_why_not, turns_and_ends_by_itself,
+    brings_it_there, says_why_not, turns_and_ends_by_itself, slips_and_does_not_stay, stays_off_the_real_arm, ends_with_what_else_is_done,
+    another_arm_is_chosen, sees_what_moves, is_seen,
     *(every_action_while(doing, is_paused) for doing in ("holding", "choosing", "carrying") for is_paused in (False, True)),
 ]
 

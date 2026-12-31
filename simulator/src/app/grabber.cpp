@@ -93,6 +93,10 @@ void Grabber::letGo() {
     chooser_.begin(robot->id, thing->id);
 }
 
+void Grabber::pointAt(const std::optional<Vec3>& inRoom) {
+    if (chooser_.pointAt(inRoom) && editor_.notice.isWarning) editor_.notice = {};
+}
+
 bool Grabber::mayLetGoNow() {
     if (!physics_.isPlaying()) sayWhyNot(kPressPlayFirst);
     return physics_.isPlaying();
@@ -115,13 +119,16 @@ void Grabber::stop() {
     if (hand_.chosen()) physics_.stopGrabbing(hand_.chosen()->id);
 }
 
-std::optional<ChosenPlace> Grabber::placeToShow() const {
-    if (chooser_.isOn()) return chooser_.place();
-    const Grabbing* const now = grabbing();
-    const std::optional<physics::Pose> goal = now ? now->grab.chosenPlace() : std::nullopt;
-    const Part* const thing = goal ? editor_.layout().find(now->thing) : nullptr;
-    if (!thing) return std::nullopt;
-    return ChosenPlace{standingAt(*goal, *thing, editor_.layout().floorZ), true, true, ""};
+std::vector<Part> Grabber::marked() const {
+    const SceneLayout& layout = editor_.layout();
+    std::vector<Part> all;
+    for (const Part& part : layout.parts) {
+        const Grabbing* const by = part.robot ? physics_.grabbingOf(part.id) : nullptr;
+        const std::optional<physics::Pose> goal = by ? by->grab.chosenPlace() : std::nullopt;
+        const Part* const thing = goal ? layout.find(by->thing) : nullptr;
+        if (thing) all.push_back(standingAt(*goal, *thing, layout.floorZ));
+    }
+    return all;
 }
 
 std::optional<Notice> Grabber::hintWhileChoosing() const {
@@ -134,9 +141,9 @@ std::optional<Notice> Grabber::hintWhileChoosing() const {
 void Grabber::followChoosing(double now) {
     if (!chooser_.isOn()) return;
     const Part* const held = thingHeld();
-    if (hand_.chosen() && held && !chooser_.isFor(hand_.chosen()->id, held->id)) return chooser_.end();
+    if (!hand_.chosen() || !chooser_.isOf(hand_.chosen()->id)) return chooser_.end();
     if (physics_.isPlaying() && editor_.notice.text == kPressPlayFirst) editor_.notice = {};
-    const PlaceChooser::Ended ended = chooser_.follow(editor_.layout(), now);
+    const PlaceChooser::Ended ended = chooser_.follow(editor_.layout(), hand_.collision(), now);
     if (!held || (ended != PlaceChooser::Ended::Slipped && ended != PlaceChooser::Ended::Moved)) return;
     const char* const how = ended == PlaceChooser::Ended::Slipped ? " slipped in the gripper." : " was moved.";
     say({held->name + how + " Press \"Let go\" again to choose a place.", true});

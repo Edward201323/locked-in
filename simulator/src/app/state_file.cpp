@@ -413,12 +413,12 @@ void writeGrab(std::ostream& out, const StateSources& from) {
     if (choosing.isOn() && !choosing.place()) out << "hidden";
     if (choosing.place()) {
         const ChosenPlace& place = *choosing.place();
-        out << (!place.isFree ? "red" : place.isChecked ? "free" : "looks_free") << ":" << Centimetres{{place.thing.xMetres, place.thing.yMetres, place.thing.upMetres}}
+        out << (place.isChecked ? "" : "looks_") << (place.isFree ? "free" : "red") << ":" << Centimetres{{place.thing.xMetres, place.thing.yMetres, place.thing.upMetres}}
             << ":" << place.thing.turnDegrees.z << ":" << place.whyNot;
     }
-    out << "\nmarked_place=";
-    const std::optional<ChosenPlace> marked = choosing.isOn() ? std::nullopt : from.controls.grabber.placeToShow();
-    if (marked) out << Centimetres{{marked->thing.xMetres, marked->thing.yMetres, marked->thing.upMetres}};
+    out << "\nplace_is_checked=" << (choosing.isOn() && (!choosing.place() || choosing.place()->isChecked)) << "\nmarked_place=";
+    const char* between = "";
+    for (const Part& marked : from.controls.grabber.marked()) out << std::exchange(between, ";") << Centimetres{{marked.xMetres, marked.yMetres, marked.upMetres}};
     out << "\n";
     out << "grab_why_not=" << from.controls.grabber.whyNot(from.menu.moveRealArm, from.menu.physicsWanted) << "\n";
 }

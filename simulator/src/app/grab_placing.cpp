@@ -203,8 +203,7 @@ bool Grab::isThingFreeAbove(const Hanging& held, const Pieces& leaning, double h
     return true;
 }
 
-std::optional<std::vector<std::vector<double>>> Grab::wayToPlace(const GrabScene& scene, const Hanging& held, bool isQuick, Lifts& lifts,
-                                                                 GrabPlace& place) const {
+void Grab::findWay(const GrabScene& scene, const Hanging& held, bool isQuick, Lifts& lifts, GrabPlace& place) const {
     const double kHeights[] = {0.03, 0.06, 0.10, 0.15, 0.015}, kSame = 2 * kRadiansPerDegree;
     const double kRoomToCorrectDegrees = 4;
     const int kRounds = 30;
@@ -228,13 +227,14 @@ std::optional<std::vector<std::vector<double>>> Grab::wayToPlace(const GrabScene
         if (std::any_of(poses.begin(), poses.begin() + i, isSame)) continue;
         std::vector<double> there = poses[i];
         there[jaw_] = held.joints[jaw_] + kOpensRadians;
-        if (!isFree(scene, there, {held.others, {}, kFreeBesideThingMetres})) {
+        const bool hitsOwnArm = gapBetween(hanging, piecesBehindGripper(scene, linksAt(scene, poses[i])), kFreeBesideThingMetres) < kFreeBesideThingMetres;
+        if (hitsOwnArm || !isFree(scene, there, {held.others, {}, kFreeBesideThingMetres})) {
             if (!blocked) blocked = there;
             continue;
         }
         if (isQuick) {
             place.why = GrabPlace::Why::Nothing;
-            return std::vector<std::vector<double>>{there};
+            return;
         }
         if (!canLeave(scene, held, there, to, place.across, standing)) continue;
         for (const double height : kHeights) {
@@ -245,10 +245,11 @@ std::optional<std::vector<std::vector<double>>> Grab::wayToPlace(const GrabScene
             if (!isThingFreeAbove(held, hanging, height)) continue;
             if (!isLineFree(scene, {from, to, place.across}, held.joints[jaw_], over, {held.others, {}, kFreeBesideThingMetres})) continue;
             reached(GrabPlace::Why::NoWay);
-            auto way = wayTo(scene, held.joints, over, {held.others, held.withLoad, kFreeOnTheWayMetres, &held.ofBase, held.withLoad.size() > held.thing.size() ? kMostTiltWithLoadDegrees : kMostTiltDegrees}, true, lifts);
+            const auto way = wayTo(scene, held.joints, over, {held.others, held.withLoad, kFreeOnTheWayMetres, &held.ofBase, held.withLoad.size() > held.thing.size() ? kMostTiltWithLoadDegrees : kMostTiltDegrees}, true, lifts);
             if (!way) continue;
             place.why = GrabPlace::Why::Nothing;
-            return way;
+            place.way = *way;
+            return;
         }
     }
     if (place.why == GrabPlace::Why::NoRoomForGripper) place.body = -1;
@@ -256,28 +257,24 @@ std::optional<std::vector<std::vector<double>>> Grab::wayToPlace(const GrabScene
         const Closest closest = closestOf(armPieces(scene, linksAt(scene, *blocked)), held.others, kFreeBesideThingMetres);
         if (closest.other >= 0) place.body = held.bodyOfOther[closest.other];
     }
-    return std::nullopt;
 }
 
-GrabPlace Grab::findPlace(const GrabScene& scene, const std::vector<double>& joints, const PlaceWish& wish, bool isQuick, std::vector<std::vector<double>>& way) const {
+GrabPlace Grab::lookAtPlace(const GrabScene& scene, const std::vector<double>& joints, const PlaceWish& wish, bool isQuick) const {
     const Hanging held = hangingNow(scene, joints);
     GrabPlace best;
     Lifts lifts;
     const auto isPossible = [&](double angle) {
         bool fits = false;
         GrabPlace place = standsAt(scene, held, wish.at, angle, fits);
-        if (place.why == GrabPlace::Why::Nothing) {
-            const auto found = wayToPlace(scene, held, isQuick, lifts, place);
-            if (found) way = *found;
-        }
+        if (place.why == GrabPlace::Why::Nothing) findWay(scene, held, isQuick, lifts, place);
         const bool isBetter = best.across.x == 0 && best.across.y == 0;
         if (isBetter || place.why == GrabPlace::Why::Nothing || (best.why != GrabPlace::Why::Nothing && place.why > best.why)) best = place;
         return place.why == GrabPlace::Why::Nothing;
     };
-    if (wish.quarterTurns) {
-        if (isPossible(held.heading + *wish.quarterTurns * M_PI / 2) || isQuick) return best;
+    if (wish.heading) {
+        if (isPossible(*wish.heading) || isQuick) return best;
         const GrabPlace asWished = best;
-        const auto wouldGo = [&](int quarters) { return isPossible(held.heading + (*wish.quarterTurns + quarters) * M_PI / 2); };
+        const auto wouldGo = [&](int quarters) { return isPossible(*wish.heading + quarters * M_PI / 2); };
         const bool isAboutTheTurn = wouldGo(1) || wouldGo(2) || wouldGo(3);
         best = asWished;
         if (isAboutTheTurn) best.why = GrabPlace::Why::NotThatTurn;
@@ -289,28 +286,20 @@ GrabPlace Grab::findPlace(const GrabScene& scene, const std::vector<double>& joi
     return best;
 }
 
-GrabPlace Grab::lookAtPlace(const GrabScene& scene, const std::vector<double>& joints, const PlaceWish& wish, bool isQuick) const {
-    std::vector<std::vector<double>> way;
-    return findPlace(scene, joints, wish, isQuick, way);
-}
-
-GrabPlace Grab::putAt(const GrabScene& scene, const std::vector<double>& joints, const PlaceWish& wish) {
-    std::vector<std::vector<double>> way;
-    const GrabPlace place = findPlace(scene, joints, wish, false, way);
-    if (place.why != GrabPlace::Why::Nothing) return place;
+void Grab::putAt(const GrabScene& scene, const std::vector<double>& joints, const GrabPlace& place) {
     const std::vector<double> now = whereArmHangs(scene, joints);
     beginFrom(now, joints);
     wasStopped_ = false;
     whatWentWrong_.clear();
     const double jaw = joints[jaw_];
     wanted_[jaw_] = jaw;
+    std::vector<std::vector<double>> way = place.way;
     for (std::vector<double>& pose : way) pose[jaw_] = jaw;
     add(Doing::Carrying, way);
     grasp_.down.across = place.across;
     goesTo_ = place.thing;
     isPlaceChosen_ = true;
     corrections_ = 0;
-    return place;
 }
 
 void Grab::beginLowering(const GrabScene& scene) {

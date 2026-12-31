@@ -2,6 +2,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "arm_in_hand.h"
 #include "arm_model.h"
@@ -31,10 +32,10 @@ public:
     const PlaceChooser& choosing() const { return chooser_; }
     void giveUpChoosing() { chooser_.end(); }
     void turnThing() { chooser_.turn(); }
-    void pointAt(const std::optional<Vec3>& inRoom) { chooser_.pointAt(inRoom); }
+    void pointAt(const std::optional<Vec3>& inRoom);
     void putWhereItPoints();
     void putRightHere();
-    std::optional<ChosenPlace> placeToShow() const;
+    std::vector<Part> marked() const;
     std::optional<Notice> hintWhileChoosing() const;
 
 private:
