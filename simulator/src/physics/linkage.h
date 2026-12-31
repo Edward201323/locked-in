@@ -14,9 +14,10 @@ namespace physics {
 
 struct Overload {
     struct Protection {
-        double goalAngle = 0, driveBefore = 0;
+        double driveBefore = 0;
         double seconds = 0;
     };
+    double goalAngle = 0;
     double seconds = 0;
     std::optional<Protection> protection;
     double maxDrive = std::numeric_limits<double>::infinity();

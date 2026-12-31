@@ -579,7 +579,8 @@ void testGripProtectsItself() {
             std::printf("      %s, in %.1f s: from %.1f to %.1f N, least %.1f N\n", letsThingsSleep ? "asleep" : "awake ", fallSeconds,
                         grip.newtonsBefore(), grip.newtons.back(), grip.leastNewtonsAfter());
             CHECK(grip.wasAsleepBefore == letsThingsSleep);
-            CHECK_NEAR(grip.overloadedSecondsBefore(), 2, 0.01);
+            CHECK_NEAR(grip.overloadedSecondsBefore(), 2, 1e-9);
+            CHECK_MSG(grip.mostNewtonsAfter() < 1.005 * grip.newtonsBefore(), number(grip.mostNewtonsAfter()));
             CHECK_MSG(grip.newtons.back() < 0.6 * grip.newtonsBefore(), number(grip.newtons.back()));
             CHECK_MSG(grip.newtons.back() > 0.2 * grip.newtonsBefore(), number(grip.newtons.back()));
             CHECK(grip.isHeld);
@@ -590,7 +591,7 @@ void testGripProtectsItself() {
 }
 
 void testRandomGripsProtectThemselves() {
-    test("arm: whatever its gripper holds, protecting itself never makes it press harder, and it keeps no more than its share");
+    test("arm: whatever its gripper holds, its force does not jump up when it lets go, and it keeps no more than its share");
     std::mt19937 random(11);
     const auto between = [&](double low, double high) { return low + (high - low) * (random() / 4294967296.0); };
     int acted = 0, held = 0;
@@ -609,6 +610,7 @@ void testRandomGripsProtectThemselves() {
         if (grip.changes == 0) continue;
         ++acted, held += grip.isHeld;
         CHECK_MSG(grip.overloadedSecondsBefore() > 1.99, what + ": after " + number(grip.overloadedSecondsBefore()) + " s");
+        CHECK_MSG(grip.newtons[grip.actedAt] < 1.005 * grip.newtonsBefore(), what + ": " + number(grip.newtons[grip.actedAt]) + " N");
         CHECK_MSG(grip.mostNewtonsAfter() <= grip.mostNewtonsBefore(), what + ": " + number(grip.mostNewtonsAfter()) + " N");
         const size_t fallen = grip.actedAt + stepsIn(protection.fallSeconds) + 1;
         const double mostDrive = *std::max_element(grip.drives.begin() + fallen, grip.drives.end());

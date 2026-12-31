@@ -21,16 +21,22 @@ void updateOverload(Hinge& hinge) {
         return;
     }
     const OverloadProtection& plan = *hinge.motor->protection;
-    if (overload.protection && std::fabs(hinge.goal.angle - overload.protection->goalAngle) > plan.newGoalRadians) overload = {};
+    if (std::fabs(hinge.goal.angle - overload.goalAngle) > plan.newGoalRadians) {
+        overload = {};
+        overload.goalAngle = hinge.goal.angle;
+        return;
+    }
     if (!overload.protection) {
+        overload.goalAngle = hinge.goal.angle;
         overload.seconds = std::fabs(hinge.drive) > plan.aboveDrive ? overload.seconds + World::kStepSeconds : 0;
-        if (overload.seconds < plan.afterSeconds) return;
-        overload.protection = {hinge.goal.angle, std::fabs(hinge.drive), 0};
+        if (overload.seconds < plan.afterSeconds - World::kStepSeconds / 2) return;
+        overload.protection = {std::fabs(hinge.drive), 0};
     }
     Overload::Protection& protection = *overload.protection;
     protection.seconds += World::kStepSeconds;
     const double fallenShare = protection.seconds < plan.fallSeconds ? protection.seconds / plan.fallSeconds : 1;
-    overload.maxDrive = protection.driveBefore + (plan.driveLeft - protection.driveBefore) * fallenShare;
+    const double falling = protection.driveBefore + (plan.driveLeft - protection.driveBefore) * fallenShare;
+    overload.maxDrive = std::max(plan.driveLeft, std::min(overload.maxDrive, falling));
 }
 
 }
