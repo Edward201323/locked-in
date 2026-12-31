@@ -768,6 +768,17 @@ void testGrabOfCups() {
         }
     }
 
+    test("grab: a metal block is held where the grip is safest, not where it is only just enough");
+    for (const double bearing : {-75.0, -50.0, -25.0, 0.0, 25.0, 50.0, 75.0}) {
+        Part block = usualThing(PartShape::Box, {0.046, 0.03, 0.03});
+        block.densityKgPerM3 = 7850;
+        block.friction = 0.35;
+        block.xMetres = shoulderInRoom().x + 0.18 * std::cos(bearing * kRadiansPerDegree);
+        block.yMetres = shoulderInRoom().y + 0.18 * std::sin(bearing * kRadiansPerDegree);
+        const Carried carried = liftCarryAndPutDown(block);
+        CHECK_MSG(carried.isPutDown, "at " + std::to_string(bearing) + ": " + carried.said);
+    }
+
     test("grab: light tubs and small light solids are put down upright");
     isCarriedFromAnywhere(PartShape::Bin, {0.05, 0.04, 0.03}, 8, 0);
     isCarriedFromAnywhere(PartShape::Cylinder, {0.015, 0.015, 0.02}, 8, 0, 1, 1);

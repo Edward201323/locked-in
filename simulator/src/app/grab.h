@@ -100,7 +100,7 @@ private:
     std::vector<Reach> reachesFor(const GrabScene& scene, const std::vector<double>& joints, const Pieces& thing, const std::vector<Grip>& grips) const;
     Load loadOf(const GrabScene& scene) const;
     Squeeze squeezeAt(const GrabScene& scene, const Reach& reach, const Pieces& thing) const;
-    std::string whyItWouldSlip(const GrabScene& scene, const Reach& reach, double top, const Load& load, double leanRadians) const;
+    std::string whyItWouldSlip(const GrabScene& scene, const Reach& reach, double top, const Load& load, double leanRadians, bool& isTight) const;
     std::string findGrasp(const GrabScene& scene, const std::vector<double>& joints, Grasp& found) const;
     bool fitJaw(const GrabScene& scene, const std::vector<double>& joints, const Pieces& thing, const Grip& grip, double& jaw) const;
     std::optional<std::vector<std::vector<double>>> wayTo(const GrabScene& scene, const std::vector<double>& from,

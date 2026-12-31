@@ -443,7 +443,7 @@ Grab::Squeeze Grab::squeezeAt(const GrabScene& scene, const Reach& reach, const 
     return {isFree, std::acos(std::clamp(-dot(byJaw, byFinger), -1.0, 1.0))};
 }
 
-std::string Grab::whyItWouldSlip(const GrabScene& scene, const Reach& reach, double top, const Load& load, double leanRadians) const {
+std::string Grab::whyItWouldSlip(const GrabScene& scene, const Reach& reach, double top, const Load& load, double leanRadians, bool& isTight) const {
     const double kUsualFriction = 0.4, kSlippery = 0.3, kMostByCurvedSides = 0.75, kMostByFlatSides = 0.6, kReserveAgainstPull = 1.4, kReserveOfLean = 1.05;
     const Grip& grip = reach.grip;
     const double overlap = std::min(top - grip.tips, kFingerHeightMetres);
@@ -452,13 +452,14 @@ std::string Grab::whyItWouldSlip(const GrabScene& scene, const Reach& reach, dou
     const double weight = load.kg * length(scene.world.settings().gravity);
     const double aside = std::fabs(dot(load.centre, grip.across) - (grip.left + grip.right) / 2);
     const double most = isHeldByCurvedSides(piecesOf(scene, true), grip.across, grip.right - grip.left) ? kMostByCurvedSides : kMostByFlatSides;
-    const auto holds = [&](double friction, double weight) {
+    const auto holds = [&](double friction, double weight, double most) {
         const double liftPerNewton = 2 * friction * std::cos(leanRadians) - (1 - friction * friction) * std::sin(leanRadians);
         return leanRadians * kReserveOfLean <= 2 * std::atan(friction) && weight <= most * newtons * liftPerNewton &&
                weight * aside / overlap * kReserveAgainstPull <= newtons;
     };
-    if (holds(load.friction, weight)) return "";
-    const bool isTooSlippery = !holds(load.friction, 0) || (load.friction < kSlippery && holds(kUsualFriction, weight));
+    isTight = !holds(load.friction, weight, kMostByFlatSides);
+    if (holds(load.friction, weight, most)) return "";
+    const bool isTooSlippery = !holds(load.friction, 0, most) || (load.friction < kSlippery && holds(kUsualFriction, weight, most));
     return isTooSlippery ? "is too slippery to hold." : "is too heavy for this grip.";
 }
 
@@ -476,7 +477,7 @@ std::string Grab::findGrasp(const GrabScene& scene, const std::vector<double>& j
     const double top = farthest(thing, kUp);
     std::string whyNone;
     Lifts lifts;
-    bool isInReach = false, canHold = false, hasRoom = false;
+    bool isInReach = false, canHold = false, hasRoom = false, hasTight = false;
     const auto firstDeep = std::stable_partition(shallow.begin(), shallow.end(), [&](const Grip& grip) {
         return deep.front().tips < load.centre.z && grip.right - grip.left < kTipsBelowWidthMetres;
     });
@@ -493,11 +494,13 @@ std::string Grab::findGrasp(const GrabScene& scene, const std::vector<double>& j
             Grasp& grasp = reach.grasp;
             if (!fitJaw(scene, reach.there, thing, reach.grip, grasp.jaw)) continue;
             const Squeeze touch = squeezeAt(scene, reach, thing);
-            if (const std::string why = whyItWouldSlip(scene, reach, top, load, touch.leanRadians); !why.empty()) {
+            bool isTight = false;
+            if (const std::string why = whyItWouldSlip(scene, reach, top, load, touch.leanRadians, isTight); !why.empty()) {
                 whyNone = why;
                 continue;
             }
             canHold = true;
+            if (isTight && hasTight) continue;
             grasp.above[jaw_] = grasp.jaw;
             if (!isLineFree(scene, grasp.down, grasp.jaw, grasp.above, {others, thing, kFreeBesideThingMetres})) continue;
             hasRoom = true;
@@ -508,11 +511,14 @@ std::string Grab::findGrasp(const GrabScene& scene, const std::vector<double>& j
                 if (squeeze == kFullVoltageDegrees) grasp.shut = std::min(grasp.shut, jawLimits_.lower);
                 found = grasp;
                 found.way = *way;
-                return "";
+                if (!isTight) return "";
+                hasTight = true;
+                continue;
             }
             if (++waysTried == kMostWaysTried) break;
         }
     }
+    if (hasTight) return "";
     if (!isInReach) return "is out of reach of a gripper that points down.";
     if (hasRoom) return "can't be reached: something is in the way.";
     return canHold || whyNone.empty() ? "has no room beside it for the gripper." : whyNone;
