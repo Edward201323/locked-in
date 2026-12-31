@@ -133,6 +133,7 @@ private:
     void stepGrabs();
     ArmLead leadOf(int part, const SceneRobot& robot) const;
     ArmLead askedOf(int part, const SceneRobot& robot) const;
+    bool isLedEachStep(int part) const;
     const LedArm* follower() const;
 
     double clock_ = 0;
@@ -153,6 +154,7 @@ private:
     std::optional<WorldRecorder> recorder_;
     std::string recordingTrouble_;
     double notRecordedYet_ = 0;
+    int stepsOfPicture_ = 1;
     std::optional<Replay> replay_;
     std::optional<Again> again_;
 };

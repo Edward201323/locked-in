@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <vector>
 
 #include "../arm_body.h"
@@ -8,6 +9,18 @@
 struct ArmLead {
     std::vector<double> joints;
     bool isMeasured = false;
+    std::optional<int> stepsUntilNext;
+};
+
+class LeadPace {
+public:
+    void beforeStep(const std::vector<double>& target, int stepsUntilNext);
+    int stepsLeft() const { return stepsLeft_; }
+
+private:
+    std::vector<double> target_;
+    int stepsUntilNext_ = 1, stepsSinceTarget_ = 0, stepsLeft_ = 1;
+    int longestWait_ = 0, targetsSinceLongestWait_ = 0;
 };
 
 class LedArm {
@@ -32,6 +45,7 @@ private:
     physics::Pose placed_;
     std::vector<double> jointsAtStart_;
     std::vector<physics::Goal> goals_;
+    LeadPace pace_;
     std::vector<double> motorLoadShares_;
     bool isOnPath_ = false;
     int stepsJawIsUntouched_ = 0;

@@ -1,7 +1,9 @@
 #include "real_run_tests.h"
 
+#include <functional>
 #include <numeric>
 
+#include "app/led_arm.h"
 #include "real_runs.h"
 
 namespace {
@@ -72,6 +74,140 @@ private:
     }
 };
 
+enum class Way { Straight, Spring };
+
+struct Pictures {
+    const char* name;
+    std::function<int(Random&)> steps;
+    double stepsPerTarget = 0;
+};
+
+struct ArmLedBy {
+    ArmScene scene;
+    LedArm led;
+    ArmLead lead;
+
+    ArmLedBy(const std::vector<double>& joints)
+        : scene(joints, kArmMotors, false, armFiles().arm.robot, false), led(scene.arm, armFiles().onFloor, joints), lead{joints, false} {}
+    void step() {
+        led.beforeStep(scene.world, lead);
+        scene.world.step();
+    }
+    Vec3 tip() const { return tipPosition(armFiles().arm, forwardKinematics(armFiles().arm.robot, led.jointsIn(scene.world))); }
+};
+
+struct TipOff {
+    double squares = 0, most = 0, speedChanges = 0;
+    long steps = 0;
+
+    double millimetres() const { return std::sqrt(squares / steps); }
+    double degreesPerSecondEachStep() const { return std::sqrt(speedChanges / steps); }
+};
+
+void leadAlong(const RealRun& run, const Calibration& calibration, const Pictures& pictures, Way way, TipOff& off) {
+    const double kLongestSeconds = 10;
+    const long steps = stepsIn(std::min(run.rows.back().seconds, kLongestSeconds));
+    const auto goalAt = [&](double step) { return calibration.modelJoints(run.goalAt(step * kStep)); };
+    ArmLedBy told(goalAt(0)), wanted(goalAt(0));
+    wanted.lead.stepsUntilNext = 1;
+    Random random(7);
+    std::vector<double> speedBefore(kGripper);
+    for (long step = 0; step < steps;) {
+        const int stepsOfPicture = pictures.steps(random);
+        const double end = step + stepsOfPicture;
+        const double brought = pictures.stepsPerTarget > 0 ? std::floor(end / pictures.stepsPerTarget) * pictures.stepsPerTarget : end;
+        told.lead.joints = goalAt(brought);
+        if (way == Way::Straight) told.lead.stepsUntilNext = stepsOfPicture;
+        for (; step < end; ++step) {
+            wanted.lead.joints = goalAt(step + 1);
+            told.step();
+            wanted.step();
+            const double millimetres = length(told.tip() - wanted.tip()) * 1000;
+            off.squares += millimetres * millimetres;
+            off.most = std::max(off.most, millimetres);
+            for (int k = 0; k < kGripper; ++k) {
+                const double speed = told.scene.world.turningSpeed(told.scene.hinge(k)) / kRadiansPerDegree;
+                off.speedChanges += (speed - speedBefore[k]) * (speed - speedBefore[k]) / kGripper;
+                speedBefore[k] = speed;
+            }
+            ++off.steps;
+        }
+    }
+}
+
+TipOff leadAlongAll(const RealRuns& real, const Pictures& pictures, Way way) {
+    TipOff off;
+    for (const RealRun& run : real.runs) {
+        if (!run.isToFit) leadAlong(run, real.calibration, pictures, way, off);
+    }
+    std::printf("      %-34s %-8s: tip off by %.2f mm (rms), %.1f at most; joints change speed by %.2f degrees/s each step\n", pictures.name,
+                way == Way::Straight ? "straight" : "spring", off.millimetres(), off.most, off.degreesPerSecondEachStep());
+    return off;
+}
+
+}
+
+void testLedStraight() {
+    const RealRuns real = readRealRuns(TEST_REAL_RUNS);
+    const auto evenly = [](Random&) { return 4; };
+
+    test("led: an arm led by a target goes the way its targets go, whether pictures come evenly or late");
+    const std::vector<Pictures> all = {
+        {"60 pictures a second", evenly},
+        {"every tenth one late", [](Random& random) { return random.next() < 0.1 ? 8 + static_cast<int>(random.next() * 17) : 4; }},
+        {"20 a second", [](Random&) { return 12; }},
+        {"8, 2 and 2 steps long", [turn = 0](Random&) mutable { return turn++ % 3 == 0 ? 8 : 2; }},
+    };
+    for (const Pictures& pictures : all) {
+        const TipOff straight = leadAlongAll(real, pictures, Way::Straight);
+        CHECK_MSG(straight.millimetres() < 0.5, number(straight.millimetres()) + " mm");
+    }
+
+    test("led: the spring, which old recordings run again with, would fail that");
+    CHECK(leadAlongAll(real, all[0], Way::Spring).millimetres() > 1);
+
+    test("led: a recording played slowly brings fewer targets than there are pictures, and the arm goes on evenly");
+    for (const Pictures& slow : {Pictures{"50 targets a second", evenly, 4.8}, Pictures{"25 targets a second", evenly, 9.6}}) {
+        const TipOff straight = leadAlongAll(real, slow, Way::Straight), spring = leadAlongAll(real, slow, Way::Spring);
+        CHECK_MSG(straight.degreesPerSecondEachStep() < 1.5 * spring.degreesPerSecondEachStep(), number(straight.degreesPerSecondEachStep()));
+        CHECK_MSG(straight.millimetres() < 1.1 * spring.millimetres(), number(straight.millimetres()) + " mm");
+    }
+
+    test("led: however pictures come, a joint goes no faster than it has to, never past where its target stops, and stays there");
+    Random random(11);
+    const int pan = armFiles().arm.jointMaps[0].modelJoint;
+    for (int i = 0; i < 150; ++i) {
+        ArmLedBy arm(std::vector<double>(armFiles().arm.robot.joints.size(), 0.0));
+        const double speed = (5 + 55 * random.next()) * kRadiansPerDegree, end = speed * (0.4 + 0.6 * random.next());
+        const bool repeatsSome = random.next() < 0.3;
+        const double longest = 1 + 23 * random.next();
+        const int hinge = arm.scene.hinge(0);
+        double target = 0, fastest = 0, farthest = 0;
+        long step = 0;
+        while (target < end) {
+            const int stepsOfPicture = 1 + static_cast<int>(longest * random.next());
+            step += stepsOfPicture;
+            const bool bringsNone = repeatsSome && random.next() < 0.3;
+            if (!bringsNone) target = std::min(end, speed * step * kStep);
+            arm.lead.joints[pan] = target;
+            arm.lead.stepsUntilNext = stepsOfPicture;
+            for (int k = 0; k < stepsOfPicture; ++k) {
+                arm.step();
+                fastest = std::max(fastest, arm.scene.world.turningSpeed(hinge));
+                farthest = std::max(farthest, arm.scene.world.angle(hinge));
+            }
+        }
+        const std::string which = "case " + number(i) + ", " + number(speed / kRadiansPerDegree) + " degrees/s: ";
+        if (!repeatsSome) CHECK_MSG(fastest < 1.3 * speed, which + number(fastest / speed) + " times as fast");
+        for (int k = 0; k < 240; ++k) {
+            arm.step();
+            farthest = std::max(farthest, arm.scene.world.angle(hinge));
+        }
+        const double rests = arm.scene.world.angle(hinge);
+        CHECK_MSG(farthest < end + 0.05 * kRadiansPerDegree, which + number((farthest - end) / kRadiansPerDegree) + " degrees too far");
+        CHECK_MSG(std::fabs(arm.scene.world.turningSpeed(hinge)) < 1e-3, which + "still moves");
+        CHECK_MSG(end - rests < 1 * kRadiansPerDegree, which + number((end - rests) / kRadiansPerDegree) + " degrees short");
+    }
 }
 
 void testRealRuns() {
