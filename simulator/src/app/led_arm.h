@@ -32,7 +32,7 @@ public:
     physics::Goal goalOnTheWayTo(double target, double stepsLeft);
 
 private:
-    double angle_, most_ = 0;
+    double angle_, mostUp_ = 0, mostDown_ = 0;
     physics::Goal behind_;
 };
 

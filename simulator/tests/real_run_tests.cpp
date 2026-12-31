@@ -169,7 +169,7 @@ long stepsOffTheStraightWay(const std::vector<int>& stepsOfPictures) {
     const int kPictures = 400;
     const auto goalAt = [&](long step) {
         std::vector<double> joints(armFiles().arm.robot.joints.size(), 0.0);
-        for (int k = 0; k <= kGripper; ++k) {
+        for (int k = 0; k < kGripper; ++k) {
             const double kSwing = 0.1, turnsPerSecond = 0.3 + 0.05 * k;
             joints[armFiles().arm.jointMaps[k].modelJoint] = kSwing * (1 - std::cos(2 * 3.14159265 * turnsPerSecond * step * kStep));
         }
@@ -241,6 +241,67 @@ Jump jumpOf(double degrees, int joint, Way way) {
     return jump;
 }
 
+double fastestAfterTurningBack(int joint, double degreesPerSecond, double jumpDegrees, Way way) {
+    const int kStepsBefore = 120, kStepsOfJump = 5, modelJoint = armFiles().arm.jointMaps[joint].modelJoint;
+    ArmLedBy arm(std::vector<double>(armFiles().arm.robot.joints.size(), 0.0));
+    if (way == Way::Straight) arm.lead.stepsUntilNext = 1;
+    double target = 0, fastest = 0;
+    for (int step = 0; step < 2 * kStepsBefore; ++step) {
+        const bool turnsBack = step >= kStepsBefore && step < kStepsBefore + kStepsOfJump;
+        if (step < kStepsBefore) target -= degreesPerSecond * kStep;
+        if (turnsBack) target += jumpDegrees / kStepsOfJump;
+        arm.lead.joints[modelJoint] = target * kRadiansPerDegree;
+        arm.step();
+        if (step >= kStepsBefore) fastest = std::max(fastest, arm.scene.world.turningSpeed(arm.scene.hinge(joint)) / kRadiansPerDegree);
+    }
+    return fastest;
+}
+
+double farthestJawFromSpring() {
+    const int jaw = armFiles().arm.jointMaps[kGripper].modelJoint;
+    ArmLedBy straight(std::vector<double>(armFiles().arm.robot.joints.size(), 0.0)), spring = straight;
+    straight.lead.stepsUntilNext = 4;
+    double farthest = 0;
+    for (int step = 0; step < 480; ++step) {
+        if (step % 4 == 0) straight.lead.joints[jaw] = spring.lead.joints[jaw] = std::min(step / 120.0, 1.0) * 40 * kRadiansPerDegree;
+        straight.step();
+        spring.step();
+        const double apart = straight.scene.world.angle(straight.scene.hinge(kGripper)) - spring.scene.world.angle(spring.scene.hinge(kGripper));
+        farthest = std::max(farthest, std::fabs(apart) / kRadiansPerDegree);
+    }
+    return farthest;
+}
+
+double fastestInSmallJump(bool wentFastBefore) {
+    const int modelJoint = armFiles().arm.jointMaps[0].modelJoint, kStepsOfMove = 60, kStepsOfRest = 240, kStepsOfJump = 5;
+    ArmLedBy arm(std::vector<double>(armFiles().arm.robot.joints.size(), 0.0));
+    arm.lead.stepsUntilNext = 1;
+    double target = 0, fastest = 0;
+    for (int step = 0; step < kStepsOfMove + 2 * kStepsOfRest; ++step) {
+        const int stepOfJump = step - kStepsOfMove - kStepsOfRest;
+        if (wentFastBefore && step < kStepsOfMove) target += 100 * kStep;
+        if (stepOfJump >= 0 && stepOfJump < kStepsOfJump) target += 2.0 / kStepsOfJump;
+        arm.lead.joints[modelJoint] = target * kRadiansPerDegree;
+        arm.step();
+        if (stepOfJump >= 0) fastest = std::max(fastest, arm.scene.world.turningSpeed(arm.scene.hinge(0)) / kRadiansPerDegree);
+    }
+    return fastest;
+}
+
+double degreesBehindAtTheEnd(bool hadPauses) {
+    const int modelJoint = armFiles().arm.jointMaps[0].modelJoint;
+    ArmLedBy arm(std::vector<double>(armFiles().arm.robot.joints.size(), 0.0));
+    arm.lead.stepsUntilNext = 1;
+    double target = 0;
+    for (int step = 0; step < 460; ++step) {
+        const bool isPause = hadPauses && ((step >= 60 && step < 80) || (step >= 90 && step < 110));
+        if (!isPause) target += 48 * kStep;
+        arm.lead.joints[modelJoint] = target * kRadiansPerDegree;
+        arm.step();
+    }
+    return target - arm.scene.world.angle(arm.scene.hinge(0)) / kRadiansPerDegree;
+}
+
 struct Stops {
     double degreesPerSecond = 48;
     int stepsPerTarget = 1, stepsOfRamp = 0;
@@ -294,11 +355,14 @@ void testLedStraight() {
         CHECK_MSG(straight.millimetres() < 0.5, number(straight.millimetres()) + " mm");
     }
 
-    test("led: each joint is at each step where the straight way between its targets has it, the jaw too");
+    test("led: each joint is at each step where the straight way between its targets has it");
     for (const std::vector<int>& steps : std::vector<std::vector<int>>{{1}, {4}, {5}, {12}, {8, 2, 2}}) {
         const long off = stepsOffTheStraightWay(steps);
         CHECK_MSG(off == 0, number(off) + " steps off, with pictures of " + number(steps[0]));
     }
+
+    test("led: the jaw keeps to the spring, so it holds on to a thing as well as before while it loosens");
+    CHECK_MSG(farthestJawFromSpring() < 1e-9, number(farthestJawFromSpring()) + " degrees apart");
 
     test("led: after pauses in what leads it, an arm goes on without hurrying to catch up");
     Random pauses(5);
@@ -314,6 +378,14 @@ void testLedStraight() {
                                        number(stops.stepsOfPauses[0]) + ": " + number(fastest) + " degrees/s");
     }
 
+    test("led: after two pauses an arm has caught up with its target within a second and a half");
+    const double withPauses = degreesBehindAtTheEnd(true), without = degreesBehindAtTheEnd(false);
+    CHECK_MSG(withPauses < without + 0.1, number(withPauses) + " degrees behind, " + number(without) + " without pauses");
+
+    test("led: how fast an arm once went doesn't make it jump faster after a rest");
+    CHECK_MSG(fastestInSmallJump(true) < 1.1 * fastestInSmallJump(false),
+              number(fastestInSmallJump(true)) + " degrees/s after a fast move, " + number(fastestInSmallJump(false)) + " without");
+
     test("led: where a recording jumps, an arm goes there no faster than on the spring, and not too far");
     for (const int joint : {0, 1, 2, 3, 4}) {
         for (const double degrees : {2.0, -4.0, 6.0, -8.0, 15.0, 25.0}) {
@@ -322,6 +394,16 @@ void testLedStraight() {
             CHECK_MSG(straight.fastest < 1.2 * spring.fastest, which + number(straight.fastest) + " degrees/s, spring " + number(spring.fastest));
             CHECK_MSG(straight.tooFar < spring.tooFar + 0.1, which + number(straight.tooFar) + " too far, spring " + number(spring.tooFar));
             CHECK_MSG(straight.left < spring.left + 0.1, which + number(straight.left) + " left, spring " + number(spring.left));
+        }
+    }
+
+    test("led: where a recording jumps back against the way it went, an arm turns around no faster than on the spring, which trails behind and has less far to go");
+    for (const int joint : {0, 1, 2, 3, 4}) {
+        for (const double jump : {6.0, 8.0, 10.0}) {
+            const double kDegreesPerSecond = 50, kDegreesTheSpringTrails = kDegreesPerSecond / 30;
+            const double straight = fastestAfterTurningBack(joint, kDegreesPerSecond, jump, Way::Straight);
+            const double spring = fastestAfterTurningBack(joint, kDegreesPerSecond, jump + kDegreesTheSpringTrails, Way::Spring);
+            CHECK_MSG(straight < 1.2 * spring, "joint " + number(joint) + ", " + number(jump) + " degrees back: " + number(straight) + " degrees/s, spring " + number(spring));
         }
     }
 
