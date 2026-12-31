@@ -124,6 +124,8 @@ inline float shineLostInHiddenLines(float hiddenVariance, float cosineToEye, flo
     return hiddenVariance * (0.06f + 2.1f * grazing * square(grazing) + 2.15f * square(grazing * tiltTowardEye));
 }
 
+inline float matteLightWithoutLossIntoSurface(float squaredLean) { return 2.0f / (1.0f + 1.0f / sqrt(1.0f + squaredLean)); }
+
 inline float visibleNoise(float x, float visibleShare) { return visibleShare > 0.0f ? smoothNoise(x) * visibleShare : 0.0f; }
 
 inline void applyPrintLines(METAL_THREAD const Found& found, METAL_DEVICE const Placement& placement, float3 toEye,
@@ -153,7 +155,8 @@ inline void applyPrintLines(METAL_THREAD const Found& found, METAL_DEVICE const 
     const float hiddenVariance = varianceOfHiddenLines(deepestLean * length(tilt), visibleLines);
     surface.matte *= (1.0f + 0.008f * unevenness) *
                      (isOfArm ? lightThroughCoatWithHiddenLines(hiddenVariance, cosineToEye)
-                              : sqrt(1.0f + lean * lean * dot(tilt, tilt) + hiddenVariance * cosineToEye));
+                              : matteLightWithoutLossIntoSurface(lean * lean * dot(tilt, tilt) +
+                                                                1.5f * hiddenVariance * square(cosineToEye)));
     surface.roughness = clamp(surface.roughness + (onFlatTop ? -0.08f : 0.06f * unevenness), leastRoughness, 0.7f);
     surface.roughness = roughnessWithHiddenLines(surface.roughness, hiddenVariance);
     if (!isOfArm && hiddenVariance > 0.0f) {
@@ -333,6 +336,7 @@ inline Surface surfaceOf(METAL_THREAD const Found& found, METAL_DEVICE const Pla
     surface.mirror = mix(vec3(0.04f), look.color, look.metallic);
     surface.roughness = clamp(look.roughness, 0.03f, 1.0f);
     if ((look.kind == kPrinted || look.kind == kPrintedThing) && isSeenSharply) {
+        surface.hasPrintLines = 1.0f;
         applyPrintLines(found, placement, toEye, pixelOnPrintMetres, surface);
     } else if (look.kind == kServo) {
         applyFeetechSt3215Servo(found, seenFromBehind, placement, surface);
