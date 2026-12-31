@@ -12,7 +12,8 @@ import check_fk
 import menu_steps
 from menu_state import check_tidy, controls, menu_says, menu_texts, number, numbers, things
 from menu_steps import (
-    ADD_BOX, NEW_WORLD, PICK_ARM, SWITCH_MOTORS_ON, open_world, play_on_real_arm, play_recording, save_as,
+    ADD_BOX, NEW_WORLD, PICK_ARM, SWITCH_MOTORS_ON, WAIT_UNTIL_ARM_ARRIVES, open_world, play_on_real_arm,
+    play_recording, save_as,
 )
 from scene_files import TABLE_TOP_METRES, open_and_wait, part_xml, write_scene
 from simulator_run import (
@@ -99,7 +100,6 @@ def jobs_by_arm(state: dict) -> dict:
 
 
 REST_DEGREES = to_degrees(REST_POSE)
-WAIT_UNTIL_ARM_ARRIVES = ["wait 0.3", "wait-for chosen_moving 0 20", "wait 0.2"]
 PLAY_WITHOUT_PHYSICS = ["untick Physics", "click-on Play physics"]
 WAIT_UNTIL_PHYSICS_PLAYS = "wait-for physics playing 30"
 
@@ -751,7 +751,9 @@ def only_one_reaches_the_real_arm_by_sliders(check, root, port):
 
 
 def only_one_reaches_the_real_arm_by_recording(check, root, port):
-    steps = ["wait 3", "state slid_0", "wait 3", "state end", "wait-for source None 30"]
+    steps = [
+        "wait-for motors_on 1 20", "wait 1", "state slid_0", "wait 2", "state end", "wait-for source None 30",
+    ]
     the_arm_is_sent_the_same(check, root, port, "recording", play_on_real_arm(), steps)
 
 

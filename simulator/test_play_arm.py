@@ -16,8 +16,8 @@ from menu_state import (
     arms_that_follow, check_tidy, controls, difference, largest_difference, menu_texts, menu_width_points, numbers,
 )
 from menu_steps import (
-    DELETE_ARM, OPEN_REAL_ARM_SECTION, PICK_ARM, REAL_ARM_LABELS, SWITCH_MOTORS_ON, WAIT_FOR_FILES, play_on_real_arm,
-    play_recording, save_as,
+    DELETE_ARM, OPEN_REAL_ARM_SECTION, PICK_ARM, REAL_ARM_LABELS, SWITCH_MOTORS_ON, WAIT_FOR_FILES,
+    WAIT_UNTIL_ARM_ARRIVES, play_on_real_arm, play_recording, save_as,
 )
 from pictures import png_pixels
 from scene_files import (
@@ -86,8 +86,7 @@ def set_sliders(state: dict, now: list[float], pose: list[float]) -> list[str]:
         step
         for k in order
         for step in (
-            f"slide {JOINT_FIELDS[k]} {(wanted[k] - low[k]) / (high[k] - low[k])}",
-            f"wait {0.7 + (abs(pose[k] - now[k]) / 40 if k != GRIPPER else 1)}",
+            f"slide {JOINT_FIELDS[k]} {(wanted[k] - low[k]) / (high[k] - low[k])}", *WAIT_UNTIL_ARM_ARRIVES,
         )
     ]
 
@@ -133,7 +132,7 @@ def sags_and_is_put_back(check, root, port):
     run = simulate(folder, port, [
         *ON_SCREEN_ONLY, *open_and_wait("post"), *PICK_ARM, "wait 0.1", "state start",
         "click-on Play physics", "wait 0.1", "slide Shoulder lift 0.4", "slide Elbow 0.5", "slide Wrist flex 0.7",
-        "wait 4.5", "state held",
+        *WAIT_UNTIL_ARM_ARRIVES, "wait 1", "state held",
         "wait 0.5", "state held_later",
         "key 5", "wait 0.8", "state wrist_on",
         "click-on Reset", "wait 0.2", "state wrist_off",
@@ -212,8 +211,8 @@ def shows_who_cannot(check, root, port):
         ])
         run = simulate(folder, port, [
             *ON_SCREEN_ONLY, *open_and_wait("post"), *PICK_ARM, "click-on Play physics", "wait 0.1",
-            "slide Shoulder lift 0.4", "slide Elbow 0.5", "slide Wrist flex 0.7", "wait 4.5", "state free",
-            "slide Shoulder pan 0.2", "wait 3",
+            "slide Shoulder lift 0.4", "slide Elbow 0.5", "slide Wrist flex 0.7",
+            *WAIT_UNTIL_ARM_ARRIVES, "state free", "slide Shoulder pan 0.2", *WAIT_UNTIL_ARM_ARRIVES,
             *([f"wheel {size[0] - menu_width_points(size[0]) + 6} 200 -16", "wait 0.1"] if size[0] < 900 else []),
             "state blocked",
             "shot blocked", "quit",
@@ -328,7 +327,7 @@ def grips_and_lets_slip(check, root, port):
                 "wait 0.1", "click-on Home", "wait 0.1", *PICK_ARM, "click-on Play physics", "wait 0.1",
                 *set_sliders(run["start"], REST_DEGREES, high), *set_sliders(run["start"], high, low),
                 "state around_it",
-                "slide Gripper 0", "wait 2", "state shut",
+                "slide Gripper 0", *WAIT_UNTIL_ARM_ARRIVES, "wait 1", "state shut",
                 "click-on View", "wait 0.1", "click-on Show touches", "wait 0.1", "click-on Home", "wait 0.2",
                 "state row",
                 "shot row", "wait 0.2", "quit",
@@ -491,7 +490,8 @@ sys.exit(code)
 
 def the_arm_is_sent_the_same(check, root, port):
     tips_over = [
-        "slide Shoulder lift 0.9", "slide Elbow 0.2", "slide Wrist flex 0.5", "wait 5", "click-on Back to rest",
+        "slide Shoulder lift 0.9", "slide Elbow 0.2", "slide Wrist flex 0.5", *WAIT_UNTIL_ARM_ARRIVES,
+        "wait 1", "click-on Back to rest",
         "wait 0.3", "wait-for chosen_moving 0 20",
     ]
 
@@ -536,6 +536,7 @@ def the_arm_is_sent_the_same(check, root, port):
             end == placed,
             (placed, end),
         )
+        check(f"{name}: the motors were on at the end", run["end"]["motors_on"] == "1", run["end"]["source"])
         check(
             f"{name}: physics was " + ("on, and the arm pushed things about" if physics else "off"),
             bool(moved_parts(run["start"], run["end"])) == physics == (run["end"]["physics"] != "off"),
@@ -566,7 +567,8 @@ def the_arm_is_sent_the_same(check, root, port):
     ]
     on_arm = lambda physics: [
         *(["click-on Reset", "wait 0.2"] if physics else []), *play_on_real_arm("wave"),
-        *(["wait 0.1", "tick Physics", "click-on Play physics"] if physics else []), "wait 6", "state end",
+        *(["wait 0.1", "tick Physics", "click-on Play physics"] if physics else []), "wait-for motors_on 1 20",
+        "wait 3", "state end",
         "wait-for source None 30",
     ]
 
@@ -720,7 +722,7 @@ def a_recording_is_saved_the_same(check, root, port):
     run = simulate(folder, port, [
         *ON_SCREEN_ONLY, *open_and_wait("post"), *PICK_ARM, "click-on Play physics", "wait 0.1",
         "click-on Record the world", "wait 0.1", "slide Shoulder lift 0.4", "slide Elbow 0.5", "slide Wrist flex 0.7",
-        "wait 4.5", "slide Shoulder pan 0.2", "wait 3", "state blocked",
+        *WAIT_UNTIL_ARM_ARRIVES, "slide Shoulder pan 0.2", *WAIT_UNTIL_ARM_ARRIVES, "state blocked",
         "key space", "wait 0.6", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)

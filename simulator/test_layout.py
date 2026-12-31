@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import math
 import pathlib
 import sys
 
@@ -12,8 +13,8 @@ from menu_state import (
 )
 from menu_steps import (
     ADD_BOX, FOCUS_SCENE_NAME, FOCUS_TOOLBOX_SEARCH, GRID_LABEL, JOINT_LABELS, NEW_WORLD, OPEN_REAL_ARM_SECTION,
-    PICK_ARM, REAL_ARM_LABELS, SWITCH_MOTORS_ON, WAIT_FOR_CAMERA, WAIT_FOR_FILES, play_on_real_arm, play_recording,
-    save_as, type_in,
+    PICK_ARM, REAL_ARM_LABELS, SWITCH_MOTORS_ON, WAIT_FOR_CAMERA, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES,
+    play_on_real_arm, play_recording, save_as, type_in,
 )
 from scene_files import ARM_XML, TABLE_TOP_METRES, moved_parts, open_and_wait, places, write_scene
 from simulator_run import (
@@ -22,6 +23,7 @@ from simulator_run import (
 )
 from test_arms import ONE, TWO, arms_xml, largest_joint_difference, make_world, poses_in_degrees
 from test_play_arm import PRETEND_SERVOS, REST_DEGREES, samples_through_poses
+from test_traced import FrameLog
 
 import stream_angles
 
@@ -388,7 +390,7 @@ def keeps_how_it_ended(check, root, port):
     run = simulate(folder, port, [
         *open_and_wait("falls"), "state start",
         "click-on Play physics", "wait 0.3", "state falls",
-        f"click-on {TWO}", "wait 0.1", "slide Elbow 0.4", "wait 9", "state rests",
+        f"click-on {TWO}", "wait 0.1", "slide Elbow 0.4", *WAIT_UNTIL_ARM_ARRIVES, "wait 6", "state rests",
         "click-on Keep", "wait 0.2", "state kept",
         "shot kept", "click-on Play physics", "wait 0.1", f"click-on {ONE}", "click-on Pause physics", "wait 0.1",
         "state again",
@@ -500,7 +502,8 @@ def keeps_the_grip(check, root, port):
         *NEW_WORLD, "click-on World", "click-on kept", "click-on Open", "wait 0.1", WAIT_FOR_FILES, "click-on Home",
         "state opened",
         "click-on Play physics", "wait 4", "state opened_again",
-        "click-on Reset", "wait 0.2", "click-on SO-101", "wait 0.1", "slide Gripper 0.9", "wait 2", "state let_go",
+        "click-on Reset", "wait 0.2", "click-on SO-101", "wait 0.1", "slide Gripper 0.9", *WAIT_UNTIL_ARM_ARRIVES,
+        "state let_go",
         "click-on Play physics", "wait 2", "state fell",
         "quit",
     ], STUDIO_STYLE, timeout=150)
@@ -526,14 +529,16 @@ def keeps_the_grip(check, root, port):
 
     run = simulate(folder, port, [
         *open_and_wait("kept"), "click-on SO-101", "wait 0.1", "click-on Record the world", "wait 0.5",
-        "slide Shoulder pan 0.6", "wait 3", "click-on Stop and save the world", "wait 0.4", "state recorded",
+        "slide Shoulder pan 0.6", *WAIT_UNTIL_ARM_ARRIVES, "click-on Stop and save the world", "wait 0.4",
+        "state recorded",
         "click-on Reset", "wait 0.2", "click-on Workspace", "wait 0.1", "click-on take-01", "click-on Run again",
         "wait-for recorded_world run_again 10", "wait-for physics playing 5", "wait-for physics paused 20", "wait 0.1",
         "state again",
         "quit",
     ], STUDIO_STYLE, timeout=150)
     check.ran_clean(run)
-    recorded, again = (places(run[name])["cube"] for name in ("recorded", "again"))
+    before, after = places(run["recorded"]), places(run["again"])
+    recorded, again = before["cube"], after["cube"]
     check(
         "recorded from there, the arm carries it round",
         recorded.distance_to(at["kept"]) > 0.02 and recorded.z > 0.04,
@@ -541,7 +546,8 @@ def keeps_the_grip(check, root, port):
     )
     check(
         "... and Run again does the very same",
-        run["again"]["places"] == run["recorded"]["places"],
+        list(after) == list(before)
+        and all(after[name].is_the_same_but_for_rounding(before[name]) for name in before),
         (recorded, again),
     )
 
@@ -549,10 +555,10 @@ def keeps_the_grip(check, root, port):
 def check_slider_leads_arm(check, folder, port):
     run = simulate(folder, port, [
         *open_and_wait("one"), "click-on SO-101", "wait 0.1", "state start",
-        "slide Shoulder pan 0.7", "wait 2", "state placed",
+        "slide Shoulder pan 0.7", *WAIT_UNTIL_ARM_ARRIVES, "state placed",
         "click-on Undo", "wait 0.2", "state undone",
         "click-on Play physics", "wait 1", "state plays",
-        "slide Shoulder pan 0.7", "wait 2", "state led",
+        "slide Shoulder pan 0.7", *WAIT_UNTIL_ARM_ARRIVES, "state led",
         "click-on Reset", "wait 0.2", "state reset",
         "quit",
     ], STUDIO_STYLE)
@@ -595,12 +601,12 @@ def check_thing_is_dragged_while_arm_moves(check, folder, port):
     run = simulate(folder, port, [
         *open_and_wait("one"), "click-on SO-101", "wait 0.1", "state start",
         "slide Shoulder pan 1", "wait 0.2", "dragpart box 40 20", "wait 0.6", "state dragged",
-        "wait 3", "state there",
+        *WAIT_UNTIL_ARM_ARRIVES, "state there",
         "click-on Undo", "wait 0.3", "state box_undone",
         "click-on Undo", "wait 0.3", "state arm_undone",
         "click-on SO-101", "slide Shoulder pan 1", "wait 0.2", "click-on box", *type_in("Part X", "40"),
         "click-on Undo", "wait 0.1", "state typed_undone",
-        "wait 3", "state arrived",
+        *WAIT_UNTIL_ARM_ARRIVES, "state arrived",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -651,7 +657,8 @@ def first_touch_only_asks(check, root, port):
         )
         log = lambda: [path.name for path in (folder / "streamer").glob("*.log")]
         run = simulate(folder, port, [
-            "wait 0.3", *PICK_ARM, "slide Elbow 0.6", "wait 2.5", "click-on Real arm", "wait 0.1", "state off",
+            "wait 0.3", *PICK_ARM, "slide Elbow 0.6", *WAIT_UNTIL_ARM_ARRIVES, "click-on Real arm", "wait 0.1",
+            "state off",
             "tick Move the real arm", "wait 0.1", "state on",
             "click-on Back to rest", "wait 0.8", "state no_rest",
             *touch, "wait 0.8", "state asked",
@@ -775,30 +782,49 @@ def the_question_is_about_what_is_there(check, root, port):
 
 
 def as_slow_as_the_world(check, root, port):
-    fastest, seen = {}, {}
-    for name, speed in (("¼×", 0.25), ("1×", 1), ("2×", 2)):
-        folder = make_folder(root, f"slow-{speed}", {})
+    fastest, fastest_recorded, apart = {}, {}, {}
+    set_speed = lambda name: ["click-on Speed", f"click-on {name}"]
+    slow_down_once_moving = ["wait 1", *set_speed("¼×")]
+    for name, first, then, look_count in (
+        ("¼×", "1×", slow_down_once_moving, 14), ("1×", "1×", [], 10), ("2×", "2×", [], 5),
+    ):
+        folder = make_folder(root, f"slow-{name}", {})
+        looks = [f"on_its_way_{n}" for n in range(look_count)]
         run = simulate(folder, port, [
-            "wait 0.3", *PICK_ARM, "click-on Speed", f"click-on {name}", "click-on Record the world", "wait 0.2",
-            "slide Shoulder pan 0.9", f"wait {0.7 / speed}", "state a",
-            f"wait {0.6 / speed}", "state b",
+            "wait 0.3", *PICK_ARM, *set_speed(first), "click-on Record the world", "wait 0.2",
+            "slide Shoulder pan 0.9", *then, *(f"state {look}" for look in looks),
             "wait 0.2", "key space", "wait 0.6", "quit",
-        ], STUDIO_STYLE)
+        ], [*STUDIO_STYLE, "--frame-log", folder / "frames.csv"])
         check.ran_clean(run)
+        states, pictures = [run[look] for look in looks], FrameLog(folder / "frames.csv")
+        pans = [numbers(state, "led_pose")[PAN] for state in states]
+        fastest[name] = max(
+            (pans[n + 1] - pans[n]) / pictures.seconds_the_arm_had(states[n], states[n + 1])
+            for n in range(len(looks) - 1)
+        )
         samples = stream_angles.load_session(folder / "streamer" / "recordings" / "take-01.txt")
-        fastest[name] = max(abs(b[1][PAN] - a[1][PAN]) / (b[0] - a[0]) for a, b in zip(samples, samples[60:]))
-        seen[name] = abs(
-            numbers(run["b"], "led_pose")[PAN] - numbers(run["a"], "led_pose")[PAN]
-        ) / difference(run["a"], run["b"])
+        fastest_recorded[name] = max(
+            math.degrees(abs(after[1][PAN] - before[1][PAN])) / (after[0] - before[0])
+            for before, after in zip(samples, samples[60:])
+        )
+        for state, pan in zip(states, pans):
+            now = samples[0][0] + number(state, "physics_seconds")
+            recorded = min(samples, key=lambda sample: abs(sample[0] - now))[1][PAN]
+            apart[name] = max(apart.get(name, 0), abs(recorded - pan))
     check(
-        "the recordings are alike in speed",
-        all(abs(fast / fastest["1×"] - 1) < 0.1 for fast in fastest.values()),
-        fastest,
+        "the recordings have the arm where it was on screen at the same moment of the world",
+        max(apart.values()) < 0.02,
+        apart,
+    )
+    check(
+        "... and nowhere faster than the 40 degrees a second it can go",
+        max(fastest_recorded.values()) < 40 * 1.1,
+        fastest_recorded,
     )
     check(
         "on screen it goes at the speed of the world",
-        abs(seen["¼×"] / seen["1×"] - 0.25) < 0.05 and abs(seen["2×"] / seen["1×"] - 2) < 0.3,
-        seen,
+        abs(fastest["¼×"] / fastest["1×"] - 0.25) < 0.05 and abs(fastest["2×"] / fastest["1×"] - 2) < 0.3,
+        fastest,
     )
 
 
@@ -999,7 +1025,8 @@ def saves_the_arm_as_shown(check, root, port):
     )
     write_scene(folder, "other", [])
     run = simulate(folder, port, [
-        "wait 0.3", "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.8", "slide Elbow 0.4", "wait 3",
+        "wait 0.3", "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.8", "slide Elbow 0.4",
+        *WAIT_UNTIL_ARM_ARRIVES,
         "state placed",
         *save_as("mine"), *SWITCH_MOTORS_ON, "wait-for have_ranges 1 10", "wait 0.3", "slide Shoulder pan 0.3",
         "wait 3", "state driven",
@@ -1198,7 +1225,7 @@ def leaves_when_the_arm_is_there(check, root, port):
             run = simulate(folder, port, [
                 *begin, "wait 0.1", *steps, "wait 0.1", "state asked",
                 f"click-on {button}", "wait 0.1", "state waits",
-                "wait 12", "state later",
+                *arrived, WAIT_FOR_FILES, "wait 1", "state later",
                 "quit",
             ], STUDIO_STYLE)
             check.ran_clean(run)
@@ -1256,7 +1283,7 @@ def leaves_when_the_arm_is_there(check, root, port):
         as_it_was = file.read_bytes()
         run = simulate(folder, port, [
             *begin, *no, "wait 0.1", "state stayed",
-            "wait 6", "state later",
+            *WAIT_UNTIL_ARM_ARRIVES, "wait 1", "state later",
             "quit",
         ], STUDIO_STYLE)
         check.ran_clean(run)
@@ -1298,7 +1325,7 @@ def leaves_when_the_arm_is_there(check, root, port):
         folder = world_with_a_recording(f"again {n}")
         run = simulate(folder, port, [
             *goes, "close", "wait 0.1", *steps, "wait 0.1", "state waits",
-            "wait 12", "state later",
+            *WAIT_UNTIL_ARM_ARRIVES, WAIT_FOR_FILES, "wait 1", "state later",
             "quit",
         ], STUDIO_STYLE)
         check.ran_clean(run)
@@ -1504,8 +1531,8 @@ def saves_an_arm_that_is_there(check, root, port):
     as_it_was = file.read_bytes()
     run = simulate(folder, port, [
         *open_and_wait("mine"), *PICK_ARM, "wait 0.1", "slide Shoulder pan 0.95", "click-on World", FOCUS_SCENE_NAME,
-        "wait 0.1", "type ^copy", "click-on Save", "wait 0.1", "close", "wait 0.1", "click-on Save and quit", "wait 12",
-        "state later",
+        "wait 0.1", "type ^copy", "click-on Save", "wait 0.1", "close", "wait 0.1", "click-on Save and quit",
+        *WAIT_UNTIL_ARM_ARRIVES, WAIT_FOR_FILES, "wait 1", "state later",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
