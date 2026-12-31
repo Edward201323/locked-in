@@ -939,6 +939,56 @@ void testSoftboxPower() {
     });
 }
 
+void testRoundSoftbox() {
+    test("light: a round softbox gives the power it says, evenly, and nothing from its corners", [] {
+        const Softbox box = makeSoftbox({0, 0, 0}, {0.3, 0, 0}, {0, 0.3, 0}, {2, 2, 2}, 0, 0.3, true);
+        const float frontSide = box.front.z > 0 ? 1.0f : -1.0f;
+        CHECK_NEAR(meanRadianceSeenStraightOn(box, frontSide), 2.0, 0.02, "round: ");
+        const auto densitySeenAt = [&](float x, float y) {
+            return softboxHitBy(box, {vec3(x, y, frontSide), vec3(0, 0, -frontSide)}).probabilityDensity;
+        };
+        CHECK_MSG(densitySeenAt(0.22f, 0.22f) == 0, "a corner of the square around it shines");
+        CHECK_MSG(densitySeenAt(0.20f, 0.20f) > 0 && densitySeenAt(0.29f, 0) > 0, "its rim is dark");
+        const float3 eye = vec3(0.2f, 0.3f, 1.0f) * frontSide;
+        int sampledInInnerHalfOfArea = 0;
+        const int kSamples = 100000;
+        for (int i = 0; i < kSamples; ++i) {
+            Random random = randomFor(static_cast<uint>(i), 1, 2, 3);
+            const LampLight light = sampleSoftbox(box, eye, random);
+            const float3 place = eye + light.direction * light.distance;
+            sampledInInnerHalfOfArea += simd::length(place) < 0.3f * std::sqrt(0.5f);
+            if (i % 50 == 0 && light.probabilityDensity > 0) checkRayFindsSampledLight(box, eye, light);
+        }
+        CHECK_NEAR(sampledInInnerHalfOfArea / static_cast<double>(kSamples), 0.5, 0.01, "share of samples: ");
+    });
+}
+
+void testLampWidthForShadowEdges() {
+    test("light: the moving view takes a lamp to be as wide for shadow edges as its light is spread", [] {
+        const double kAllSpot = 1, kNoSpot = 0;
+        const struct {
+            const char* name;
+            double spotShareOfPower;
+            bool isRound;
+        } lamps[] = {{"round", kNoSpot, true}, {"even square", kNoSpot, false}, {"all spot", kAllSpot, false}};
+        for (const auto& [name, spotShareOfPower, isRound] : lamps) {
+            const Softbox box =
+                makeSoftbox({0, 0, 0}, {0.3, 0, 0}, {0, 0.3, 0}, {2, 2, 2}, spotShareOfPower, 0.3, isRound);
+            const float3 eye = vec3(0, 0, box.front.z > 0 ? 1.0f : -1.0f);
+            Tally squaredPlaceAcross;
+            for (uint i = 0; i < 200000; ++i) {
+                Random random = randomFor(i, 1, 2, 3);
+                const LampLight light = sampleSoftbox(box, eye, random);
+                if (light.probabilityDensity <= 0) continue;
+                const double across = light.direction.x * light.distance;
+                squaredPlaceAcross.add(across * across);
+            }
+            const double spread = std::sqrt(squaredPlaceAcross.mean());
+            CHECK_NEAR(lampWidthForShadowEdgesMetres(box) / spread, 1.0, 0.03, std::string(name) + ": ");
+        }
+    });
+}
+
 void testWhiteArmParts(const std::string& meshes) {
     test("furnace: the arm's own parts, made white", [&] {
         if (meshes.empty()) return;
@@ -1000,6 +1050,8 @@ void testLight(const std::string& meshes) {
     testTinyClosedBall();
     testRoomLightOnFloor();
     testSoftboxPower();
+    testRoundSoftbox();
+    testLampWidthForShadowEdges();
     testWhiteArmParts(meshes);
     testSceneInOtherSizes();
 }

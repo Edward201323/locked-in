@@ -718,11 +718,6 @@ inline float unshadowedLampLight(constant Softbox& softbox, float3 from, float3 
            ((1.0f - softbox.spotShareOfPower) * even + 4.0f * softbox.spotShareOfPower * spot);
 }
 
-inline float lampWidthForShadowEdgesMetres(constant Softbox& softbox) {
-    const float share = softbox.spotShareOfPower;
-    return sqrt(quarterAreaOf(softbox) / (share / square(softbox.spotSigmaOverHalfSize) + (1.0f - share) * 3.0f));
-}
-
 inline SurfacePlane finePlaneOf(constant Preview& preview, constant View& view, SeenSurface surface, float3 direction) {
     return {surface.normal, direction / surface.inverseDepth,
             length(view.up) / float(preview.height) / surface.inverseDepth};

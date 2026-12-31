@@ -298,6 +298,7 @@ uniform vec3 uBoxHalfAcross[kMostSoftboxes];
 uniform vec3 uBoxHalfUp[kMostSoftboxes];
 uniform vec3 uBoxRadiance[kMostSoftboxes];
 uniform bool uBoxIsAllSpot[kMostSoftboxes];
+uniform bool uBoxIsRound[kMostSoftboxes];
 uniform float uSpotSigma[kMostSoftboxes];
 uniform vec3 uSkyColor;
 uniform float uSkyAtHorizon;
@@ -321,7 +322,7 @@ float brightnessOfSpot(int i, vec2 onBox) {
 
 bool isTooSmallForRaysToFind(int i, float ggxAlpha) {
     float halfWidth = length(uBoxHalfAcross[i]) / length(uBoxCentre[i] - kSoftboxAim);
-    return uBoxIsAllSpot[i] && halfWidth < 2.0 * ggxAlpha;
+    return uBoxIsRound[i] || (uBoxIsAllSpot[i] && halfWidth < 2.0 * ggxAlpha);
 }
 
 vec3 environmentRadiance(vec3 direction, float ggxAlpha) {
@@ -342,18 +343,22 @@ vec3 environmentRadiance(vec3 direction, float ggxAlpha) {
     return radiance;
 }
 
-vec3 lampSummedOnGrid(int i, vec3 normal, float ggxAlpha) {
+vec3 lampSummedOnGrid(int i, vec3 normal, float surfaceGgxAlpha) {
     const int kAcross = 16;
+    const float kGgxAlphaAsWideAsTexel = 0.012;
+    float ggxAlpha = max(surfaceGgxAlpha, kGgxAlphaAsWideAsTexel);
     float sum = 0.0;
     for (int k = 0; k < kAcross * kAcross; ++k) {
-        vec2 onBox = (vec2(k % kAcross, k / kAcross) + 0.5) / float(kAcross) * 2.0 - 1.0;
+        vec2 cell = (vec2(k % kAcross, k / kAcross) + 0.5) / float(kAcross);
+        float turn = 2.0 * PI * cell.y;
+        vec2 onBox = uBoxIsRound[i] ? sqrt(cell.x) * vec2(cos(turn), sin(turn)) : cell * 2.0 - 1.0;
         vec3 toLamp = uBoxCentre[i] + uBoxHalfAcross[i] * onBox.x + uBoxHalfUp[i] * onBox.y - kSoftboxAim;
         vec3 direction = normalize(toLamp);
         float cosine = dot(normal, direction);
         if (cosine <= 0.0) continue;
         float halfwayCosine = dot(normal, normalize(normal + direction));
         float ggx = square(ggxAlpha) / (PI * square(square(halfwayCosine) * (square(ggxAlpha) - 1.0) + 1.0));
-        sum += brightnessOfSpot(i, onBox) * cosine * 0.25 * ggx;
+        sum += (uBoxIsRound[i] ? 1.0 : brightnessOfSpot(i, onBox)) * cosine * 0.25 * ggx;
     }
     vec3 toCentre = uBoxCentre[i] - kSoftboxAim;
     float solidAngle = 4.0 * length(uBoxHalfAcross[i]) * length(uBoxHalfUp[i]) / dot(toCentre, toCentre);

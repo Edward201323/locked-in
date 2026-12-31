@@ -30,6 +30,7 @@ struct Softbox {
     Vec3 radiance;
     Spot spot;
     PointsOnLamp points;
+    bool isRound = false;
 };
 
 struct LightRig {

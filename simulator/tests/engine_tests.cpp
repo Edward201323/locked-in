@@ -451,9 +451,38 @@ void testTinyClosedBall(const Candidate& engine) {
     });
 }
 
+void testRoundLamp(const Candidate& engine) {
+    test(engine.name + ": a round lamp gives as much light as a square one of the same power, none of it from corners",
+         [&] {
+             const double kFarAwayMetres = 5;
+             const auto lightFarBelow = [&](bool isRound) {
+                 World world = floorUnderLampOfPowerFour(kFarAwayMetres, isRound);
+                 world.finish();
+                 return measureLight(picturesOfSeveralSeeds(engine, std::make_shared<World>(world),
+                                                            viewOfPoint({0, 0, 0}, {0.3, -0.2, 0.5}), 20000, 1),
+                                     0)
+                     .mean;
+             };
+             const double round = lightFarBelow(true), square = lightFarBelow(false);
+             CHECK_MSG(std::fabs(round / square - 1) < 0.01,
+                       "far below, a round lamp gives " + number(round / square) + " of the square one's light");
+             for (const double sheetHeight : {0.0, 0.4}) {
+                 World world = floorUnderLampOfPowerFour(1, true);
+                 if (sheetHeight > 0) coverLeftHalfOfFloor(world, static_cast<float>(sheetHeight));
+                 world.finish();
+                 for (const double x : {-0.28, -0.2, 0.0, 0.2, 0.28}) {
+                     const double wanted = kFloorBrdf * lambertDiscLight(x, 1, sheetHeight);
+                     checkMeanLight(engine, world, viewOfPoint({x, 0, 0}, {x + 0.02, -0.1, 0.2}), 20000, 1, wanted,
+                                    0.004, 0, "sheet at " + number(sheetHeight) + ", floor at " + number(x) + ": ");
+                 }
+             }
+         });
+}
+
 void testKnownLight(const Candidate& engine) {
     testWhiteThingsInEvenRoom(engine);
     testSoftboxAndShadow(engine);
+    testRoundLamp(engine);
     testTinyClosedBall(engine);
 }
 
