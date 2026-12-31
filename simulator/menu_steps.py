@@ -15,7 +15,7 @@ VIEW_PAGE_LABELS = (
     + STYLE_LABELS
     + "|Light|"
     + LIGHT_LABELS
-    + "|Save|Sharp|f/8|f/4|Picture (P)|Video (V)|Show touches"
+    + "|Save|Picture (P)|Video (V)|Sharp|f/8|f/4|Show touches"
 )
 PHYSICS_BAR_LABELS = "Reset|Play physics|Physics|Speed|Gravity like on|Record the world"
 RAIL_LABELS = "Home|Toolbox|World|View|Keys|Hide menu"

@@ -10,7 +10,7 @@ import numpy as np
 
 import check_fk
 from camera import FIELD_OF_VIEW_DEGREES, Eye, link_poses
-from menu_state import number, numbers
+from menu_state import menu_texts, number, numbers
 from menu_steps import NEW_WORLD, PICK_ARM, WAIT_FOR_CAMERA, open_world
 from menu_tests_view import ball_in_view
 from pictures import png_pixels, png_size
@@ -79,7 +79,7 @@ def sharp_until_asked(check, root, port):
     check.equal("it starts sharp", run["start"]["lens"], "0")
     check(
         "the three choices are beside the picture button",
-        "|Save|Sharp|f/8|f/4|Picture (P)|" in run["start"]["controls"],
+        "|Save|Picture (P)|Video (V)|Sharp|f/8|f/4|" in run["start"]["controls"],
         run["start"]["controls"],
     )
     check.equal("the choice is the one clicked", (run["f8"]["lens"], run["sharp"]["lens"]), ("1", "0"))
@@ -258,19 +258,20 @@ def loose_arm(check, root, port):
     run = simulate(folder, port, [
         *open_and_wait("loose"), *ON_SCREEN_ONLY, STRETCHED_FORWARD, *OPEN_VIEW_PAGE, "click-on f/4", "wait 0.4",
         "click-on Play physics", "wait 2.5", "click-on Pause physics", "key 1", WAIT_FOR_CAMERA, "key tab", "wait 0.3",
-        "state tipped", "key p", "wait 0.1",
-        WAIT_UNTIL_SAVED, "quit",
+        "state home", "key p", "wait 0.1", WAIT_UNTIL_SAVED, "key 4", WAIT_FOR_CAMERA, "wait 0.3", "state top", "key p",
+        "wait 0.1", WAIT_UNTIL_SAVED, "quit",
     ], [*SMALL, *FEW_SAMPLES])
     check.ran_clean(run)
-    state, saved = run["tipped"], saved_by(run)
-    check("the arm has tipped over", lean_degrees_of(state) > 20, lean_degrees_of(state))
-    if not check.equal("a picture is saved", len(saved), 1): return
-    depths = [depth_of(state, link_in_room(state, link)[:3, 3]) for link in (TIP, GRIPPER)]
-    check(
-        "the gripper of the arm that lies there is in focus",
-        any(depth - GRIPPER_SIZE_METRES < saved[0].focus_metres < depth + 0.01 for depth in depths),
-        f"{saved[0].focus_metres} m, tip and gripper at {np.round(depths, 4)} m",
-    )
+    saved = saved_by(run)
+    check("the arm has tipped over", lean_degrees_of(run["home"]) > 20, lean_degrees_of(run["home"]))
+    if not check.equal("each click saved a picture", len(saved), 2): return
+    for each, view in zip(saved, ("home", "top")):
+        depths = [depth_of(run[view], link_in_room(run[view], link)[:3, 3]) for link in (TIP, GRIPPER)]
+        check(
+            f"{view}: the gripper of the arm that lies there is in focus",
+            any(depth - GRIPPER_SIZE_METRES < each.focus_metres < depth + 0.01 for depth in depths),
+            f"{each.focus_metres} m, tip and gripper at {np.round(depths, 4)} m",
+        )
 
 
 def moment_of_the_click(check, root, port):
@@ -295,6 +296,8 @@ def moment_of_the_click(check, root, port):
         ["2", "2"],
     )
     check("the window says that it draws", run["both_wait"]["toast"] == "Drawing the picture with f/8...", run["both_wait"]["toast"])
+    places_of = lambda name: {text.words: (text.left, text.top) for text in menu_texts(run[name])}
+    check.equal("nothing in the menu moves under the mouse while it draws", places_of("both_wait"), places_of("still"))
     check("the world is another", run["new_world"]["parts"] != run["still"]["parts"], run["new_world"]["parts"])
     low, aside, low_while_moving, aside_that_waited = (each.pixels() for each in saved)
     apart = lambda a, b: float(np.abs(a - b).mean())

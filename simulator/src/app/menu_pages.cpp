@@ -390,10 +390,8 @@ void drawLensChoice(Column& column, SceneControls& controls) {
     if (picked >= 0) captures.lens = static_cast<Lens>(picked);
     if (!whySharp.empty()) {
         column.note(whySharp);
-    } else if (captures.picturesBeingDrawn()) {
-        column.note("Drawing the picture. You can go on meanwhile.");
     } else if (captures.lens != Lens::Sharp) {
-        column.note("Drawn anew, so not quite what the window shows. The gripper is in focus, or else the middle.");
+        column.note("Drawn anew, so not quite what the window shows. The gripper is in focus, or else the middle. Videos stay sharp.");
     } else {
         return;
     }
@@ -445,8 +443,8 @@ void drawViewPage(Column& column, PageContext& context) {
     column.y += kSectionGapAfterChoice;
 
     column.caption("Save");
-    drawLensChoice(column, sceneControls);
     drawPictureAndVideoButtons(column, sceneControls.captures);
+    drawLensChoice(column, sceneControls);
 
     column.ui.toggle(column.left, column.y, column.width, "Show touches", sceneControls.touches.wanted);
     column.y += kToggleHeight;

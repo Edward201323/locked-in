@@ -60,8 +60,8 @@ void LensPictures::startNext() {
     LensPicture next = std::move(waiting_.front());
     waiting_.pop_front();
     drawn_ = DrawnLensPicture{next, {}, 0, 0, ""};
-    work_.start("", [this, next = std::move(next)](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
-        auto result = std::make_shared<DrawnLensPicture>(drawn(next, *meshes_, studioSetOfWork_, settings_, cancelled));
+    work_.start("", [this, next = std::move(next), meshes = meshes_](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
+        auto result = std::make_shared<DrawnLensPicture>(drawn(next, *meshes, studioSetOfWork_, settings_, cancelled));
         return [this, result] { drawn_ = std::move(*result); };
     });
 }
