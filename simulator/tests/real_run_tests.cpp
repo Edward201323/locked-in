@@ -244,9 +244,14 @@ void testLedStraight() {
     }
 
     test("led: each joint is at each step where the straight way between its targets has it, the jaw too");
+    const auto howFarJawGoes = [&](const RealRun& run) {
+        const int jaw = armFiles().arm.jointMaps[kGripper].modelJoint;
+        return std::fabs(real.calibration.modelJoints(run.goalAt(4))[jaw] - real.calibration.modelJoints(run.goalAt(0))[jaw]);
+    };
+    const RealRun& jawMoves = *std::max_element(real.runs.begin(), real.runs.end(), [&](const RealRun& a, const RealRun& b) { return howFarJawGoes(a) < howFarJawGoes(b); });
+    CHECK_MSG(howFarJawGoes(jawMoves) > 0.1, number(howFarJawGoes(jawMoves)));
     for (const std::vector<int>& steps : std::vector<std::vector<int>>{{1}, {4}, {5}, {12}, {8, 2, 2}}) {
-        const long off = stepsOffTheStraightWay(*std::find_if(real.runs.begin(), real.runs.end(), [](const RealRun& run) { return !run.isToFit; }),
-                                                real.calibration, steps);
+        const long off = stepsOffTheStraightWay(jawMoves, real.calibration, steps);
         CHECK_MSG(off == 0, number(off) + " steps off, with pictures of " + number(steps[0]));
     }
 
@@ -261,6 +266,19 @@ void testLedStraight() {
         const double fastest = fastestThroughStops(stops), kMost = 1.3 * stops.degreesPerSecond;
         CHECK_MSG(fastest < kMost, "case " + number(i) + ", " + number(stops.stepsPerTarget) + " steps per target, first pause " +
                                        number(stops.stepsOfPauses[0]) + ": " + number(fastest) + " degrees/s");
+    }
+
+    test("led: after long rests an arm sets off for its next target as quickly as before");
+    ArmLedBy nudged(std::vector<double>(armFiles().arm.robot.joints.size(), 0.0));
+    nudged.lead.stepsUntilNext = 4;
+    for (int nudge = 1; nudge <= 6; ++nudge) {
+        const int kStepsOfRest = 120, kStepsUntilThere = 48;
+        const double to = nudge * kRadiansPerDegree;
+        nudged.lead.joints[armFiles().arm.jointMaps[0].modelJoint] = to;
+        for (int step = 0; step < kStepsUntilThere; ++step) nudged.step();
+        const double leftDegrees = (to - nudged.scene.world.angle(nudged.scene.hinge(0))) / kRadiansPerDegree;
+        CHECK_MSG(leftDegrees < 0.5, "nudge " + number(nudge) + " of 1 degree: " + number(leftDegrees) + " left");
+        for (int step = kStepsUntilThere; step < kStepsOfRest; ++step) nudged.step();
     }
 
     test("led: the spring, which old recordings run again with, would fail that");
