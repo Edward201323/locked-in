@@ -11,9 +11,10 @@ from menu_state import (
     table_top_cm,
 )
 from menu_steps import (
-    ADD_BOX, ARM_LABELS, FOCUS_SCENE_NAME, GRID_LABEL, HOME_PAGE_LABELS, LIGHT_LABELS, NEW_WORLD, OPEN_REAL_ARM_SECTION,
-    PHYSICS_BAR_LABELS, PICK_ARM, REAL_ARM_LABELS, RECORDINGS_SECTION_LABELS, RECORDING_LABELS, STYLE_LABELS,
-    VIEW_PAGE_LABELS, WAIT_FOR_CAMERA, labels_with_rail, open_world, play_recording, save_as, type_in,
+    ADD_BOX, ARM_LABELS, FOCUS_SCENE_NAME, GRID_LABEL, HOME_PAGE_LABELS, LIGHT_LABELS, NEW_WORLD,
+    OPEN_REAL_ARM_SECTION, PHYSICS_BAR_LABELS, PICK_ARM, REAL_ARM_LABELS, RECORDINGS_SECTION_LABELS,
+    RECORDING_LABELS, STYLE_LABELS, VIEW_PAGE_LABELS, WAIT_FOR_CAMERA, WAIT_UNTIL_ARM_ARRIVES,
+    WAIT_UNTIL_BALL_LET_GO, labels_with_rail, open_world, play_recording, save_as, type_in,
 )
 from pictures import below_frame_rate, highlighted_labels, png_pixels, png_size
 from simulator_run import HERE, SIMULATOR, STUDIO_STYLE, make_folder, simulate, wave_samples
@@ -637,7 +638,7 @@ def ball_from_the_wrist(check, root, port):
         *steps, "click-on Reset", "wait 0.1", "pose 0 0 0 70 0 0.9", "wait 0.3", "state open", "shot open",
         "key p", "wait 0.5", "key P", "wait 0.5", "state after_pictures",
         "key v", "wait 0.5", "state filming", "key v", "wait 0.6", "state filmed",
-        "dragball 60 -40", "wait 1.6", "state pulled",
+        "dragball 60 -40", "wait 0.3", WAIT_UNTIL_BALL_LET_GO, *WAIT_UNTIL_ARM_ARRIVES, "state pulled",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)

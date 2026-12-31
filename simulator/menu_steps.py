@@ -37,6 +37,9 @@ SWITCH_MOTORS_ON = [
 ]
 ADD_BOX = ["click-on + Box", "key enter"]
 WAIT_FOR_CAMERA = "wait-for gliding 0 3"
+WAIT_UNTIL_ARM_ARRIVES = ["wait 0.3", "wait-for chosen_moving 0 20", "wait 0.2"]
+WAIT_UNTIL_BALL_LET_GO = "wait-for ik_grabbed 0 10"
+WAIT_UNTIL_RECORDING_ENDS = ["wait-for chosen_usable 0 20", "wait-for chosen_usable 1 60", "wait 0.2"]
 
 
 def labels_with_rail(page: str = "") -> str:

@@ -12,8 +12,8 @@ from menu_state import (
     window_says,
 )
 from menu_steps import (
-    ADD_BOX, DELETE_ARM, LOW_LEGLESS_TABLE, NEW_WORLD, PICK_ARM, add_from_toolbox, play_recording, save_as,
-    set_material, set_table, type_in,
+    ADD_BOX, DELETE_ARM, LOW_LEGLESS_TABLE, NEW_WORLD, PICK_ARM, WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO,
+    add_from_toolbox, play_recording, save_as, set_material, set_table, type_in,
 )
 from scene_files import (
     EARTH_GRAVITY, FLOOR_METRES, MATERIALS, MOON_GRAVITY, SECONDS_PER_PICTURE, SECONDS_PER_STEP, TABLE_TOP_METRES,
@@ -542,8 +542,9 @@ def nothing_is_moved_by_hand_meanwhile(check, root, port):
             ]
         steps += ["click-on Reset", "wait 0.1"]
     steps += [
-        *begin, "click-on SO-101", "wait 0.1", "state arm_before", "slide Shoulder pan 0.7", "wait 2.5", "state arm_slid",
-        "dragball 40 -20", "wait 1.6", "state arm_pulled",
+        *begin, "click-on SO-101", "wait 0.1", "state arm_before", "slide Shoulder pan 0.7", *WAIT_UNTIL_ARM_ARRIVES,
+        "state arm_slid", "dragball 40 -20", "wait 0.3", WAIT_UNTIL_BALL_LET_GO, *WAIT_UNTIL_ARM_ARRIVES,
+        "state arm_pulled",
         "click-on Pause physics", "wait 0.1", "slide Shoulder pan 0.3", "wait 0.5", "state arm_paused",
         "click-on Play physics", "wait 1.5", "state arm_after_pause",
         "click-on Reset", "wait 0.1", "click-on shelf", "wait 0.1", *type_in("Part X", "10"), "wait 0.1", "state after_reset",
