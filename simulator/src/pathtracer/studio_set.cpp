@@ -85,6 +85,8 @@ LookKind kindFor(Pattern pattern) {
         return kLinoleumOnPlywood;
     case Pattern::PrintLines:
         return kPrintedThing;
+    case Pattern::Cable:
+        return kCable;
     }
 }
 

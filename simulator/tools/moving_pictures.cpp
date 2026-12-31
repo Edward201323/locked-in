@@ -1,5 +1,5 @@
 // moving_pictures moving|finished|surfaces <folder> <scene> [--light 0] [--size 2560x1600] [--keep 45+3,75+3]
-//                 [--scale 0.5 | --budget 12] [--rate 60] [--seed 0] [--table new|small]
+//                 [--scale 0.5 | --budget 12] [--rate 60] [--seed 0] [--table new|small] [--cables on|off]
 
 #include <algorithm>
 #include <array>
@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "app/arm_model.h"
+#include "arm_cables.h"
 #include "kinematics.h"
 #include "materials.h"
 #include "mesh_list.h"
@@ -44,7 +45,7 @@ struct Options {
     std::vector<int> kept;
     double scale = 0, budgetMs = 12, rate = 60;
     int seed = 0;
-    bool hasSmallTable = false;
+    bool hasSmallTable = false, hasCables = false;
 };
 
 struct Camera {
@@ -124,6 +125,7 @@ public:
         addTable(table, floorZ);
         addPaper(floorZ, tableTopZ, options.hasSmallTable);
         addObjects(tableTopZ, scene.hasMetalParts);
+        if (options.hasCables) cablePiece_ = meshes_.add(makeCablePiece());
     }
 
     std::shared_ptr<const pathtracer::World> at(const Scene& scene, double t) {
@@ -135,6 +137,7 @@ public:
             for (const Piece& piece : parts_) {
                 items.push_back({piece.mesh, aside * links[piece.link] * piece.linkFromMesh, {}, piece.role, nullptr});
             }
+            if (cablePiece_ >= 0) addCables(aside, links, items);
         }
         return set_.arrange(items, meshes_, light_);
     }
@@ -151,6 +154,17 @@ private:
         Mat4 linkFromMesh;
         Role role;
     };
+
+    void addCables(const Mat4& aside, const std::vector<Mat4>& links, std::vector<DrawItem>& items) const {
+        ServoPlaces servos;
+        size_t found = 0;
+        for (const Piece& piece : parts_) {
+            if (piece.role == Role::Servo) servos.at(found++) = aside * links[piece.link] * piece.linkFromMesh;
+        }
+        for (const Mat4& piece : arm_.cables->roomFromPieces(servos)) {
+            items.push_back({cablePiece_, piece, materialOfCable(), Role::Object, nullptr, -1});
+        }
+    }
 
     double addArmAndFindItsLowestPoint(const MeshFiles& files) {
         std::map<std::string, int> meshOfFile;
@@ -259,6 +273,7 @@ private:
     const std::vector<std::array<double, 1 + kJointCount>> demo_;
     MeshList meshes_;
     std::vector<Piece> parts_;
+    int cablePiece_ = -1;
     std::vector<DrawItem> still_;
     pathtracer::StudioSet set_;
 };
@@ -386,6 +401,7 @@ bool parse(int argc, char** argv, Options& options) {
         else if (name == "--rate") options.rate = std::stod(value);
         else if (name == "--seed") options.seed = std::stoi(value);
         else if (name == "--table" && (value == "new" || value == "small")) options.hasSmallTable = value == "small";
+        else if (name == "--cables" && (value == "on" || value == "off")) options.hasCables = value == "on";
         else return false;
     }
     std::istringstream list(kept);
@@ -410,6 +426,11 @@ int main(int argc, char** argv) {
     std::string error;
     Arm arm;
     if (!loadArm(TEST_URDF, TEST_JOINT_MAP, arm, error)) {
+        std::fprintf(stderr, "%s\n", error.c_str());
+        return 1;
+    }
+    arm.cables = ArmCables::load(std::filesystem::path(TEST_URDF).parent_path() / "cables.txt", error);
+    if (!arm.cables) {
         std::fprintf(stderr, "%s\n", error.c_str());
         return 1;
     }

@@ -185,6 +185,9 @@ void writeView(std::ostream& out, const StateSources& from) {
     out << "grids=";
     for (const Part& part : parts) out << (part.hasGrid ? part.name + "|" : "");
     out << "\n";
+    out << "cables=";
+    for (const Part& part : parts) out << (part.hasCables ? part.name + "|" : "");
+    out << "\n";
     out << "light=" << studio::lightRigs()[from.controls.lightRigIndex].name << "\n";
     writeViewpoint(out, "", from.controls.camera.viewpoint());
     out << "gliding=" << from.controls.camera.gliding() << "\n";
