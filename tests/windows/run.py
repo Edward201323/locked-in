@@ -27,7 +27,7 @@ USAGE = """Builds a branch without a window and runs those of its tests that nee
 """
 HERE = pathlib.Path(__file__).resolve().parent
 RUNS = pathlib.Path(os.environ.get("SO101_RUNS", HERE.parents[2] / "msi-runs")).resolve()
-TOOLS = pathlib.Path(os.environ.get("SO101_TOOLS", pathlib.Path.home() / "OneDrive/Documents/Claude Remote/tools"))
+TOOLS = pathlib.Path(os.environ.get("SO101_TOOLS", pathlib.Path.home() / "OneDrive/Documents/Claude Remote/tools")).resolve()
 # The python.exe of a venv starts another one, which takes longer and forgets its priority.
 PYTHON = pathlib.Path(re.search(r"^home = (.+)$", (TOOLS / "venv/pyvenv.cfg").read_text(encoding="utf8"), re.M)[1]) / "python.exe"
 # Windows takes about 4 ms to open each module, and a test gives a script one second to start and play. In one file they are twice as fast.
