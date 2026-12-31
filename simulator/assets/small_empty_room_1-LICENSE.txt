@@ -5,3 +5,9 @@ License: CC0 1.0 (public domain), https://creativecommons.org/publicdomain/zero/
 Poly Haven's terms: https://polyhaven.com/license
 
 The file is as downloaded, 2048 x 1024 pixels.
+
+small_empty_room_1_white_2k.hdr is the same photo, changed for this project by simulator/tools/paint_room_white.py.
+The simulator shows this one. What was changed:
+- The two walls with patterned wallpaper are white. They keep the light and shade they had, and are as bright as the
+  white wall beside them.
+- The rest of the room, but not the window, is a little brighter, by the light that the white walls throw back.

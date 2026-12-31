@@ -88,7 +88,7 @@ void testEmptyFloorLooksLikePhoto() {
 
 void testBoardDarkensCard() {
     test("room photo: a board before the window takes the window's share of the light from a white card", [] {
-        const double kShareOfWindow = 0.546;
+        const double kShareOfWindow = 0.532;
         const auto lightOnCard = [](bool hasBoard) {
             World world = *photoRoom();
             addCardAtTableHeight(world, kPureWhitePlastic);

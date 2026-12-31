@@ -204,7 +204,7 @@ target_compile_definitions(simulator PRIVATE
   DEFAULT_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
   DEFAULT_FONT="${CMAKE_CURRENT_SOURCE_DIR}/assets/font.pgm"
   DEFAULT_NORMALS="${NORMALS_FILE}"
-  DEFAULT_ROOM_PHOTO="${CMAKE_CURRENT_SOURCE_DIR}/assets/small_empty_room_1_2k.hdr"
+  DEFAULT_ROOM_PHOTO="${CMAKE_CURRENT_SOURCE_DIR}/assets/small_empty_room_1_white_2k.hdr"
   DEFAULT_WORLDS="${CMAKE_CURRENT_SOURCE_DIR}/default_worlds"
   DEFAULT_STREAMER_DIR="${STREAMER_DIR}"
   DEFAULT_PYTHON_DIR="${PYTHON_DIR}"
@@ -320,7 +320,7 @@ target_link_libraries(pathtracer_tests PRIVATE pathtracer)
 target_compile_options(pathtracer_tests PRIVATE -Wall -Wextra)
 target_compile_definitions(pathtracer_tests PRIVATE
   TEST_MESHES="${CMAKE_CURRENT_SOURCE_DIR}/model/assets"
-  TEST_ROOM_PHOTO="${CMAKE_CURRENT_SOURCE_DIR}/assets/small_empty_room_1_2k.hdr"
+  TEST_ROOM_PHOTO="${CMAKE_CURRENT_SOURCE_DIR}/assets/small_empty_room_1_white_2k.hdr"
 )
 
 file(GLOB PHYSICS_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/physics/*.cpp")

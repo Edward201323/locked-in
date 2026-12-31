@@ -122,7 +122,7 @@ From here to the part about `streamer/`, paths begin in `simulator/`, or in the 
 - What decides how fast it is: `job.cpp`: what is traced when, in the background (`Job`). `request_pace.cpp`: tells from how fast pictures are asked for when the movement has probably ended. How long one piece may keep the graphics chip busy: `kPieceMs` in `metal_exposure.mm`.
 - What is traced: `studio_set.cpp` (from the draw items to a world), `world.cpp`, `screws_and_pinholes.cpp`, `scene_types.h`.
 - How light goes, compiled both as C++ and as Metal (`metal_compat.h`): `path.h`, `camera_ray.h`, `surfaces.h`, `reflection.h`, `plastic.h`, `lamps.h`, `paper.h`, `photo_room.h`, `random.h`, and `patterns.h` for wood grain, oak and brushed metal, which Studio's shaders use too.
-- The light "Room": `room_photo.cpp` puts the 360° photo in `simulator/assets/` (read by `hdr_file.cpp`) on the walls of a box, works out the paint of its floor and takes its window as the lamp; `photo_room.h` is what a ray meets there. Studio shows the grey paper with this light instead.
+- The light "Room": `room_photo.cpp` puts the 360° photo in `simulator/assets/` (read by `hdr_file.cpp`; `tools/paint_room_white.py` made its white walls) on the walls of a box, works out the paint of its floor and takes its window as the lamp; `photo_room.h` is what a ray meets there. Studio shows the grey paper with this light instead.
 - On the graphics chip: `chip.mm` (`Chip`, what all of these share). While things move: `metal_preview.mm` with `preview.metal`, made large and sharp by `motion_scaler.mm` (Apple's MetalFX). The finished picture: `metal_exposure.mm` with `trace.metal`, `sample_plan.metal` (how many samples go where), `denoise.metal` (the noise filter) and `develop.metal` (light to picture). `shader_types.h`: what the C++ and the Metal side exchange. `picture_memory.mm`: the memory of a picture, used again for the next. `shader_source.h.in`: the build puts the shaders in here.
 - On the processor, as the reference: `exposure.cpp`, `tree.cpp`, `parallel.h`. Both kinds are an `Engine` (`engine.h`).
 - `film.cpp`, `film_curve.h`: from light to the colors of the picture.
@@ -130,6 +130,7 @@ From here to the part about `streamer/`, paths begin in `simulator/`, or in the 
 
 ## Tools (`tools/`)
 - `make_app.sh`, `make_icon.py`: the Mac app and its icon.
+- `paint_room_white.py`: paints the patterned walls in the photo of the light "Room" white (needs NumPy).
 - `name_after_branch.sh`: macOS names a program in the Dock after its file, so each build also makes `build/named/BRANCH`.
 - `physics_film.cpp`: films of the physics.
 - `arm_opens.py`, `arm_uses.py` (in `simulator/`): work out recordings in which the arm opens a box or a cabinet by its handle, or uses a button, a switch and a knob, for the tests in Python. `make_default_worlds.py` takes from `arm_opens.py` where the arm reaches a handle. The tests in C++ have their own: `tests/arm_opens.h`, which the film uses too, and `tests/arm_uses.h`.
