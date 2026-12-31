@@ -519,6 +519,65 @@ Part usualThing(PartShape shape, Vec3 size) {
     return thing;
 }
 
+struct HeldByTheArm {
+    explicit HeldByTheArm(const Part& thing, const std::vector<Part>& more = {}) : layout(sceneWith(thing, more)), collision(startScene().arm, startScene().meshes, layout) {
+        const SceneWithArm& scene = startScene();
+        const std::vector<double> folded = modelJointsFor(scene.arm, kFoldedPose);
+        collision.ignoreContactsAlreadyIn(forwardKinematics(scene.arm.robot, folded));
+        physics.leadArm({folded, false});
+        physics.play(layout);
+        letTimePass(physics, 1);
+        said = physics.grab(*layout.arm(), kThingId, scene.arm, [this](const std::vector<Mat4>& links) { return collision.selfPenetrationWithMarginMetres(links); });
+        if (said.empty()) waitForTheArm([] {});
+        if (said.empty()) said = grab().whatWentWrong();
+        isHeld = said.empty() && grab().doing() == Grab::Doing::Holding;
+        letTimePass(physics, 0.5);
+    }
+
+    const Grab& grab() const { return physics.grabbingOf(kArmId)->grab; }
+    Mat4 thingAt() const { return physics.moved().at(kThingId); }
+
+    template <typename AfterEachStep>
+    void waitForTheArm(AfterEachStep afterEachStep) {
+        const double until = physics.seconds() + 60;
+        while (grab().isMoving() && physics.seconds() < until) {
+            physics.letTimePass(physics::World::kStepSeconds);
+            afterEachStep();
+        }
+    }
+
+    SceneLayout layout;
+    ArmCollision collision;
+    ScenePhysics physics;
+    std::string said;
+    bool isHeld = false;
+};
+
+struct PutDownHere {
+    std::string said;
+    double mostDegreesInAStep = 0, movedMetres = 1;
+};
+
+PutDownHere putDownHere(const Part& thing) {
+    HeldByTheArm arm(thing);
+    PutDownHere seen;
+    seen.said = arm.said;
+    if (!arm.isHeld || !(seen.said = arm.physics.letGo(kArmId)).empty()) return seen;
+    const int jaw = startScene().arm.jointMaps[kGripper].modelJoint;
+    std::vector<double> before = *arm.physics.armJoints();
+    std::optional<Vec3> put;
+    arm.waitForTheArm([&] {
+        std::vector<double> now = *arm.physics.armJoints();
+        now[jaw] = before[jaw];
+        seen.mostDegreesInAStep = std::max(seen.mostDegreesInAStep, degreesApart(before, now));
+        before = now;
+        if (!put && arm.grab().doing() == Grab::Doing::Opening) put = placeOf(arm.thingAt());
+    });
+    letTimePass(arm.physics, 1);
+    if (put) seen.movedMetres = length(placeOf(arm.thingAt()) - *put);
+    return seen;
+}
+
 const Vec3 kWhiteCup{0.038, 0.038, 0.036}, kWideCup{0.1, 0.1, 0.07}, kSmallBin{0.13, 0.13, 0.05}, kLargeBin{0.16, 0.16, 0.06};
 
 void isCarriedFromAnywhere(PartShape shape, Vec3 size, int places, int mostRefused, double timesHeavier = 1, int mostFailed = 0) {
@@ -837,6 +896,30 @@ void testGrabOfCups() {
 
 }
 
+void testPuttingDownWideThings() {
+    test("grab: where the gripper opens, the arm doesn't leap, and what it held stays there, also if that is wide");
+    const double kFastestMotorDegreesInAStep = 1.5, kStaysMetres = 0.005;
+    std::vector<Part> things;
+    std::vector<std::string> what;
+    std::mt19937 random(7);
+    for (const auto& [shape, wide, high] : {std::tuple{PartShape::Cup, 0.05, 0.06}, {PartShape::Cup, 0.042, 0.05}, {PartShape::Cylinder, 0.05, 0.07}, {PartShape::Box, 0.05, 0.05}, {PartShape::Box, 0.03, 0.04}}) {
+        for (int i = 0; i < 6; ++i) {
+            things.push_back(usualThing(shape, {wide, wide, high}));
+            things.back().turnDegrees.z = between(random, -180, 180);
+            what.push_back(putInReach(things.back(), random));
+        }
+    }
+    const std::vector<PutDownHere> all = inThreads<PutDownHere>(things.size(), [&](size_t k) { return putDownHere(things[k]); });
+    int puts = 0;
+    for (size_t i = 0; i < all.size(); ++i) {
+        if (!all[i].said.empty()) continue;
+        ++puts;
+        CHECK_MSG(all[i].mostDegreesInAStep < kFastestMotorDegreesInAStep, what[i] + ": " + std::to_string(all[i].mostDegreesInAStep) + " degrees in a step");
+        CHECK_MSG(all[i].movedMetres < kStaysMetres, what[i] + ": moved " + millimetres(all[i].movedMetres) + " mm");
+    }
+    CHECK_MSG(puts >= 25, std::to_string(puts));
+}
+
 void testGrab() {
     test("grab: it takes hold of things that lie around it, and says no to those it can't take");
     const auto [held, refused] = runAll(200, 50, 1);
@@ -852,6 +935,7 @@ void testGrab() {
     CHECK_MSG(caught.right == caught.of, std::to_string(caught.right) + " of " + std::to_string(caught.of));
 
     testGrabOfCups();
+    testPuttingDownWideThings();
 }
 
 int runGrabTrials(int things, int impossible, unsigned seed) {

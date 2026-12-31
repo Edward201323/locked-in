@@ -128,6 +128,7 @@ private:
                           Vec3 across, double down);
 
     void begin(Leg leg);
+    void beginOpening(const GrabScene& scene);
     void legIsDone(const GrabScene& scene);
     void tryAgainOrGiveUp(const GrabScene& scene, const std::string& why);
     void learnSag(const GrabScene& scene, const std::vector<double>& before);
