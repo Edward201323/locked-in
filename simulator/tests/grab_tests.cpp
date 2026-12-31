@@ -542,6 +542,7 @@ void isCarriedFromAnywhere(PartShape shape, Vec3 size, int places, int mostRefus
         CHECK_MSG(all[i].hardestMotor < kMostMotorShare, what[i] + ": a motor of the arm works at " + std::to_string(all[i].hardestMotor));
     }
     CHECK_MSG(failed <= mostFailed, whichFailed);
+    CHECK_MSG(failed + kept <= std::max(mostFailed, places / 8), whichFailed + std::to_string(kept) + " kept");
     CHECK_MSG(kept <= places / 8, what[0] + ", and elsewhere: " + std::to_string(kept) + " could not be put down");
     CHECK_MSG(refused <= mostRefused, what[0] + ", and elsewhere: " + std::to_string(refused) + " of " + std::to_string(places) + " refused");
 }
@@ -726,9 +727,34 @@ void testGrabOfCups() {
     const Carried metal = liftCarryAndPutDown(cube);
     CHECK_MSG(metal.isPutDown, metal.said);
 
-    test("grab: a metal cube of 5 cm, 981 g, is too heavy and not too slippery");
-    cube.sizeMetres = {0.05, 0.05, 0.05};
-    CHECK_MSG(liftCarryAndPutDown(cube).said == "is too heavy for this grip.", liftCarryAndPutDown(cube).said);
+    test("grab: a metal cube that is too heavy isn't called too slippery, and a light box that slips isn't called heavy");
+    for (const double width : {0.038, 0.05}) {
+        cube.sizeMetres = {width, width, width};
+        const Carried heavy = liftCarryAndPutDown(cube);
+        CHECK_MSG(heavy.isRefused && heavy.said == "is too heavy for this grip.", heavy.said);
+    }
+    Part smooth = cube;
+    smooth.sizeMetres = {0.059, 0.059, 0.03};
+    smooth.densityKgPerM3 = 10;
+    for (const double friction : {0.1, 0.23}) {
+        smooth.friction = friction;
+        const Carried slips = liftCarryAndPutDown(smooth);
+        CHECK_MSG(slips.isRefused && slips.said == "is too slippery to hold.", slips.said);
+    }
+
+    test("grab: flat metal cylinders of 320 g are carried");
+    const double kFlat[][2] = {{0.044, 0.027}, {0.046, 0.025}, {0.048, 0.023}};
+    for (const auto& [width, height] : kFlat) {
+        for (const double bearing : {-75.0, -25.0, 25.0, 75.0}) {
+            Part flat = usualThing(PartShape::Cylinder, {width, width, height});
+            flat.densityKgPerM3 = 7850;
+            flat.friction = 0.35;
+            flat.xMetres = shoulderInRoom().x + 0.18 * std::cos(bearing * kRadiansPerDegree);
+            flat.yMetres = shoulderInRoom().y + 0.18 * std::sin(bearing * kRadiansPerDegree);
+            const Carried carried = liftCarryAndPutDown(flat);
+            CHECK_MSG(carried.isPutDown, std::to_string(width) + " at " + std::to_string(bearing) + ": " + carried.said);
+        }
+    }
 
     test("grab: light tubs and small light solids are put down upright");
     isCarriedFromAnywhere(PartShape::Bin, {0.05, 0.04, 0.03}, 8, 0);

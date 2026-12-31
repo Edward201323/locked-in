@@ -102,6 +102,13 @@ bool isRound(const std::vector<physics::Placed>& thing) {
     });
 }
 
+bool isUprightAndRound(const std::vector<physics::Placed>& thing) {
+    if (thing.size() != 1) return false;
+    const physics::Shape& shape = *thing[0].shape;
+    const bool isCan = shape.kind == physics::Shape::Kind::Cylinder && shape.half.x == shape.half.y;
+    return shape.isRoundBall() || (isCan && std::fabs(thing[0].turn.z.z) > 0.99);
+}
+
 bool isAlikeAllAround(const std::vector<physics::Placed>& thing) {
     using Kind = physics::Shape::Kind;
     return std::all_of(thing.begin(), thing.end(), [](const physics::Placed& piece) {
@@ -434,20 +441,22 @@ Grab::Squeeze Grab::squeezeAt(const GrabScene& scene, const Reach& reach, const 
 }
 
 std::string Grab::whyItWouldSlip(const GrabScene& scene, const Reach& reach, double top, const Load& load, double leanRadians) const {
-    const double kUsualFriction = 0.4, kSlippery = 0.3, kReserveToLift = 1.65, kReserveAgainstPull = 1.4, kReserveOfLean = 1.05;
+    const double kUsualFriction = 0.4, kSlippery = 0.3, kMostOfRound = 0.75, kMostOfOthers = 0.6, kReserveAgainstPull = 1.4, kReserveOfLean = 1.05;
     const Grip& grip = reach.grip;
     const double overlap = std::min(top - grip.tips, kFingerHeightMetres);
     const double hingeAt = linksAt(scene, reach.there)[arm_.robot.joints[jaw_].child].at(2, 3);
     const double newtons = scene.world.torqueAtStandstill(scene.arm.hingeOfJoint[jaw_]) / (hingeAt - grip.tips - overlap / 2);
     const double weight = load.kg * length(scene.world.settings().gravity);
     const double aside = std::fabs(dot(load.centre, grip.across) - (grip.left + grip.right) / 2);
-    const auto holds = [&](double friction) {
-        const double liftPerNewton = 2 * (friction * std::cos(leanRadians / 2) - std::sin(leanRadians / 2));
-        return leanRadians * kReserveOfLean <= 2 * std::atan(friction) && weight * kReserveToLift <= newtons * liftPerNewton &&
+    const double most = isUprightAndRound(piecesOf(scene, true)) ? kMostOfRound : kMostOfOthers;
+    const auto holds = [&](double friction, double weight) {
+        const double liftPerNewton = 2 * friction * std::cos(leanRadians) - (1 - friction * friction) * std::sin(leanRadians);
+        return leanRadians * kReserveOfLean <= 2 * std::atan(friction) && weight <= most * newtons * liftPerNewton &&
                weight * aside / overlap * kReserveAgainstPull <= newtons;
     };
-    if (holds(load.friction)) return "";
-    return load.friction < kSlippery && holds(kUsualFriction) ? "is too slippery to hold." : "is too heavy for this grip.";
+    if (holds(load.friction, weight)) return "";
+    const bool isTooSlippery = !holds(load.friction, 0) || (load.friction < kSlippery && holds(kUsualFriction, weight));
+    return isTooSlippery ? "is too slippery to hold." : "is too heavy for this grip.";
 }
 
 std::string Grab::findGrasp(const GrabScene& scene, const std::vector<double>& joints, Grasp& found) const {
