@@ -728,7 +728,7 @@ void testGrabOfCups() {
     CHECK_MSG(metal.isPutDown, metal.said);
 
     test("grab: a metal cube that is too heavy isn't called too slippery, and a light box that slips isn't called heavy");
-    for (const double width : {0.038, 0.05}) {
+    for (const double width : {0.03725, 0.038, 0.05}) {
         cube.sizeMetres = {width, width, width};
         const Carried heavy = liftCarryAndPutDown(cube);
         CHECK_MSG(heavy.isRefused && heavy.said == "is too heavy for this grip.", heavy.said);
@@ -742,17 +742,27 @@ void testGrabOfCups() {
         CHECK_MSG(slips.isRefused && slips.said == "is too slippery to hold.", slips.said);
     }
 
-    test("grab: flat metal cylinders of 320 g are carried");
-    const double kFlat[][2] = {{0.044, 0.027}, {0.046, 0.025}, {0.048, 0.023}};
-    for (const auto& [width, height] : kFlat) {
+    test("grab: heavy metal things with a curved side are carried, also if they aren't exactly round");
+    struct Curved {
+        PartShape shape;
+        Vec3 size;
+    };
+    const Curved kCurved[] = {
+        {PartShape::Cylinder, {0.044, 0.044, 0.027}}, {PartShape::Cylinder, {0.048, 0.048, 0.023}},
+        {PartShape::Cylinder, {0.048, 0.048, 0.025}}, {PartShape::Cylinder, {0.046, 0.047, 0.025}},
+        {PartShape::Cylinder, {0.044, 0.050, 0.023}}, {PartShape::Ball, {0.045, 0.045, 0.044}},
+    };
+    for (const Curved& curved : kCurved) {
         for (const double bearing : {-75.0, -25.0, 25.0, 75.0}) {
-            Part flat = usualThing(PartShape::Cylinder, {width, width, height});
-            flat.densityKgPerM3 = 7850;
-            flat.friction = 0.35;
-            flat.xMetres = shoulderInRoom().x + 0.18 * std::cos(bearing * kRadiansPerDegree);
-            flat.yMetres = shoulderInRoom().y + 0.18 * std::sin(bearing * kRadiansPerDegree);
-            const Carried carried = liftCarryAndPutDown(flat);
-            CHECK_MSG(carried.isPutDown, std::to_string(width) + " at " + std::to_string(bearing) + ": " + carried.said);
+            Part heavy = usualThing(curved.shape, curved.size);
+            heavy.densityKgPerM3 = 7850;
+            heavy.friction = 0.35;
+            heavy.xMetres = shoulderInRoom().x + 0.18 * std::cos(bearing * kRadiansPerDegree);
+            heavy.yMetres = shoulderInRoom().y + 0.18 * std::sin(bearing * kRadiansPerDegree);
+            const Carried carried = liftCarryAndPutDown(heavy);
+            const bool isSetDownLeaning = carried.said == "putting down: ";
+            CHECK_MSG(carried.isPutDown || (curved.shape == PartShape::Ball && isSetDownLeaning),
+                      std::to_string(curved.size.x) + " x " + std::to_string(curved.size.y) + " at " + std::to_string(bearing) + ": " + carried.said);
         }
     }
 

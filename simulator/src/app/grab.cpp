@@ -80,6 +80,16 @@ double farthest(const std::vector<physics::Placed>& pieces, Vec3 direction) {
     return most;
 }
 
+bool isHeldByCurvedSides(const std::vector<physics::Placed>& thing, Vec3 across, double wideMetres) {
+    const double kTurn = 10 * kRadiansPerDegree, kMostWiderMetres = 0.002;
+    const Vec3 along{-across.y, across.x, 0};
+    const auto wideAt = [&](double turn) {
+        const Vec3 direction = across * std::cos(turn) + along * std::sin(turn);
+        return farthest(thing, direction) + farthest(thing, direction * -1);
+    };
+    return (wideAt(kTurn) + wideAt(-kTurn)) / 2 - wideMetres < kMostWiderMetres;
+}
+
 Vec3 lowestOf(const std::vector<physics::Placed>& pieces) {
     Vec3 lowest{0, 0, 1e9};
     for (const physics::Placed& piece : pieces) {
@@ -100,13 +110,6 @@ bool isRound(const std::vector<physics::Placed>& thing) {
     return std::any_of(thing.begin(), thing.end(), [](const physics::Placed& piece) {
         return piece.shape->kind == Kind::Ball || (piece.shape->kind == Kind::Cylinder && std::fabs(piece.turn.z.z) < 0.7);
     });
-}
-
-bool isUprightAndRound(const std::vector<physics::Placed>& thing) {
-    if (thing.size() != 1) return false;
-    const physics::Shape& shape = *thing[0].shape;
-    const bool isCan = shape.kind == physics::Shape::Kind::Cylinder && shape.half.x == shape.half.y;
-    return shape.isRoundBall() || (isCan && std::fabs(thing[0].turn.z.z) > 0.99);
 }
 
 bool isAlikeAllAround(const std::vector<physics::Placed>& thing) {
@@ -441,14 +444,14 @@ Grab::Squeeze Grab::squeezeAt(const GrabScene& scene, const Reach& reach, const 
 }
 
 std::string Grab::whyItWouldSlip(const GrabScene& scene, const Reach& reach, double top, const Load& load, double leanRadians) const {
-    const double kUsualFriction = 0.4, kSlippery = 0.3, kMostOfRound = 0.75, kMostOfOthers = 0.6, kReserveAgainstPull = 1.4, kReserveOfLean = 1.05;
+    const double kUsualFriction = 0.4, kSlippery = 0.3, kMostByCurvedSides = 0.75, kMostByFlatSides = 0.6, kReserveAgainstPull = 1.4, kReserveOfLean = 1.05;
     const Grip& grip = reach.grip;
     const double overlap = std::min(top - grip.tips, kFingerHeightMetres);
     const double hingeAt = linksAt(scene, reach.there)[arm_.robot.joints[jaw_].child].at(2, 3);
     const double newtons = scene.world.torqueAtStandstill(scene.arm.hingeOfJoint[jaw_]) / (hingeAt - grip.tips - overlap / 2);
     const double weight = load.kg * length(scene.world.settings().gravity);
     const double aside = std::fabs(dot(load.centre, grip.across) - (grip.left + grip.right) / 2);
-    const double most = isUprightAndRound(piecesOf(scene, true)) ? kMostOfRound : kMostOfOthers;
+    const double most = isHeldByCurvedSides(piecesOf(scene, true), grip.across, grip.right - grip.left) ? kMostByCurvedSides : kMostByFlatSides;
     const auto holds = [&](double friction, double weight) {
         const double liftPerNewton = 2 * friction * std::cos(leanRadians) - (1 - friction * friction) * std::sin(leanRadians);
         return leanRadians * kReserveOfLean <= 2 * std::atan(friction) && weight <= most * newtons * liftPerNewton &&
