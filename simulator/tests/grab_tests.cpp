@@ -367,6 +367,82 @@ std::pair<Count, Count> runAll(int things, int impossible, unsigned seed) {
     return {held, refused};
 }
 
+struct Loosened {
+    bool wasHeld = false, wasLost = false, saysItHolds = false;
+    double metresAboveTable = 0;
+};
+
+Loosened loosenForAMoment(const Trial& trial, double degreesPerSecond, double lostSeconds) {
+    const SceneWithArm& scene = startScene();
+    const SceneLayout layout = sceneWith(trial.thing);
+    const std::vector<double> folded = modelJointsFor(scene.arm, kFoldedPose);
+    ArmCollision collision(scene.arm, scene.meshes, layout);
+    collision.ignoreContactsAlreadyIn(forwardKinematics(scene.arm.robot, folded));
+    ScenePhysics physics;
+    physics.leadArm({folded, false});
+    physics.play(layout);
+    letTimePass(physics, 0.5);
+    Loosened loosened;
+    const auto selfDepth = [&](const std::vector<Mat4>& links) { return collision.selfPenetrationWithMarginMetres(links); };
+    if (!physics.grab(*layout.arm(), kThingId, scene.arm, selfDepth).empty()) return loosened;
+    const auto isHolding = [&] { return physics.grabbingOf(kArmId)->grab.doing() == Grab::Doing::Holding; };
+    while (physics.grabbingOf(kArmId)->grab.isMoving()) physics.letTimePass(kPictureSeconds);
+    loosened.wasHeld = isHolding();
+    if (!loosened.wasHeld) return loosened;
+
+    const double kShortSeconds = 0.002, kSettlesSeconds = 1.5;
+    const std::vector<double> closed = *physics.jointsLedTo(kArmId);
+    std::vector<double> open = closed;
+    const int jaw = scene.arm.jointMaps[kGripper].modelJoint;
+    const double widest = (*physics.armJoints())[jaw] + 3 * kRadiansPerDegree;
+    while (isHolding() && open[jaw] < widest) {
+        open[jaw] += degreesPerSecond * kRadiansPerDegree * kShortSeconds;
+        physics.jobs.lead(kArmId, open);
+        physics.letTimePass(kShortSeconds);
+    }
+    loosened.wasLost = !isHolding();
+    physics.letTimePass(lostSeconds);
+    physics.jobs.lead(kArmId, closed);
+    letTimePass(physics, kSettlesSeconds);
+    loosened.saysItHolds = isHolding();
+    loosened.metresAboveTable = lowestPointAboveTable(trial.thing, physics.moved().at(kThingId));
+    return loosened;
+}
+
+Count loosenAtRandom(int things, unsigned seed) {
+    const double kOnTheTableMetres = 0.0005, kUpMetres = 0.002;
+    std::vector<Loosened> all(things);
+    std::vector<std::pair<double, double>> how(things);
+    std::mt19937 random(seed);
+    for (auto& [speed, seconds] : how) speed = between(random, 10, 60), seconds = between(random, 0, 0.02);
+    std::atomic<int> next{0};
+    std::vector<std::thread> threads;
+    for (int i = 0; i < 6; ++i) {
+        threads.emplace_back([&] {
+            for (int k = next++; k < things; k = next++) all[k] = loosenForAMoment(possibleTrial(seed * 1000 + k), how[k].first, how[k].second);
+        });
+    }
+    for (std::thread& thread : threads) thread.join();
+    Count right;
+    int caughtAgain = 0, dropped = 0;
+    for (int k = 0; k < things; ++k) {
+        const Loosened& one = all[k];
+        if (!one.wasHeld) continue;
+        const bool isUp = one.metresAboveTable > kUpMetres;
+        caughtAgain += one.wasLost && isUp;
+        dropped += !isUp;
+        const bool isWrong = (one.saysItHolds && one.metresAboveTable < kOnTheTableMetres) || (!one.saysItHolds && isUp);
+        ++right.of;
+        right.right += !isWrong;
+        if (!isWrong) continue;
+        std::printf("NOT  %d | loosened at %.0f deg/s, lost for %.0f ms: says it holds: %d, %.1f mm above the table.\n", k, how[k].first,
+                    1000 * how[k].second, one.saysItHolds, 1000 * one.metresAboveTable);
+    }
+    std::printf("Loosened for a moment: %d of %d were caught again, %d dropped.\n", caughtAgain, right.of, dropped);
+    CHECK_MSG(caughtAgain >= 5 && dropped >= 5, std::to_string(caughtAgain) + " caught again, " + std::to_string(dropped) + " dropped");
+    return right;
+}
+
 Count stopAtRandomMoments(int things, unsigned seed) {
     const double kLongestSeconds = 14, kOnTheTableMetres = 0.0005, kUpMetres = 0.002;
     std::vector<Stopped> all(things);
@@ -411,6 +487,10 @@ void testGrab() {
     test("grab: stopped at any moment, it says that it holds a thing if that hangs in the gripper, and only then");
     const Count told = stopAtRandomMoments(150, 1);
     CHECK_MSG(told.right == told.of, std::to_string(told.right) + " of " + std::to_string(told.of));
+
+    test("grab: a thing that slips for a moment is said to be held again once it is caught, and not if it falls");
+    const Count caught = loosenAtRandom(60, 1);
+    CHECK_MSG(caught.right == caught.of, std::to_string(caught.right) + " of " + std::to_string(caught.of));
 }
 
 int runGrabTrials(int things, int impossible, unsigned seed) {

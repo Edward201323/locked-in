@@ -548,7 +548,7 @@ Vec3 Grab::thingSeenFromGripper(const GrabScene& scene) const {
 void Grab::noticeWhetherItIsHeld(const GrabScene& scene) {
     const bool isPutDown = doing_ == Doing::TurningDown || doing_ == Doing::PuttingDown;
     const bool shouldBeHeld = doing_ == Doing::Holding || isPutDown;
-    if (!shouldBeHeld && !(wasStopped_ && legs_.empty())) return;
+    if (!shouldBeHeld && isMoving()) return;
     const bool isAsSaid = shouldBeHeld ? isPressedByFingers(scene) : !isCarried(scene);
     otherwiseSeconds_ = isAsSaid ? 0 : otherwiseSeconds_ + kStep;
     if (shouldBeHeld && isAsSaid) heldAt_ = thingSeenFromGripper(scene);
