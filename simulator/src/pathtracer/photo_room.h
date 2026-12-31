@@ -1,5 +1,6 @@
 #pragma once
 
+#include "paper.h"
 #include "scene_types.h"
 
 namespace pathtracer {
@@ -95,6 +96,18 @@ inline Surface photoSurfaceAt(METAL_CONSTANT const Room& room, float3 position, 
     surface.roughness = 1.0f;
     surface.coat = 0.0f;
     return surface;
+}
+
+inline float distanceToBackground(METAL_CONSTANT const Room& room, Ray ray) {
+    return room.hasPhoto ? distanceToPhotoRoom(room, ray) : distanceToPaper(room, ray);
+}
+
+inline Surface backgroundAt(METAL_CONSTANT const Room& room, float3 position, bool windowIsCountedAsLamp) {
+    return room.hasPhoto ? photoSurfaceAt(room, position, windowIsCountedAsLamp) : paperSurfaceAt(room, position);
+}
+
+inline bool isPictureOnWall(METAL_CONSTANT const Room& room, METAL_THREAD const Surface& background) {
+    return room.hasPhoto && brightest(background.matte) <= 0.0f;
 }
 
 }

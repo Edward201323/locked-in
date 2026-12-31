@@ -424,6 +424,31 @@ void testMovingShadow() {
     });
 }
 
+void testPhotoRoomWhileMoving() {
+    test("job: the photo of the room and a shadow on its floor look as in the finished picture while the camera moves", [] {
+        const int kWidth = 1280, kHeight = 800;
+        const double kEnoughMsForFullSize = 80;
+        MeshList meshes;
+        DrawItem board;
+        board.meshIndex = meshes.add(makeSlab({0.6, 0.4, 0.03, kTableCornerRadiusMetres, 0.003}));
+        board.model = translation({0.09, 0, -0.35});
+        board.role = Role::Object;
+        board.material = {{0.5, 0.5, 0.5}, 0.6, 0, Pattern::None};
+        const auto world = photoRoomWith({board}, meshes);
+        const auto sceneAt = [&](int i) {
+            const Vec3 target{0.1, 0.004 * (i - kMovingPictures), -0.45};
+            return Scene{world, viewOf({1.5, -1.1, 0.5}, target, 1.0, kWidth, kHeight)};
+        };
+        MetalPreview preview;
+        renderWhileMoving(preview, sceneAt, kEnoughMsForFullSize);
+        const FinishedPicture finished(sceneAt(kMovingPictures));
+        const double off = meanLevelsOff(pictureOf(preview), finished.picture());
+        CHECK_MSG(off < 2, number(off) + " levels off");
+        const double blotch = meanBlotchOutOf255(pictureOf(preview), finished.picture());
+        CHECK_MSG(blotch < 0.5, number(blotch) + " levels of blotches");
+    });
+}
+
 void testMirroringTableEdge() {
     test("job: the table's edge that mirrors a lamp is a whole bright line while the camera moves", [] {
         const double kEnoughMsForFullSize = 80;
@@ -726,6 +751,7 @@ void testSharpness() {
     testMovingCamera();
     testHundredsOfMovingThings();
     testMovingShadow();
+    testPhotoRoomWhileMoving();
     testMirroringTableEdge();
     testOakStrokesFromNear();
     testGrainOfDraggedThing();

@@ -305,7 +305,7 @@ kernel void previewExpose(uint2 at [[thread_position_in_grid]],
     uint samples = preview.samples;
     const bool letsLightIn = hitsThing && firstPlacement->look.scatterDistanceMetres > 0.0f;
     if (preview.hasPictureBefore && !letsLightIn) {
-        const float pixelWidth = pixelWidthOverDistance * (hitsThing ? first.distance : distanceToPaper(room, ray));
+        const float pixelWidth = pixelWidthOverDistance * (hitsThing ? first.distance : distanceToBackground(room, ray));
         if (reachBefore.read(at).z * pixelWidth * kPixelsInReachForOnePath < 1.0f) samples = 1u;
     }
     float3 matteLightSum = float3(0.0f), restSum = float3(0.0f);
@@ -825,7 +825,7 @@ kernel void previewSurfaces(uint2 at [[thread_position_in_grid]],
     float distance = kNoHitDistanceMetres;
     Found found;
     Surface seen;
-    bool isBareMetal = false;
+    bool isBareMetal = false, onlyGlows = false;
     device const Placement* placement = nullptr;
     if (tracer.nearestPoint(ray, found, placement)) {
         distance = found.distance;
@@ -837,9 +837,10 @@ kernel void previewSurfaces(uint2 at [[thread_position_in_grid]],
         if (isBareMetal) surface.ownerAndFlag |= kBareMetalFlag;
         if (placement->look.kind == kBrushedMetal) mirrored = shareMirroredBy(seen);
     } else if (room.hasPaper) {
-        distance = distanceToPaper(room, ray);
+        distance = distanceToBackground(room, ray);
         if (distance < kNoHitDistanceMetres) {
-            seen = paperSurfaceAt(room, ray.origin + ray.direction * distance);
+            seen = backgroundAt(room, ray.origin + ray.direction * distance, false);
+            onlyGlows = isPictureOnWall(room, seen);
             surface.normal = seen.normal;
             surface.ownerAndFlag = kPaperOwner;
             matteColor = seen.matte;
@@ -847,7 +848,7 @@ kernel void previewSurfaces(uint2 at [[thread_position_in_grid]],
     }
     float4 lamps = float4(0.0f), penumbra = float4(0.0f);
     float2 unshadowed = float2(0.0f), glint = float2(0.0f);
-    if (distance < kNoHitDistanceMetres && !isBareMetal) {
+    if (distance < kNoHitDistanceMetres && !isBareMetal && !onlyGlows) {
         const Reflection reflection = reflectionOf(seen, -ray.direction, coatReflectance);
         const float3 lampNormal = seen.isTranslucent ? surface.normal : seen.normal;
         const uint picture = preview.firstSample / preview.samples;
@@ -932,7 +933,7 @@ kernel void previewMoreLampRays(uint2 at [[thread_position_in_grid]],
     if (ownerOf(own) != kPaperOwner && tracer.nearestPoint(ray, found, placement)) {
         seen = surfaceOf(found, *placement, room, -ray.direction, true, shownPixelWidthAt(preview, view, found.distance));
     } else {
-        seen = paperSurfaceAt(room, ray.origin + ray.direction * distanceToPaper(room, ray));
+        seen = backgroundAt(room, ray.origin + ray.direction * distanceToBackground(room, ray), false);
     }
     const float3 faceNormal = dot(found.normal, ray.direction) > 0.0f ? -found.normal : found.normal;
     const float3 lampNormal = seen.isTranslucent ? faceNormal : seen.normal;
@@ -1163,7 +1164,8 @@ kernel void previewAddFineLamps(uint2 at [[thread_position_in_grid]],
     float3 glow = float3(0.0f);
     const SeenSurface seen = unpacked(surfaces.read(at).xy);
     if (seen.ownerAndFlag == kPaperOwner && !isEmpty(seen)) {
-        glow = paperSurfaceAt(room, view.eye + directionThroughFinePixel(preview, view, at) / seen.inverseDepth).glow;
+        const float3 position = view.eye + directionThroughFinePixel(preview, view, at) / seen.inverseDepth;
+        glow = backgroundAt(room, position, false).glow;
     }
     light.write(toNearestHalf4(float4(light.read(at).xyz + sum * matteColor.read(at).xyz + shine + glow, 1.0f)), at);
 }

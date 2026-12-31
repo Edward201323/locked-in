@@ -241,14 +241,12 @@ inline bool continuePathFrom(METAL_THREAD const Tracer& tracer, METAL_CONSTANT c
 
     const float3 toEye = -path.ray.direction;
     Surface surface;
-    bool isPictureOnWall = false;
+    bool onlyGlows = false;
     if (hitsThing) {
         const bool isPreviewsMirrorImage = bounce > 0 && path.firstReflection != FirstReflection::Both;
         surface = surfaceOf(found, *placement, room, toEye, isSeenSharply(path, bounce) && !isPreviewsMirrorImage);
     } else {
-        if (room.hasPaper) {
-            distance = room.hasPhoto ? distanceToPhotoRoom(room, path.ray) : distanceToPaper(room, path.ray);
-        }
+        if (room.hasPaper) distance = distanceToBackground(room, path.ray);
         const float3 position = path.ray.origin + path.ray.direction * min(distance, 1e6f);
         if (distance >= kNoHitDistanceMetres ||
             (!room.hasPhoto && bounce > 0 && position.z - room.paperFloorZMetres > room.paperWallHeightMetres)) {
@@ -256,8 +254,8 @@ inline bool continuePathFrom(METAL_THREAD const Tracer& tracer, METAL_CONSTANT c
                      skyRadianceToward(room, path.ray.direction));
             return false;
         }
-        surface = room.hasPhoto ? photoSurfaceAt(room, position, bounce > 0) : paperSurfaceAt(room, position);
-        isPictureOnWall = room.hasPhoto && brightest(surface.matte) <= 0.0f;
+        surface = backgroundAt(room, position, bounce > 0);
+        onlyGlows = isPictureOnWall(room, surface);
     }
     if (bounce == 0) {
         path.skipsLampGlint = path.firstReflection == FirstReflection::Shine && hasSatinShine(surface);
@@ -272,7 +270,7 @@ inline bool continuePathFrom(METAL_THREAD const Tracer& tracer, METAL_CONSTANT c
     if (bounce > 0 || path.firstReflection == FirstReflection::Both) {
         addLight(path, path.throughput, path.throughputViaFirstSurfaceMatte, surface.glow);
     }
-    if (bounce >= mostBounces || isPictureOnWall) return false;
+    if (bounce >= mostBounces || onlyGlows) return false;
 
     Reflection reflection = reflectionOf(surface, toEye, coatReflectance);
     if (bounce == 0 && path.firstReflection != FirstReflection::Both) {
