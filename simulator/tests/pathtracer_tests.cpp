@@ -511,6 +511,28 @@ void testDistributionOfDirections() {
     });
 }
 
+void testDirectionsOffPrintLines() {
+    test("surfaces: directions come as often as they are said to off the tilted sides of print lines too", [] {
+        for (bool isTranslucent : {false, true}) {
+            for (double lean : {-0.5, -0.25, 0.25, 0.5}) {
+                for (const Vec3& along : {Vec3{1, 0, 0}, Vec3{0, 1, 0}}) {
+                    Surface surface = surfaceLike(vec3(0.7f), vec3(0.04f), 0.5f);
+                    surface.facetNormal = vec3(0, 0, 1);
+                    surface.normal = toFloat(normalize(Vec3{0, 0, 1} + along * lean));
+                    surface.hasPrintLines = 1.0f;
+                    surface.isTranslucent = isTranslucent;
+                    for (double cosine : {0.95, 0.7, 0.5}) {
+                        Reflection reflection = reflectionOf(surface, directionAt(cosine), coatReflectanceTable().data());
+                        if (isTranslucent) reflection.mirrorProbability = 1.0f;
+                        compareSamplesWithDensity(
+                            reflection, number(lean) + (along.x > 0 ? " toward the eye, " : " to the side, ") + number(cosine) + ": ");
+                    }
+                }
+            }
+        }
+    });
+}
+
 void testExtremeAngles() {
     test("surfaces: along the surface and straight on, every number is a number", [] {
         const float2* const coatReflectance = coatReflectanceTable().data();
@@ -541,6 +563,7 @@ void testSurfaces() {
     testReflectedEnergy();
     testReciprocity();
     testDistributionOfDirections();
+    testDirectionsOffPrintLines();
     testExtremeAngles();
 }
 
@@ -760,11 +783,23 @@ void testPrintLinesFinerThanAPixel() {
     });
 }
 
+double matteLightOut(Surface surface, float3 toEye, LookKind kind, uint point) {
+    const float2* coatReflectance = coatReflectanceTable().data();
+    if (kind == kPrinted) {
+        surface.isTranslucent = true;
+        return (surface.matte * reflectionOf(surface, toEye, coatReflectance).coatTransmissionToEye).y;
+    }
+    const Reflection reflection = reflectionOf(surface, toEye, coatReflectance);
+    Random random = randomFor(point, 0u, 0u, 3u);
+    const float3 to = randomReflectedDirection(reflection, random);
+    const ReflectedLight light = reflectedTowardEye(reflection, to, coatReflectance);
+    return dot(to, surface.facetNormal) > 0 && light.probabilityDensity > 0 ? light.matte.y / light.probabilityDensity : 0.0;
+}
+
 void checkLightThroughHiddenLines(LookKind kind) {
-    const int kPoints = 1600;
+    const int kPoints = 40000;
     const double kGoldenShare = 0.6180339887;
     const PatternedBox box(kPatternedBoxSize, kind, vec3(0, 0, 1), Mat4(), {1, 1, 1});
-    const float2* coatReflectance = coatReflectanceTable().data();
     for (double degrees : {0.0, 30.0, 45.0, 60.0, 70.0}) {
         const double lean = degrees * M_PI / 180;
         double wanted = 0, shown = 0;
@@ -772,13 +807,9 @@ void checkLightThroughHiddenLines(LookKind kind) {
             const double around = 2 * M_PI * i * kGoldenShare;
             const Vec3 toEye{std::sin(lean) * std::cos(around), -std::cos(lean), std::sin(lean) * std::sin(around)};
             const Vec3 at{0.001, -box.halfSize.y, -0.004 + 0.008 * (i + 0.5) / kPoints};
-            const auto lightOut = [&](float pixelMetres) {
-                Surface surface = box.seenFromAbove(at, toEye, pixelMetres);
-                surface.isTranslucent = true;
-                return (surface.matte * reflectionOf(surface, toFloat(toEye), coatReflectance).coatTransmissionToEye).y;
-            };
-            wanted += lightOut(0.0f);
-            shown += lightOut(0.001f);
+            const uint point = static_cast<uint>(i);
+            wanted += matteLightOut(box.seenFromAbove(at, toEye), toFloat(toEye), kind, point);
+            shown += matteLightOut(box.seenFromAbove(at, toEye, 0.001f), toFloat(toEye), kind, point);
         }
         const std::string at = (kind == kPrinted ? "arm, " : "thing, ") + number(degrees) + " degrees: ";
         CHECK_MSG(std::fabs(shown / wanted - 1) < 0.015, at + number(shown / wanted) + " times");
@@ -897,6 +928,24 @@ void testWhiteBallInEvenRoom() {
                 CHECK(shot.nonFiniteSamples == 0);
             }
         }
+    });
+}
+
+void testWhiteThingWithPrintLines() {
+    test("furnace: a white thing with print lines disappears in an even room", [] {
+        World world;
+        lightRoomEvenly(world, 1);
+        world.place(world.add(ball(0.05f, 60, 0, Normals::Flat).shape()), Mat4(),
+                    {vec3(1), vec3(0, 0, 1), 0.45f, 0, kPrintedThing});
+        world.finish();
+        const Shot shot = shoot(world, viewOf({0, -0.3, 0.1}, {0, 0, 0}, 0.36, 40, 40), 1000, 24);
+        CHECK_MEAN(tallyOfAllPixels(shot), 1.0, 0.003, "");
+        double worst = 0;
+        for (const Tally& pixel : shot.pixels) {
+            worst = std::max(worst, std::fabs(pixel.mean() - 1) - kAllowedStandardErrors * pixel.standardError());
+        }
+        CHECK_MSG(worst < 0.03, "one pixel is off by " + number(worst));
+        CHECK(shot.nonFiniteSamples == 0);
     });
 }
 
@@ -1235,6 +1284,7 @@ void testSceneInOtherSizes() {
 
 void testLight(const std::string& meshes) {
     testWhiteBallInEvenRoom();
+    testWhiteThingWithPrintLines();
     testWhiteHollowBall();
     testSoftboxOnMatteFloor();
     testEdgeOfShadow();

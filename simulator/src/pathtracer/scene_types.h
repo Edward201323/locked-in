@@ -90,6 +90,7 @@ struct Surface {
     float roughness;
     float coat;  // 0 or 1. As a bool or an int it makes Metal's compiler put random blue blocks into the previews.
     bool isTranslucent = false;
+    float hasPrintLines = 0.0f;
 };
 
 struct Found {
