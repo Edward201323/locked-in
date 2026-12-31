@@ -453,7 +453,11 @@ def says_what_the_arm_does(check, root, port):
     )
     check.equal("at the end it says where the thing is", run["end"]["status"], "a is put down.")
 
-    folder, opened = begin_world(root, "slips", [block_xml("a", 0.2, 0.0, 0.045, material="Metal")])
+    under_both = [
+        part_xml(f"bar {side}", "box", (0.06, 0.02, 0.02), (0.2, side * 0.08, TABLE_TOP_METRES + 0.031), anchored=True) for side in (-1, 1)
+    ]
+    long_block = part_xml("a", "box", (0.03, 0.18, 0.03), (0.2, 0.0, TABLE_TOP_METRES))
+    folder, opened = begin_world(root, "slips", [long_block, *under_both])
     run = simulate(folder, port, [
         *opened, "click-on a", "wait 0.1", *PLAY, "click-on Grab",
         "wait-for grab lifting 25", "wait-for grab opening 25", "wait 0.05", "state again",

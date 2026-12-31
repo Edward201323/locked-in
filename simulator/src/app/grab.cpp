@@ -458,7 +458,8 @@ std::string Grab::findGrasp(const GrabScene& scene, const std::vector<double>& j
     std::string whyNone;
     Lifts lifts;
     bool isInReach = false, canHold = false, hasRoom = false;
-    for (const std::vector<Grip>& grips : {deep, shallow, byWalls}) {
+    const bool wouldTip = !deep.empty() && deep.front().tips < load.centre.z;
+    for (const std::vector<Grip>& grips : {wouldTip ? shallow : deep, wouldTip ? deep : shallow, byWalls}) {
         std::vector<Reach> reaches = reachesFor(scene, joints, thing, grips);
         isInReach |= !reaches.empty();
         std::sort(reaches.begin(), reaches.end(), [](const Reach& a, const Reach& b) { return a.seconds < b.seconds; });

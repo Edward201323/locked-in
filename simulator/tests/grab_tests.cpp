@@ -471,12 +471,13 @@ Part usualThing(PartShape shape, Vec3 size) {
 
 const Vec3 kWhiteCup{0.038, 0.038, 0.036}, kWideCup{0.1, 0.1, 0.07}, kSmallBin{0.13, 0.13, 0.05}, kLargeBin{0.16, 0.16, 0.06};
 
-void isCarriedFromAnywhere(PartShape shape, Vec3 size, int places, int mostRefused) {
+void isCarriedFromAnywhere(PartShape shape, Vec3 size, int places, int mostRefused, double timesHeavier = 1) {
     std::vector<Part> things;
     std::vector<std::string> what;
     std::mt19937 random(static_cast<unsigned>(std::lround(1000 * size.x)));
     for (int i = 0; i < places; ++i) {
         things.push_back(usualThing(shape, size));
+        things.back().densityKgPerM3 *= timesHeavier;
         things.back().turnDegrees.z = between(random, -180, 180);
         what.push_back(putInReach(things.back(), random));
     }
@@ -637,6 +638,9 @@ void testGrabOfCups() {
         heavier.back().densityKgPerM3 *= times;
     }
     isRefusedOnlyBeyondALimit(heavier, "is too heavy for this grip.");
+
+    test("grab: a small cup that is heavier than usual hangs upright and doesn't tip over when it is put down");
+    isCarriedFromAnywhere(PartShape::Cup, kWhiteCup, 12, 0, 6);
 
     test("grab: a cup that gets more slippery is held up to a point and refused beyond it");
     for (const double friction : {0.4, 0.1, 0.03, 0.01, 0.003, 0.001, 0.0}) {
