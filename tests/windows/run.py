@@ -43,7 +43,8 @@ PRIORITY = {
 }
 LONGEST_SECONDS = 1500
 # A program that gets no memory ends at once, and its tests count as failed.
-LEAST_FREE_BYTES, SECONDS_BETWEEN_STARTS = 4 * 2 ** 30, 0.1
+LEAST_FREE_BYTES, SECONDS_BETWEEN_STARTS = 3 * 2 ** 30, 0.05
+running_now = set()
 one_starts_at_a_time = threading.Lock()
 # These measure real time themselves, and fail beside the others.
 TIMED = ["physics: pieces"]
@@ -80,9 +81,11 @@ def git(*words, **options):
 def files_of(what: str) -> tuple[str, dict[str, bytes]]:
     folder = pathlib.Path(what)
     if folder.is_dir():
-        listed = subprocess.run(
-            ["git", "-C", str(folder), "ls-files", "-z", "--cached", "--others", "--exclude-standard"], capture_output=True, check=True,
-        ).stdout.decode().split("\0")
+        told = subprocess.run(
+            ["git", "-C", str(folder), "ls-files", "-z", "--cached", "--others", "--exclude-standard"], capture_output=True, text=True, encoding="utf8",
+        )
+        if told.returncode: sys.exit(f"Git cannot list the files of {folder}:\n{told.stderr}")
+        listed = told.stdout.split("\0")
         texts = {name: (folder / name).read_bytes() for name in listed if name and (folder / name).is_file()}
         return f"the folder {folder.resolve()} as it is", {
             name: text if b"\0" in text else text.replace(b"\r\n", b"\n") for name, text in texts.items()
@@ -217,19 +220,23 @@ class Memory(ctypes.Structure):
 def wait_for_memory() -> None:
     now = Memory(size=ctypes.sizeof(Memory))
     with one_starts_at_a_time:
-        while ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(now)) and now.allowed_free < LEAST_FREE_BYTES: time.sleep(0.5)
+        while running_now and ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(now)) and now.allowed_free < LEAST_FREE_BYTES:
+            time.sleep(0.5)
         time.sleep(SECONDS_BETWEEN_STARTS)
 
 
 def run_job(job: Job, out: pathlib.Path) -> Job:
     environment = {
         **os.environ, "PYTHONPATH": PYTHON_PATH, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1",
+        # With one thread for each core of the computer, numpy asks for 800 MB in every Python.
+        "OPENBLAS_NUM_THREADS": "1",
         "SO101_TRASH": str(out / "trash" / job.file), "SO101_FIRST_PORT": str(job.first_port),
     }
     priority = PRIORITY["script" if job.runs_first else job.kind]
     # Windows starts what a program of high priority starts with a normal one.
     if job.kind != "program": environment["SO101_PRIORITY"] = str(priority)
     wait_for_memory()
+    running_now.add(job.key)
     began = time.perf_counter()
     try:
         done = subprocess.run([str(word) for word in job.command], capture_output=True, text=True, encoding="utf8", errors="replace",
@@ -239,6 +246,7 @@ def run_job(job: Job, out: pathlib.Path) -> Job:
     except subprocess.TimeoutExpired as late:
         job.code, job.said = 1, f"{(late.stdout or b'').decode(errors='replace')}\nstopped after {LONGEST_SECONDS} s"
     job.seconds = time.perf_counter() - began
+    running_now.discard(job.key)
     (out / f"{job.file}.txt").write_text(job.said, encoding="utf8")
     understand(job, out)
     return job
@@ -256,7 +264,7 @@ def understand(job: Job, out: pathlib.Path) -> None:
         job.passed = len(re.findall(r"^ok    ", job.said, re.M))
         details = collections.defaultdict(list)
         for name, line in re.findall(r"^FAIL    (.+?): (line \d+.*)$", job.said, re.M): details[name].append(line)
-        job.failed = [(name, "; ".join(details[name][:3])) for name in re.findall(r"^FAIL  (\S.*?) \(\d+ checks", job.said, re.M)]
+        job.failed = [(name, "\n".join(details[name]) or "no line says why") for name in re.findall(r"^FAIL  (\S.*?) \(\d+ checks", job.said, re.M)]
         ended = re.search(r"^(\d+) tests, \d+ checks, (\d+) failed", job.said, re.M)
         if ended and int(ended[1]) == job.passed + len(job.failed) and int(ended[1]): return
         job.failed.append(("it ran to its end", job.said.strip()[-300:]))
@@ -266,8 +274,12 @@ def understand(job: Job, out: pathlib.Path) -> None:
     if job.code and not job.failed: job.failed.append(("it ran to its end", job.said.strip()[-600:]))
 
 
-def excuse(job: Job, what: str) -> str:
-    return next((why for part, why in needs_the_mac.CHECKS.get(job.key, {}).items() if part in what), "")
+def excuse(job: Job, what: str, seen: str) -> str:
+    for part, why in needs_the_mac.CHECKS.get(job.key, {}).items():
+        if part not in what: continue
+        why, only = (why, []) if isinstance(why, str) else why
+        if not only or all(any(expected in line for expected in only) for line in seen.splitlines()): return why
+    return ""
 
 
 def take_turn():
@@ -299,7 +311,7 @@ def report(jobs: list[Job], not_run: dict[str, str], changed: list[str], source:
         for job in mine:
             reasons = {needs_the_mac.WHY[need] for need in job.needs}
             for what, seen in job.failed:
-                why = excuse(job, what)
+                why = excuse(job, what, seen)
                 if why: reasons.add(why)
                 else:
                     broken.append((job, what, seen))
@@ -313,7 +325,8 @@ def report(jobs: list[Job], not_run: dict[str, str], changed: list[str], source:
     if broken:
         print("\nFAILED HERE")
         for job, what, seen in broken:
-            known = f"\n      known: {needs_the_mac.KNOWN_FAULTS[job.key]}" if job.key in needs_the_mac.KNOWN_FAULTS else ""
+            fault, sign = needs_the_mac.KNOWN_FAULTS.get(job.key, ("", ""))
+            known = f"\n      known: {fault}" if fault and sign in seen else ""
             print(f"  {job.key}: {what}{known}\n      saw: {' '.join(seen.split())[:400]}")
     if excused_unneeded:
         print("\nPassed, though needs_the_mac.py says that they can't here (take them out if it stays so):")
@@ -353,7 +366,7 @@ def main() -> int:
     suites = dict(load(run / "tree" / "tests" / "run_tests.py").SUITES)
     unknown = [group for group in wanted if group not in suites]
     if unknown: sys.exit(f"No group is called {', '.join(unknown)}. They are: {', '.join(suites)}")
-    suites = {group: commands for group, commands in suites.items() if group != "build" and (not wanted or group in wanted)}
+    suites = {group: commands for group, commands in suites.items() if not wanted or group in wanted}
     not_run = {group: needs_the_mac.GROUPS[group] for group in suites if group in needs_the_mac.GROUPS}
     jobs = [job for group, commands in suites.items() if group not in not_run for job in jobs_of(group, commands, run / "tree", made, out)]
     skipped = {job.key: needs_the_mac.SCENARIOS[job.key] for job in jobs if job.key in needs_the_mac.SCENARIOS}
@@ -374,7 +387,7 @@ def main() -> int:
                 number += 1
                 job = done.result()
                 times[job.key] = job.seconds
-                mark = "ok  " if all(excuse(job, check) for check, _ in job.failed) else "FAIL"
+                mark = "ok  " if all(excuse(job, *failed) for failed in job.failed) else "FAIL"
                 print(f"[{number}/{len(jobs)}] {mark} {job.seconds:5.0f} s  {job.key}", flush=True)
     memory.write_text(json.dumps(times, indent=1))
     code = report(jobs, {**not_run, **skipped}, changed_but_not_run_here(files), source, time.perf_counter() - began, out)

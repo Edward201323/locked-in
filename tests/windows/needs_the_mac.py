@@ -6,6 +6,7 @@ WHY = {
 }
 
 GROUPS = {
+    "build": "builds with the Mac's own compiler and Metal, here another build is made",
     "traced view": "needs the graphics chip for almost every check",
     "calibration": "needs LeRobot and a Mac's terminal (termios)",
     "turns": "tests tests/turn.sh, which only runs on the Mac",
@@ -46,19 +47,24 @@ SCENARIOS = {
 }
 
 CHECKS = {
-    "unit tests: urdf": {"the real arm's meshes and materials": "expects paths that begin with /, as on the Mac"},
+    "unit tests: urdf": {"the real arm's meshes and materials": ("expects paths that begin with /, as on the Mac", ["meshPath[0] == '/'"])},
     "unit tests: scenes": {
-        "a scene that cannot be saved": FILES_OF_THE_MAC,
-        "a scene with anything wrong is not opened": "opens a file whose name Windows doesn't allow",
+        "a scene that cannot be saved": (FILES_OF_THE_MAC, [
+            "!saveScene(path, saved, error)", 'contains(error, "Could not save scene")', "filesIn(path) == before",
+        ]),
+        "a scene with anything wrong is not opened": ("opens a file whose name Windows doesn't allow", ['the file of part <4> & "more" is missing']),
     },
     "unit tests: worlds": {
-        "a copy that is called off or fails": FILES_OF_THE_MAC,
-        "the one saved last comes first": FILES_OF_THE_MAC,
-        "whenever the program is killed": FILES_OF_THE_MAC,
-        "what cannot be moved stays": FILES_OF_THE_MAC,
+        "a copy that is called off or fails": (FILES_OF_THE_MAC, ['worlds / "unreadable"', "names() == before"]),
+        "the one saved last comes first": (FILES_OF_THE_MAC, ["list.names.size() == 5", 'list.names[3] == "old"']),
+        "each world that was saved is whole": (FILES_OF_THE_MAC, ["child > 0"]),
+        "whenever the program is killed while they move": (FILES_OF_THE_MAC, ["inTheMiddle > 2"]),
+        "what cannot be moved stays": (FILES_OF_THE_MAC, ["Recordings(loose, locked, error)", 'everythingIn(loose).count("stuck.txt")']),
     },
-    "unit tests: normal store": {"a store can be replaced while others read it": FILES_OF_THE_MAC},
-    "unit tests: touching": {"are quick to check": SPEED},
+    "unit tests: normal store": {"a store can be replaced while others read it": (FILES_OF_THE_MAC, [
+        "least == 0 && most <= 2", "failed == 0", '(closed + "/normals.bin"',
+    ])},
+    "unit tests: touching": {"are quick to check": (SPEED, ["milliseconds < 30"])},
     "armed recording": {"a whole path that file": "expects paths that begin with /, as on the Mac"},
     "menu: tabs": {"in a low window the wheel scrolls the menu": PICTURE},
     "menu: build_table": {"a square table leaves no black holes": PICTURE},
@@ -72,7 +78,7 @@ CHECKS = {
     "menu: wrist_view": {
         "... which is lit in the menu": PICTURE,
         "the box is drawn where the wrist's camera sees it": PICTURE,
-        "the simulator finished without a failed step": TRACED,
+        "the simulator finished without a failed step": (TRACED, ["waited in vain for traced=done"]),
     },
     "worlds: those_of_no_world": {"... nor while one is about to be made": JUST_THEN},
     "arm physics: shows_who_cannot": {"its load is written in red": PICTURE},
@@ -86,7 +92,10 @@ CHECKS = {
 }
 
 KNOWN_FAULTS = {
-    "alone: build_limits": "a fault of the simulator, also in main: it closes only once it has cut a big part into pieces, which can take two minutes",
+    "alone: build_limits": (
+        "a fault of the simulator, also in main: it closes only once it has cut a big part into pieces, which can take two minutes",
+        "TimeoutExpired",
+    ),
 }
 
 REPLACED = {
