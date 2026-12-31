@@ -105,6 +105,7 @@ add_executable(simulator
   src/app/frame_stats.cpp
   src/app/gripper_target.cpp
   src/app/led_arm.cpp
+  src/app/lens_pictures.cpp
   src/app/home_page.cpp
   src/app/menu.cpp
   src/app/menu_pages.cpp
@@ -306,6 +307,7 @@ add_executable(pathtracer_tests
   tests/pathtracer_tests.cpp
   tests/engine_tests.cpp
   tests/job_tests.cpp
+  tests/lens_tests.cpp
   src/mesh_list.cpp
   src/normals.cpp
   ${NORMALS_PARTS}

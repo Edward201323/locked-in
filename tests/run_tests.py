@@ -30,6 +30,7 @@ SUITES = [
     ("worlds", [[PYTHON, str(SIM / "test_worlds.py")]]),
     ("default worlds", [[PYTHON, str(SIM / "test_default_worlds.py")]]),
     ("traced view", [[PYTHON, str(SIM / "test_traced.py")]]),
+    ("lens blur", [[PYTHON, str(SIM / "test_lens.py")]]),
     ("play physics", [[PYTHON, str(SIM / "test_play.py"), "--shared"]]),
     ("arm physics", [[PYTHON, str(SIM / "test_play_arm.py")]]),
     ("loose arms", [[PYTHON, str(SIM / "test_play_loose.py")]]),
@@ -48,8 +49,8 @@ SUITES = [
     ("alone", [[PYTHON, str(SIM / "test_menu.py"), "--alone"], [PYTHON, str(SIM / "test_play.py"), "--alone"]]),
 ]
 SKIPPED_WITH_NO_MENU = (
-    "menu", "layout", "worlds", "default worlds", "traced view", "play physics", "arm physics", "loose arms",
-    "things that open", "controls", "touches", "color and mass", "several arms", "grab", "recordings", "alone",
+    "menu", "layout", "worlds", "default worlds", "traced view", "lens blur", "play physics", "arm physics",
+    "loose arms", "things that open", "controls", "touches", "color and mass", "several arms", "grab", "recordings", "alone",
 )
 NEED_THE_GRAPHICS_CHIP_ALONE = ("path tracer", "alone")
 

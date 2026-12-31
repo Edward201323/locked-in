@@ -424,6 +424,8 @@ void writeStats(std::ostream& out, const StateSources& from) {
     out << "frames=" << from.stats.frames << "\n";
     out << "window=" << window.width << " " << window.height << "\n";
     out << "filming=" << from.controls.captures.video.filming() << "\n";
+    out << "lens=" << static_cast<int>(from.controls.captures.lens) << "\n";
+    out << "pictures_being_drawn=" << from.controls.captures.picturesBeingDrawn() << "\n";
     out << "video_pictures=" << from.controls.captures.video.frames() << "\n";
 }
 
