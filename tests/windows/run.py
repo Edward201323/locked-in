@@ -132,10 +132,23 @@ def pack_modules() -> None:
     unfinished.replace(MODULES)
 
 
-def end_leftovers(run: pathlib.Path) -> None:
-    ours = str(run / "tree").replace("'", "''")
-    subprocess.run(["powershell", "-NoProfile", "-Command",
-                    f"Get-Process | Where-Object {{ $_.Path -and $_.Path.StartsWith('{ours}\\') }} | Stop-Process -Force"], check=False)
+class LimitsOfJob(ctypes.Structure):
+    _fields_ = [("times", ctypes.c_int64 * 2), ("flags", ctypes.c_uint32), ("rest", ctypes.c_uint64 * 15)]
+
+
+# Without this, a test that fails or a run that is stopped leaves programs behind that hold ports and files.
+def end_everything_with_this() -> int:
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateJobObjectW.restype = kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel.SetInformationJobObject.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+    kernel.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    extended_limits, kill_on_close = 9, 0x2000
+    job = kernel.CreateJobObjectW(None, None)
+    limits = LimitsOfJob(flags=kill_on_close)
+    if not (job and kernel.SetInformationJobObject(job, extended_limits, ctypes.byref(limits), ctypes.sizeof(limits))
+            and kernel.AssignProcessToJobObject(job, kernel.GetCurrentProcess())):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return job
 
 
 def build(run: pathlib.Path) -> pathlib.Path:
@@ -244,16 +257,19 @@ def run_job(job: Job, out: pathlib.Path) -> Job:
     wait_for_memory()
     running_now.add(job.key)
     began = time.perf_counter()
-    try:
-        done = subprocess.run([str(word) for word in job.command], capture_output=True, text=True, encoding="utf8", errors="replace",
-                              env=environment, stdin=subprocess.DEVNULL, timeout=LONGEST_SECONDS,
-                              creationflags=priority)
-        job.code, job.said = done.returncode, done.stdout + done.stderr
-    except subprocess.TimeoutExpired as late:
-        job.code, job.said = 1, f"{(late.stdout or b'').decode(errors='replace')}\nstopped after {LONGEST_SECONDS} s"
+    said, complained = out / f"{job.file}.txt", out / f"{job.file}.errors.txt"
+    # Into files and not pipes: what a failed test leaves running would hold a pipe open, and this would wait for it.
+    with said.open("wb") as to, complained.open("wb") as errors_to:
+        try:
+            job.code = subprocess.run([str(word) for word in job.command], stdout=to, stderr=errors_to, env=environment,
+                                      stdin=subprocess.DEVNULL, timeout=LONGEST_SECONDS, creationflags=priority).returncode
+            late = ""
+        except subprocess.TimeoutExpired:
+            job.code, late = 1, f"\nstopped after {LONGEST_SECONDS} s"
+    job.said = "".join(file.read_text(encoding="utf8", errors="replace") for file in (said, complained)) + late
     job.seconds = time.perf_counter() - began
     running_now.discard(job.key)
-    (out / f"{job.file}.txt").write_text(job.said, encoding="utf8")
+    said.write_text(job.said, encoding="utf8")
     understand(job, out)
     return job
 
@@ -370,6 +386,7 @@ def main() -> int:
     if len(sys.argv) < 2 or sys.argv[1].startswith("-"): sys.exit(USAGE)
     what, *wanted = sys.argv[1:]
     turn = take_turn()
+    end_everything_with_this()
     began = time.perf_counter()
     source, files = files_of(what)
     name = pathlib.Path(what).resolve().name if pathlib.Path(what).is_dir() else what
@@ -380,7 +397,6 @@ def main() -> int:
     if run.exists() and not mark.exists(): sys.exit(f"{run} is there already and isn't from this command, which would delete what is in it. Move it away.")
     run.mkdir(exist_ok=True)
     mark.write_text("tests/windows/run.py deletes and replaces what is in this folder.\n", encoding="utf8")
-    end_leftovers(run)
     pack_modules()
     put_files(files, run / "tree")
     print(f"Building {source}", flush=True)

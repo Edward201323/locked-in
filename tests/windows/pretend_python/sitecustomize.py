@@ -38,4 +38,5 @@ def stop_when_told(event) -> None:
 
 
 told_by = os.environ.pop("SO101_STOP_EVENT", None)
-if told_by: _thread.start_new_thread(stop_when_told, (_winapi.OpenEventW(MAY_WAIT_FOR_IT, False, told_by),))
+event = told_by and _winapi.OpenEventW(MAY_WAIT_FOR_IT, False, told_by)
+if event: _thread.start_new_thread(stop_when_told, (event,))
