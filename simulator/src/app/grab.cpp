@@ -835,6 +835,12 @@ void Grab::tryAgainOrGiveUp(const GrabScene& scene, const std::string& why) {
     begin({Doing::Opening, wanted_, std::nullopt, std::max(grasp_.jaw, jawAngle(scene)), 0.6});
 }
 
+void Grab::beginOpening(const GrabScene& scene) {
+    const double kLeastSeconds = 0.5;
+    const double jaw = jawAngle(scene) + kOpensRadians;
+    begin({Doing::Opening, wanted_, std::nullopt, jaw, std::max(kLeastSeconds, (jaw - wanted_[jaw_]) / kRadiansPerDegree / kJawDegreesPerSecond)});
+}
+
 void Grab::legIsDone(const GrabScene& scene) {
     const Doing done = legs_.front().doing;
     legs_.pop_front();
@@ -882,9 +888,7 @@ void Grab::legIsDone(const GrabScene& scene) {
         case Doing::TurningDown:
         case Doing::PuttingDown:
             if (!goesTo_) goesTo_ = scene.world.pose(scene.thing);
-            wanted_[jaw_] = jawAngle(scene);
-            began_[jaw_] = wanted_[jaw_];
-            begin({Doing::Opening, wanted_, std::nullopt, jawAngle(scene) + kOpensRadians, 0.5});
+            beginOpening(scene);
             return;
         case Doing::Opening: {
             const WayUp wayUp = wayUpFrom(piecesOf(scene, true), gripperAt(scene, wanted_).position);
