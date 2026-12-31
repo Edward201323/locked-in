@@ -3,7 +3,7 @@
 #include <cmath>
 #include <optional>
 
-#include "paper.h"
+#include "photo_room.h"
 
 namespace pathtracer {
 
@@ -17,7 +17,7 @@ const float kFarthestFocusMetres = 100;
 float distanceSeen(const World& world, Ray ray) {
     World::Hit hit;
     const float distance = world.nearest(ray, hit) ? hit.distance : kNoHitDistanceMetres;
-    return world.room.hasPaper ? min(distance, distanceToPaper(world.room, ray)) : distance;
+    return world.room.hasPaper ? min(distance, distanceToBackground(world.room, ray)) : distance;
 }
 
 std::optional<float> depthSeenAt(const World& world, const View& view, float3 point) {

@@ -238,6 +238,18 @@ void testFocusAnywhere() {
     });
 }
 
+void testFocusInPhotoRoom() {
+    test("lens: with the photo of the room, it focuses on the wall that the photo shows, not on the grey paper", [] {
+        const double kFromCameraToWindowWall = 1.245 * 1.557, kFromCameraToBackWall = 1.59 * 1.557;
+        const Vec3 eye{0.09, 0, 0.5};
+        const auto depthToward = [&](Vec3 direction) {
+            return depthToFocusOn(*photoRoom(), viewOf(eye, eye + direction, kFovRadians, kPixels, kPixels), {});
+        };
+        CHECK_NEAR(depthToward({1, 0, 0}), kFromCameraToWindowWall, 0.001, "window wall: ");
+        CHECK_NEAR(depthToward({-1, 0, 0}), kFromCameraToBackWall, 0.001, "back wall: ");
+    });
+}
+
 }
 
 void testLens() {
@@ -246,4 +258,5 @@ void testLens() {
     testNoHaloAroundWhatIsInFocus();
     testFocus();
     testFocusAnywhere();
+    testFocusInPhotoRoom();
 }
