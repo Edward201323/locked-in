@@ -91,6 +91,8 @@ add_executable(simulator
   src/app/recorded_world.cpp
   src/app/world_player.cpp
   src/app/grab.cpp
+  src/app/grab_placing.cpp
+  src/app/grab_shapes.cpp
   src/app/grabber.cpp
   src/app/arm_model.cpp
   src/app/arm_sections.cpp
@@ -234,6 +236,8 @@ add_executable(simulator_tests
   src/app/arm_jobs.cpp
   src/app/recorded_world.cpp
   src/app/grab.cpp
+  src/app/grab_placing.cpp
+  src/app/grab_shapes.cpp
   src/app/arm_model.cpp
   src/app/arm_session.cpp
   src/app/arm_session_motion.cpp

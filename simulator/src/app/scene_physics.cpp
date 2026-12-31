@@ -153,6 +153,10 @@ void addControl(const Part& part, double floorZ, SceneBodies& bodies) {
 
 }
 
+Part standingAt(const physics::Pose& place, const Part& part, double floorZ) {
+    return standingAt(physics::matrixOf(place), part, floorZ, Standing::LevelIfNearly);
+}
+
 SceneBodies bodiesOf(const SceneLayout& placed, const std::vector<double>& armJoints) {
     SceneBodies bodies{physics::World({{0, 0, -placed.gravityMetresPerSecond2}}), {}, {}, {}, {}};
     bodies.world.add(physics::bodyOf(physics::floorBelow(), {{0, 0, placed.floorZ}, {}}, physicsOf(kTableTop),
@@ -374,6 +378,32 @@ std::string ScenePhysics::letGo(int robot) {
     if (grabbing == grabs_.end()) return "is not held.";
     const std::optional<GrabScene> scene = grabScene(robot, grabbing->second.thing);
     return scene ? grabbing->second.grab.letGo(*scene, leadOf(robot, run_->robots.at(robot)).joints) : "is not held.";
+}
+
+std::optional<int> ScenePhysics::partOfBody(int body) const {
+    if (!run_ || body < 0 || body >= static_cast<int>(run_->ownerOfBody.size())) return std::nullopt;
+    return run_->ownerOfBody[body].partId;
+}
+
+void ScenePhysics::refuseToStandOnRobots(GrabPlace& place) const {
+    const bool isOnRobot = place.why == GrabPlace::Why::Nothing && place.body >= 0 && run_->ownerOfBody[place.body].kind == BodyOwner::Kind::Robot;
+    if (isOnRobot) place.why = GrabPlace::Why::OnTheArm;
+}
+
+std::optional<GrabPlace> ScenePhysics::lookAtPlace(int robot, const PlaceWish& wish, bool isQuick) const {
+    const Grabbing* const grabbing = grabbingOf(robot);
+    const std::optional<GrabScene> scene = grabbing ? grabScene(robot, grabbing->thing) : std::nullopt;
+    if (!scene) return std::nullopt;
+    GrabPlace place = grabbing->grab.lookAtPlace(*scene, leadOf(robot, run_->robots.at(robot)).joints, wish, isQuick);
+    refuseToStandOnRobots(place);
+    return place;
+}
+
+std::optional<GrabPlace> ScenePhysics::putAt(int robot, const PlaceWish& wish) {
+    const std::optional<GrabPlace> place = lookAtPlace(robot, wish, false);
+    if (!place || place->why != GrabPlace::Why::Nothing) return place;
+    Grabbing& grabbing = grabs_.at(robot);
+    return grabbing.grab.putAt(*grabScene(robot, grabbing.thing), leadOf(robot, run_->robots.at(robot)).joints, wish);
 }
 
 void ScenePhysics::stopGrabbing(int robot) {

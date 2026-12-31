@@ -45,6 +45,8 @@ struct Grabbing {
     int thing = 0;
 };
 
+Part standingAt(const physics::Pose& place, const Part& part, double floorZ);
+
 class ScenePhysics {
 public:
     double timeSpeed = 1;
@@ -76,6 +78,9 @@ public:
 
     std::string grab(const Part& robot, int thing, const Arm& arm, Grab::SelfDepth selfDepth);
     std::string letGo(int robot);
+    std::optional<GrabPlace> lookAtPlace(int robot, const PlaceWish& wish, bool isQuick) const;
+    std::optional<GrabPlace> putAt(int robot, const PlaceWish& wish);
+    std::optional<int> partOfBody(int body) const;
     void stopGrabbing(int robot);
     const Grabbing* grabbingOf(int robot) const;
 
@@ -129,6 +134,7 @@ private:
     std::vector<double> jointsAtStart(int part, const std::vector<double>& usual) const;
     Mat4 placeOfBody(int body) const;
     void noteWhoTippedOver();
+    void refuseToStandOnRobots(GrabPlace& place) const;
     std::optional<GrabScene> grabScene(int robot, int thing) const;
     void stepGrabs();
     ArmLead leadOf(int part, const SceneRobot& robot) const;
