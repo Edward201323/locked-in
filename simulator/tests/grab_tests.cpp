@@ -293,7 +293,7 @@ double lowestPointAboveTable(const Part& thing, const Mat4& at) {
 }
 
 bool liesOnTheTable(const Part& thing, const Mat4& at) {
-    const double kTouchesMetres = 0.0002, kFlat = std::sin(3 * kRadiansPerDegree);
+    const double kTouchesMetres = 0.00001, kFlat = std::sin(3 * kRadiansPerDegree);
     if (lowestPointAboveTable(thing, at) > kTouchesMetres) return false;
     const auto isLevel = [&](int axis) { return std::fabs(at.at(2, axis)) < kFlat; };
     const bool standsOnAFace = (isLevel(0) && isLevel(1)) || (isLevel(1) && isLevel(2)) || (isLevel(0) && isLevel(2));

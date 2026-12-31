@@ -447,23 +447,31 @@ std::string Grab::whyItWouldSlip(const GrabScene& scene, const Reach& reach, dou
 
 std::string Grab::findGrasp(const GrabScene& scene, const std::vector<double>& joints, Grasp& found) const {
     const int kMostWaysTried = 25;
+    const double kTipsBelowWidthMetres = 0.05;
     const double kLeastSqueezeDegrees = 1.7, kSqueezeDegreesPerKg = 850;
     const Pieces thing = piecesOf(scene, true), others = piecesOf(scene, false);
     const std::vector<Vec3> directions = directionsAcross(thing, mat3Of(scene.world.pose(scene.thing).turn));
     const std::vector<Grip> deep = aroundOutside(thing, directions, kHoldsBelowTopMetres[0]);
-    const std::vector<Grip> shallow = aroundOutside(thing, directions, kHoldsBelowTopMetres[1]), byWalls = byWall(thing, directions);
+    const std::vector<Grip> byWalls = byWall(thing, directions);
+    std::vector<Grip> shallow = aroundOutside(thing, directions, kHoldsBelowTopMetres[1]);
     if (deep.empty() && byWalls.empty()) return "is too wide: the gripper takes up to " + std::to_string(std::lround(kWidestMetres * 100)) + " cm.";
     const Load load = loadOf(scene);
     const double top = farthest(thing, kUp);
     std::string whyNone;
     Lifts lifts;
     bool isInReach = false, canHold = false, hasRoom = false;
-    const bool wouldTip = !deep.empty() && deep.front().tips < load.centre.z;
-    for (const std::vector<Grip>& grips : {wouldTip ? shallow : deep, wouldTip ? deep : shallow, byWalls}) {
-        std::vector<Reach> reaches = reachesFor(scene, joints, thing, grips);
+    const auto firstDeep = std::stable_partition(shallow.begin(), shallow.end(), [&](const Grip& grip) {
+        return deep.front().tips < load.centre.z && grip.right - grip.left < kTipsBelowWidthMetres;
+    });
+    const std::vector<Grip> aboveCentre(shallow.begin(), firstDeep);
+    shallow.erase(shallow.begin(), firstDeep);
+    int waysAround = 0, waysByWall = 0;
+    for (const std::vector<Grip>* grips : std::initializer_list<const std::vector<Grip>*>{&aboveCentre, &deep, &shallow, &byWalls}) {
+        int& waysTried = grips == &byWalls ? waysByWall : waysAround;
+        if (waysTried == kMostWaysTried) continue;
+        std::vector<Reach> reaches = reachesFor(scene, joints, thing, *grips);
         isInReach |= !reaches.empty();
         std::sort(reaches.begin(), reaches.end(), [](const Reach& a, const Reach& b) { return a.seconds < b.seconds; });
-        int waysTried = 0;
         for (Reach& reach : reaches) {
             Grasp& grasp = reach.grasp;
             if (!fitJaw(scene, reach.there, thing, reach.grip, grasp.jaw)) continue;
@@ -516,14 +524,17 @@ std::optional<std::vector<std::vector<double>>> Grab::wayTo(const GrabScene& sce
         double most = 0;
         for (size_t i = 0; i < end.size(); ++i) most = std::max(most, std::fabs(end[i] - start[i]));
         const int samples = std::max(1, static_cast<int>(std::ceil(most / kEvery)));
-        Room before = roomAt(start);
-        for (int i = 1; i <= samples; ++i) {
+        const auto roomAfter = [&](int i) {
             std::vector<double> joints = start;
             for (size_t k = 0; k < joints.size(); ++k) joints[k] += (end[k] - start[k]) * i / samples;
-            const Room now = roomAt(joints);
-            if (now.gap < free.metres && now.gap < before.gap - kNearer) return false;
-            if (now.selfDepth > 0 && now.selfDepth > before.selfDepth + kNearer) return false;
-            before = now;
+            return roomAt(joints);
+        };
+        Room after = roomAfter(samples);
+        for (int i = samples - 1; i >= 0; --i) {
+            const Room now = roomAfter(i);
+            if (after.gap < free.metres && after.gap < now.gap - kNearer) return false;
+            if (after.selfDepth > 0 && after.selfDepth > now.selfDepth + kNearer) return false;
+            after = now;
         }
         return true;
     };
