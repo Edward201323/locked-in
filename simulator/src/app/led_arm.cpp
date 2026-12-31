@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace {
 
@@ -12,7 +13,6 @@ const double kArrivedRadians = 1e-6;
 const double kJumpRadians = 30 * kRadiansPerDegree;
 const int kUntouchedStepsUntilFree = 5;
 const int kLongestWaitSteps = 24;
-const int kTargetsWithoutWait = 16;
 
 physics::Goal followedSmoothly(physics::Goal goal, double lead) {
     const double away = lead - goal.angle;
@@ -36,17 +36,15 @@ void LeadPace::beforeStep(const std::vector<double>& target, int stepsUntilNext)
         return;
     }
     const int waited = target_.empty() ? 0 : stepsSinceTarget_ - stepsUntilNext_;
-    const int wait = waited <= kLongestWaitSteps ? std::max(waited, 0) : 0;
-    if (wait >= longestWait_) {
-        longestWait_ = wait;
-        targetsSinceLongestWait_ = 0;
-    } else if (++targetsSinceLongestWait_ > kTargetsWithoutWait) {
-        --longestWait_;
-    }
+    latestWaits_[targets_++ % latestWaits_.size()] = waited <= kLongestWaitSteps ? std::max(waited, 0) : 0;
+    std::array<int, 2> longestWaits{};
+    std::partial_sort_copy(latestWaits_.begin(), latestWaits_.end(), longestWaits.begin(), longestWaits.end(), std::greater<>());
+    const int waitThatCameTwice = longestWaits[1];
+    usualWait_ = std::max(waitThatCameTwice, usualWait_ - 1);
     target_ = target;
     stepsSinceTarget_ = 0;
     stepsUntilNext_ = std::max(stepsUntilNext, 1);
-    stepsLeft_ = stepsUntilNext_ + longestWait_;
+    stepsLeft_ = stepsUntilNext_ + usualWait_;
 }
 
 LedArm::LedArm(ArmInWorld arm, const physics::Pose& placed, const std::vector<double>& joints)
@@ -56,7 +54,6 @@ LedArm::LedArm(ArmInWorld arm, const physics::Pose& placed, const std::vector<do
 
 void LedArm::setOnPath(physics::World& world, bool isOnPath) {
     isOnPath_ = isOnPath;
-    pace_ = {};
     motorLoadShares_.assign(isOnPath ? 0 : jointsAtStart_.size(), 0.0);
     if (isOnPath) world.holdAt(arm_.base, placed_);
     if (!isOnPath) world.letGo(arm_.base);

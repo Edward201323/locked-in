@@ -145,6 +145,86 @@ TipOff leadAlongAll(const RealRuns& real, const Pictures& pictures, Way way) {
     return off;
 }
 
+long stepsOffTheStraightWay(const RealRun& run, const Calibration& calibration, const std::vector<int>& stepsOfPictures) {
+    const double kMostOffRadians = 1e-7;
+    const int kPictures = 400;
+    const auto goalAt = [&](long step) { return calibration.modelJoints(run.goalAt(step * kStep)); };
+    ArmLedBy told(goalAt(0));
+    ArmScene onTheWay(goalAt(0), kArmMotors, false, armFiles().arm.robot, false);
+    const std::vector<int>& hinges = onTheWay.arm.hingeOfJoint;
+    long begin = 0, stepsOff = 0;
+    for (int picture = 0; picture < kPictures; ++picture) {
+        const int steps = stepsOfPictures[picture % stepsOfPictures.size()];
+        const std::vector<double> from = goalAt(begin), to = goalAt(begin + steps);
+        told.lead.joints = to;
+        told.lead.stepsUntilNext = steps;
+        for (int step = 0; step < steps; ++step) {
+            double farthestOff = 0;
+            for (size_t joint = 0; joint < hinges.size(); ++joint) {
+                if (hinges[joint] < 0) continue;
+                const double way = to[joint] - from[joint];
+                onTheWay.world.setGoal(hinges[joint], {from[joint] + way * step / steps, way / (steps * kStep)});
+            }
+            told.step();
+            onTheWay.world.step();
+            for (int hinge : hinges) {
+                if (hinge >= 0) farthestOff = std::max(farthestOff, std::fabs(told.scene.world.angle(hinge) - onTheWay.world.angle(hinge)));
+            }
+            stepsOff += farthestOff > kMostOffRadians;
+        }
+        begin += steps;
+    }
+    return stepsOff;
+}
+
+double stepsTheSpringTrails() {
+    const double kRadiansPerSecond = 48 * kRadiansPerDegree;
+    ArmLedBy trailing(std::vector<double>(armFiles().arm.robot.joints.size(), 0.0)), straight = trailing;
+    straight.lead.stepsUntilNext = 1;
+    const int pan = armFiles().arm.jointMaps[0].modelJoint, hinge = trailing.scene.hinge(0);
+    for (int step = 1; step <= 240; ++step) {
+        for (ArmLedBy* arm : {&trailing, &straight}) {
+            arm->lead.joints[pan] = kRadiansPerSecond * step * kStep;
+            arm->step();
+        }
+    }
+    return (straight.scene.world.angle(hinge) - trailing.scene.world.angle(hinge)) / (kRadiansPerSecond * kStep);
+}
+
+struct Stops {
+    double degreesPerSecond = 48;
+    int stepsPerTarget = 1, stepsOfRamp = 0;
+    std::vector<int> stepsOfPauses;
+    bool turnsBack = false;
+};
+
+double fastestThroughStops(const Stops& stops) {
+    ArmLedBy arm(std::vector<double>(armFiles().arm.robot.joints.size(), 0.0));
+    const int pan = armFiles().arm.jointMaps[0].modelJoint, hinge = arm.scene.hinge(0);
+    double target = 0, fastest = 0, way = 1;
+    long step = 0;
+    const auto go = [&](int steps, const std::function<double(double)>& shareOfSpeedAt) {
+        for (int k = 0; k < steps; ++k, ++step) {
+            target += way * shareOfSpeedAt((k + 1.0) / steps) * stops.degreesPerSecond * kRadiansPerDegree * kStep;
+            if (step % stops.stepsPerTarget == 0) arm.lead.joints[pan] = target;
+            arm.lead.stepsUntilNext = stops.stepsPerTarget;
+            arm.step();
+            fastest = std::max(fastest, std::fabs(arm.scene.world.turningSpeed(hinge)));
+        }
+    };
+    const int kStepsBetween = 60;
+    go(stops.stepsOfRamp, [](double share) { return share; });
+    go(kStepsBetween, [](double) { return 1; });
+    for (int pause : stops.stepsOfPauses) {
+        go(stops.stepsOfRamp, [](double share) { return 1 - share; });
+        go(pause, [](double) { return 0; });
+        if (stops.turnsBack) way = -way;
+        go(stops.stepsOfRamp, [](double share) { return share; });
+        go(kStepsBetween, [](double) { return 1; });
+    }
+    return fastest / kRadiansPerDegree;
+}
+
 }
 
 void testLedStraight() {
@@ -163,8 +243,32 @@ void testLedStraight() {
         CHECK_MSG(straight.millimetres() < 0.5, number(straight.millimetres()) + " mm");
     }
 
+    test("led: each joint is at each step where the straight way between its targets has it, the jaw too");
+    for (const std::vector<int>& steps : std::vector<std::vector<int>>{{1}, {4}, {5}, {12}, {8, 2, 2}}) {
+        const long off = stepsOffTheStraightWay(*std::find_if(real.runs.begin(), real.runs.end(), [](const RealRun& run) { return !run.isToFit; }),
+                                                real.calibration, steps);
+        CHECK_MSG(off == 0, number(off) + " steps off, with pictures of " + number(steps[0]));
+    }
+
+    test("led: after pauses in what leads it, an arm goes on without hurrying to catch up");
+    Random pauses(5);
+    for (int i = 0; i < 200; ++i) {
+        Stops stops;
+        stops.stepsPerTarget = i % 2 == 0 ? 1 : 1 + static_cast<int>(5 * pauses.next());
+        stops.stepsOfRamp = pauses.next() < 0.5 ? 0 : 24;
+        stops.turnsBack = pauses.next() < 0.3;
+        for (int n = 1 + static_cast<int>(3 * pauses.next()); n > 0; --n) stops.stepsOfPauses.push_back(1 + static_cast<int>(30 * pauses.next()));
+        const double fastest = fastestThroughStops(stops), kMost = 1.3 * stops.degreesPerSecond;
+        CHECK_MSG(fastest < kMost, "case " + number(i) + ", " + number(stops.stepsPerTarget) + " steps per target, first pause " +
+                                       number(stops.stepsOfPauses[0]) + ": " + number(fastest) + " degrees/s");
+    }
+
     test("led: the spring, which old recordings run again with, would fail that");
     CHECK(leadAlongAll(real, all[0], Way::Spring).millimetres() > 1);
+
+    test("led: the spring still trails as far behind its target as when the old recordings were made");
+    const double trails = stepsTheSpringTrails(), kStepsBehindBeforeAStep = 2 * 240 / 60.0;
+    CHECK_MSG(std::fabs(trails - (kStepsBehindBeforeAStep - 1)) < 0.05, number(trails) + " steps");
 
     test("led: a recording played slowly brings fewer targets than there are pictures, and the arm goes on evenly");
     for (const Pictures& slow : {Pictures{"50 targets a second", evenly, 4.8}, Pictures{"25 targets a second", evenly, 9.6}}) {

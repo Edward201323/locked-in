@@ -107,6 +107,7 @@ private:
         std::vector<BodyOwner> ownerOfBody;
         double seconds = 0;
         bool isPlaying = false;
+        double shareOfStepShown = 1;
     };
     struct Replay {
         std::shared_ptr<const RecordedWorld> recorded;
@@ -121,6 +122,7 @@ private:
     enum class WaitingFor { Nothing, Play, Step };
     void beginUnlessOn(const SceneLayout& placed);
     void goOn(double seconds);
+    int stepsIn(double seconds);
     void noteWhereAllIs();
     void showReplay();
     void recordStep(const physics::World& world);

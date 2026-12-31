@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <optional>
 #include <vector>
 
@@ -20,7 +21,9 @@ public:
 private:
     std::vector<double> target_;
     int stepsUntilNext_ = 1, stepsSinceTarget_ = 0, stepsLeft_ = 1;
-    int longestWait_ = 0, targetsSinceLongestWait_ = 0;
+    int usualWait_ = 0;
+    std::array<int, 16> latestWaits_{};
+    size_t targets_ = 0;
 };
 
 class LedArm {

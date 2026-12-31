@@ -283,7 +283,8 @@ ArmLead ScenePhysics::askedOf(int part, const SceneRobot& robot) const {
 
 bool ScenePhysics::isLedEachStep(int part) const {
     const Grabbing* const grabbing = grabbingOf(part);
-    return jobs.isPlaying(part) || (grabbing && grabbing->grab.isMoving());
+    const bool playsOrJustEnded = jobs.positionOf(part).has_value();
+    return playsOrJustEnded || (grabbing && grabbing->grab.isMoving());
 }
 
 const LedArm* ScenePhysics::follower() const {
@@ -431,11 +432,18 @@ void ScenePhysics::beginUnlessOn(const SceneLayout& placed) {
     noteWhereAllIs();
 }
 
-void ScenePhysics::goOn(double seconds) {
+int ScenePhysics::stepsIn(double seconds) {
     const double kRoundingInSteps = 1e-6;
-    const double stepsBefore = run_->playback.world().seconds() * physics::World::kStepsPerSecond;
-    const double stepsAfter = std::ceil((run_->seconds + seconds) * physics::World::kStepsPerSecond - kRoundingInSteps);
-    stepsOfPicture_ = std::max(static_cast<int>(std::lround(stepsAfter - stepsBefore)), 1);
+    double& shown = run_->shareOfStepShown;
+    shown += seconds * physics::World::kStepsPerSecond;
+    int steps = 0;
+    for (; shown > 1 + kRoundingInSteps; shown -= 1) ++steps;
+    if (shown > 1 - kRoundingInSteps) shown = 1;
+    return steps;
+}
+
+void ScenePhysics::goOn(double seconds) {
+    stepsOfPicture_ = std::max(stepsIn(seconds), 1);
     run_->playback.advance(seconds, [this](physics::World& world) {
         jobs.advance(physics::World::kStepSeconds);
         stepGrabs();
@@ -539,10 +547,11 @@ void ScenePhysics::recordWithoutPhysics(double seconds) {
     const RobotJoints others = jobs.jointsOfOthers();
     const auto makerOfJob = [](bool isPlaying) { return isPlaying ? MadeBy::Recording : MadeBy::Sliders; };
     const auto makerOfFollower = [&] { return jobs.jointsOfFollower() ? makerOfJob(jobs.followerIsPlaying()) : followerIsLedBy; };
-    const int stepsOfPicture = std::max(static_cast<int>(notRecordedYet_ * physics::World::kStepsPerSecond), 1);
+    int stepsOfPicture = 0;
+    for (; notRecordedYet_ >= physics::World::kStepSeconds; notRecordedYet_ -= physics::World::kStepSeconds) ++stepsOfPicture;
     ArmLead leadOfFollower{follower, armLead_.isMeasured};
     if (!leadOfFollower.isMeasured) leadOfFollower.stepsUntilNext = stepsOfPicture;
-    for (; notRecordedYet_ >= physics::World::kStepSeconds; notRecordedYet_ -= physics::World::kStepSeconds) {
+    for (int step = 0; step < stepsOfPicture; ++step) {
         for (const auto& [part, joints] : others) recorder_->told(part, {joints, false, stepsOfPicture}, makerOfJob(jobs.isPlaying(part)));
         recorder_->followerIsLed(leadOfFollower, makerOfFollower());
         recorder_->stepIsDone();
