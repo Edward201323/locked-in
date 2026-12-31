@@ -498,8 +498,8 @@ def only_what_was_made_on_the_tied_arm_reaches_the_real_one(check, root, port):
     folder, opened = busy_world(root, "real")
     by_nobody = ["click-on SO-101", "wait 0.1", "click-on Hold still", "wait 0.1", "click-on Workspace", "wait 0.1"]
     run = simulate(folder, port, [
-        *opened, *record_with_slider(0.6), *STOP_AND_SAVE, "click-on Reset", "wait 0.2", *by_nobody, *RECORD_WORLD,
-        "wait 1.5", *STOP_AND_SAVE, "quit",
+        *opened, *record_with_slider(0.6), "wait 3", *STOP_AND_SAVE, "click-on Reset", "wait 0.2", *by_nobody,
+        *RECORD_WORLD, "wait 1.5", *STOP_AND_SAVE, "quit",
     ], STUDIO_STYLE, timeout=150)
     check.ran_clean(run)
     text = recording_file(folder, "take-01").read_text()
