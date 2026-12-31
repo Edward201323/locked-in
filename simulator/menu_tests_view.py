@@ -510,9 +510,9 @@ def wrist_view(check, root, port):
         "",
     )
     check.equal(
-        "the ball that the mouse drags is not in the wrist's way, and comes back with the free view",
+        "the ball shows from the wrist as from the free view",
         (run["slid"]["ik_shown"], run["ball_again"]["ik_shown"]),
-        ("0", "1"),
+        ("1", "1"),
     )
 
     run = simulate(folder, port, [
@@ -599,6 +599,65 @@ def wrist_view(check, root, port):
                 red and all_close(edges(red), edges(corners), 6),
                 (edges(red) if red else "no red", [round(v) for v in edges(corners)]),
             )
+
+
+def ball_in_view(picture, state: dict) -> bool:
+    (x, y), (width, _, rows) = numbers(state, "ik_ball_at"), png_pixels(picture)
+    scale = width / numbers(state, "window")[0]
+    red, green, blue = rows[int(y * scale)][3 * int(x * scale):][:3]
+    return red > 1.25 * green and green > 1.25 * blue
+
+
+def ball_from_the_wrist(check, root, port):
+    ways = {
+        "nothing picked": ["click-on Workspace"],
+        "the arm picked": PICK_ARM,
+        "the page View": ["click-on View"],
+        "physics on": [*PICK_ARM, "click-on Play physics", "wait-for physics playing 20", "wait 1"],
+        "the arm on its way": ["slide Elbow 0.7", "wait 0.4"],
+    }
+    folder = make_folder(root, "wrist-ball", {})
+    steps = ["wait 0.4"]
+    for name, way in ways.items():
+        steps += [*way, "wait 0.1", "key 1", WAIT_FOR_CAMERA, f"state {name}, free", "key 5", "wait 0.2", f"state {name}, wrist"]
+    run = simulate(folder, port, [
+        *steps, "click-on Reset", "wait 0.1", "pose 0 0 0 70 0 0.9", "wait 0.3", "state open", "shot open",
+        "key p", "wait 0.5", "key P", "wait 0.5", "state after_pictures",
+        "key v", "wait 0.5", "state filming", "key v", "wait 0.6", "state filmed",
+        "dragball 60 -40", "wait 1.6", "state pulled",
+        "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    for name in ways:
+        free, wrist = run[f"{name}, free"], run[f"{name}, wrist"]
+        check(
+            f"{name}: the ball shows from the wrist if it shows from the free view",
+            (free["from_wrist"], wrist["from_wrist"]) == ("0", "1") and free["ik_shown"] == wrist["ik_shown"],
+            (free["ik_shown"], wrist["ik_shown"]),
+        )
+    check.equal(
+        "... which is so while the arm is in use",
+        [run[f"{name}, wrist"]["ik_shown"] for name in ways],
+        ["0", "1", "0", "1", "1"],
+    )
+    state = run["open"]
+    check("the ball can be seen between the fingers", ball_in_view(folder / "open.png", state), state["ik_ball_at"])
+    x, y = numbers(state, "ik_ball_at")
+    check("... inside the picture", 0 < x < number(state, "view_width") and 0 < y < numbers(state, "window")[1], (x, y))
+    pictures = sorted((folder / "shots").glob("*.png"))
+    check("P and Shift-P saved two pictures", len(pictures) == 2, pictures)
+    for picture in pictures:
+        check(f"... without the ball, {png_size(picture)}", not ball_in_view(picture, state), picture)
+    check.equal(
+        "it is back in the view after that, and away while a video is made",
+        [run[name]["ik_shown"] for name in ("after_pictures", "filming", "filmed")],
+        ["1", "0", "1"],
+    )
+    check(
+        "the mouse can't drag it from there, as the camera would go along",
+        run["pulled"]["ik_grabbed"] == "0" and run["pulled"]["slider_goal"] == state["slider_goal"],
+        (state["slider_goal"], run["pulled"]["slider_goal"]),
+    )
 
 
 def rendering(check, root, port):

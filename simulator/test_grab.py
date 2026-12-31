@@ -15,11 +15,12 @@ from test_play_arm import ON_SCREEN_ONLY, PRETEND_SERVOS, pose_in_degrees
 
 WAIT_UNTIL_HELD = "wait-for grab holding 25"
 WAIT_UNTIL_LET_GO = "wait-for grab_at_work 0 25"
+PLAY = ["click-on Play physics", "wait-for physics playing 20"]
 
 
 def each_by_the_button(check, root, port, name: str):
     things = [which for which, part in parts_in_file(name).items() if part.get("shape") != "bin"]
-    steps = ["wait 0.3", *open_default(name), *ON_SCREEN_ONLY]
+    steps = ["wait 0.3", *open_default(name), *ON_SCREEN_ONLY, *PLAY]
     for n, which in enumerate(things):
         steps += [
             f"click-on {which}", "wait 0.1", f"state before{n}",
@@ -89,7 +90,7 @@ def says_no(check, root, port):
         for step in (f"click-on {which}", "wait 0.1", "click-on Grab", "wait 0.6", f"state {which}")
     ]
     run = simulate(folder, port, [
-        *opened, "state start",
+        *opened, *PLAY, "wait 1", "state start",
         *asked, "click-on stuck", "wait 0.1", "state stuck",
         "click-on table", "wait 0.1", "state table",
         "click-on Workspace", "wait 0.1", "state none",
@@ -105,11 +106,11 @@ def says_no(check, root, port):
         state = run[which]
         check.equal(f"{which}: it says why not", state["status"], words)
         check(
-            f"{which}: ... and nothing has moved, and physics is off again",
+            f"{which}: ... and nothing has moved, and physics goes on",
             (
-                state["arm_pose"] == run["start"]["arm_pose"]
-                and not moved_parts(run["start"], state)
-                and state["physics"] == "off"
+                largest_joint_difference(pose_in_degrees(state), pose_in_degrees(run["start"])) < 0.5
+                and all(place.distance_to(places(run["start"])[name]) < 1e-3 for name, place in places(state).items())
+                and state["physics"] == "playing"
             ),
             (state["arm_pose"], state["physics"]),
         )
@@ -133,24 +134,24 @@ def is_ended_by_hand(check, root, port):
     begun = ["click-on Grab", "wait-for grab_at_work 1 5", "wait 0.6"]
     run = simulate(folder, port, [
         *opened, "click-on a", "wait 0.1", "state start",
-        *begun, "state on_its_way",
+        *PLAY, *begun, "state on_its_way",
         "click-on Reset", "wait 0.3", "state reset",
-        *begun, "click-on SO-101", "wait 0.1", "slide Wrist roll 0.3", "wait 0.1", "state slid",
+        *PLAY, *begun, "click-on SO-101", "wait 0.1", "slide Wrist roll 0.3", "wait 0.1", "state slid",
         "wait 1.5", "state slid_later",
-        "click-on Reset", "wait 0.2", "click-on a", "wait 0.1", *begun, "click-on Stop grabbing", "wait 0.3",
+        "click-on Reset", "wait 0.2", "click-on a", "wait 0.1", *PLAY, *begun, "click-on Stop grabbing", "wait 0.3",
         "state stopped",
         "wait 1", "state stopped_later",
-        "click-on Reset", "wait 0.2", "click-on Grab", WAIT_UNTIL_HELD, "state held",
+        "click-on Reset", "wait 0.2", *PLAY, "click-on Grab", WAIT_UNTIL_HELD, "state held",
         "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.62", "wait 2.5", "state carried",
         "shot carried", "click-on Let go", WAIT_UNTIL_LET_GO, "wait 0.8", "state down",
         "click-on Reset", "wait 0.3", "state undone",
-        "click-on Grab a thing", "wait 0.1", "click-on Grab b", WAIT_UNTIL_HELD, "state from_the_arm",
+        *PLAY, "click-on Grab a thing", "wait 0.1", "click-on Grab b", WAIT_UNTIL_HELD, "state from_the_arm",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
     check(
         "it is on its way",
-        run["on_its_way"]["grab_at_work"] == "1" and run["on_its_way"]["status"] == "SO-101 grabs a.",
+        run["on_its_way"]["grab_at_work"] == "1" and run["on_its_way"]["status"] == "SO-101 goes to a.",
         run["on_its_way"]["status"],
     )
     check(
@@ -162,6 +163,7 @@ def is_ended_by_hand(check, root, port):
         ),
         run["reset"]["grab"],
     )
+    check("... and it no longer says that the arm goes there", "goes to" not in run["reset"]["status"], run["reset"]["status"])
     check(
         "a slider ends it at once",
         run["slid"]["grab_at_work"] == "0" and run["slid"]["grab"] == "nothing",
@@ -224,7 +226,7 @@ def the_chosen_arm(check, root, port):
     )
     run = simulate(folder, port, [
         *opened, f"click-on {TWO}", "wait 0.1", "click-on mine", "wait 0.1", "state start",
-        "click-on Grab", WAIT_UNTIL_HELD, "state held",
+        *PLAY, "click-on Grab", WAIT_UNTIL_HELD, "state held",
         "shot held", "click-on Let go", WAIT_UNTIL_LET_GO, "wait 0.5", "state down",
         "quit",
     ], STUDIO_STYLE)
@@ -247,7 +249,7 @@ def the_chosen_arm(check, root, port):
     run = simulate(folder, port, [
         *opened, "click-on mine", "wait 0.1", "state start",
         "click-on Grab", "wait 0.5", "state pressed",
-        "click-on SO-101", "click-on Anchor", "click-on mine", "wait 0.1", "click-on Grab", WAIT_UNTIL_HELD,
+        "click-on SO-101", "click-on Anchor", "click-on mine", "wait 0.1", *PLAY, "click-on Grab", WAIT_UNTIL_HELD,
         "state held",
         "quit",
     ], STUDIO_STYLE)
@@ -296,7 +298,7 @@ def nothing_of_it_reaches_the_real_arm(check, root, port):
         heard, sent = folder / "streamer" / "heard.log", folder / "streamer" / "sent.log"
         return run, heard.read_bytes(), sent.read_text(), folder
 
-    grabbing = ["state none", "click-on Grab", WAIT_UNTIL_HELD, "state held"]
+    grabbing = ["state none", *PLAY, "click-on Grab", WAIT_UNTIL_HELD, "state held"]
     (run, heard, sent, folder), (_, heard_without, sent_without, _) = told("then-real", grabbing), told("only-real", [])
     check(
         "the arm on screen held the thing before",
@@ -344,7 +346,140 @@ def nothing_of_it_reaches_the_real_arm(check, root, port):
     )
 
 
-SCENARIOS = [pick_and_place, sorting, says_no, is_ended_by_hand, the_chosen_arm, nothing_of_it_reaches_the_real_arm]
+def only_while_physics_plays(check, root, port):
+    folder, opened = begin_world(root, "only-playing", [block_xml("a", 0.18, 0.0)])
+    ways = {"off": [], "off, box unticked": ["untick Physics"], "paused": [*PLAY, "wait 0.3", "click-on Pause physics"]}
+    steps = [*opened]
+    for name, way in ways.items():
+        steps += [
+            *way, "wait 0.1", "click-on a", "wait 0.1", f"state {name}",
+            "click-on Grab", "wait 0.6", f"state {name}, beside it",
+            "click-on SO-101", "wait 0.1", "click-on Grab a thing", "wait 0.6", f"state {name}, of the arm",
+            *(["tick Physics"] if "unticked" in name else []),
+        ]
+    run = simulate(folder, port, [
+        *steps, "click-on a", "wait 0.1", "click-on Play physics", "wait 0.1", "state playing",
+        "click-on Grab", "wait 0.6", "click-on Pause physics", "wait 0.1", "state waits", "wait 0.8", "state waits_on",
+        "click-on Play physics", WAIT_UNTIL_HELD, "wait 0.3", "click-on Pause physics", "wait 0.1", "state held",
+        "click-on Let go", "wait 0.8", "state still_held",
+        "click-on SO-101", "wait 0.1", "click-on Let go", "wait 0.8", "state still_held_by_the_arm",
+        "click-on Play physics", "wait 0.2", "click-on Let go", WAIT_UNTIL_LET_GO, "wait 0.3", "state down",
+        "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    for name in ways:
+        words = "Tick Physics and press Play first." if "unticked" in name else "Press Play first."
+        before = run[name]
+        for button in ("beside it", "of the arm"):
+            state = run[f"{name}, {button}"]
+            check.equal(f"{name}, the button {button}: it says why not", state["status"], words)
+            check(
+                f"{name}, the button {button}: ... and nothing begins",
+                (
+                    all(state[key] == before[key] for key in ("physics", "physics_seconds", "physics_wanted", "arm_pose"))
+                    and state["grab_at_work"] == "0"
+                    and not moved_parts(before, state)
+                ),
+                {key: state[key] for key in ("physics", "physics_seconds", "physics_wanted", "grab_at_work")},
+            )
+    check.equal("nothing is in the way of it while physics plays", run["playing"]["grab_why_not"], "")
+    waits, waits_on = run["waits"], run["waits_on"]
+    check(
+        "paused on the way, the arm waits, and goes on after Play",
+        waits["grab_at_work"] == waits_on["grab_at_work"] == "1" and waits["arm_pose"] == waits_on["arm_pose"],
+        (waits["grab"], waits_on["grab"]),
+    )
+    for name in ("still_held", "still_held_by_the_arm"):
+        check(
+            f"{name}: Let go waits for Play too, and says so",
+            (
+                run[name]["status"] == "Press Play first."
+                and run[name]["physics"] == "paused"
+                and run[name]["grab"] == "holding"
+                and not moved_parts(run["held"], run[name])
+            ),
+            (run[name]["status"], run[name]["physics"], run[name]["grab"]),
+        )
+    check("... and works after it", run["down"]["grab"] == "nothing" and places(run["down"])["a"].z < 0.02, run["down"]["grab"])
+    state_after(check, run)
+
+
+def says_what_the_arm_does(check, root, port):
+    on_its_way = {
+        "going there": "SO-101 goes to a.",
+        "coming down": "SO-101 comes down to a.",
+        "closing": "SO-101 closes its gripper on a.",
+        "lifting": "SO-101 tries to lift a.",
+        "holding": "SO-101 holds a. Move it with the ball or the sliders.",
+        "putting down": "SO-101 puts a down.",
+        "opening": "SO-101 opens its gripper.",
+        "leaving": "SO-101 moves away from a.",
+    }
+    folder, opened = begin_world(root, "words", [block_xml("a", 0.18, 0.0)])
+    seen = [step for doing in on_its_way for step in (
+        f"wait-for grab {doing} 25", "wait 0.05", f"state {doing}", *(["click-on Let go"] if doing == "holding" else []),
+    )]
+    run = simulate(folder, port, [
+        *opened, "click-on a", "wait 0.1", *PLAY, "state start", "click-on Grab", *seen,
+        WAIT_UNTIL_LET_GO, "wait 0.2", "state end",
+        "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    for doing, words in on_its_way.items():
+        check.equal(f"{doing}: that is what it says", (run[doing]["grab"], run[doing]["status"]), (doing, words))
+    check(
+        "it says that it holds the thing only once that is in the air",
+        places(run["holding"])["a"].z - places(run["start"])["a"].z > 0.02,
+        places(run["holding"])["a"],
+    )
+    check.equal("at the end it says where the thing is", run["end"]["status"], "a is put down.")
+
+    folder, opened = begin_world(root, "slips", [block_xml("a", 0.2, 0.0, 0.045, material="Metal")])
+    run = simulate(folder, port, [
+        *opened, "click-on a", "wait 0.1", *PLAY, "click-on Grab",
+        "wait-for grab lifting 25", "wait-for grab opening 25", "wait 0.05", "state again",
+        "wait-for grab going there 25", "wait 0.05", "state goes_again",
+        "wait-for grab lifting 25", "wait-for grab opening 25", "wait 0.05", "state gives_up",
+        WAIT_UNTIL_LET_GO, "wait 0.2", "state end",
+        "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    for name, words in {
+        "again": "a slipped out of the gripper. SO-101 tries again.",
+        "goes_again": "a slipped out of the gripper. SO-101 goes to it again.",
+        "gives_up": "a slipped out of the gripper. SO-101 gives up.",
+        "end": "a slipped out of the gripper.",
+    }.items():
+        check.equal(f"a thing that slips, {name}: it says so, and why", run[name]["status"], words)
+        check(f"a thing that slips, {name}: ... and holds nothing", run[name]["grab"] != "holding", run[name]["grab"])
+
+
+def stopped_on_the_way(check, root, port):
+    folder, opened = begin_world(root, "stopped", [block_xml("a", 0.18, 0.0)])
+    whiles = {"going there": 0.3, "coming down": 0.2, "closing": 0.5, "lifting": 0.45}
+    steps = [*opened, "click-on a", "wait 0.1"]
+    for doing, later in whiles.items():
+        steps += [
+            *PLAY, "wait 0.3", f"state {doing} start", "click-on Grab", f"wait-for grab {doing} 25", f"wait {later}",
+            "click-on Stop grabbing", "wait 0.3", f"state {doing} stopped",
+            "click-on Reset", "wait 0.2",
+        ]
+    run = simulate(folder, port, [*steps, "quit"], STUDIO_STYLE)
+    check.ran_clean(run)
+    for doing in whiles:
+        stopped = run[f"{doing} stopped"]
+        risen = places(stopped)["a"].z - places(run[f"{doing} start"])["a"].z
+        is_up = risen > 0.004
+        check.equal(f"stopped while {doing}: the thing is up only if it was lifted", is_up, doing == "lifting")
+        check.equal(f"stopped while {doing}: it holds only what it carries", stopped["grab"], "holding" if is_up else "nothing")
+        words = "SO-101 holds a. Move it with the ball or the sliders." if is_up else "The grab was stopped. SO-101 doesn't hold a."
+        check.equal(f"stopped while {doing}: ... and says that", stopped["status"], words)
+
+
+SCENARIOS = [
+    pick_and_place, sorting, says_no, is_ended_by_hand, the_chosen_arm, nothing_of_it_reaches_the_real_arm,
+    only_while_physics_plays, says_what_the_arm_does, stopped_on_the_way,
+]
 
 
 if __name__ == "__main__":

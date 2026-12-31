@@ -24,7 +24,8 @@ from menu_tests_tables_and_arms import (
     build_tables, build_tables_stop_arm, build_while_moving, build_without_arm, pages_without_arm, view_without_arm,
 )
 from menu_tests_view import (
-    camera_faster_with_shift, gliding, idle_views_pictures, light, rendering, styles, table_grid, video, wrist_view,
+    ball_from_the_wrist, camera_faster_with_shift, gliding, idle_views_pictures, light, rendering, styles, table_grid, video,
+    wrist_view,
 )
 from menu_tests_worlds import build_files, build_leaving, build_limits, build_quit, build_scenes, world
 from simulator_run import chosen_scenarios, only_alone_or_only_shared, run_in_turns
@@ -78,6 +79,7 @@ SCENARIOS = [
     idle_views_pictures,
     gliding,
     wrist_view,
+    ball_from_the_wrist,
     real_arm_is_off_at_first,
     playback_on_screen,
     rename_and_delete,

@@ -272,6 +272,53 @@ Outcome run(const Trial& trial) {
     return outcome;
 }
 
+double lowestPointAboveTable(const Part& thing, const Mat4& at) {
+    const Vec3 half = thing.sizeMetres * 0.5;
+    const auto up = [&](int axis) { return std::fabs(at.at(2, axis)); };
+    const double table = startScene().layout.floorZ + startScene().layout.arm()->upMetres;
+    double below = up(0) * half.x + up(1) * half.y + up(2) * half.z;
+    if (thing.shape == PartShape::Ball) below = half.x;
+    if (thing.shape == PartShape::Cylinder) below = std::hypot(up(0), up(1)) * half.x + up(2) * half.z;
+    return at.at(2, 3) - below - table;
+}
+
+struct Stopped {
+    std::string during;
+    bool saysItHolds = false;
+    double metresAboveTable = 0;
+    std::string wrongOnTheWay;
+};
+
+Stopped runAndStop(const Trial& trial, double afterSeconds) {
+    const SceneWithArm& scene = startScene();
+    const SceneLayout layout = sceneWith(trial.thing);
+    const std::vector<double> folded = modelJointsFor(scene.arm, kFoldedPose);
+    ArmCollision collision(scene.arm, scene.meshes, layout);
+    collision.ignoreContactsAlreadyIn(forwardKinematics(scene.arm.robot, folded));
+    ScenePhysics physics;
+    physics.leadArm({folded, false});
+    physics.play(layout);
+    letTimePass(physics, 0.5);
+    Stopped stopped;
+    const auto selfDepth = [&](const std::vector<Mat4>& links) { return collision.selfPenetrationWithMarginMetres(links); };
+    if (!physics.grab(*layout.arm(), kThingId, scene.arm, selfDepth).empty()) return stopped;
+    const auto doing = [&] { return physics.grabbingOf(kArmId)->grab.doing(); };
+    const auto aboveTable = [&] { return lowestPointAboveTable(trial.thing, physics.moved().at(kThingId)); };
+    const double kSurelyUpMetres = 0.001, kSettlesSeconds = 0.6;
+    const double until = physics.seconds() + afterSeconds;
+    while (physics.seconds() < until) {
+        physics.letTimePass(kPictureSeconds);
+        if (doing() == Grab::Doing::Holding && aboveTable() < kSurelyUpMetres) stopped.wrongOnTheWay = "said on its way that it holds";
+        if (doing() == Grab::Doing::Holding && !physics.grabbingOf(kArmId)->grab.isMoving()) physics.letGo(kArmId);
+    }
+    stopped.during = wordsFor(doing());
+    physics.stopGrabbing(kArmId);
+    letTimePass(physics, kSettlesSeconds);
+    stopped.saysItHolds = doing() == Grab::Doing::Holding;
+    stopped.metresAboveTable = aboveTable();
+    return stopped;
+}
+
 struct Count {
     int right = 0, of = 0;
 };
@@ -316,6 +363,34 @@ std::pair<Count, Count> runAll(int things, int impossible, unsigned seed) {
     return {held, refused};
 }
 
+Count stopAtRandomMoments(int things, unsigned seed) {
+    const double kLongestSeconds = 14, kOnTheTableMetres = 0.0005, kUpMetres = 0.002;
+    std::vector<Stopped> all(things);
+    std::atomic<int> next{0};
+    std::vector<std::thread> threads;
+    std::mt19937 random(seed);
+    std::vector<double> after(things);
+    for (double& seconds : after) seconds = between(random, 0, kLongestSeconds);
+    for (int i = 0; i < 6; ++i) {
+        threads.emplace_back([&] {
+            for (int k = next++; k < things; k = next++) all[k] = runAndStop(possibleTrial(seed * 1000 + k), after[k]);
+        });
+    }
+    for (std::thread& thread : threads) thread.join();
+    Count right;
+    for (int k = 0; k < things; ++k) {
+        const Stopped& stopped = all[k];
+        const bool isWrong = (stopped.saysItHolds && stopped.metresAboveTable < kOnTheTableMetres) ||
+                             (!stopped.saysItHolds && stopped.metresAboveTable > kUpMetres) || !stopped.wrongOnTheWay.empty();
+        ++right.of;
+        right.right += !isWrong;
+        if (!isWrong) continue;
+        std::printf("NOT  %d | stopped after %.1f s while %s: says it holds: %d, %.1f mm above the table. %s\n", k, after[k],
+                    stopped.during.c_str(), stopped.saysItHolds, 1000 * stopped.metresAboveTable, stopped.wrongOnTheWay.c_str());
+    }
+    return right;
+}
+
 }
 
 void testGrab() {
@@ -323,6 +398,10 @@ void testGrab() {
     const auto [held, refused] = runAll(200, 50, 1);
     CHECK_MSG(held.right * 100 >= held.of * 95, std::to_string(held.right) + " of " + std::to_string(held.of));
     CHECK_MSG(refused.right == refused.of, std::to_string(refused.right) + " of " + std::to_string(refused.of));
+
+    test("grab: stopped at any moment, it says that it holds a thing if that hangs in the gripper, and only then");
+    const Count told = stopAtRandomMoments(150, 1);
+    CHECK_MSG(told.right == told.of, std::to_string(told.right) + " of " + std::to_string(told.of));
 }
 
 int runGrabTrials(int things, int impossible, unsigned seed) {
