@@ -424,6 +424,55 @@ void testMovingShadow() {
     });
 }
 
+struct LevelsOff {
+    double mean = 0, rootMeanSquare = 0;
+};
+
+LevelsOff levelsOffWhereDifferent(const BgraPicture& moving, const BgraPicture& finished, const BgraPicture& withoutThing) {
+    const int kLeastLevelsApart = 8;
+    double sum = 0, squares = 0;
+    int count = 0;
+    for (int y = 0; y < finished.height; ++y) {
+        for (int x = 0; x < finished.width; ++x) {
+            if (std::abs(finished.greenAt(x, y) - withoutThing.greenAt(x, y)) < kLeastLevelsApart) continue;
+            const double off = moving.pixelAtSamePlaceAs(finished, x, y)[1] - finished.greenAt(x, y);
+            sum += off;
+            squares += off * off;
+            ++count;
+        }
+    }
+    CHECK_MSG(count > 20000, "only " + number(count) + " pixels show the thing");
+    return {sum / std::max(count, 1), std::sqrt(squares / std::max(count, 1))};
+}
+
+void testThinPrintedCup() {
+    test("job: a printed cup with thin walls keeps its brightness when it stops moving", [] {
+        const View view = viewOf({0.03, -0.22, 0.13}, {0, 0, 0.02}, 0.36, 1280, 800);
+        DrawItem table, cup, stick;
+        MeshList meshes;
+        table.meshIndex = meshes.add(makeSlab({0.52, 0.40, 0.03, kTableCornerRadiusMetres, 0.003}));
+        table.role = Role::Platform;
+        cup.meshIndex = meshes.add(makeCup({0.06, 0.06, 0.05}, 0.0015));
+        cup.role = Role::Printed;
+        stick.meshIndex = meshes.add(makeSlab({0.004, 0.004, 0.09, 0.001, 0.0005}));
+        stick.role = Role::Object;
+        StudioSet set;
+        const auto sceneAt = [&](int i, bool hasCup = true) {
+            cup.model = translation({0.0004 * (i - kMovingPictures), 0, 0.03});
+            stick.model = translation({0.03, -0.045, 0.03});
+            std::vector<DrawItem> items = {table, stick};
+            if (hasCup) items.push_back(cup);
+            return Scene{set.arrange(items, meshes, 0), view};
+        };
+        MetalPreview preview;
+        renderWhileMoving(preview, sceneAt, kUsualBudgetMs);
+        const FinishedPicture finished(sceneAt(kMovingPictures)), withoutCup(sceneAt(kMovingPictures, false));
+        const LevelsOff off = levelsOffWhereDifferent(pictureOf(preview), finished.picture(), withoutCup.picture());
+        CHECK_MSG(std::fabs(off.mean) < 1, "it gets " + number(-off.mean) + " levels brighter when it stops");
+        CHECK_MSG(off.rootMeanSquare < 4, "it is " + number(off.rootMeanSquare) + " levels off while it moves");
+    });
+}
+
 void testMirroringTableEdge() {
     test("job: the table's edge that mirrors a lamp is a whole bright line while the camera moves", [] {
         const double kEnoughMsForFullSize = 80;
@@ -726,6 +775,7 @@ void testSharpness() {
     testMovingCamera();
     testHundredsOfMovingThings();
     testMovingShadow();
+    testThinPrintedCup();
     testMirroringTableEdge();
     testOakStrokesFromNear();
     testGrainOfDraggedThing();

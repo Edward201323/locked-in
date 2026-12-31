@@ -15,13 +15,18 @@ namespace pathtracer {
 
 namespace {
 
-const float kMeanFreePathInPlasticMetres = 0.0002f;
+const float kMeanFreePathInPlasticMetres = 0.0006f;
 
 const Look kZincPlatedSteel{vec3(0.74f, 0.745f, 0.765f), vec3(0), 0.14f, 1, kPlain};
 const Look kDullCrossRecess{vec3(0.14f, 0.14f, 0.145f), vec3(0), 0.50f, 1, kPlain};
 const Look kLinoleumTable{vec3(0), vec3(0), 0.27f, 0, kLinoleumOnPlywood};
 
 static_assert(kTableCornerRadiusOnChipMetres == static_cast<float>(kTableCornerRadiusMetres));
+
+float3 colorThatSixMillimetresKeep(float3 color) {
+    const float kAddedForLightLostThroughTheBack = 0.14f;
+    return color * (vec3(1.0f) + (vec3(1.0f) - color) * kAddedForLightLostThroughTheBack);
+}
 
 std::shared_ptr<const Shape> shapeFrom(const studio::MeshData& mesh) {
     if (mesh.indices.empty()) return nullptr;
@@ -96,7 +101,7 @@ Look lookOf(const DrawItem& item, const Shape* shape, Vec3 printedAlong) {
         look.patternAlong = toFloat(printedAlong);
         if (shape && shape->closed()) {
             look.scatterDistanceMetres = kMeanFreePathInPlasticMetres;
-            look.scatterAlbedo = scatterAlbedoFor(look.color);
+            look.scatterAlbedo = scatterAlbedoFor(colorThatSixMillimetresKeep(look.color));
         }
     }
     if (item.role == Role::Servo) {

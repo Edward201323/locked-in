@@ -683,6 +683,7 @@ Chip::Work PreviewPasses::reusingLight() const {
 Chip::Work PreviewPasses::invertingReach() const {
     return [this](id<MTLComputeCommandEncoder> encoder) {
         bind(encoder);
+        [encoder setTexture:now_.surfaces atIndex:kSurfacesTexture];
         [encoder setTexture:memory_->penumbraA atIndex:kPenumbraTexture];
         [encoder setTexture:memory_->reachA atIndex:kReachTexture];
         [encoder setTexture:memory_->reachB atIndex:kReachOutTexture];

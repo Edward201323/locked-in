@@ -293,7 +293,6 @@ kernel void previewExpose(uint2 at [[thread_position_in_grid]],
     const float kGuessedNoiseOfOnePath = 0.7f;
     const uint kLog2OfPathsInPicture = 1u;
     const uint kSeedStepOfShine = 31u;
-    const float kScatterReachPixels = 1.6f, kLeastScatterReachMetres = 0.0005f, kMostScatterReachMetres = 0.0015f;
     const HardwareTracer tracer{things, placements, meshes};
     Ray ray;
     ray.origin = view.eye;
@@ -312,6 +311,7 @@ kernel void previewExpose(uint2 at [[thread_position_in_grid]],
     float squaredMatteLightSum = 0.0f, squaredRestSum = 0.0f;
     float nearnessSum = 0.0f, imageNearnessSum = 0.0f, alpha = 1.0f;
     float2 lampsFromAfar = float2(0.0f);
+    float shareLeavingNearby = 0.0f;
     float3 matteColor = float3(0.0f);
     bool isTranslucent = false;
     const bool isOfMetal = hitsThing && firstPlacement->look.kind == kBrushedMetal;
@@ -341,6 +341,7 @@ kernel void previewExpose(uint2 at [[thread_position_in_grid]],
             matteLightSum += path.light;
             squaredMatteLightSum += brightness * brightness;
             lampsFromAfar += path.lampLightFromAfar;
+            shareLeavingNearby += path.shareLeavingNearby;
         } else {
             restSum += path.light;
             squaredRestSum += brightness * brightness;
@@ -364,9 +365,8 @@ kernel void previewExpose(uint2 at [[thread_position_in_grid]],
     restOut.write(toNearestHalf4(float4(rest, noiseOf(rest, squaredRestSum, countOfRest)) / mirrored), at);
     shineOut.write(min(float4(imageNearnessSum / countOfRest, alpha, fromAfar), kLargestInHalf), at);
     const float nearness = min(nearnessSum / count, kLargestInHalf);
-    const float scatterReach = clamp(kScatterReachPixels * pixelWidthOverDistance * first.distance,
-                                     kLeastScatterReachMetres, kMostScatterReachMetres);
-    reachOut.write(toNearestHalf4(float4(nearness, isTranslucent ? 1.0f / scatterReach : 0.0f, 0.0f, 0.0f)), at);
+    shareLeavingNearby /= count * luminance(matteColor);
+    reachOut.write(toNearestHalf4(float4(nearness, isTranslucent ? 1.0f + shareLeavingNearby : 0.0f, 0.0f, 0.0f)), at);
 }
 
 kernel void previewSpreadReach(uint2 at [[thread_position_in_grid]],
@@ -405,18 +405,30 @@ kernel void previewSpreadReach(uint2 at [[thread_position_in_grid]],
 }
 
 kernel void previewInverseReach(uint2 at [[thread_position_in_grid]],
+                                constant Preview& preview [[buffer(kPreviewBuffer)]],
+                                constant View& view [[buffer(kViewBuffer)]],
+                                texture2d<uint, access::read> surfaces [[texture(kSurfacesTexture)]],
                                 texture2d<float, access::read> penumbraIn [[texture(kPenumbraTexture)]],
                                 texture2d<float, access::read> reachIn [[texture(kReachTexture)]],
                                 texture2d<float, access::write> reachOut [[texture(kReachOutTexture)]]) {
     const float kReachOverWidthOfHalfShadow = 0.2f;
     const float kReachOverDistanceToNextSurface = 0.15f;
+    const float kScatterReachPixels = 1.6f, kLeastScatterReachMetres = 0.0005f, kMostScatterReachMetres = 0.0015f;
     const float4 penumbra = penumbraIn.read(at), reach = reachIn.read(at);
     const float2 inverseWidth = float2(penumbra.x / max(penumbra.y, 1e-3f), penumbra.z / max(penumbra.w, 1e-3f));
     const float2 inverseReachForLamps = inverseWidth / kReachOverWidthOfHalfShadow;
     const float2 blocked = penumbra.yw;
     const bool needsSmoothing = any(blocked > 0.0f && blocked < 0.995f);
     float inverseReachForOther = reach.x / kReachOverDistanceToNextSurface;
-    if (reach.y > 0.0f) inverseReachForOther = min(inverseReachForOther, reach.y);
+    const bool isTranslucent = reach.y > 0.0f;
+    if (isTranslucent) {
+        const float3 direction = directionThroughPixel(preview, view, at);
+        const float distance = length(direction) / unpacked(surfaces.read(at).xy).inverseDepth;
+        const float pixelWidth = 2.0f * length(view.up) / float(preview.height) * distance;
+        const float scatterReach =
+            clamp(kScatterReachPixels * pixelWidth, kLeastScatterReachMetres, kMostScatterReachMetres);
+        inverseReachForOther = min(inverseReachForOther, 1.0f / scatterReach);
+    }
     reachOut.write(toNearestHalf4(float4(inverseReachForLamps, inverseReachForOther, needsSmoothing ? 1.0f : 0.0f)), at);
 }
 
@@ -497,6 +509,7 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
     const float kReachOverSpreadOfMetal = 1.0f;
     const float kFewPictures = 8.0f;
     ReusableLight light = {matteLightIn.read(at), restIn.read(at), withSquaredNoises(guideIn.read(at)), float2(0.0f)};
+    light.matte.w = max(reachIn.read(at).y - 1.0f, 0.0f);
     const SeenSurface own = unpacked(surfaces.read(at).xy);
     const float alpha = shineIn.read(at).y;
     const float imageNearness =
@@ -621,7 +634,11 @@ kernel void previewReuseLight(uint2 at [[thread_position_in_grid]],
         const float framesUntilThinShadowWashesOut = pixelsPerMetre / max(reachIn.read(at).x, 1e-3f);
         usableHistoryFrames.x = min(usableHistoryFrames.x, framesUntilThinShadowWashesOut);
         light = blended(light, before, usableHistoryFrames);
-        fromAfar = mix(fromAfarBefore, fromAfar, 1.0f / (usableHistoryFrames.x + 1.0f));
+        const float kMostFramesFromAfarWhileThingsMove = 3.0f;
+        const float framesFromAfar = preview.thingsMoved
+                                         ? min(usableHistoryFrames.x, kMostFramesFromAfarWhileThingsMove)
+                                         : usableHistoryFrames.x;
+        fromAfar = mix(fromAfarBefore, fromAfar, 1.0f / (framesFromAfar + 1.0f));
     }
     const float nearnessOfEye = own.inverseDepth / length(direction);
     const uint owner = ownerOf(own);
@@ -648,9 +665,11 @@ kernel void previewSmooth(uint2 at [[thread_position_in_grid]],
                           texture2d<float, access::write> matteLightOut [[texture(kMatteLightOutTexture)]],
                           texture2d<float, access::write> restOut [[texture(kRestOutTexture)]],
                           texture2d<float, access::write> shineOut [[texture(kShineOutTexture)]]) {
-    const float kFromAfarReachMetres = 0.002f;
-    float3 matteLight = matteLightIn.read(at).xyz, rest = restIn.read(at).xyz;
+    const float kFromAfarReachMetres = 0.001f;
+    const float4 matteLightAndShareNearby = matteLightIn.read(at);
+    float3 matteLight = matteLightAndShareNearby.xyz, rest = restIn.read(at).xyz;
     const float4 ownShine = shineIn.read(at);
+    float shareLeavingNearby = matteLightAndShareNearby.w;
     float2 fromAfar = ownShine.zw;
     float fromAfarWeightSum = 1.0f;
     const SeenSurface own = unpacked(surfaces.read(at).xy);
@@ -667,22 +686,25 @@ kernel void previewSmooth(uint2 at [[thread_position_in_grid]],
             const float3 direction = directionThroughPixel(preview, view, pixel);
             const float way = length(direction / other.inverseDepth - plane.point);
             const float4 otherShine = shineIn.read(pixel);
+            const float facing2 = square(max(dot(own.normal, other.normal), 0.0f));
             const float fromAfarWeight =
-                distanceWeight(kNeighbours[i]) * exp(-0.5f * square(way / kFromAfarReachMetres));
+                distanceWeight(kNeighbours[i]) * facing2 * facing2 * exp(-0.5f * square(way / kFromAfarReachMetres));
+            const float4 otherMatteLight = matteLightIn.read(pixel);
             fromAfar += otherShine.zw * fromAfarWeight;
+            shareLeavingNearby += otherMatteLight.w * fromAfarWeight;
             fromAfarWeightSum += fromAfarWeight;
             const float surfaceWeight = distanceWeight(kNeighbours[i]) * likeness(plane, other, direction);
             if (surfaceWeight < 1e-3f) continue;
             const float2 overReach = way * max(ownInverseReach, float2(reachIn.read(pixel).z, otherShine.x));
             const float2 weight = surfaceWeight * exp(-0.5f * overReach * overReach);
-            matteLight += matteLightIn.read(pixel).xyz * weight.x;
+            matteLight += otherMatteLight.xyz * weight.x;
             rest += restIn.read(pixel).xyz * weight.y;
             weightSum += weight;
         }
         matteLight /= weightSum.x;
         rest /= weightSum.y;
     }
-    matteLightOut.write(toNearestHalf4(float4(matteLight, 0.0f)), at);
+    matteLightOut.write(toNearestHalf4(float4(matteLight, shareLeavingNearby / fromAfarWeightSum)), at);
     restOut.write(toNearestHalf4(float4(rest, 0.0f)), at);
     shineOut.write(float4(ownShine.xy, fromAfar / fromAfarWeightSum), at);
 }
@@ -1087,11 +1109,18 @@ kernel void previewSmoothFineLamps(uint2 at [[thread_position_in_grid]],
 
 namespace pathtracer {
 
+constant float4 kPlasticProfileWidthsMetres = float4(0.000067f, 0.000296f, 0.000785f, 0.0019f);
+constant float4 kPlasticProfileShares = float4(0.13f, 0.265f, 0.385f, 0.20f);
+
 inline float plasticDiffusionProfilePerSquareMetre(float distance) {
-    const float4 kWidthsMetres = float4(0.0002f, 0.00035f, 0.0006f, 0.0012f);
-    const float4 kShares = float4(0.28f, 0.20f, 0.16f, 0.09f);
-    const float4 inverseSquares = 1.0f / (kWidthsMetres * kWidthsMetres);
-    return dot(kShares * inverseSquares / (2.0f * kPi), exp(-0.5f * distance * distance * inverseSquares));
+    const float4 inverseSquares = 1.0f / (kPlasticProfileWidthsMetres * kPlasticProfileWidthsMetres);
+    return dot(kPlasticProfileShares * inverseSquares / (2.0f * kPi),
+               exp(-0.5f * distance * distance * inverseSquares));
+}
+
+inline float shareLeavingPlasticWithinArea(float area) {
+    const float4 inverseSquares = 1.0f / (kPlasticProfileWidthsMetres * kPlasticProfileWidthsMetres);
+    return dot(kPlasticProfileShares, 1.0f - exp(-0.5f * area / kPi * inverseSquares));
 }
 
 inline float2 lampLightAt(texture2d<float, access::read> lampIn, float2 unshadowed, uint2 at) {
@@ -1117,12 +1146,13 @@ kernel void previewAddFineLamps(uint2 at [[thread_position_in_grid]],
         const SeenSurface own = unpacked(surfaces.read(at).xy);
         const float3 point = directionThroughFinePixel(preview, view, at) / own.inverseDepth;
         const float pixelWidthOverDepth = length(view.up) / float(preview.height);
-        const float kMostThatSpreads = 0.85f;
-        const float kWayInPlasticMetres = 0.0015f, kPixelsAround = 9.4f;
+        const float kPixelsAround = 9.4f;
         const float stretch =
-            max(kWayInPlasticMetres * own.inverseDepth / (kPixelsAround * pixelWidthOverDepth), 1.0f);
-        float2 sum = float2(0.0f);
-        float weightSum = 0.0f;
+            max(kAddedByPreviewWithinMetres * own.inverseDepth / (kPixelsAround * pixelWidthOverDepth), 1.0f);
+        const float ownWidth = stretch * pixelWidthOverDepth / own.inverseDepth;
+        const float ownCosine = max(abs(dot(normalize(point), own.normal)), 0.2f);
+        float weightSum = shareLeavingPlasticWithinArea(ownWidth * ownWidth / ownCosine);
+        float2 sum = lamps * weightSum;
         for (int ring = 0; ring < 3; ++ring) {
             const float kPixelsForEach[3] = {1.0f, 5.8f, 28.0f};
             for (int i = 0; i < 8; ++i) {
@@ -1143,11 +1173,7 @@ kernel void previewAddFineLamps(uint2 at [[thread_position_in_grid]],
                 weightSum += weight;
             }
         }
-        const float share = min(weightSum, kMostThatSpreads);
-        if (weightSum > 1e-6f) lamps = mix(lamps, sum / weightSum, share);
-        // Fitted to kAddedByPreviewWithinMetres in path.h: with another distance, light is lost or counted twice.
-        const float color = luminance(matteColor.read(at).xyz) - 0.6f;
-        lamps *= clamp(1.035f - 0.33f * color - 0.6f * color * color, 0.8f, 1.1f);
+        lamps = sum / weightSum * light.read(at).w;
     }
     float3 sum = float3(0.0f);
     for (int i = 0; i < min(room.softboxCount, 2); ++i) {
@@ -1182,7 +1208,7 @@ kernel void previewCompose(uint2 at [[thread_position_in_grid]],
     const SeenSurface own = unpacked(fineSurfaces.read(at).xy);
     const SurfacePlane plane = planeOf(preview, view, own, directionThroughFinePixel(preview, view, at));
     const int2 size = int2(int(preview.width), int(preview.height));
-    float3 matteLightSum = float3(0.0f);
+    float4 matteLightAndShareNearbySum = float4(0.0f);
     float3 restSum = float3(0.0f);
     float2 fromAfarSum = float2(0.0f);
     float weightSum = 0.0f;
@@ -1196,7 +1222,7 @@ kernel void previewCompose(uint2 at [[thread_position_in_grid]],
     const auto addNeighbourLight = [&](int2 neighbour, float positionWeight) {
         const uint2 pixel = uint2(clamp(neighbour, int2(0), size - 1));
         const float weight = positionWeight * surfaceWeight(pixel);
-        matteLightSum += matteLight.read(pixel).xyz * weight;
+        matteLightAndShareNearbySum += matteLight.read(pixel) * weight;
         restSum += rest.read(pixel).xyz * weight;
         fromAfarSum += shine.read(pixel).zw * weight;
         weightSum += weight;
@@ -1219,12 +1245,12 @@ kernel void previewCompose(uint2 at [[thread_position_in_grid]],
         }
     }
     for (int i = 0; i < min(room.softboxCount, 2); ++i) {
-        matteLightSum += room.softboxes[i].radiance / luminance(room.softboxes[i].radiance) * fromAfarSum[i];
+        matteLightAndShareNearbySum.xyz += room.softboxes[i].radiance / luminance(room.softboxes[i].radiance) * fromAfarSum[i];
     }
     const float4 matteColorAndMirrored = matteColor.read(at);
-    const float3 light = matteLightSum / weightSum * matteColorAndMirrored.xyz +
+    const float3 light = matteLightAndShareNearbySum.xyz / weightSum * matteColorAndMirrored.xyz +
                          restSum / weightSum * matteColorAndMirrored.w;
-    lightOut.write(toNearestHalf4(float4(light, 1.0f)), at);
+    lightOut.write(toNearestHalf4(float4(light, matteLightAndShareNearbySum.w / weightSum)), at);
 }
 
 namespace pathtracer {

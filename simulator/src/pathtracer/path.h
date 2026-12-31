@@ -12,6 +12,7 @@ SHARED_CONSTANT uint kRandomPairsPerBounce = 64u;
 SHARED_CONSTANT uint kFirstPairAtSurface = 4u;
 SHARED_CONSTANT uint kFirstPairInsidePlastic = 24u;
 SHARED_CONSTANT uint kFirstPairAtPlasticExit = 48u;
+SHARED_CONSTANT float kAddedByPreviewWithinMetres = 0.0015f;
 
 struct FirstSurface {
     float3 matte, normal;
@@ -35,6 +36,7 @@ struct Path {
     FirstReflection firstReflection;
     bool skipsLampGlint;
     float2 lampLightFromAfar;
+    float shareLeavingNearby;
 };
 
 inline bool hasSatinShine(METAL_THREAD const Surface& surface) {
@@ -65,6 +67,7 @@ inline Path startPath(Ray ray, Random random) {
     path.firstReflection = FirstReflection::Both;
     path.skipsLampGlint = false;
     path.lampLightFromAfar = vec2(0.0f, 0.0f);
+    path.shareLeavingNearby = 0.0f;
     return path;
 }
 
@@ -132,10 +135,10 @@ inline void addLampLightAtPlasticExit(METAL_THREAD const Tracer& tracer, METAL_C
                                       METAL_THREAD const Found& exit,
                                       float3 rayStart, METAL_THREAD const Reflection& reflection,
                                       METAL_THREAD Path& path) {
-    const float kAddedByPreviewWithinMetres = 0.0015f;
     const bool onlyFromAfar = path.surfacesMet == 1 && path.firstReflection == FirstReflection::Matte;
     if (onlyFromAfar && length(entry.position - exit.position) < kAddedByPreviewWithinMetres &&
-        dot(entry.facetNormal, exit.facetNormal) > -0.2f) {
+        dot(exit.facetNormal, reflection.toEye) > 0.0f) {
+        path.shareLeavingNearby = luminance(path.throughput) / luminance(reflection.coatTransmissionToEye);
         return;
     }
     for (int i = path.lamps.first; i < path.lamps.end; ++i) {
