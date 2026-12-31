@@ -18,3 +18,8 @@ Written before the first run. A limit marked "tests" is the one the project's ow
 - A push at the middle is held against straight ahead and not against its own run, so that a wrong push with nothing wrong shows.
 - A move that does not work when nothing is wrong is named first. Its other numbers mean nothing.
 - Nothing here is changed because of a result. A correction after the first run is written below with its reason.
+
+## Changed after the first run
+
+- The push itself, no limit: the hand first pushed straight down with the flat of its finger. That met the block's top edge over its whole width, and 10 mm beside the middle turned it by 0.2 degrees. Now it leans forward by 40 degrees and pushes with the tip of its jaw. The middle, 10 and 15 mm still mean the middle of what pushes.
+- The bins and the big cup are no move: Grab refuses them as too wide.
