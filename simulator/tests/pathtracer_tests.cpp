@@ -4,6 +4,7 @@
 
 #include "engine_tests.h"
 #include "job_tests.h"
+#include "lens_tests.h"
 #include "normals.h"
 #include "pathtracer/screws_and_pinholes.h"
 #include "pathtracer_testing.h"
@@ -1364,6 +1365,7 @@ int main(int argc, char** argv) {
         testPatterns();
         testLight(meshes);
         testExposure();
+        testLens();
     }
     testEngines(meshes, broken);
     if (!broken) testJob();

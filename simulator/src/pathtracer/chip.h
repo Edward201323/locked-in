@@ -86,7 +86,7 @@ private:
     id<MTLResidencySet> shapesInMemory_;
     id<MTLBuffer> coatReflectance_;
     std::string whyUnavailable_;
-    double samplesPerMs_ = 100000;
+    std::atomic<double> samplesPerMs_{100000};
     std::mutex shapesMutex_;
     std::map<const Shape*, ShapeOnChip> shapes_;
     SimulatedFailures failures_;

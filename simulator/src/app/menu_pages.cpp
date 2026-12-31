@@ -7,6 +7,7 @@
 
 #include "../styles/studio/light_rig.h"
 #include "home_page.h"
+#include "lens_pictures.h"
 #include "playing.h"
 
 namespace {
@@ -382,6 +383,23 @@ void drawPictureAndVideoButtons(Column& column, Captures& captures) {
     column.y += kTallButtonHeight + kSectionGap;
 }
 
+void drawLensChoice(Column& column, SceneControls& controls) {
+    Captures& captures = controls.captures;
+    const std::string whySharp = whyPictureStaysSharp(controls);
+    const int picked = column.choice({"Sharp", "f/8", "f/4"}, whySharp.empty() ? static_cast<int>(captures.lens) : 0, whySharp.empty());
+    if (picked >= 0) captures.lens = static_cast<Lens>(picked);
+    if (!whySharp.empty()) {
+        column.note(whySharp);
+    } else if (captures.picturesBeingDrawn()) {
+        column.note("Drawing the picture. You can go on meanwhile.");
+    } else if (captures.lens != Lens::Sharp) {
+        column.note("Drawn anew, so not quite what the window shows. The gripper is in focus, or else the middle.");
+    } else {
+        return;
+    }
+    column.y += kGap;
+}
+
 void drawWristChoice(Column& column, MenuState& menu, SceneControls& controls) {
     std::vector<const Part*> robots;
     for (const Part& part : controls.editor.layout().parts) {
@@ -427,6 +445,7 @@ void drawViewPage(Column& column, PageContext& context) {
     column.y += kSectionGapAfterChoice;
 
     column.caption("Save");
+    drawLensChoice(column, sceneControls);
     drawPictureAndVideoButtons(column, sceneControls.captures);
 
     column.ui.toggle(column.left, column.y, column.width, "Show touches", sceneControls.touches.wanted);
