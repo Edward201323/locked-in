@@ -140,6 +140,35 @@ void testMirror() {
     });
 }
 
+void testMirrorShowsWindow() {
+    test("room photo: a mirror ball shows the glass and the frame of the window as in the photo", [] {
+        const float kRadius = 0.01f, kPastEdge = 0.04f;
+        World world = *photoRoom();
+        world.place(world.add(ball(kRadius, 200).shape()), translation({kCamera.x, kCamera.y, kCamera.z}), kMirror);
+        world.finish();
+        const Room& room = world.room;
+        const float2 low = room.photoWindowLow + kPastEdge, size = room.photoWindowHigh - kPastEdge - low;
+        IndependentDice dice(5);
+        int alike = 0;
+        double darkest = 1e9, brightest = 0;
+        const int kCompared = 400;
+        for (int i = 0; i < kCompared; ++i) {
+            const float3 share = dice.inBox(1) * 0.5f + 0.5f;
+            const float2 place = low + size * vec2(share.x, share.y);
+            const float3 toWindow = simd::normalize(vec3(room.photoHigh.x, place.x, place.y) - kCamera);
+            const float3 toEye = simd::normalize(toWindow + 0.8f * dice.direction());
+            const float3 outward = simd::normalize(toWindow + toEye);
+            const double wanted = luminance(photoAround(toWindow, 1)) * room.photoBrightness;
+            const double seen = lightFrom(world, kCamera + outward * kRadius + toEye * 0.3f, -toEye, 64).mean();
+            darkest = std::min(darkest, wanted);
+            brightest = std::max(brightest, wanted);
+            alike += std::fabs(seen - wanted) < 0.2 * wanted;
+        }
+        CHECK_MSG(brightest > 5 * darkest, number(darkest) + " to " + number(brightest));
+        CHECK_MSG(alike > 0.75 * kCompared, number(alike) + " of " + number(kCompared) + " directions are alike");
+    });
+}
+
 void testSeenFromBehindWall() {
     test("room photo: a camera behind a wall still looks into the room", [] {
         const auto world = photoRoom();
@@ -158,5 +187,6 @@ void testPhotoRoom() {
     testBoardDarkensCard();
     testDarkWithoutLight();
     testMirror();
+    testMirrorShowsWindow();
     testSeenFromBehindWall();
 }
