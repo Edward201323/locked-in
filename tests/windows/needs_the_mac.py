@@ -8,7 +8,6 @@ WHY = {
 GROUPS = {
     "build": "builds with the Mac's own compiler and Metal, here another build is made",
     "traced view": "needs the graphics chip for almost every check",
-    "wrist camera": "looks at a picture in almost every check",
     "calibration": "needs LeRobot and a Mac's terminal (termios)",
     "turns": "tests tests/turn.sh, which only runs on the Mac",
 }
@@ -63,6 +62,17 @@ SCENARIOS = {
     "grid: lines_from_the_wrist": PICTURE,
     "letting go: is_seen": PICTURE,
     "recordings: as_a_video": "makes a video",
+    "wrist camera: in_any_order": PICTURE,
+    "wrist camera: points_of_the_example": PICTURE,
+    "wrist camera: points_of_a_lens_off_centre": PICTURE,
+    "wrist camera: points_of_a_barrel": PICTURE,
+    "wrist camera: points_before_the_picture_is_finished": TRACED,
+    "wrist camera: points_from_an_arm_that_stands_loose": PICTURE,
+    "wrist camera: the_ball_of_the_gripper": PICTURE,
+    "wrist camera: two_arms_leave_no_trail": TRACED,
+    "wrist camera: films_show_no_mix_of_two_arms": "makes a video",
+    "wrist camera: pictures_taken_before_the_lens_is_ready": TRACED,
+    "wrist camera: other_views_go_on_without_the_lens": TRACED,
 }
 
 CHECKS = {
