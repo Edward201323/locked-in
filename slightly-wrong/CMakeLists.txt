@@ -36,10 +36,12 @@ target_include_directories(scene PUBLIC stand_ins "${SIMULATOR}/src" "${SIMULATO
 target_link_libraries(scene PUBLIC xml)
 target_compile_options(scene PUBLIC -ffp-contract=off)
 target_compile_definitions(scene PUBLIC
-  DEFAULT_URDF="" DEFAULT_JOINT_MAP="" DEFAULT_FONT="" DEFAULT_NORMALS="" DEFAULT_WORLDS="" DEFAULT_PYTHON_DIR=""
+  DEFAULT_URDF="" DEFAULT_JOINT_MAP="" DEFAULT_CALIBRATION="" DEFAULT_FONT="" DEFAULT_NORMALS="" DEFAULT_ROOM_PHOTO=""
+  DEFAULT_WORLDS="" DEFAULT_WRIST_CAMERAS="" DEFAULT_PYTHON_DIR=""
   DEFAULT_STREAMER_DIR="/nowhere"
   TEST_URDF="${SIMULATOR}/model/so101_new_calib.urdf"
   TEST_JOINT_MAP="${SIMULATOR}/joint_map.txt"
+  TEST_CALIBRATION="${SIMULATOR}/../streamer/reference_calibration.txt"
   TEST_DEFAULT_WORLDS="${SIMULATOR}/default_worlds"
   TEST_NORMALS="" NORMALS_CODE="")
 if(WIN32)

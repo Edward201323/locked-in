@@ -9,17 +9,17 @@ namespace {
 
 const char* const kHelp =
     "slightly_wrong check MOVES\n"
-    "slightly_wrong errors [--zeros today|after]\n"
-    "slightly_wrong measure MOVES ROWS.tsv [--seed 101] [--draws 100] [--zeros today|after] [--only TEXT]\n"
-    "slightly_wrong film MOVES FILE --move NAME --thing THING --setting SETTING --draw N [--seed 101] [--zeros today|after]\n"
+    "slightly_wrong errors [--zeros now|before]\n"
+    "slightly_wrong measure MOVES ROWS.tsv [--seed 101] [--draws 100] [--zeros now|before] [--only TEXT]\n"
+    "slightly_wrong film MOVES FILE --move NAME --thing THING --setting SETTING --draw N [--seed 101] [--zeros now|before]\n"
     "MOVES is the folder that record_moves.py wrote.\n";
 
 using Options = std::map<std::string, std::string>;
 
 const PerJoint& zerosCalled(const std::string& name) {
-    if (name == "today") return kZerosToday;
-    if (name == "after") return kZerosAfterFeature1;
-    std::fprintf(stderr, "--zeros is today or after\n");
+    if (name == "before") return kZerosBefore;
+    if (name == "now") return kZerosNow;
+    std::fprintf(stderr, "--zeros is now or before\n");
     std::exit(2);
 }
 
@@ -60,7 +60,7 @@ int film(const std::string& folder, const std::string& file, Options& options) {
 
 int run(int count, char** words) {
     const std::vector<std::string> told(words + 1, words + count);
-    Options options{{"seed", "101"}, {"draws", "100"}, {"zeros", "today"}, {"only", ""}};
+    Options options{{"seed", "101"}, {"draws", "100"}, {"zeros", "now"}, {"only", ""}};
     std::vector<std::string> plain;
     for (size_t i = 0; i < told.size(); ++i) {
         const bool isOption = told[i].rfind("--", 0) == 0;

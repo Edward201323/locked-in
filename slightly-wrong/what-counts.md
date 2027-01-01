@@ -4,8 +4,8 @@ Written before the first run. A limit marked "tests" is the one the project's ow
 
 | Move | Things | It worked when |
 |---|---|---|
-| Take | the 38 things of six default worlds, taken by Grab | the thing is lifted by more than half of the planned height, 1 s after Grab holds it (the word "lifted" of the earlier grab numbers) |
-| Take and put back | those of the 38 that are boxes or cans and that Grab puts back upright when nothing is wrong | lifted, and at the end within 10 mm of the planned spot, within 5 mm of the planned height, and less than 15 degrees from upright |
+| Take | the 44 things of six default worlds, taken by Grab | the thing is lifted by more than half of the planned height, 1 s after Grab holds it (the word "lifted" of the earlier grab numbers) |
+| Take and put back | those of the 44 that are boxes or cans and that Grab puts back upright when nothing is wrong | lifted, and at the end within 10 mm of the planned spot, within 5 mm of the planned height, and less than 15 degrees from upright |
 | Stack | four blocks of "Pick and place", each put by Grab on the orange block, whose middle is under the hand when Grab lets go | the block ends on the orange one: within 10 mm of where it ends when nothing is wrong, within 5 mm of that height, and both less than 15 degrees from upright |
 | Push at the middle | a plastic block of 4 cm, pushed 60 mm away from the arm by the shut gripper | upright (less than 15 degrees), and within 10 mm of 60 mm straight ahead of where it was meant to begin |
 | Push 10 or 15 mm beside the middle | the same block | upright, moved by at least 30 mm, and within 10 mm of where it ends when nothing is wrong. The turn is reported, it does not count |
@@ -22,10 +22,18 @@ Written before the first run. A limit marked "tests" is the one the project's ow
 ## Changed after the first run
 
 - The push itself, no limit: the hand first pushed straight down with the flat of its finger. That met the block's top edge over its whole width, and 10 mm beside the middle turned it by 0.2 degrees. Now it leans forward by 40 degrees and pushes with the tip of its jaw. The middle, 10 and 15 mm still mean the middle of what pushes.
-- The bins and the big cup are no move: Grab refuses them as too wide.
+- At e35b426 the bins and the big cup were no move, as Grab refused them as too wide, and the white cup slipped. Since Grab takes things by the rim, all 44 are moves. The known grab numbers (28 % and 35 %) are still compared over the 38 things of then.
 - The push, no limit: the block stood where the unfolding hand bumped it by 18 mm, 5 s before the push. It stands 4 cm further away now, and a check holds the hand to first touching it when the push has begun.
 - Button: on for at least 0.3 s in one go, as the test must see it on in two looks 0.3 s apart. Before, any moment counted.
 - Push beside the middle: the 30 mm count from the moment the push begins, so that an early bump does not help.
 - Switch: once over, it stays over, as in the test. Before, only the end counted.
 - Lid, door, drawer: the gripper counts as shut below 0.06, the test's own number (before: 0.08), and the handle counts only up to the step at which the thing is open farthest. "Opened" is in metres or degrees of the thing itself, also when that is wider than planned.
 - Known and left: the test of the default world "Open things" wants a lid at the end more than 44 degrees open. Here it is 0.75 of the 55 wanted, so 41, as in the test of typed lids.
+
+## Changed when main had the new joint zeros and the new Grab (7bb1e1e)
+
+- No limit changed.
+- Letting go is now what "Let go" and Enter do in the program: Grab looks for the place right below and puts the thing down there.
+- The arm is led as the program leads it when it plays a recording: told anew at each step, so it goes straight between the samples.
+- The size of the error of the joint zeros is the one that belongs to the zeros in `joint_map.txt` now. The one from before serves only to compare with the known grab numbers.
+- Known and left: "blue block on the orange block" fails when nothing is wrong, and that is this program's doing. The orange block then stands inside the bin, on its floor, and the fingers knock it on their way over it. It counts in no number.

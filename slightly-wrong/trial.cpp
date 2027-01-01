@@ -143,8 +143,9 @@ void Trial::step(const Joints& lead) {
     Joints wrong = lead;
     for (int k = 0; k < kJointCount; ++k) wrong[modelJointOf(k)] += armOffDegrees_[k] * kRadiansPerDegree;
     if (film_) recordStep();
-    if (film_) film_->told(subject_.layout.arm()->id, {wrong, false}, MadeBy::Recording);
-    robot_->arm.beforeStep(bodies_.world, {std::move(wrong), false});
+    const ArmLead asRecordingsPlay{std::move(wrong), false, MadeBy::Recording, 1};
+    if (film_) film_->told(subject_.layout.arm()->id, asRecordingsPlay, MadeBy::Recording);
+    robot_->arm.beforeStep(bodies_.world, asRecordingsPlay);
     bodies_.world.step();
     if (film_) film_->stepIsDone();
 

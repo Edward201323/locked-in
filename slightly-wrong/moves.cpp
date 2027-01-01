@@ -78,7 +78,9 @@ ByGrab byGrab(const Subject& subject, double panDegrees) {
     }
     wait(0.5);
     plan.whenItLetsGo = thing().position;
-    if (const std::string why = grab.letGo(trial.grabScene(), lead); !why.empty()) return stop("not put down: " + why);
+    const GrabPlace below = grab.lookRightBelow(trial.grabScene(), lead);
+    if (const std::string why = whyNotRightHere(below); !why.empty()) return stop("not put down: " + why);
+    grab.putAt(trial.grabScene(), lead, below, Grab::Doing::TurningDown);
     stepUntilDone();
     wait(1);
     return stop("");

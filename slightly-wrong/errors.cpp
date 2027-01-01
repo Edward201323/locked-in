@@ -4,12 +4,12 @@
 #include <cmath>
 #include <random>
 
-const PerJoint kZerosToday{1.8, 3, 3, 5, 15, 0}, kZerosAfterFeature1{1.8, 1.7, 0.6, 0.9, 15, 0};
+const PerJoint kZerosBefore{1.8, 3, 3, 5, 15, 0}, kZerosNow{1.8, 1.7, 0.6, 0.9, 15, 0};
 
 namespace {
 
 const PerJoint kRestDegrees{0.23, 0.61, 0.56, 0.46, 0.23, 0.18};
-const double kPlaceMetres = 0.003, kTurnDegrees = 5;
+const double kPlaceMetres = 0.003, kPlaceTurnDegrees = 5;
 const double kTableMetres = 0.00184;
 const double kLeastFriction = 0.12, kMostFriction = 0.38;
 const double kLeastSqueeze = 0.2;
@@ -19,7 +19,7 @@ const double kStandsEvenly = 0.541;
 }
 
 const std::vector<AboutError> kErrors{
-    {Kind::Zeros, Group::LikeTheGrabs, "joint zeros", "1 sd", "the words in joint_map.txt, or feature 1's end stops; the pan is assumed", true},
+    {Kind::Zeros, Group::LikeTheGrabs, "joint zeros", "1 sd", "the words in joint_map.txt; the pan is assumed", true},
     {Kind::Place, Group::LikeTheGrabs, "place", "1 sd: 3 mm each way, 5 degrees", "assumed", true},
     {Kind::Table, Group::LikeTheGrabs, "table height", "1 sd: 1.84 mm", "the arm's logs", false},
     {Kind::Rest, Group::LikeTheGrabs, "joints at rest", "1 sd: 0.23, 0.61, 0.56, 0.46, 0.23, jaw 0.18 degrees", "the arm's logs", false},
@@ -71,9 +71,9 @@ Errors errorsOf(const Draw& draw, const Kinds& wrong, const PerJoint& zeroDegree
     if (is(Kind::JawZero)) errors.armOffDegrees[kGripper] += kJawZeroDegrees * draw.jawZero;
     if (is(Kind::Place)) {
         errors.moveXMetres = kPlaceMetres * draw.x, errors.moveYMetres = kPlaceMetres * draw.y;
-        errors.turnDegrees = kTurnDegrees * draw.turn;
+        errors.turnDegrees = kPlaceTurnDegrees * draw.turn;
         errors.moveOtherXMetres = kPlaceMetres * draw.otherX, errors.moveOtherYMetres = kPlaceMetres * draw.otherY;
-        errors.turnOtherDegrees = kTurnDegrees * draw.otherTurn;
+        errors.turnOtherDegrees = kPlaceTurnDegrees * draw.otherTurn;
     }
     if (is(Kind::Table)) errors.tableUpMetres = kTableMetres * draw.table;
     if (is(Kind::Friction)) errors.frictionOnPlastic = kLeastFriction + (kMostFriction - kLeastFriction) * draw.friction;

@@ -26,7 +26,7 @@ using Kinds = std::set<Kind>;
 Kinds kindsOf(const std::set<Group>& groups);
 
 using PerJoint = std::array<double, kJointCount>;
-extern const PerJoint kZerosToday, kZerosAfterFeature1;
+extern const PerJoint kZerosBefore, kZerosNow;
 
 struct Errors {
     PerJoint armOffDegrees{};

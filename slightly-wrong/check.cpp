@@ -214,26 +214,26 @@ void errorsAreAsLargeAsTheyShouldBe(Checks& checks) {
     const auto between = [&](const char* name, Kind kind, double least, double most, const std::function<double(const Errors&)>& valueOf) {
         double low = 1e9, high = -1e9;
         for (const Draw& draw : many) {
-            const double value = valueOf(errorsOf(draw, {kind}, kZerosToday));
+            const double value = valueOf(errorsOf(draw, {kind}, kZerosBefore));
             low = std::min(low, value), high = std::max(high, value);
         }
         const double slack = 0.01 * (most - least);
         checks.hold(low >= least - 1e-12 && low < least + slack && high <= most + 1e-12 && high > most - slack, std::string(name) + ": from " + std::to_string(low) + " to " + std::to_string(high));
     };
-    const PerJoint today{1.8, 3, 3, 5, 15, 0}, after{1.8, 1.7, 0.6, 0.9, 15, 0}, rest{0.23, 0.61, 0.56, 0.46, 0.23, 0.18};
+    const PerJoint before{1.8, 3, 3, 5, 15, 0}, now{1.8, 1.7, 0.6, 0.9, 15, 0}, rest{0.23, 0.61, 0.56, 0.46, 0.23, 0.18};
     for (int k = 0; k < kJointCount; ++k) {
         const auto ofJoint = [k](const Errors& errors) { return errors.armOffDegrees[k]; };
         const std::string joint = kStreamedJointNames[k];
-        spread(("zero today, " + joint).c_str(), Kind::Zeros, kZerosToday, today[k], ofJoint);
-        spread(("zero after feature 1, " + joint).c_str(), Kind::Zeros, kZerosAfterFeature1, after[k], ofJoint);
-        spread(("rest, " + joint).c_str(), Kind::Rest, kZerosToday, rest[k], ofJoint);
+        spread(("zero before, " + joint).c_str(), Kind::Zeros, kZerosBefore, before[k], ofJoint);
+        spread(("zero now, " + joint).c_str(), Kind::Zeros, kZerosNow, now[k], ofJoint);
+        spread(("rest, " + joint).c_str(), Kind::Rest, kZerosBefore, rest[k], ofJoint);
     }
-    spread("place, x in metres", Kind::Place, kZerosToday, 0.003, [](const Errors& errors) { return errors.moveXMetres; });
-    spread("place, y in metres", Kind::Place, kZerosToday, 0.003, [](const Errors& errors) { return errors.moveYMetres; });
-    spread("turn in degrees", Kind::Place, kZerosToday, 5, [](const Errors& errors) { return errors.turnDegrees; });
-    spread("table in metres", Kind::Table, kZerosToday, 0.0018, [](const Errors& errors) { return errors.tableUpMetres; });
-    spread("width in metres", Kind::Width, kZerosToday, 0.001, [](const Errors& errors) { return errors.widerMetres; });
-    spread("jaw's zero in degrees", Kind::JawZero, kZerosToday, 1.5, [](const Errors& errors) { return errors.armOffDegrees[kGripper]; });
+    spread("place, x in metres", Kind::Place, kZerosBefore, 0.003, [](const Errors& errors) { return errors.moveXMetres; });
+    spread("place, y in metres", Kind::Place, kZerosBefore, 0.003, [](const Errors& errors) { return errors.moveYMetres; });
+    spread("turn in degrees", Kind::Place, kZerosBefore, 5, [](const Errors& errors) { return errors.turnDegrees; });
+    spread("table in metres", Kind::Table, kZerosBefore, 0.0018, [](const Errors& errors) { return errors.tableUpMetres; });
+    spread("width in metres", Kind::Width, kZerosBefore, 0.001, [](const Errors& errors) { return errors.widerMetres; });
+    spread("jaw's zero in degrees", Kind::JawZero, kZerosBefore, 1.5, [](const Errors& errors) { return errors.armOffDegrees[kGripper]; });
     between("friction on plastic", Kind::Friction, 0.12, 0.38, [](const Errors& errors) { return errors.frictionOnPlastic; });
     between("times the weight", Kind::Weight, 0.5, 2, [](const Errors& errors) { return errors.weightTimes; });
     between("share of the own force", Kind::OwnForce, 0, 1, [](const Errors& errors) { return errors.ownForceShare; });
@@ -244,25 +244,28 @@ void errorsAreAsLargeAsTheyShouldBe(Checks& checks) {
 void sameSeedGivesSameRows(Checks& checks, const std::vector<Planned>& moves) {
     const auto lines = [&] {
         std::string all;
-        for (const Row& row : measured(moves, {settings().front()}, draws(5, 2), kZerosToday)) all += asLine(row) + "\n";
+        for (const Row& row : measured(moves, {settings().front()}, draws(5, 2), kZerosNow)) all += asLine(row) + "\n";
         return all;
     };
     const std::string first = lines();
     checks.hold(!first.empty() && first == lines(), "the same seed gives the same rows twice, " + std::to_string(std::count(first.begin(), first.end(), '\n')) + " rows");
 }
 
+const std::set<std::string> kNotTakenAtE35b426{"Pick and place: bin", "Sorting: blue bin", "Sorting: orange bin", "Clear the table: bin", "Clear the table: white cup", "Cup and balls: cup"};
+
 void knownGrabNumbersComeOutAgain(Checks& checks, const std::vector<Planned>& moves) {
     std::vector<Planned> taken;
     for (const Planned& one : moves) {
-        if (one.move.what == What::Take && judge(one.move, one.right, one.right).front().hasWorked) taken.push_back(one);
+        if (one.move.what == What::Take && !kNotTakenAtE35b426.count(one.move.thing)) taken.push_back(one);
     }
+    checks.hold(taken.size() == 38, "the grabs are compared with the same 38 things as then, now " + std::to_string(taken.size()));
     struct Known {
         unsigned seed;
         int draws, percent, least, most;
     };
     for (const Known known : {Known{101, 48, 28, 19, 37}, Known{7, 24, 35, 35 - 19, 35 + 19}}) {
         int lifted = 0, all = 0;
-        for (const Row& row : measured(taken, {settings().front()}, draws(known.seed, known.draws), kZerosToday)) {
+        for (const Row& row : measured(taken, {settings().front()}, draws(known.seed, known.draws), kZerosBefore)) {
             if (row.verdict.move != "take" || row.setting == "nothing wrong") continue;
             lifted += row.verdict.hasWorked, ++all;
         }
@@ -270,7 +273,7 @@ void knownGrabNumbersComeOutAgain(Checks& checks, const std::vector<Planned>& mo
         const long now = std::lround(100 * share);
         checks.hold(now >= known.least && now <= known.most, "seed " + std::to_string(known.seed) + ", " + std::to_string(known.draws) + " draws: " +
                     std::to_string(taken.size()) + " things lifted " + percent(share) + " of the time, known from the grabs: " + std::to_string(known.percent) +
-                    " % at e35b426, " + (now == known.percent ? "the same" : "so Grab, the physics or the way an error is passed on is another one now"));
+                    " % at e35b426 with the zeros of then");
     }
 }
 

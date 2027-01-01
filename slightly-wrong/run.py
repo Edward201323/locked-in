@@ -4,7 +4,6 @@ import collections
 import csv
 import datetime
 import pathlib
-import re
 import shutil
 import subprocess
 import sys
@@ -12,11 +11,9 @@ import sys
 import numpy as np
 
 HERE = pathlib.Path(__file__).resolve().parent
-SIMULATOR = HERE.parent / "simulator"
 BUILD = HERE / "build"
 MOVES = BUILD / "moves"
 
-LIFT_ZERO_BEFORE_FEATURE_1 = -8.5
 NOTHING, EVERYTHING = "nothing wrong", "everything wrong"
 WITH_WIDTH_AND_JAW, WITH_OWN = "and width and jaw", "and the thing's own"
 ALL_BUT = "all but "
@@ -45,11 +42,6 @@ def build(tinyxml2: str | None) -> pathlib.Path:
     subprocess.run(configure, check=True, stdout=subprocess.DEVNULL)
     subprocess.run([configure[0], "--build", folder, "--parallel"], check=True, stdout=subprocess.DEVNULL)
     return folder / ("slightly_wrong.exe" if sys.platform == "win32" else "slightly_wrong")
-
-
-def zeros_to_run() -> list[str]:
-    lift = re.search(r"^shoulder_lift\s+\S+\s+(\S+)", (SIMULATOR / "joint_map.txt").read_text(), re.MULTILINE)
-    return ["today", "after"] if float(lift[1]) == LIFT_ZERO_BEFORE_FEATURE_1 else ["after"]
 
 
 class Rows:
@@ -146,8 +138,8 @@ def table_of(rows: Rows, is_guess: dict[str, bool]) -> str:
     return "\n".join(lines)
 
 
-def film_failures(program: pathlib.Path, rows: Rows, zeros: str, seed: int) -> list[str]:
-    folder = BUILD / f"films-{zeros}"
+def film_failures(program: pathlib.Path, rows: Rows, seed: int) -> list[str]:
+    folder = BUILD / "films"
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir()
     made = []
@@ -161,22 +153,21 @@ def film_failures(program: pathlib.Path, rows: Rows, zeros: str, seed: int) -> l
         file = folder / f"{move.replace(' ', '-')}.txt"
         subprocess.run(
             [program, "film", MOVES, file, "--move", in_program, "--thing", thing, "--setting", EVERYTHING,
-             "--draw", str(draw), "--seed", str(seed), "--zeros", zeros], check=True, stdout=subprocess.DEVNULL,
+             "--draw", str(draw), "--seed", str(seed)], check=True, stdout=subprocess.DEVNULL,
         )
         made.append(f"- `{file.relative_to(HERE).as_posix()}`: {move}, {thing}, draw {draw}: {how}")
     return made
 
 
-def report_of(program: pathlib.Path, zeros: str, arguments) -> str:
-    file = BUILD / f"rows-{zeros}.tsv"
+def report_of(program: pathlib.Path, arguments) -> str:
+    file = BUILD / "rows.tsv"
     subprocess.run(
-        [program, "measure", MOVES, file, "--seed", str(arguments.seed), "--draws", str(arguments.draws), "--zeros", zeros],
-        check=True,
+        [program, "measure", MOVES, file, "--seed", str(arguments.seed), "--draws", str(arguments.draws)], check=True,
     )
     rows = Rows(file)
-    errors = list(csv.reader(answer_of(program, "errors", "--zeros", zeros).splitlines(), delimiter="\t"))
+    errors = list(csv.reader(answer_of(program, "errors").splitlines(), delimiter="\t"))
     is_guess = {name: guess == "guess" for name, _, _, guess in errors}
-    lines = [f"## Joint zeros: {'as they are today' if zeros == 'today' else 'after feature 1'}", ""]
+    lines = []
     if rows.left_out:
         lines += ["Does not work when nothing is wrong, so its other numbers would mean nothing and are in no row below:", ""]
         lines += [f"- {move}, {thing}: {most_common(rows.how[move, thing, NOTHING])}" for move, thing in rows.left_out] + [""]
@@ -185,7 +176,7 @@ def report_of(program: pathlib.Path, zeros: str, arguments) -> str:
     lines += [f"- {move}: turned by {rows.turned[move, thing, NOTHING][0]:.0f} degrees when nothing is wrong, by "
               f"{np.median(rows.turned[move, thing, EVERYTHING]):.0f} (median) when everything is" for move in pushes for thing in rows.things[move]]
     lines += ["", "Most common failure of each move that works less than 3 times in 4, as a recording of the world:", ""]
-    lines += film_failures(program, rows, zeros, arguments.seed)
+    lines += film_failures(program, rows, arguments.seed)
     lines += ["", "| Error | How far off | Rests on | |", "|---|---|---|---|"]
     return "\n".join(lines + [f"| {' | '.join(error)} |" for error in errors] + [""])
 
@@ -208,20 +199,19 @@ def main() -> int:
         holds = subprocess.run([program, "check", MOVES], stdout=checked).returncode == 0
     say(f"{'All checks hold' if holds else 'SOME CHECKS FAILED'}, see {BUILD / 'check.txt'}")
 
-    grab = "simulator/src/app/grab.cpp"
+    grab = [str(file) for file in (HERE.parent / "simulator" / "src" / "app").glob("grab*.cpp")]
     lines = [
         "# Everyday moves in slightly wrong worlds", "",
         f"- {datetime.date.today()}, commit {answer_of('git', 'log', '-1', '--format=%h %s')}"
         f"{', with changes that are not committed' if answer_of('git', 'status', '--porcelain') else ''}",
-        f"- Grab as of {answer_of('git', 'log', '-1', '--format=%h %s', '--', str(HERE.parent / grab))}",
+        f"- Grab as of {answer_of('git', 'log', '-1', '--format=%h %s', '--', *grab)}",
         f"- Seed {arguments.seed}, {arguments.draws} draws for each move and thing. [a, b] is the 95 % range",
         "- \"Costs most\" is the one error that, made right, helps most, if that holds for all errors looked at together. After \"or\" stand those not clearly less",
         f"- {recorded}",
         f"- {'All checks hold' if holds else '**Some checks FAILED: do not trust these numbers before you know why**'} (check.txt)", "",
     ]
-    for zeros in zeros_to_run():
-        say(f"Measuring with the zeros {zeros}")
-        lines.append(report_of(program, zeros, arguments))
+    say("Measuring")
+    lines.append(report_of(program, arguments))
     report = BUILD / "report.md"
     report.write_text("\n".join(lines), encoding="utf-8")
     say(f"Written: {report}")
