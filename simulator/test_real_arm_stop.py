@@ -132,6 +132,23 @@ def sliders_drag_the_jaw_shut_on_a_block(check, root, port):
     check("the gripper is named", "gripper" in answered["stop_words"], answered["stop_words"])
 
 
+def picked_before_the_answer(check, root, port):
+    folder = make_world(root, "hurry", [POST_XML], {"into it": INTO_IT, "past it": PAST_IT})
+    steps, wanted = [*open_and_wait("hurry"), *PICK_ARM, *play_recording("past it")], {}
+    for number in range(16):
+        picked = ("into it", "past it")[number % 2]
+        steps += [f"click-on {picked}"]
+        for look in range(4):
+            steps += ["wait 0.05", f"state {number}_{look}"]
+            wanted[f"{number}_{look}"] = "stops" if picked == "into it" else "plays"
+        steps += [f"wait {0.1 * (number // 2):.1f}"]
+    run = simulate(folder, port, [*steps, *GET_THE_ANSWER, "state at_last", "quit"], STUDIO_STYLE)
+    check.ran_clean(run)
+    wrong = [(name, run[name]["stop_check"], answer) for name, answer in wanted.items() if run[name]["stop_check"] not in ("none", answer)]
+    check("a recording picked in a hurry never gets the answer of the one before", not wrong, wrong)
+    check.equal("... and its own one at last", run["at_last"]["stop_check"], "plays")
+
+
 def walk_through_every_order(actions: list[str]) -> list[str]:
     missing, walk = set(itertools.product(actions, repeat=3)), []
     while missing:
@@ -190,6 +207,7 @@ SCENARIOS = [
     the_question_before_the_motors_tells_it,
     sliders_drag_the_arm_into_a_post,
     sliders_drag_the_jaw_shut_on_a_block,
+    picked_before_the_answer,
     in_every_order_1, in_every_order_2, in_every_order_3, in_every_order_4,
 ]
 

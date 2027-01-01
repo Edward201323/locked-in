@@ -81,7 +81,6 @@ void WorldPlayer::showEndOf(const fs::path& file, const std::shared_ptr<const Re
             if (!whyNotShow().empty()) return;
             begin(file, How::RealArmTrial, trial);
             physics_.goTo(shownSeconds());
-            physics_.pause();
         };
     });
 }
