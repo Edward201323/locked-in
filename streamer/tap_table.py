@@ -240,7 +240,7 @@ class Walker:
     def rest_then_go_on_from_here(self) -> None:
         self.driver.rest_motors()
         here = self.driver.measured
-        nearest = min(range(len(self.track)), key=lambda place: (farthest(self.track[place], here), -place))
+        nearest = min(range(len(self.track)), key=lambda place: math.dist(self.track[place], here))
         self.track[nearest + 1 :] = glide_path(self.track[nearest], here, TRAVEL_DEGREES_PER_SECOND)
 
     def back_to_rest(self, lost_contact: bool) -> None:
@@ -445,11 +445,14 @@ def tap_everywhere(walker: Walker, zeros: Zeros, only_one: bool, touches: list[T
     walker.driver.most_degrees_behind = MOST_DEGREES_BEHIND_ON_THE_WAY
     walker.glide(zeros.ticks_of(zeros.way_down(READY, np.array([READY_MM]))[0]))
     for number, spot in enumerate(SPOTS[:1] if only_one else SPOTS + CHECK_SPOTS, 1):
+        if number > TAPS_TO_BE_SURER and MOST_SDS_OFF * zeros.found.unsure[: len(FOUND)].max() > MOST_DEGREES_OFF_THEN:
+            raise TapsFailed(f"The {number - 1} touches don't say well enough where the zeros are to go closer to the base.")
         touches.append(tap_at(walker, zeros, spot))
         print(f"Touch {number}: {words(spot)}, {touches[-1].expected_mm:+.1f} mm from where the table should be.", flush=True)
         if number <= len(SPOTS):
             zeros.learn(touches)
             check_the_fit(touches, zeros.found, zeros.unsure)
+            walker.driver.wait_for_contact()
     return True
 
 

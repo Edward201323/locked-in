@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import builtins
 import contextlib
+import dataclasses
 import io
 import json
 import math
@@ -241,6 +242,51 @@ def stop_when_a_joint_or_the_supply_fails():
     stopped("Servos silent for good", "unplug its power supply", silent=(9, 1e9), stays_stiff=True)
 
 
+def go_back_up_when_pushed_aside():
+    zeros = tap_table.Zeros(CAL, JOINT_MAP, WIDE)
+    way_down = [zeros.ticks_of(pose) for pose in zeros.way_down(SPOTS[0], np.arange(60, -8, -1.0))]
+    touching = 40
+    pushed_aside = [way_down[touching][0] + 120, *way_down[touching][1:]]
+    driver = unittest.mock.Mock(measured=pushed_aside)
+    walker = tap_table.Walker(driver, REST, play_on_arm.StopRequests())
+    walker.track += way_down
+    walker.rest_then_go_on_from_here()
+    lowest = zeros.heights(*walker.track[len(walker.track) // 2 :]).min()
+    assert lowest >= zeros.heights(way_down[touching])[0] - 1, "on its way home it must not press farther into the table"
+    assert walker.track[-1] == pushed_aside
+
+
+def notice_servos_that_let_go_while_it_thinks():
+    whole = tap_table.fit
+    buses = []
+
+    class RememberedBus(TableBus):
+        def __init__(self, *args, **more):
+            super().__init__(*args, **more)
+            buses.append(self)
+
+    def servos_restart(shape, touches, unsure):
+        if len(touches) == 2:
+            buses[-1].reboot_at = 0
+            buses[-1].clock.sleep(0.2)
+        return whole(shape, touches, unsure)
+
+    with unittest.mock.patch.object(tap_table, "fit", servos_restart), unittest.mock.patch.dict(globals(), TableBus=RememberedBus):
+        bus = stopped("Servos that restart during the fit", "servos restarted")
+    assert bus.rebooted and bus.goals_after_reboot == 0
+
+
+def stay_away_from_the_base_while_unsure():
+    whole = tap_table.fit
+
+    def never_surer(shape, touches, unsure):
+        return dataclasses.replace(whole(shape, touches, unsure), unsure=np.array(unsure))
+
+    with unittest.mock.patch.object(tap_table, "fit", never_surer):
+        bus = stopped_and_went_home("Touches that say little", "don't say well enough")
+    assert len(bus.saved[0]["touches"]) == 6
+
+
 def go_home_after_a_fault_in_the_program():
     for name, after_a_touch in (
         ("fit", lambda shape, touches, unsure: len(touches) > 1),
@@ -331,6 +377,9 @@ def main():
     tap_only_once()
     stop_at_a_wrong_table()
     stop_when_a_joint_or_the_supply_fails()
+    go_back_up_when_pushed_aside()
+    notice_servos_that_let_go_while_it_thinks()
+    stay_away_from_the_base_while_unsure()
     go_home_after_a_fault_in_the_program()
     stop_when_told()
     move_only_when_all_is_well()
