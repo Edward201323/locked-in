@@ -150,6 +150,7 @@ def drive(bus, calibration: dict, goals: Goals, udp_port: int = PORT, log=None) 
 
         track, had_trouble = follow_goals(driver, goals, home, stop)
         print("Going back to rest...", flush=True)
+        driver.goes_to_rest = True
         WayHome(driver, track, len(track) - 1, stop).go()
         driver.wait_for_arrival(home)
         print("Back at rest.", flush=True)
