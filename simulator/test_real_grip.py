@@ -9,7 +9,7 @@ import sys
 import arm_opens
 import test_openables
 from menu_state import number, numbers
-from menu_steps import OPEN_REAL_ARM_SECTION, play_on_real_arm
+from menu_steps import OPEN_REAL_ARM_SECTION, PICK_ARM, WAIT_UNTIL_RECORDING_ENDS, play_on_real_arm, play_recording
 from scene_files import ARM_XML, open_and_wait, places, write_scene
 from simulator_run import (
     STREAMER, STUDIO_STYLE, chosen_scenarios, make_folder, move_recordings_to_world, run_in_turns, simulate,
@@ -25,6 +25,7 @@ BOX_SIDE_METRES = 0.04
 TAKEN_FROM, PUT_DOWN_AT = (0.17, 0.15), (0.23, -0.04)
 CABINET_WITH_DOOR = OPENED_BY_ARM[test_openables.DOOR]
 SECONDS_AT_REST_FIRST = 6.0
+ANCHORED_ARM_XML = ARM_XML.replace("/>", ' anchored="true"/>')
 SAMPLES_PER_SECOND = 100
 
 PRETEND_HAND_SCRIPT = """
@@ -290,7 +291,56 @@ def the_same_is_sent_while_it_holds(check, root, port):
     )
 
 
-SCENARIOS = [carries_a_box_and_opens_a_door, without_physics_nothing_changes, the_same_is_sent_while_it_holds]
+def plays_as_the_real_arm(check, root, port, name: str, parts: list, more: list[str]):
+    to_carried = [(0.5, REST_DEGREES), *carrying(rests=0.3)[0][1:11]]
+    folder = make_folder(root, name, {"carry": samples_through_poses(*to_carried)})
+    write_scene(folder, name, parts, usual=(ANCHORED_ARM_XML, WIDE_TABLE_XML))
+    move_recordings_to_world(folder, name)
+    run = simulate(folder, port, [
+        *open_and_wait(name), "state start", *PICK_ARM, *play_recording("carry"), "click-on As the real arm", "wait 0.1",
+        "click-on Play physics", "wait-for physics playing 20", "state plays",
+        *(step for n in range(20) for step in ("wait 0.4", f"state at_{n}")),
+        *WAIT_UNTIL_RECORDING_ENDS, "wait 0.5", "state ended", *more, "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    at_rest = [abs(a - b) for a, b in zip(pose_in_degrees(run["ended"])[:5], REST_DEGREES)]
+    check("the arm is back at rest", max(at_rest) < 3, at_rest)
+    return run
+
+
+def as_the_real_arm_it_puts_back_what_it_holds(check, root, port):
+    turn = math.degrees(math.atan2(TAKEN_FROM[1], TAKEN_FROM[0] - arm_opens.SHOULDER_X))
+    run = plays_as_the_real_arm(check, root, port, "holds", [box_xml("box", (BOX_SIDE_METRES,) * 3, TAKEN_FROM, turn=(0, 0, turn))], [])
+    box = {name: places(state)["box"] for name, state in run.states.items()}
+    highest = max(place.z for place in box.values())
+    check("the box is lifted", highest - box["start"].z > 0.04, (box["start"], highest))
+    check(
+        "... and put back where it was taken",
+        box["ended"].distance_to(box["start"]) < 0.02 and box["ended"].lean_degrees() < 1,
+        (box["start"], box["ended"]),
+    )
+
+
+def as_the_real_arm_with_nothing_in_its_grip(check, root, port):
+    run = plays_as_the_real_arm(check, root, port, "holds nothing", [], [
+        "click-on Reset", "untick Physics", "click-on Play physics", "wait 0.5", "state without_physics",
+    ])
+    check.equal("it goes home the way that was worked out at first", run["ended"]["jobs_total"], run["plays"]["jobs_total"])
+    check(
+        "with physics off it says that the real arm may hold something",
+        "it first puts it back" in run["without_physics"]["status"],
+        run["without_physics"]["status"],
+    )
+    check("with physics on it does not", "puts it back" not in run["plays"]["status"], run["plays"]["status"])
+
+
+SCENARIOS = [
+    carries_a_box_and_opens_a_door,
+    without_physics_nothing_changes,
+    the_same_is_sent_while_it_holds,
+    as_the_real_arm_it_puts_back_what_it_holds,
+    as_the_real_arm_with_nothing_in_its_grip,
+]
 
 
 if __name__ == "__main__":

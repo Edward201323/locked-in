@@ -1,6 +1,7 @@
 #include "arm_jobs.h"
 
 #include <algorithm>
+#include <utility>
 #include <cmath>
 
 #include "recorded_samples.h"
@@ -49,9 +50,10 @@ std::shared_ptr<const RecordedMoves> RecordedMoves::from(const std::string& path
     return moments.empty() ? nullptr : moves;
 }
 
-std::shared_ptr<const RecordedMoves> RecordedMoves::of(std::vector<Moment> moments) {
+std::shared_ptr<const RecordedMoves> RecordedMoves::of(std::vector<Moment> moments, std::optional<WayIfItHolds> ifItHolds) {
     auto moves = std::make_shared<RecordedMoves>();
     moves->moments_ = std::move(moments);
+    moves->ifItHolds_ = std::move(ifItHolds);
     return moves->moments_.empty() ? nullptr : moves;
 }
 
@@ -124,6 +126,10 @@ bool ArmJobs::playSomething() const {
     return std::any_of(atWork_.begin(), atWork_.end(), [](const auto& each) { return each.second.plays != nullptr; });
 }
 
+bool ArmJobs::mayHoldAtTheEnd() const {
+    return std::any_of(atWork_.begin(), atWork_.end(), [](const auto& each) { return each.second.plays && each.second.plays->ifItHolds(); });
+}
+
 bool ArmJobs::isLed(int part) const {
     const auto found = atWork_.find(part);
     return found != atWork_.end() && !found->second.plays;
@@ -158,9 +164,14 @@ void ArmJobs::holdFrom(const Part& robot, const ArmLead& lead) {
     arm.madeBy = lead.madeBy;
 }
 
-void ArmJobs::advance(double seconds) {
+void ArmJobs::advance(double seconds, const std::function<std::vector<double>(int part)>& measured) {
     seconds_ += seconds;
     for (auto& [part, arm] : atWork_) {
+        if (measured && arm.plays && !arm.ifItHeldNothing && arm.plays->ifItHolds() && secondsIn(arm) >= arm.plays->ifItHolds()->beginsAt) {
+            const RecordedMoves::WayIfItHolds other = *arm.plays->ifItHolds();
+            arm.ifItHeldNothing = arm.plays;
+            if (measured(part)[other.jaw] > other.widerThan) arm.plays = other.moves;
+        }
         if (!arm.plays || arm.loops || secondsIn(arm) < arm.plays->seconds()) continue;
         arm.joints = arm.plays->jointsAt(arm.plays->seconds());
         arm.played = std::move(arm.plays);
@@ -195,9 +206,8 @@ void ArmJobs::jumpTo(double seconds) {
     seconds_ = recordingsBeginAt_ + std::max(seconds, 0.0);
     for (auto& [part, arm] : atWork_) {
         arm.skipped = 0;
-        if (!arm.played || seconds >= arm.played->seconds()) continue;
-        arm.plays = std::move(arm.played);
-        arm.played.reset();
+        if (arm.played && seconds < arm.played->seconds()) arm.plays = std::exchange(arm.played, nullptr);
+        if (arm.plays && arm.ifItHeldNothing && seconds < arm.ifItHeldNothing->ifItHolds()->beginsAt) arm.plays = std::exchange(arm.ifItHeldNothing, nullptr);
     }
 }
 

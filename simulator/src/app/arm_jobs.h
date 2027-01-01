@@ -31,15 +31,24 @@ public:
         std::vector<double> joints;
     };
 
+    struct WayIfItHolds {
+        double beginsAt;
+        int jaw;
+        double widerThan;
+        std::shared_ptr<const RecordedMoves> moves;
+    };
+
     static std::shared_ptr<const RecordedMoves> from(const std::string& path, const Arm& arm);
-    static std::shared_ptr<const RecordedMoves> of(std::vector<Moment> moments);
+    static std::shared_ptr<const RecordedMoves> of(std::vector<Moment> moments, std::optional<WayIfItHolds> ifItHolds = {});
     static std::shared_ptr<const RecordedMoves> ofArmIn(const std::string& path, const std::string& armName);
 
     double seconds() const { return moments_.back().seconds; }
     std::vector<double> jointsAt(double seconds) const;
+    const std::optional<WayIfItHolds>& ifItHolds() const { return ifItHolds_; }
 
 private:
     std::vector<Moment> moments_;
+    std::optional<WayIfItHolds> ifItHolds_;
 };
 
 class ArmJobs {
@@ -62,7 +71,8 @@ public:
     bool followerIsLedByRecording() const { return isLedByRecording(follower_); }
     void leadFrom(const Part& robot, const std::vector<double>& joints);
     void holdFrom(const Part& robot, const ArmLead& lead);
-    void advance(double seconds);
+    void advance(double seconds, const std::function<std::vector<double>(int part)>& measured = {});
+    bool mayHoldAtTheEnd() const;
     double seconds() const { return seconds_; }
 
     struct Position {
@@ -85,6 +95,7 @@ private:
         double backToStartSeconds = 0;
         double skipped = 0;
         std::shared_ptr<const RecordedMoves> played = nullptr;
+        std::shared_ptr<const RecordedMoves> ifItHeldNothing = nullptr;
         MadeBy madeBy = MadeBy::Unknown;
         bool isMovedBySliders = false;
     };

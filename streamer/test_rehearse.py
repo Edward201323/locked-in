@@ -21,6 +21,8 @@ FASTEST_DEGREES_PER_SECOND = {"folding": 30, "to the start": 45, "playing": 120}
 GOALS_PER_SECOND = 60
 ROUNDING_DEGREES = 0.2
 REST_DEGREES = [1.6, -94.2, 96.7, 78.7, 86.4, 0.13 * GRIPPER_DEGREES]
+SHUT = T.CAL["gripper"]["range_min"]
+HELD_TICKS = 60
 LYING = [2046, 1500, 2500, 2800, 2010, 2045]
 
 
@@ -28,6 +30,12 @@ class PromptBus(T.FakeBus):
     def _advance(self):
         super()._advance()
         if self.stiff and None not in self.goal: self.position = [float(goal) for goal in self.goal]
+
+
+class HoldingBus(PromptBus):
+    def _advance(self):
+        super()._advance()
+        if self.stiff and None not in self.goal: self.position[5] = max(self.position[5], SHUT + HELD_TICKS)
 
 
 def in_degrees(values):
@@ -48,8 +56,12 @@ def rehearse(path, start, calibration=T.CAL):
     calibration_file.write_text(json.dumps(calibration))
     command = [sys.executable, str(HERE / "rehearse.py"), str(path), *(f"{value:.5f}" for value in start)]
     done = subprocess.run(command, capture_output=True, text=True, env={**os.environ, "SO101_CALIBRATION": str(calibration_file)})
-    poses = [parse_sample(line)[1:] for line in done.stdout.splitlines() if not line.startswith("#")]
-    return done, [(seconds - poses[0][0], in_degrees(values)) for seconds, values in poses]
+    return done, moves_in(done.stdout.split("# if_jaw_wider_than")[0])
+
+
+def moves_in(text):
+    poses = [parse_sample(line)[1:] for line in text.splitlines() if len(line.split()) > 6 and not line.startswith("#")]
+    return [(seconds - poses[0][0], in_degrees(values)) for seconds, values in poses]
 
 
 def told_by_the_real_program(path, start, bus_kind, calibration=T.CAL):
@@ -143,6 +155,39 @@ def check_another_calibration(folder):
     assert len(screen) == len(goals) + 1 and max(farthest(pose, goal) for (_, pose), goal in zip(screen[1:], goals)) < 0.01
 
 
+def closing(to, opens_again_to=None):
+    far = [T.REST[0] + 300, T.REST[1] + 900, T.REST[2] - 1000, T.REST[3] - 500, T.REST[4], T.REST[5] + 500]
+    samples = []
+    for k in range(600):
+        t = k / 120
+        pose = [a + (b - a) * min(t / 2, 1) for a, b in zip(T.REST, far)]
+        pose[1] -= 300 * max(t - 4, 0)
+        if t > 3: pose[5] = max(to, far[5] - 900 * (t - 3))
+        if opens_again_to and t > 4: pose[5] = min(opens_again_to, to + 900 * (t - 4))
+        samples.append((t, T.angles(pose)))
+    return samples
+
+
+def check_the_way_home_while_it_holds(folder):
+    endings = {"shut": (SHUT + 5,), "half shut": (SHUT + 200,), "opened again": (SHUT + 5, SHUT + 500)}
+    for name, jaw in endings.items():
+        path = folder / f"{name}.txt"
+        write(path, closing(*jaw))
+        done, screen = rehearse(path, T.angles(T.REST))
+        check_the_same_is_sent(name, path, T.REST, screen)
+        *_, other = done.stdout.split("# if_jaw_wider_than")
+        assert ("# if_jaw_wider_than" in done.stdout) == (name == "shut"), f"{name}: only a jaw that ends shut may hold something unseen"
+        if name != "shut": continue
+        limit, _, poses = other.partition("\n")
+        assert 0 < float(limit) * GRIPPER_DEGREES < HELD_TICKS * 360 / 4096
+        rest = moves_in(poses)
+        begins = parse_sample(poses.splitlines()[0])[1] + 1 / GOALS_PER_SECOND
+        held = told_by_the_real_program(path, T.REST, HoldingBus)
+        shown = [pose for seconds, pose in screen if seconds < begins - 1e-3][1:] + [pose for _, pose in rest]
+        assert len(shown) == len(held), (len(shown), len(held))
+        assert max(farthest(a[:5], b[:5]) for a, b in zip(shown, held)) < 0.01, "holding something, it must go home as the real arm does"
+
+
 def check_what_it_refuses(folder):
     path = folder / "grabbed.txt"
     world = "#w scene <part follows_arm=\"true\" joints_by=\"sliders\"/>\n#w tied 0 0\n#w made_by 0 0 "
@@ -223,6 +268,7 @@ def main():
         check_fast_and_slow(folder)
         check_the_way_there(folder)
         check_another_calibration(folder)
+        check_the_way_home_while_it_holds(folder)
         check_what_it_refuses(folder)
         check_it_never_opens_the_real_arm(folder)
         check_random_recordings(folder)

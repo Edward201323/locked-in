@@ -47,7 +47,7 @@ PlayState playStateOf(const ArmSession& session, const SceneControls& controls) 
     return PlayState::Idle;
 }
 
-void beginJobs(SceneControls& controls, const RecordingList& recordings) {
+void beginJobs(const MenuState& menu, SceneControls& controls, const RecordingList& recordings) {
     if (controls.physics.isOn()) return;
     std::string trouble;
     const Rehearse rehearse = [&](const std::string& recording, const std::vector<double>& joints) {
@@ -60,6 +60,9 @@ void beginJobs(SceneControls& controls, const RecordingList& recordings) {
         controls.physics.jobs.beginUnlessOn(controls.editor.layout(), controls.physics.armJointsWithoutPhysics(), controls.arm,
                                             [&](const std::string& name) { return recordings.pathToPlay(name); },
                                             controls.physics.makerWithoutPhysics(), rehearse);
+    if (!menu.physicsWanted && controls.physics.jobs.mayHoldAtTheEnd()) {
+        controls.editor.notice = {"With Physics off this arm holds nothing. If the real one still holds something at the end, it first puts it back.", false};
+    }
     if (without.empty()) return;
     if (!trouble.empty()) {
         controls.editor.notice = {"The real arm would not play this, so the arm here holds still. " + trouble, true};
@@ -85,7 +88,7 @@ void pressPlay(MenuState& menu, ArmSession& session, const RecordingList& record
         editor.notice = {"With physics off only recordings play, and no arm here has one. Tick Physics, or give an arm a recording.", true};
         return;
     }
-    beginJobs(controls, recordings);
+    beginJobs(menu, controls, recordings);
     if (menu.physicsWanted) physics.play(editor.layout());
 }
 
@@ -113,7 +116,7 @@ void recordTheWorld(const MenuState& menu, const RecordingList& recordings, Scen
     controls.editor.letGoOfPartToPlace();
     controls.editor.notice = {};
     if (controls.physics.playsArmsOnly() && !controls.physics.jobs.playSomething()) controls.physics.reset();
-    beginJobs(controls, recordings);
+    beginJobs(menu, controls, recordings);
     controls.player.record(recordings.pathOf(recordings.nextTakeName()), controls.currentView(), menu.physicsWanted);
 }
 

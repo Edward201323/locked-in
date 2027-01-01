@@ -794,7 +794,7 @@ def as_the_real_arm(check, root, port):
         "#w scene <part follows_arm=\"true\" joints_by=\"sliders\"/>\n"
         "#w tied 0 0\n#w made_by 0 0 grab\n"
     )
-    folder = make_folder(root, "as-the-real-arm", {"flick": test_play_on_arm.recording(test_play_on_arm.REST, flick=True), "wave": wave_samples(5)})
+    folder = make_folder(root, "as-the-real-arm", {"flick": test_play_on_arm.recording(test_play_on_arm.REST, flick=True)})
     recordings = folder / "streamer" / "recordings"
     flick, by_grab = recordings / "flick.txt", recordings / "grabbed.txt"
     by_grab.write_text(flick.read_text() + grabbed)

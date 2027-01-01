@@ -307,6 +307,39 @@ void testAsRealArm(const Recordings& recordings) {
                                                [](const std::string&, const std::vector<double>&) { return nullptr; });
     CHECK((without == std::vector<std::string>{layout.find(kFollowerId)->name, layout.find(kThirdId)->name}));
     CHECK(!refused.isPlaying(kFollowerId) && refused.isPlaying(kSecondId));
+
+    test("arm jobs: as the real arm, an arm goes home one way if its jaw is held open when the way home begins, and another if not");
+    const int jaw = arm.jointMaps[kGripper].modelJoint;
+    const double limit = folded()[jaw] + 0.1;
+    std::vector<double> holding = folded();
+    holding[jaw] = limit + 0.1;
+    const auto putsItBack = RecordedMoves::of({{0, folded()}, {1, up}, {4, aside}});
+    const Rehearse ends = [&](const std::string&, const std::vector<double>&) {
+        return RecordedMoves::of({{0, folded()}, {1, up}, {2, folded()}}, RecordedMoves::WayIfItHolds{1, jaw, limit, putsItBack});
+    };
+    const SceneLayout alone = [&] {
+        SceneLayout one = armsWith({playing("left")});
+        one.find(kFollowerId)->job.asRealArm = true;
+        return one;
+    }();
+    std::vector<double> measured;
+    const auto jawNow = [&](int) { return measured; };
+    ArmJobs each;
+    each.beginUnlessOn(alone, folded(), arm, recordings.paths(), MadeBy::Unknown, ends);
+    CHECK(each.mayHoldAtTheEnd());
+    for (const bool holds : {true, false, true}) {
+        each.jumpTo(0);
+        measured = holds ? folded() : holding;
+        each.advance(0.9, jawNow);
+        measured = holds ? holding : folded();
+        each.advance(0.2, jawNow);
+        measured = holds ? folded() : holding;
+        each.advance(8, jawNow);
+        CHECK(!each.isPlaying(kFollowerId) && degreesApart(*each.jointsOfFollower(), holds ? aside : folded()) < 1e-9);
+    }
+    each.jumpTo(0);
+    each.advance(8);
+    CHECK(degreesApart(*each.jointsOfFollower(), folded()) < 1e-9);
 }
 
 void testSliders(const Recordings& recordings) {

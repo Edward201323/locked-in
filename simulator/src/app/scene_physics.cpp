@@ -508,7 +508,7 @@ int ScenePhysics::stepsIn(double seconds) {
 void ScenePhysics::goOn(double seconds) {
     stepsOfPicture_ = std::max(stepsIn(seconds), 1);
     run_->playback.advance(seconds, [this](physics::World& world) {
-        jobs.advance(physics::World::kStepSeconds);
+        jobs.advance(physics::World::kStepSeconds, [&](int part) { return run_->robots.at(part).arm.jointsIn(world); });
         stepGrabs();
         if (recorder_) recordStep(world);
         for (auto& [part, robot] : run_->robots) {
