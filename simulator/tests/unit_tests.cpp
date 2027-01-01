@@ -4267,6 +4267,7 @@ int main(int argc, char** argv) {
         {"session", [&] { testSession(scratch); }},
     };
     const std::vector<std::string> askedNames(argv + 1, argv + argc);
+    if (askedNames == std::vector<std::string>{"--speed"}) testSpeedOfTouching();
     for (const auto& suite : suites) {
         const auto isAsked = [&](const std::string& word) { return contains(suite.first, word); };
         if (askedNames.empty() || std::any_of(askedNames.begin(), askedNames.end(), isAsked)) suite.second();
