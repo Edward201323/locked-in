@@ -1447,14 +1447,15 @@ void testPuttingDownWhereItStays() {
         seen.turnedOverDegrees = std::acos(std::clamp(dot(hung, upInTheBox()), -1.0, 1.0)) / kRadiansPerDegree;
         return seen;
     });
+    const double kOnItsSideDegrees = 90, kMostOffItsSideDegrees = 30, kAnotherSideDegrees = 45;
     int onTheirSide = 0;
     for (size_t i = 0; i < hanging.size(); ++i) {
         const auto& [letGo, hungDegrees, turnedOverDegrees] = hanging[i];
-        if (std::fabs(hungDegrees - 90) > 30) continue;
+        if (std::fabs(hungDegrees - kOnItsSideDegrees) > kMostOffItsSideDegrees) continue;
         ++onTheirSide;
-        const std::string what = "box " + std::to_string(i) + ": " + letGo.said + " " + whatIsWrongWith(letGo);
+        const std::string what = "box " + std::to_string(i) + ": " + letGo.said + " " + whatIsWrongWith(letGo) + " ";
         CHECK_MSG(whatIsWrongWith(letGo).empty() && !letGo.isRefused && letGo.saysItStayed, what);
-        CHECK_MSG(turnedOverDegrees < kMostLeanDegrees, what + "turned over by " + number(turnedOverDegrees) + " degrees");
+        CHECK_MSG(std::fabs(letGo.leanDegrees - kOnItsSideDegrees) < kMostLeanDegrees && turnedOverDegrees < kAnotherSideDegrees, what + "lies " + number(letGo.leanDegrees) + " degrees from upright, turned over by " + number(turnedOverDegrees));
     }
     CHECK_MSG(onTheirSide > 0, "the grip tips none of " + std::to_string(hanging.size()) + " boxes on its side, so nothing was checked");
 
