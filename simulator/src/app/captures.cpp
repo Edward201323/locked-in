@@ -62,10 +62,10 @@ std::optional<std::filesystem::path> Captures::writePicture(const std::vector<un
     return path;
 }
 
-void Captures::savePicture(Renderer& renderer, int width, int height, double frameStart, Toast& toast) {
+void Captures::savePicture(Renderer& renderer, const PixelRect& place, double frameStart, Toast& toast) {
     pictureRequest = PictureRequest::None;
     toast.until = frameStart + kPictureToastSeconds;
-    const auto path = writePicture(renderer.readTopDownRgb(width, height), width, height, std::time(nullptr), toast);
+    const auto path = writePicture(renderer.readTopDownRgb(place), place.width, place.height, std::time(nullptr), toast);
     if (path) std::printf("Saved %s\n", path->string().c_str());
 }
 

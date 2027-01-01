@@ -24,8 +24,7 @@ DrawnLensPicture drawn(LensPicture asked, const MeshList& meshes, pathtracer::St
     const SceneView& scene = result.asked.scene;
     const std::shared_ptr<const pathtracer::World> world =
         studioSet.arrange(result.asked.items, meshes, scene.lightRigIndex, scene.lampAt);
-    pathtracer::View view = pathtracer::viewOf(scene.eye, scene.target, scene.verticalFovRadians, result.asked.width,
-                                               result.asked.height, scene.up);
+    pathtracer::View view = pathtracer::viewOf(scene, result.asked.width, result.asked.height);
     result.depthInFocusMetres = pathtracer::depthToFocusOn(*world, view, result.asked.wantedInFocus);
     view.focusMetres = static_cast<float>(result.depthInFocusMetres);
     view.lensRadiusMetres = static_cast<float>(pathtracer::lensRadiusMetres(scene.verticalFovRadians, result.asked.fNumber));

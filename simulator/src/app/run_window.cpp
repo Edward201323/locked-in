@@ -95,16 +95,24 @@ bool nobodySeesThePicture(GLFWwindow* window, const Captures& captures, const Wo
     return minimized && !captureWanted && !testScript.shotRequested() && options.screenshotPath.empty();
 }
 
-double timeOneRender(Renderer& renderer, int width, int height, double seconds, const SceneView& scene,
+PixelRect placeInPixels(const ViewRect& picture, PixelSize view, WindowSize pixels, WindowSize windowPoints) {
+    const auto inPixels = [&](double points) { return static_cast<int>(std::lround(points * pixels.width / windowPoints.width)); };
+    const int left = inPixels(picture.left), top = inPixels(picture.top);
+    const int width = std::clamp(inPixels(picture.width), 1, view.width - left);
+    const int height = std::clamp(inPixels(picture.height), 1, view.height - top);
+    return {left, view.height - top - height, width, height};
+}
+
+double timeOneRender(Renderer& renderer, const PixelRect& place, PixelSize view, double seconds, const SceneView& scene,
                      const std::vector<DrawItem>& items) {
     glFinish();
     const double startedAt = glfwGetTime();
-    renderer.render(width, height, seconds, scene, items);
+    renderer.render(place, view, seconds, scene, items);
     const Progress* const progress = renderer.progress();
     while (progress && progress->state != Progress::State::Failed &&
            progress->shownPictureNumber != progress->requestedPictureNumber) {
         std::this_thread::sleep_for(std::chrono::microseconds(200));
-        renderer.render(width, height, seconds, scene, items);
+        renderer.render(place, view, seconds, scene, items);
     }
     glFinish();
     return (glfwGetTime() - startedAt) * 1000;
@@ -245,7 +253,8 @@ struct Frame {
 class RunningWindow {
 public:
     RunningWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles, ArmCollision& collisionOfPlacedArm, SceneLayout& layout,
-                  bool interactive, GLFWwindow* window, UdpReceiver& receiver, InputQueue& input, Renderer& renderer, Ui& ui);
+                  bool interactive, GLFWwindow* window, UdpReceiver& receiver, InputQueue& input, Renderer& renderer, Ui& ui,
+                  WristCameras wristCameras);
 
     int run();
 
@@ -264,7 +273,7 @@ private:
 
     SceneView prepareSceneSeenFrom(const Viewpoint& from, const Frame& frame);
     void renderPicture(Frame& frame, const Viewpoint& from, const SceneView& scene);
-    void takePictureOfView(const Frame& frame, const SceneView& scene, int width, int height);
+    void takePictureOfView(const Frame& frame, const SceneView& scene, const PixelRect& place);
     void finishPicturesBeingDrawn();
     void drawPartToPlace(const Frame& frame, const SceneView& scene);
 
@@ -282,7 +291,8 @@ private:
     std::vector<Mat4> inRoom(const std::vector<Mat4>& links) const;
     ViewOfScene viewOfScene(ViewSize view) const { return {camera_, view, sceneItems_, linkPosesInRoom_, renderer_.meshes()}; }
     int idOfPlacedArm() const { return editor_.ownLayout().arm() ? editor_.ownLayout().arm()->id : 0; }
-    int viewWidthPixelsOf(const Frame& frame) const { return viewWidthPixels(frame.view, frame.pixels, frame.windowPoints); }
+    PixelSize viewPixelsOf(const Frame& frame) const { return {viewWidthPixels(frame.view, frame.pixels, frame.windowPoints), frame.pixels.height}; }
+    PixelRect picturePlaceOf(const Frame& frame) const;
     bool isPictureUnseen() const { return nobodySeesThePicture(window_, captures_, worldPlayer_, testScript_, options_); }
     void takeTargetAlong();
     void standAsPlaced();
@@ -306,6 +316,7 @@ private:
     SceneItems sceneItems_;
     std::vector<DrawItem> drawItems_;
     Sample lastSample_;
+    const WristCameras wristCameras_;
     ViewCamera camera_;
     int lightRigIndex_;
     PointerHistory pointerHistory_;
@@ -347,7 +358,7 @@ private:
 
 RunningWindow::RunningWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles, ArmCollision& collisionOfPlacedArm,
                              SceneLayout& layout, bool interactive, GLFWwindow* window, UdpReceiver& receiver, InputQueue& input,
-                             Renderer& renderer, Ui& ui)
+                             Renderer& renderer, Ui& ui, WristCameras wristCameras)
     : options_(options),
       arm_(arm),
       collisionOfPlacedArm_(collisionOfPlacedArm),
@@ -362,6 +373,7 @@ RunningWindow::RunningWindow(const Options& options, const Arm& arm, const MeshF
       armWithoutPhysics_(armInPose(arm, poseAtStart_)),
       armOnScreen_(armWithoutPhysics_),
       sceneItems_(makeSceneItems(arm, meshFiles, layout, options.objects, renderer)),
+      wristCameras_(std::move(wristCameras)),
       camera_(options, layout),
       lightRigIndex_(options.lightRigIndex),
       captures_(options),
@@ -373,7 +385,7 @@ RunningWindow::RunningWindow(const Options& options, const Arm& arm, const MeshF
       hand_(arm, meshFiles, armOnScreen_, session_, collisionOfPlacedArm, editor_, physics_),
       grabber_(arm, session_, editor_, physics_, hand_),
       worldPlayer_(arm, session_, editor_, physics_, hand_),
-      sceneControls_{camera_, renderer, captures_, lightRigIndex_, toast_, arm, collisionOfPlacedArm, armOnScreen_,
+      sceneControls_{camera_, wristCameras_, renderer, captures_, lightRigIndex_, toast_, arm, collisionOfPlacedArm, armOnScreen_,
                      editor_, physics_, touches_, hand_, grabber_, worldPlayer_, options.streamerDir},
       stats_(startWantedSourceThenClock()),
       linkPoses_(forwardKinematics(arm.robot, armOnScreen_.modelJoints)),
@@ -384,7 +396,9 @@ RunningWindow::RunningWindow(const Options& options, const Arm& arm, const MeshF
       stateSources_{sceneControls_, window, interactive, ui, armWithoutPhysics_, receiver, session_, target_,
                     menu_, recordings_, input, stats_, tracedViews_, sceneItems_, linkPosesInRoom_},
       testScript_(options.testInput,
-                  {ui, input, armWithoutPhysics_, menu_.recordingScroll.notches, quitRequested_, sceneControls_, stateSources_}) {}
+                  {ui, input, armWithoutPhysics_, menu_.recordingScroll.notches, quitRequested_, sceneControls_, stateSources_}) {
+    camera_.wristCamera = wristCameras_.all[std::max(wristCameras_.numberOf(options.wristCamera), 0)];
+}
 
 FrameStats RunningWindow::startWantedSourceThenClock() {
     menu_.open = !options_.menuHidden;
@@ -431,7 +445,7 @@ int RunningWindow::run() {
         const Viewpoint from = camera_.viewpoint();
         const SceneView scene = prepareSceneSeenFrom(from, frame);
         if (!options_.tracedPath.empty()) {
-            const bool traced = traceToFile(options_, scene, drawItems_, renderer_.meshes(), viewWidthPixelsOf(frame), frame.pixels.height);
+            const bool traced = traceToFile(options_, scene, drawItems_, renderer_.meshes(), picturePlaceOf(frame).width, picturePlaceOf(frame).height);
             glfwTerminate();
             return traced ? 0 : 1;
         }
@@ -611,24 +625,32 @@ void RunningWindow::followPhysics(Frame& frame) {
 
 SceneView RunningWindow::prepareSceneSeenFrom(const Viewpoint& from, const Frame& frame) {
     touches_.now = touches_.wanted ? physics_.touchesSeenFrom(from.eye) : std::vector<PartTouch>{};
-    const SceneView scene{from.eye, from.target, from.verticalFovRadians, lightRigIndex_, from.up, layout_.lampAt};
+    const SceneView scene{from.eye, from.target, from.verticalFovRadians, lightRigIndex_, from.up, layout_.lampAt, from.lens};
     updateTargetMarker(target_, frame.targetGrab.hovered, sceneItems_.targetMarker);
     followLayout(layout_, physics_, renderer_.meshes(), sceneItems_);
     listDrawItems(sceneItems_, target_.shown && !frame.ballIsInWristView, linkPosesInRoom_, drawItems_);
     return scene;
 }
 
+PixelRect RunningWindow::picturePlaceOf(const Frame& frame) const {
+    const PixelSize view = viewPixelsOf(frame);
+    if (!camera_.viewpoint().lens) return {0, 0, view.width, view.height};
+    return placeInPixels(camera_.pictureIn(frame.view), view, frame.pixels, frame.windowPoints);
+}
+
 void RunningWindow::renderPicture(Frame& frame, const Viewpoint& from, const SceneView& scene) {
-    const int width = viewWidthPixelsOf(frame), height = frame.pixels.height;
+    const PixelSize view = viewPixelsOf(frame);
+    const PixelRect place = picturePlaceOf(frame);
+    const int width = place.width, height = place.height;
     if (options_.benchFrames > 0 && !testScript_.hasStepsLeft()) {
-        const double renderMs = timeOneRender(renderer_, width, height, frame.sinceStart, scene, drawItems_);
+        const double renderMs = timeOneRender(renderer_, place, view, frame.sinceStart, scene, drawItems_);
         stats_.addBenchFrame(renderMs, width, height);
         moveForBench(arm_, stats_.benchFrames(), camera_, armWithoutPhysics_);
         if (stats_.benchDone(options_.benchFrames)) quitRequested_ = true;
     } else if (isPictureUnseen()) {
         renderer_.pauseWhileHidden();
     } else {
-        renderer_.render(width, height, frame.sinceStart, scene, drawItems_);
+        renderer_.render(place, view, frame.sinceStart, scene, drawItems_);
         if (interactive_ && !otherStylesPrepared_ && frame.sinceStart > kPrepareOtherStylesAfterSeconds) {
             renderer_.prepareOtherStyles(width, height, scene, drawItems_);
             otherStylesPrepared_ = true;
@@ -639,17 +661,19 @@ void RunningWindow::renderPicture(Frame& frame, const Viewpoint& from, const Sce
     tracedViews_.noteRequest(frame.renderProgress, from, armOnScreen_.pose, hasGridOnFirstTable(layout_),
                              lightRigIndex_, width, height);
     stats_.pictureDrawn(frame.renderProgress);
-    if (captures_.pictureRequest == PictureRequest::ViewOnly) takePictureOfView(frame, scene, width, height);
+    if (captures_.pictureRequest == PictureRequest::ViewOnly) takePictureOfView(frame, scene, place);
     captures_.saveDrawnPictures(frame.start, toast_);
-    worldPlayer_.addToFilm(renderer_, captures_, width, height, toast_);
+    worldPlayer_.addToFilm(renderer_, captures_, view.width, view.height, toast_);
     if (isPictureNew) drawPartToPlace(frame, scene);
 }
 
-void RunningWindow::takePictureOfView(const Frame& frame, const SceneView& scene, int width, int height) {
+void RunningWindow::takePictureOfView(const Frame& frame, const SceneView& scene, const PixelRect& place) {
     if (captures_.lens == Lens::Sharp || !whyPictureStaysSharp(sceneControls_).empty()) {
-        captures_.savePicture(renderer_, width, height, frame.start, toast_);
+        const Progress* const progress = frame.renderProgress;
+        const PixelRect shown = progress && progress->placeOfPictureBefore ? *progress->placeOfPictureBefore : place;
+        captures_.savePicture(renderer_, shown, frame.start, toast_);
     } else {
-        captures_.drawPictureThroughLens(sceneControls_, scene, drawItems_, width, height, frame.start, toast_);
+        captures_.drawPictureThroughLens(sceneControls_, scene, drawItems_, place.width, place.height, frame.start, toast_);
     }
 }
 
@@ -679,7 +703,7 @@ void RunningWindow::drawPartToPlace(const Frame& frame, const SceneView& scene) 
     if (marked.empty()) markedPlaces_.showNothing();
     if (!marked.empty()) markedPlaces_.show(marked, Looks::Fits, sceneItems_, armOnScreen_.modelJoints, renderer_.meshes());
     for (SeeThrough* const each : {&markedPlaces_, &seeThrough_}) {
-        each->draw(viewWidthPixelsOf(frame), frame.pixels.height, scene, drawItems_, renderer_.meshes());
+        each->draw(picturePlaceOf(frame), scene, drawItems_, renderer_.meshes());
     }
 }
 
@@ -765,7 +789,7 @@ void RunningWindow::passOnWhatUiSaid(const Frame& frame) {
     const std::string unmatchedLabel = ui_.takeUnmatchedScriptLabel();
     if (!unmatchedLabel.empty()) testScript_.fail("nothing on screen is labelled \"" + unmatchedLabel + "\"");
     if (captures_.pictureRequest == PictureRequest::WholeWindow && !frame.ballIsInWristView) {
-        captures_.savePicture(renderer_, frame.pixels.width, frame.pixels.height, frame.start, toast_);
+        captures_.savePicture(renderer_, {0, 0, frame.pixels.width, frame.pixels.height}, frame.start, toast_);
     }
     input_.textFieldFocused = ui_.editing();
     input_.motorsOn = session_.motorsOn();
@@ -825,6 +849,13 @@ void RunningWindow::showRecordingsOfWorld(double now) {
 
 int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles, ArmCollision& collisionOfPlacedArm,
               SceneLayout& layout) {
+    WristCameras wristCameras = readWristCameras(options.wristCamerasDir);
+    if (!wristCameras.trouble.empty()) std::fprintf(stderr, "%s\n", wristCameras.trouble.c_str());
+    if (!options.wristCamera.empty() && wristCameras.numberOf(options.wristCamera) < 0) {
+        std::fprintf(stderr, "There is no wrist camera called %s. The cameras are:\n", options.wristCamera.c_str());
+        for (const WristCamera& camera : wristCameras.all) std::fprintf(stderr, "  %s\n", camera.name.c_str());
+        return 1;
+    }
     const bool interactive = !options.fixedPose && options.tracedPath.empty();
     UdpReceiver receiver;
     if (interactive && !listenForSamples(receiver, options.port)) return 1;
@@ -843,6 +874,7 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         return 1;
     }
 
-    RunningWindow running(options, arm, meshFiles, collisionOfPlacedArm, layout, interactive, window, receiver, input, renderer, ui);
+    RunningWindow running(options, arm, meshFiles, collisionOfPlacedArm, layout, interactive, window, receiver, input, renderer, ui,
+                          std::move(wristCameras));
     return running.run();
 }

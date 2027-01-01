@@ -1,5 +1,7 @@
 #include "chip.h"
 
+#include <chrono>
+#include <thread>
 #include <algorithm>
 #include <cstdlib>
 #include <limits>
@@ -110,16 +112,9 @@ Chip::Chip() {
         return;
     }
     queue_ = [device_ newCommandQueue];
-    MTLCompileOptions* options = [MTLCompileOptions new];
-    options.languageVersion = MTLLanguageVersion4_0;
-    // Not Fast: that assumes nothing is infinite or NaN, and drops the shaders' checks.
-    options.mathMode = MTLMathModeRelaxed;
+    library_ = newLibrary(false);
+    if (!library_) return;
     NSError* error = nil;
-    library_ = [device_ newLibraryWithSource:@(kShaderSource) options:options error:&error];
-    if (!library_) {
-        whyUnavailable_ = std::string("the shaders do not compile: ") + error.localizedDescription.UTF8String;
-        return;
-    }
     MTLResidencySetDescriptor* residency = [MTLResidencySetDescriptor new];
     residency.label = @"The arm's shapes";
     shapesInMemory_ = [device_ newResidencySetWithDescriptor:residency error:&error];
@@ -128,6 +123,19 @@ Chip::Chip() {
     photoInMemory_ = [device_ newResidencySetWithDescriptor:residency error:&error];
     [queue_ addResidencySet:photoInMemory_];
     coatReflectance_ = newBufferWith(device_, coatReflectanceTable());
+}
+
+id<MTLLibrary> Chip::newLibrary(bool forBentView) {
+    MTLCompileOptions* options = [MTLCompileOptions new];
+    options.languageVersion = MTLLanguageVersion4_0;
+    // Not Fast: that assumes nothing is infinite or NaN, and drops the shaders' checks.
+    options.mathMode = MTLMathModeRelaxed;
+    // With a check inside the shaders instead, pictures of a straight view come out a little different.
+    options.preprocessorMacros = @{@"BENT_VIEW" : forBentView ? @"1" : @"0"};
+    NSError* error = nil;
+    id<MTLLibrary> library = [device_ newLibraryWithSource:@(kShaderSource) options:options error:&error];
+    if (!library) (forBentView ? whyBentIsUnavailable_ : whyUnavailable_) = std::string("the shaders do not compile: ") + error.localizedDescription.UTF8String;
+    return library;
 }
 
 id<MTLBuffer> Chip::newBuffer(size_t bytes, MTLResourceOptions options) {
@@ -145,15 +153,23 @@ id<MTLTexture> Chip::newPrivateTexture(MTLPixelFormat format, int width, int hei
     return [device_ newTextureWithDescriptor:descriptor];
 }
 
-id<MTLComputePipelineState> Chip::program(NSString* name) {
-    if (!whyUnavailable_.empty()) return nil;
+id<MTLComputePipelineState> Chip::program(NSString* name, bool forBentView) {
+    if (forBentView) {
+        std::call_once(bentLibraryIsMade_, [&] {
+            if (std::getenv("SO101_NO_BENT_METAL")) whyBentIsUnavailable_ = "SO101_NO_BENT_METAL is set";
+            if (const char* const seconds = std::getenv("SO101_SLOW_BENT_METAL")) std::this_thread::sleep_for(std::chrono::duration<double>(std::atof(seconds)));
+            if (whyUnavailable(true).empty()) bentLibrary_ = newLibrary(true);
+        });
+    }
+    if (!whyUnavailable(forBentView).empty()) return nil;
     NSError* error = nil;
-    id<MTLFunction> function = [library_ newFunctionWithName:name];
+    id<MTLFunction> function = [forBentView ? bentLibrary_ : library_ newFunctionWithName:name];
     id<MTLComputePipelineState> program = nil;
     if (function) program = [device_ newComputePipelineStateWithFunction:function error:&error];
     if (!program) {
-        whyUnavailable_ = std::string("no program ") + name.UTF8String;
-        if (error) whyUnavailable_ += std::string(": ") + error.localizedDescription.UTF8String;
+        std::string& why = forBentView ? whyBentIsUnavailable_ : whyUnavailable_;
+        why = std::string("no program ") + name.UTF8String;
+        if (error) why += std::string(": ") + error.localizedDescription.UTF8String;
     }
     return program;
 }

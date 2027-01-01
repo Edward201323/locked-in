@@ -19,10 +19,6 @@ inline float3 averageMatteColor(device const PixelSums& pixel, float samples) {
 
 inline float tentWeight(int x, int y) { return (x == 0 ? 0.5f : 0.25f) * (y == 0 ? 0.5f : 0.25f); }
 
-inline float3 directionThrough(constant View& view, float2 inPicture) {
-    return view.forward + view.right * (inPicture.x * 2.0f - 1.0f) + view.up * (1.0f - inPicture.y * 2.0f);
-}
-
 struct SurfacePlane {
     float3 normal, point;
     float pixelWidth;

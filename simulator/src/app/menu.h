@@ -31,7 +31,7 @@ constexpr int kSectionCount = 5;
 
 enum class Page { Main, ConfirmDriveArm, ConfirmPlayOnArm, ConfirmDelete };
 
-enum class OpenList { None, Speed, Gravity, MovesOf, WristOf, Grab };
+enum class OpenList { None, Speed, Gravity, MovesOf, WristOf, WristCamera, Grab };
 
 extern const char* const kRealArmSection;
 extern const char* const kMoreOfWeight;
@@ -174,6 +174,7 @@ struct SceneControls {
     SavedView currentView() const;
 
     ViewCamera& camera;
+    const WristCameras& wristCameras;
     Renderer& renderer;
     Captures& captures;
     int& lightRigIndex;

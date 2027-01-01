@@ -74,7 +74,7 @@ set(SHARED_WITH_STUDIO
   "${CMAKE_CURRENT_SOURCE_DIR}/src/styles/studio/screws.cpp"
 )
 list(REMOVE_ITEM STYLE_SOURCES ${SHARED_WITH_STUDIO})
-add_library(pathtracer STATIC ${PATHTRACER_SOURCES} ${SHARED_WITH_STUDIO})
+add_library(pathtracer STATIC ${PATHTRACER_SOURCES} ${SHARED_WITH_STUDIO} src/camera_lens.cpp)
 target_include_directories(pathtracer PUBLIC src PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/made")
 target_link_libraries(pathtracer PUBLIC "-framework Metal" "-framework MetalFX" "-framework Foundation")
 set_source_files_properties(src/pathtracer/chip.mm src/pathtracer/picture_memory.mm src/pathtracer/metal_exposure.mm src/pathtracer/metal_preview.mm
@@ -149,6 +149,7 @@ add_executable(simulator
   src/app/window.cpp
   src/app/world_list.cpp
   src/app/world_page.cpp
+  src/app/wrist_camera.cpp
   src/arm_body.cpp
   src/arm_cables.cpp
   src/camera.cpp
@@ -187,6 +188,7 @@ add_executable(simulator
   src/stl.cpp
   src/stl_body.cpp
   src/styles/gl_tools.cpp
+  src/styles/lens_pass.cpp
   src/styles/style.cpp
   src/textedit.cpp
   src/trash.mm
@@ -214,6 +216,7 @@ target_compile_definitions(simulator PRIVATE
   DEFAULT_NORMALS="${NORMALS_FILE}"
   DEFAULT_ROOM_PHOTO="${CMAKE_CURRENT_SOURCE_DIR}/assets/small_empty_room_1_white_2k.hdr"
   DEFAULT_WORLDS="${CMAKE_CURRENT_SOURCE_DIR}/default_worlds"
+  DEFAULT_WRIST_CAMERAS="${CMAKE_CURRENT_SOURCE_DIR}/wrist_cameras"
   DEFAULT_STREAMER_DIR="${STREAMER_DIR}"
   DEFAULT_PYTHON_DIR="${PYTHON_DIR}"
 )
@@ -229,6 +232,7 @@ add_executable(simulator_tests
   tests/loose_scene_tests.cpp
   tests/arm_jobs_tests.cpp
   tests/cable_tests.cpp
+  tests/view_camera_tests.cpp
   tests/grab_tests.cpp
   tests/control_part_tests.cpp
   tests/openable_part_tests.cpp
@@ -260,6 +264,7 @@ add_executable(simulator_tests
   src/app/recording_list.cpp
   src/app/scene_list.cpp
   src/app/scene_physics.cpp
+  src/app/view_camera.cpp
   src/arm_body.cpp
   src/arm_cables.cpp
   src/camera.cpp
@@ -319,6 +324,7 @@ target_compile_definitions(simulator_tests PRIVATE
   DEFAULT_NORMALS=""
   DEFAULT_ROOM_PHOTO=""
   DEFAULT_WORLDS=""
+  DEFAULT_WRIST_CAMERAS=""
   DEFAULT_STREAMER_DIR="/nowhere"
 )
 
@@ -327,6 +333,7 @@ add_executable(pathtracer_tests
   tests/engine_tests.cpp
   tests/job_tests.cpp
   tests/lens_tests.cpp
+  tests/camera_lens_tests.cpp
   tests/photo_room_tests.cpp
   src/mesh_list.cpp
   src/normals.cpp
