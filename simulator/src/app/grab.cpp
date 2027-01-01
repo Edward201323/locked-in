@@ -456,7 +456,7 @@ std::string Grab::whyItWouldSlip(const GrabScene& scene, const Reach& reach, dou
 std::string Grab::findGrasp(const GrabScene& scene, const std::vector<double>& joints, Grasp& found) const {
     const int kMostWaysTried = 25;
     const double kTipsBelowWidthMetres = 0.05, kNarrowerMetres = 0.005;
-    const double kLeastSqueezeDegrees = 1.7, kSqueezeDegreesPerKg = 850;
+    const double kLeastSqueezeDegrees = 1.7, kSqueezeDegreesPerKg = 850, kTouchesLaterRadians = 2 * kRadiansPerDegree;
     const Pieces thing = piecesOf(scene, true), others = piecesOf(scene, false);
     const std::vector<Vec3> directions = directionsAcross(thing, mat3Of(scene.world.pose(scene.thing).turn));
     const std::vector<Grip> deep = aroundOutside(thing, directions, kHoldsBelowTopMetres[0]);
@@ -506,7 +506,7 @@ std::string Grab::findGrasp(const GrabScene& scene, const std::vector<double>& j
                 if (way) {
                     const double squeeze = std::min(grasp.holdDegrees, kLeastSqueezeDegrees + kSqueezeDegreesPerKg * load.kg);
                     grasp.shut = touch.jaw - squeeze * kRadiansPerDegree;
-                    if (squeeze == grasp.holdDegrees) grasp.shut = std::min(grasp.shut, jawLimits_.lower);
+                    if (squeeze == grasp.holdDegrees) grasp.shut = std::min(grasp.shut - kTouchesLaterRadians, jawLimits_.lower);
                     found = grasp;
                     found.way = *way;
                     found.isTight = isTight;

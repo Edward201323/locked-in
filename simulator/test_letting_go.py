@@ -151,7 +151,10 @@ def says_why_not(check, root, port):
         )
     check.equal("with the mouse on nothing no place is shown", run["nowhere"]["letting_go"], "hidden")
     beside = ChosenPlace(run["touching the post"])
-    check("pointed at right beside a post, it stands free of it", beside.looks == "free" and 23.7 < beside.place[0] < 24.3, beside)
+    post_side_cm, half_block_cm = 22, 1.5
+    turn = math.radians(beside.turn)
+    free_cm = beside.place[0] - post_side_cm - half_block_cm * (abs(math.cos(turn)) + abs(math.sin(turn)))
+    check("pointed at right beside a post, it stands free of it, but near it", beside.looks == "free" and 0.2 < free_cm < 0.8, (free_cm, beside))
     state_after(check, run)
 
 

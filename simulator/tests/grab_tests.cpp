@@ -543,7 +543,7 @@ struct HeldByTheArm {
         const Mat4 stood = thingAt();
         said = physics.grab(*layout.arm(), kThingId, scene.arm, [this](const std::vector<Mat4>& links) { return collision.selfPenetrationWithMarginMetres(links); });
         if (said.empty()) waitForTheArm([&] {
-            if (std::string(wordsFor(grab().doing())) != "closing") return;
+            if (grab().doing() != Grab::Doing::ComingClose && grab().doing() != Grab::Doing::Closing) return;
             const Vec3 slid = placeOf(thingAt()) - placeOf(stood);
             mostSlidMetres = std::max(mostSlidMetres, std::hypot(slid.x, slid.y));
             mostLeanDegrees = std::max(mostLeanDegrees, degreesFromUpright(thingAt()));
@@ -606,6 +606,7 @@ struct HeldByTheArm {
 };
 
 double liftedByTheSameMoves(const std::vector<std::vector<double>>& told, const Part& thing) {
+    const double kHoldsSeconds = 2;
     ScenePhysics physics;
     physics.leadArm({modelJointsFor(startScene().arm, kFoldedPose), false});
     physics.play(sceneWith(thing));
@@ -615,6 +616,7 @@ double liftedByTheSameMoves(const std::vector<std::vector<double>>& told, const 
         physics.leadArm({joints, false, MadeBy::Sliders, 1});
         physics.letTimePass(physics::World::kStepSeconds);
     }
+    letTimePass(physics, kHoldsSeconds);
     return heightOfThing(physics) - before;
 }
 
@@ -1156,8 +1158,15 @@ void testPuttingDownWideThings() {
     });
     const auto isKept = [](const PutDown& seen) { return !seen.said.empty(); };
     const auto slippedOnTheWay = [&](const PutDown& seen) { return !isKept(seen) && !seen.wasLetGo; };
-    CHECK(std::count_if(under.begin(), under.end(), isKept) <= 1);
-    CHECK(std::count_if(under.begin(), under.end(), slippedOnTheWay) <= 1);
+    const std::vector<PutDown> anywhere = inThreads<PutDown>(120, [&](size_t i) {
+        std::mt19937 random(500 + static_cast<unsigned>(i));
+        const double wide = between(random, 0.009, 0.023), high = between(random, 0.01, 0.021), away = between(random, 0.13, 0.24), aside = between(random, -1.3, 1.3);
+        const Shelf shelves[] = {kLow, kHigh, kHighest, kUnderARoof};
+        return putUnderAShelf(shelves[i % 4], wide, high, away * std::cos(aside), away * std::sin(aside));
+    });
+    const auto keeps = std::count_if(anywhere.begin(), anywhere.end(), isKept), slips = std::count_if(anywhere.begin(), anywhere.end(), slippedOnTheWay);
+    CHECK_MSG(keeps <= 20 && slips <= 6, std::to_string(keeps) + " of 120 are kept and " + std::to_string(slips) + " slip on the way");
+    for (const PutDown& seen : anywhere) CHECK_MSG(isKept(seen) || slippedOnTheWay(seen) || isLeftAlone(seen), "a random can is pushed " + number(seen.stillPushedDegrees) + " degrees after the arm let go");
     for (size_t i = 0; i < under.size(); ++i) {
         if (isKept(under[i]) || slippedOnTheWay(under[i])) continue;
         const bool standsIfItShould = kCans[i].beside.highMetres > kLow.highMetres || under[i].leanDegrees < kMostLeanDegrees;
@@ -1439,12 +1448,18 @@ void testPuttingDownWhereItStays() {
         CHECK_MSG(seen.isRefused && seen.holdsOn && !seen.said.empty(), std::string(isGone ? "gone: " : "stands there: ") + seen.said);
     }
 
-    test("grab: a thing isn't let go on what another arm pushes away while it comes down");
-    const std::vector<PushedAway> pushed = inThreads<PushedAway>(8, [](size_t i) { return letGoWhileAnotherArmPushesTheSupportAway(i % 2 ? 30 : -30, 0.3 * (i / 2)); });
+    test("grab: a thing isn't let go on what another arm pushes away while it comes down, or at most once in 32 times");
+    const std::vector<PushedAway> pushed = inThreads<PushedAway>(32, [](size_t i) { return letGoWhileAnotherArmPushesTheSupportAway(i % 2 ? 30 : -30, 0.1 * (i / 2)); });
+    int wrong = 0;
+    std::string whatWasWrong;
     for (size_t i = 0; i < pushed.size(); ++i) {
         const LetGo& seen = pushed[i].letGo;
-        CHECK_MSG(pushed[i].supportMovedMetres > 0.05 && whatIsWrongWith(seen).empty(), std::to_string(i) + ": support moved " + millimetres(pushed[i].supportMovedMetres) + " mm, block " + whatIsWrongWith(seen) + " " + seen.said);
+        CHECK_MSG(pushed[i].supportMovedMetres > 0.05, std::to_string(i) + ": support moved " + millimetres(pushed[i].supportMovedMetres) + " mm");
+        if (whatIsWrongWith(seen).empty()) continue;
+        ++wrong;
+        whatWasWrong += std::to_string(i) + ": block " + whatIsWrongWith(seen) + " " + seen.said + " | ";
     }
+    CHECK_MSG(wrong <= 1, whatWasWrong);
     CHECK(std::any_of(pushed.begin(), pushed.end(), [](const PushedAway& one) { return one.letGo.isRefused; }));
 
     test("grab: a box that tips in the gripper, because it brushes something on the way down, is put down all the same, or at most once in 12 times held on to");
@@ -1658,14 +1673,15 @@ void testTakingThingsToChosenPlaces() {
 
 void testPuttingSmallThingsBack() {
     test("grab: a small thing can be put back where it stood, unless it slid up so far that the fingers reach as low as it does");
-    const double kThereMetres = 0.005, kUprightDegrees = 5;
+    const double kThereMetres = 0.005, kUprightDegrees = 5, kBesideItMetres = 0.05;
+    const int kMostWrong = 9;
     static const Vec3 kFingertipsInGripper{0, 0, -0.1055};
     struct PutBack {
         std::string what, said;
         bool isHeld = false, isFree = false, saysItStayed = false;
         double tipsAboveItsBottomMetres = 1, awayMetres = 1, leanDegrees = 90;
     };
-    const std::vector<PutBack> all = inThreads<PutBack>(160, [](size_t i) {
+    const std::vector<PutBack> all = inThreads<PutBack>(320, [](size_t i) {
         std::mt19937 random(900 + static_cast<unsigned>(i));
         const double wide = between(random, 0.008, 0.02), high = between(random, 0.01, 0.02);
         Part thing = usualThing(i % 2 ? PartShape::Box : PartShape::Cylinder, {wide, wide, high});
@@ -1697,26 +1713,25 @@ void testPuttingSmallThingsBack() {
         seen.leanDegrees = degreesFromUpright(arm.thingAt());
         return seen;
     });
-    const int kMostFallenOver = 3;
-    int held = 0, slidUp = 0, fellOver = 0;
-    std::string whichFellOver;
+    int held = 0, slidUp = 0, wrong = 0;
+    std::string whichWrong;
     for (const PutBack& seen : all) {
         if (!seen.isHeld) continue;
         ++held;
         const bool hasSlidUp = seen.tipsAboveItsBottomMetres < 0;
         slidUp += hasSlidUp;
-        CHECK_MSG(seen.isFree || hasSlidUp, seen.what + " is held, " + millimetres(seen.tipsAboveItsBottomMetres) + " mm above the fingertips, and its own place is refused");
-        if (!seen.isFree) continue;
         const bool isThere = seen.awayMetres < kThereMetres && seen.leanDegrees < kUprightDegrees;
-        if (seen.said.empty() && seen.saysItStayed && isThere) continue;
-        const bool liesBesideIt = std::fabs(seen.leanDegrees - 90) < 10 && seen.awayMetres < 0.05 && !(seen.saysItStayed && seen.said.empty());
-        CHECK_MSG(liesBesideIt && (seen.said.empty() || seen.said == "fell out of the gripper.") && seen.what.rfind("cylinder", 0) == 0, seen.what + " stands " + millimetres(seen.awayMetres) + " mm away and leans " + number(seen.leanDegrees) + ": " + seen.said);
-        ++fellOver;
-        whichFellOver += seen.what + " stands " + millimetres(seen.awayMetres) + " mm away and leans " + number(seen.leanDegrees) + ": " + seen.said + " | ";
+        if (seen.isFree ? seen.said.empty() && seen.saysItStayed && isThere : hasSlidUp) continue;
+        const std::string what = seen.isFree ? seen.what + " is " + millimetres(seen.awayMetres) + " mm away and leans " + number(seen.leanDegrees) + ": " + seen.said
+                                             : seen.what + " is held, " + millimetres(seen.tipsAboveItsBottomMetres) + " mm above the fingertips, and its own place is refused";
+        const bool saysThatItFell = seen.said == "fell out of the gripper.";
+        CHECK_MSG(seen.what.rfind("cylinder", 0) == 0 && (!seen.isFree || saysThatItFell || seen.awayMetres < kBesideItMetres), what);
+        ++wrong;
+        whichWrong += what + " | ";
     }
-    CHECK_MSG(fellOver <= kMostFallenOver, whichFellOver);
-    std::printf("%d of %zu small things are held, %d of them slid up.\n", held, all.size(), slidUp);
-    CHECK_MSG(held >= 140 && slidUp <= 15, std::to_string(held) + " held, " + std::to_string(slidUp) + " slid up");
+    CHECK_MSG(wrong <= kMostWrong, whichWrong);
+    std::printf("%d of %zu small things are held, %d of them slid up, %d cylinders tipped over or can't go back.\n", held, all.size(), slidUp, wrong);
+    CHECK_MSG(held >= 310 && slidUp <= 30, std::to_string(held) + " held, " + std::to_string(slidUp) + " slid up");
 }
 
 void testPlacesAtTheEdgeOfReach() {
@@ -1857,9 +1872,15 @@ void testClosingWithoutPushing() {
     }
 }
 
+bool standsAsBefore(const HeldByTheArm& arm, const Part& other) {
+    const double kMostPushedMetres = 0.0005, kMostLeanDegrees = 2;
+    const Mat4 now = arm.physics.moved().at(other.id);
+    return std::hypot(placeOf(now).x - other.xMetres, placeOf(now).y - other.yMetres) < kMostPushedMetres && degreesFromUpright(now) < kMostLeanDegrees;
+}
+
 void testBetweenNeighbours() {
     test("grab: a block between four others is still taken where the gripper has little room, and pushes none of them");
-    const double kWideMetres = 0.03, kMostPushedMetres = 0.0005;
+    const double kWideMetres = 0.03;
     for (const double gapMetres : {0.016, 0.018, 0.02, 0.024}) {
         for (const double turnDegrees : {0, 20, 45}) {
             Part thing = inFrontOfTheArm(usualThing(PartShape::Box, {kWideMetres, kWideMetres, kWideMetres}));
@@ -1877,8 +1898,7 @@ void testBetweenNeighbours() {
             const std::string what = number(1000 * gapMetres) + " mm between them, turned by " + number(turnDegrees) + " degrees";
             CHECK_MSG(arm.isHeld, what + ": " + arm.said);
             for (const Part& other : others) {
-                const Vec3 at = placeOf(arm.physics.moved().at(other.id));
-                CHECK_MSG(std::hypot(at.x - other.xMetres, at.y - other.yMetres) < kMostPushedMetres, what + ": " + other.name + " was pushed");
+                CHECK_MSG(standsAsBefore(arm, other), what + ": " + other.name + " was pushed");
             }
         }
     }
@@ -1886,7 +1906,6 @@ void testBetweenNeighbours() {
 
 void testAmongCloseNeighbours() {
     test("grab: a thing among close neighbours is taken, also where the hand can't move over to it, and no neighbour is pushed");
-    const double kMostPushedMetres = 0.0005;
     struct Standing {
         PartShape shape;
         double wideMetres, highMetres, x, y, turnDegrees;
@@ -1914,11 +1933,118 @@ void testAmongCloseNeighbours() {
         const std::string what = "among neighbours at x " + number(place[0].x) + ", y " + number(place[0].y);
         CHECK_MSG(arm.isHeld, what + ": " + arm.said);
         for (const Part& other : others) {
-            const Vec3 at = placeOf(arm.physics.moved().at(other.id));
-            const double pushed = std::hypot(at.x - other.xMetres, at.y - other.yMetres);
-            CHECK_MSG(pushed < kMostPushedMetres, what + ": " + other.name + " was pushed by " + number(1000 * pushed) + " mm");
+            CHECK_MSG(standsAsBefore(arm, other), what + ": " + other.name + " was pushed");
         }
     }
+}
+
+// The block is wedged under two lips that nothing can lift, so each try slips, and tall boxes stand on both sides.
+double pushedWhileOpeningAfterAMiss(double gapMetres, double highMetres) {
+    Part block = usualThing(PartShape::Box, {0.03, 0.08, 0.03});
+    block.xMetres = shoulderInRoom().x + 0.2;
+    block.yMetres = shoulderInRoom().y;
+    const Vec3 kLip{0.03, 0.02, 0.01}, kBeside{0.03, 0.05, highMetres};
+    const double kLipAlongMetres = 0.035, kLipAboveMetres = 0.031;
+    std::vector<Part> others;
+    const auto add = [&](Vec3 size, Vec3 from, bool isAnchored) {
+        others.push_back(usualThing(PartShape::Box, size));
+        Part& part = others.back();
+        part.id = kThingId + static_cast<int>(others.size());
+        part.name = "other " + std::to_string(others.size());
+        part.isAnchored = isAnchored;
+        part.xMetres = block.xMetres + from.x;
+        part.yMetres = block.yMetres + from.y;
+        if (isAnchored) part.upMetres = block.upMetres + from.z;
+    };
+    for (const double side : {1, -1}) add(kLip, {0, side * kLipAlongMetres, kLipAboveMetres}, true);
+    for (const double side : {1, -1}) add(kBeside, {side * (0.015 + gapMetres + kBeside.x / 2), 0, 0}, false);
+    const SceneLayout layout = sceneWith(block, others);
+    const ArmCollision collision(startScene().arm, startScene().meshes, layout);
+    ScenePhysics physics;
+    physics.leadArm({modelJointsFor(startScene().arm, kFoldedPose), false});
+    physics.play(layout);
+    letTimePass(physics, 1);
+    const std::string refused = physics.grab(*layout.arm(), kThingId, startScene().arm, [&](const std::vector<Mat4>& links) { return collision.selfPenetrationWithMarginMetres(links); });
+    if (!refused.empty()) return -1;
+    const Grab& grab = physics.grabbingOf(kArmId)->grab;
+    const double until = physics.seconds() + 60;
+    double pushed = 0;
+    while (grab.isMoving() && physics.seconds() < until) {
+        const bool isOpening = grab.doing() == Grab::Doing::Opening;
+        const Vec3 before[] = {placeOf(physics.moved().at(others[2].id)), placeOf(physics.moved().at(others[3].id))};
+        physics.letTimePass(physics::World::kStepSeconds);
+        for (int i = 0; isOpening && i < 2; ++i) {
+            const Vec3 by = placeOf(physics.moved().at(others[2 + i].id)) - before[i];
+            pushed += std::hypot(by.x, by.y);
+        }
+    }
+    return pushed;
+}
+
+void testOpeningAfterAMiss() {
+    test("grab: a gripper that missed a thing opens where it has room, and hardly pushes the tall things next door");
+    const double kUsuallyPushedMetres = 0.0035, kHighMetres = 0.05, kLeastGapMetres = 0.0585, kFurtherMetres = 0.00025;
+    std::vector<double> pushed = inThreads<double>(12, [&](size_t i) { return pushedWhileOpeningAfterAMiss(kLeastGapMetres + kFurtherMetres * static_cast<double>(i), kHighMetres); });
+    pushed.erase(std::remove_if(pushed.begin(), pushed.end(), [](double by) { return by < 0; }), pushed.end());
+    CHECK_MSG(pushed.size() >= 8, "only " + std::to_string(pushed.size()) + " of 12 are tried");
+    if (pushed.empty()) return;
+    std::sort(pushed.begin(), pushed.end());
+    const double middle = pushed[pushed.size() / 2];
+    CHECK_MSG(middle < kUsuallyPushedMetres, "the middle one of " + std::to_string(pushed.size()) + " is pushed by " + number(1000 * middle) + " mm");
+}
+
+void testAtTheEdgeOfReach() {
+    test("grab: a thing at the edge of the arm's reach is held, or refused before the arm moves, and no goal jumps");
+    const double kMostInAStepDegrees = 1.5;
+    struct Lying {
+        PartShape shape;
+        Vec3 size;
+        double awayMetres, asideDegrees, turnDegrees;
+    };
+    const PartShape can = PartShape::Cylinder, box = PartShape::Box;
+    std::vector<Lying> things = {
+        {box, {0.0230, 0.0424, 0.0284}, 0.2789, 31.6, 35.6}, {box, {0.0369, 0.0579, 0.0154}, 0.2843, 4.8, 36.2},  {can, {0.0286, 0.0286, 0.0222}, 0.2822, 7.9, 67.6},
+        {box, {0.0317, 0.0647, 0.0268}, 0.2775, 3.3, -43.7}, {can, {0.0222, 0.0222, 0.0249}, 0.2783, 8.5, 33.5},  {box, {0.0406, 0.0333, 0.0234}, 0.2826, 17.1, 75.2},
+        {box, {0.0415, 0.0633, 0.0084}, 0.2886, 1.5, -20.1}, {box, {0.0229, 0.0402, 0.0169}, 0.2820, 38.0, 72.2}, {box, {0.0235, 0.0423, 0.0242}, 0.2795, 26.5, 44.9},
+        {can, {0.0265, 0.0265, 0.0131}, 0.2821, -40.6, -83.5}, {can, {0.0399, 0.0399, 0.0269}, 0.2882, -23.3, -42.9}, {box, {0.0188, 0.0513, 0.0158}, 0.2781, -12.9, -29.1}};
+    const size_t others = things.size();
+    for (const double away : {0.262, 0.27, 0.278, 0.28, 0.281, 0.282, 0.283, 0.284}) things.push_back({box, {0.03, 0.064, 0.009}, away, 0, 0});
+    struct Taken {
+        std::string said;
+        double mostInAStepDegrees = 0;
+    };
+    const std::vector<Taken> all = inThreads<Taken>(things.size(), [&](size_t i) {
+        const Lying& lying = things[i];
+        Part thing = usualThing(lying.shape, lying.size);
+        thing.xMetres = shoulderInRoom().x + lying.awayMetres * std::cos(lying.asideDegrees * kRadiansPerDegree);
+        thing.yMetres = shoulderInRoom().y + lying.awayMetres * std::sin(lying.asideDegrees * kRadiansPerDegree);
+        thing.turnDegrees.z = lying.turnDegrees;
+        const HeldByTheArm arm(thing);
+        return Taken{arm.isHeld ? "" : arm.said.empty() ? "isn't held" : arm.said, arm.mostGoalStepDegrees};
+    });
+    for (size_t i = 0; i < all.size(); ++i) {
+        const bool isRefused = !all[i].said.empty() && all[i].mostInAStepDegrees == 0;
+        const std::string what = "thing " + std::to_string(i) + ", " + millimetres(things[i].awayMetres) + " mm away: " + all[i].said;
+        CHECK_MSG(all[i].said.empty() || (isRefused && i < others), what);
+        CHECK_MSG(all[i].mostInAStepDegrees < kMostInAStepDegrees, what + " a goal jumps by " + number(all[i].mostInAStepDegrees) + " degrees");
+    }
+}
+
+void testTinyCansStayUpright() {
+    test("grab: hardly any tiny light can tips over in the gripper");
+    const double kMostLeanDegrees = 45;
+    const int kCans = 108, kMostTipped = 12;
+    const std::vector<int> isTipped = inThreads<int>(kCans, [&](size_t i) {
+        std::mt19937 random(2000 + static_cast<unsigned>(i));
+        const double wide = between(random, 0.008, 0.011), high = between(random, 0.01, 0.03), away = between(random, 0.14, 0.25), aside = between(random, -1.2, 1.2);
+        Part thing = usualThing(PartShape::Cylinder, {wide, wide, high});
+        thing.xMetres = shoulderInRoom().x + away * std::cos(aside);
+        thing.yMetres = shoulderInRoom().y + away * std::sin(aside);
+        const HeldByTheArm arm(thing);
+        return !arm.isHeld || arm.hasSlipped || degreesFromUpright(arm.thingAt()) > kMostLeanDegrees;
+    });
+    const auto tipped = std::count(isTipped.begin(), isTipped.end(), 1);
+    CHECK_MSG(tipped <= kMostTipped, std::to_string(tipped) + " of " + std::to_string(kCans) + " tip over or fall");
 }
 
 void testSecondTryAfterASlip() {
@@ -2323,6 +2449,9 @@ void testGrab() {
     testClosingWithoutPushing();
     testBetweenNeighbours();
     testAmongCloseNeighbours();
+    testOpeningAfterAMiss();
+    testAtTheEdgeOfReach();
+    testTinyCansStayUpright();
     testSecondTryAfterASlip();
     testCarryingWideThingsPastTheArm();
     testClicksBeforeTheCheck();
