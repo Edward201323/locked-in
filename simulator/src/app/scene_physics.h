@@ -71,6 +71,8 @@ public:
     void prepare(const SceneLayout& placed);
     // Goes one way only: a real arm that got the pose from the physics would be moved by the simulation.
     void leadArm(ArmLead lead);
+    void followerIsPlaced(const Part& arm);
+    MadeBy makerOfPose(const Part& robot) const;
     const std::vector<double>& armJointsWithoutPhysics() const { return armLead_.joints; }
     std::optional<std::vector<double>> armJoints() const;
     std::vector<double> motorLoadsOf(int robot) const;
@@ -135,6 +137,8 @@ private:
     void showReplay();
     void recordStep(const physics::World& world);
     void recordWithoutPhysics(double seconds);
+    std::optional<MadeBy> otherMakerOf(int part) const;
+    void noteFollowerAsPlaced();
     MadeBy makerOfLead(int part, const SceneRobot& robot) const;
     void noteWhatIsLed(int part, const std::vector<double>& lead);
     void noteWhatIsLedWithoutPhysics();
@@ -158,11 +162,17 @@ private:
     RobotJoints robotJoints_;
     std::vector<int> tippedOver_;
     std::map<int, Grabbing> grabs_;
-    struct LeftByGrab {
+    struct LeftByOthers {
+        MadeBy maker = MadeBy::Grab;
         std::vector<double> lead, stands;
         bool isFollower = false;
     };
-    std::map<int, LeftByGrab> leftByGrab_;
+    std::map<int, LeftByOthers> leftByOthers_;
+    struct Placed {
+        int part = 0;
+        LeftByOthers pose;
+    };
+    std::optional<Placed> followerAsPlaced_;
     struct HeldAtStart {
         std::vector<double> joints, motorGoals;
     };

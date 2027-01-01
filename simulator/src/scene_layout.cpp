@@ -10,6 +10,7 @@
 #include "scene.h"
 
 namespace {
+const char* const kMakerWords[] = {"nothing", "hand", "sliders", "grab", "recording", "unknown"};
 const double kArmToMiddleOfTableMetres = 0.20;
 
 const Part kFirstTable = [] {
@@ -29,7 +30,7 @@ auto valuesOf(Vec3 v) {
 
 auto savedValuesOf(const Part& part) {
     return std::tuple_cat(
-        std::tie(part.name, part.shape, part.followsArm, part.joints, part.motorGoals, part.job.kind,
+        std::tie(part.name, part.shape, part.followsArm, part.joints, part.motorGoals, part.jointsMadeBy, part.job.kind,
                  part.job.recording, part.job.loops, part.keepsProportions, part.xMetres, part.yMetres,
                  part.upMetres, part.color.hue, part.color.strength, part.color.brightness, part.isPainted, part.hasGrid,
                  part.isAnchored, part.densityKgPerM3, part.friction, part.bounce, part.look, part.opening.share,
@@ -145,6 +146,15 @@ const PartMaterial* materialWithNumbersOf(const Part& part) {
 }
 
 }
+
+const char* wordFor(MadeBy maker) { return kMakerWords[static_cast<int>(maker)]; }
+
+MadeBy makerNamed(const std::string& word) {
+    const auto found = std::find(std::begin(kMakerWords), std::end(kMakerWords), word);
+    return found != std::end(kMakerWords) ? static_cast<MadeBy>(found - std::begin(kMakerWords)) : MadeBy::Unknown;
+}
+
+bool isHandOrSliders(MadeBy maker) { return maker == MadeBy::Hand || maker == MadeBy::Sliders; }
 
 Vec3 screenRgbOf(const PartColor& color) {
     const double sixth = (color.hue - std::floor(color.hue)) * 6;

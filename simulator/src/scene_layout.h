@@ -32,6 +32,11 @@ struct ArmJob {
     bool loops = false;
 };
 
+enum class MadeBy { Nothing, Hand, Sliders, Grab, Recording, Unknown };
+const char* wordFor(MadeBy maker);
+MadeBy makerNamed(const std::string& word);
+bool isHandOrSliders(MadeBy maker);
+
 struct Part {
     int id = 0;
     std::string name;
@@ -42,6 +47,7 @@ struct Part {
     bool followsArm = false;
     std::vector<double> joints;
     std::vector<double> motorGoals;
+    MadeBy jointsMadeBy = MadeBy::Sliders;
     ArmJob job;
 
     Vec3 sizeMetres{0.04, 0.04, 0.04};

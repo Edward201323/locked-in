@@ -72,13 +72,19 @@ def may_move_arm(path: pathlib.Path) -> bool:
         return True
     has_samples = has_world = False
     tied_arm, makers_of_arm = None, {}
+    made_by_simulator = began_with_play = was_playing = says_who_posed = is_posed = False
     with path.open() as file:
         for line in file:
             if line.strip() and not line.startswith("#"):
                 has_samples = True
+            made_by_simulator |= line.startswith("# made with the simulator:")
             if not line.startswith("#w "):
                 continue
             has_world = True
+            began_with_play |= line.startswith("#w begins 0 ")
+            was_playing |= line.startswith("#w start 0 ")
+            if line.startswith("#w scene ") and ' follows_arm="true"' in line:
+                says_who_posed, is_posed = ' joints_by="' in line, ' joints="' in line
             match line.split():
                 case [_, "tied", _, arm]:
                     tied_arm = arm
@@ -88,6 +94,9 @@ def may_move_arm(path: pathlib.Path) -> bool:
                     return False
     if not has_world:
         return True
+    # Recordings from before the worlds noted who made a pose say "sliders" also where Grab had left the arm.
+    if made_by_simulator and not says_who_posed and (is_posed or (was_playing and not began_with_play)):
+        return False
     makers = makers_of_arm.get(tied_arm, set())
     return has_samples and bool(makers) and makers <= MAKERS_ON_THE_ARM_ITSELF
 

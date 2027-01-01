@@ -784,6 +784,7 @@ void RunningWindow::standAsPlaced() {
     if ((!isOther && !isPosed) || session_.source != Source::None) return;
     if (joints.empty()) setPose(arm_, poseAtStart_, armWithoutPhysics_);
     if (!joints.empty()) armWithoutPhysics_ = armWith(arm_, joints);
+    if (placed) physics_.followerIsPlaced(*placed);
 }
 
 void RunningWindow::placeArmThatCameBack() {

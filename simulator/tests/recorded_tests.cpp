@@ -426,6 +426,47 @@ void testMovesForTheRealArm(const std::string& folder) {
     CHECK(!record(MadeBy::Nothing, MadeBy::Nothing));
 }
 
+void testRecordingsFromBefore(const std::string& folder) {
+    test("recorded: a recording from before the worlds noted who made a pose may go to the real arm only if its arm can't have stood where Grab left it");
+    const SceneWithArm& from = start();
+    const std::string file = folder + "/before.txt";
+    const auto mayMove = [&](bool isPosed, bool isPlayingBefore, MadeBy maker, const std::string& without) {
+        SceneLayout layout = from.layout;
+        Part& arm = *layout.find(layout.arm()->id);
+        if (isPosed) arm.joints = swinging(0.5, 0.7);
+        arm.jointsMadeBy = maker;
+        ScenePhysics physics;
+        std::string error;
+        physics.followerIsLedBy = MadeBy::Sliders;
+        physics.followerIsPlaced(arm);
+        physics.leadArm({isPosed ? arm.joints : folded(), false});
+        if (!isPlayingBefore) CHECK(physics.record(file, layout, {}, error));
+        physics.play(layout);
+        while (!physics.isOn()) physics.prepare(layout);
+        if (isPlayingBefore) CHECK(physics.record(file, layout, {}, error));
+        for (int picture = 0; picture < 30; ++picture) physics.letTimePass(1.0 / 60);
+        physics.finishRecording();
+        CHECK(addSamplesOfTiedArm(file, from.arm, error) && error.empty());
+        std::ifstream in(file);
+        std::string text{std::istreambuf_iterator<char>(in), {}};
+        in.close();
+        const size_t note = text.find(without);
+        CHECK_MSG(note != std::string::npos, without + " is not in the recording");
+        if (note != std::string::npos) text.erase(note, without.size());
+        writeFile(file, text);
+        return RecordedWorld::mayMoveRealArm(file);
+    };
+    const std::string kNote = " joints_by=\"sliders\"";
+    CHECK(mayMove(false, false, MadeBy::Sliders, kNote));
+    CHECK(!mayMove(true, false, MadeBy::Sliders, kNote));
+    CHECK(!mayMove(false, true, MadeBy::Sliders, kNote));
+    CHECK(mayMove(true, false, MadeBy::Sliders, ""));
+    CHECK(mayMove(false, true, MadeBy::Sliders, ""));
+    for (const MadeBy other : {MadeBy::Grab, MadeBy::Recording, MadeBy::Unknown, MadeBy::Nothing}) {
+        CHECK_MSG(!mayMove(true, false, other, "") && !mayMove(true, true, other, ""), wordFor(other));
+    }
+}
+
 void testJawForTheRealArm(const std::string& folder) {
     test("recorded: a jaw that presses a thin wall is told to go beyond closed, and the real arm only to close");
     const SceneWithArm& from = start();
@@ -533,5 +574,6 @@ void testRecordedWorlds(const std::string& scratch) {
     testSize(folder);
     testWhatMayMoveTheRealArm(folder);
     testMovesForTheRealArm(folder);
+    testRecordingsFromBefore(folder);
     testEvenMovesForTheRealArm(folder);
 }

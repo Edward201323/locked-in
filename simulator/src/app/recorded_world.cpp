@@ -19,7 +19,7 @@ namespace {
 
 const std::string kMark = "#w ";
 const char* const kExact = " %.17g";
-const char* const kMakerWords[] = {"nothing", "hand", "sliders", "grab", "recording"};
+const std::string kSamplesAreMadeHere = "# made with the simulator:";
 const char kDigits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const size_t kBytesInLine = 30000;
 
@@ -85,7 +85,26 @@ std::vector<double> numbersIn(std::istringstream& words) {
 
 bool isLineOfSamples(const std::string& line) { return !line.empty() && line[0] != '#'; }
 
-bool isMadeByHandOrSliders(const std::string& maker) { return maker == wordFor(MadeBy::Hand) || maker == wordFor(MadeBy::Sliders); }
+bool isMadeByHandOrSliders(const std::string& maker) { return isHandOrSliders(makerNamed(maker)); }
+
+// Recordings from before the worlds noted who made a pose say "sliders" also where Grab had left the arm.
+class PoseAtStart {
+public:
+    void read(const std::string& line) {
+        const auto begins = [&](const std::string& with) { return line.rfind(with, 0) == 0; };
+        const auto has = [&](const char* words) { return line.find(words) != std::string::npos; };
+        isMadeHere_ = isMadeHere_ || begins(kSamplesAreMadeHere);
+        beganWithPlay_ = beganWithPlay_ || begins(kMark + "begins 0 ");
+        wasPlaying_ = wasPlaying_ || begins(kMark + "start 0 ");
+        if (!begins(kMark + "scene ") || !has(" follows_arm=\"true\"")) return;
+        isNoted_ = has(" joints_by=\"");
+        isPosed_ = has(" joints=\"");
+    }
+    bool mayBeOfGrab() const { return isMadeHere_ && !isNoted_ && (isPosed_ || (wasPlaying_ && !beganWithPlay_)); }
+
+private:
+    bool isMadeHere_ = false, beganWithPlay_ = false, wasPlaying_ = false, isNoted_ = false, isPosed_ = false;
+};
 
 struct WorldLine {
     std::string kind;
@@ -115,8 +134,6 @@ physics::Pose poseFrom(const std::vector<double>& values) {
 }
 
 }
-
-const char* wordFor(MadeBy maker) { return kMakerWords[static_cast<int>(maker)]; }
 
 void Track::add(long step, std::vector<double> values) {
     if (!steps_.empty() && (step < steps_.back() || values.size() != values_.back().size())) return;
@@ -173,8 +190,10 @@ bool RecordedWorld::mayMoveRealArm(const fs::path& file) {
     bool hasSamples = false, hasWorld = false, isMadeByOthers = false;
     std::optional<int> tied;
     std::map<int, std::vector<std::string>> makers;
+    PoseAtStart poseAtStart;
     for (std::string line; std::getline(in, line);) {
         hasSamples = hasSamples || isLineOfSamples(line);
+        poseAtStart.read(line);
         if (!isLineOfWorld(line)) continue;
         hasWorld = true;
         std::istringstream words(line.substr(kMark.size()));
@@ -187,7 +206,7 @@ bool RecordedWorld::mayMoveRealArm(const fs::path& file) {
         if (kind == "made_by") makers[part].push_back(words >> maker ? maker : "");
     }
     if (!hasWorld) return true;
-    if (!hasSamples || !tied || makers[*tied].empty()) return false;
+    if (!hasSamples || !tied || makers[*tied].empty() || poseAtStart.mayBeOfGrab()) return false;
     for (const std::string& maker : makers[*tied]) {
         isMadeByOthers = isMadeByOthers || !isMadeByHandOrSliders(maker);
     }
@@ -317,8 +336,7 @@ std::shared_ptr<const RecordedWorld> RecordedWorld::from(const fs::path& file, c
         if (kind == "made_by") {
             std::string word;
             words >> word;
-            const auto known = std::find(std::begin(kMakerWords), std::end(kMakerWords), word);
-            if (known != std::end(kMakerWords)) of.makers.push_back(static_cast<MadeBy>(known - std::begin(kMakerWords)));
+            of.makers.push_back(makerNamed(word));
             continue;
         }
         if (kind == "begins") recorded->beganWithPlay = true;
@@ -628,7 +646,7 @@ bool addSamplesOfTiedArm(const fs::path& recording, const Arm& arm, std::string&
 
     const fs::path written = recording.parent_path() / ("." + recording.stem().string() + ".samples");
     std::ofstream out(written, std::ios::binary);
-    out << "# so101-angles v1\n# made with the simulator: what its arm was told, not measured on the real one\n";
+    out << "# so101-angles v1\n" << kSamplesAreMadeHere << " what its arm was told, not measured on the real one\n";
     const double beganAt = static_cast<double>(std::time(nullptr)) - moves->seconds();
     const long count = std::lround(moves->seconds() * kSamplesPerSecond);
     for (long i = 0; i <= count; ++i) {

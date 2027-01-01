@@ -502,13 +502,18 @@ bool SceneEditor::poseArm(int id, const std::vector<double>& modelJoints, EditId
     Part& placed = *layout_.find(id);
     const auto begun = armsUnderWay_.count(id) ? stepOfPosing(id) : undoSteps_.end();
     const bool isUnderWay = begun != undoSteps_.end();
-    if (placed.followsArm && !isUnderWay && whereItStands(placed) != followerJoints()) placed.joints = followerJoints();
+    if (placed.followsArm && !isUnderWay && whereItStands(placed) != followerJoints()) {
+        placed.joints = followerJoints();
+        placed.motorGoals.clear();
+        placed.jointsMadeBy = physics_.makerOfPose(placed);
+    }
     SceneLayout after = layout_;
     std::vector<double>& joints = after.find(id)->joints;
     joints = modelJoints;
     if (placed.followsArm && joints == robot_->foldedJoints) joints.clear();
     if (after == layout_) return true;
     after.find(id)->motorGoals.clear();
+    after.find(id)->jointsMadeBy = MadeBy::Sliders;
     const auto ledByNothing = [&](SceneLayout layout) {
         for (Part& part : layout.parts) {
             if (part.followsArm) part.joints = part.id == id ? whereItStands(part) : followerJoints();
@@ -522,7 +527,10 @@ bool SceneEditor::poseArm(int id, const std::vector<double>& modelJoints, EditId
     }
     if (isUnderWay) {
         for (auto later = std::next(begun); later != undoSteps_.end(); ++later) {
-            if (Part* const sameArm = later->layout.find(id)) sameArm->joints = joints;
+            Part* const sameArm = later->layout.find(id);
+            if (!sameArm) continue;
+            sameArm->joints = joints;
+            sameArm->jointsMadeBy = MadeBy::Sliders;
         }
     } else {
         editsEnded();
@@ -560,6 +568,7 @@ void SceneEditor::placeArmAsShown() {
     if (jointsAreNear(shown, whereItStands(arm), kSameRadians)) return;
     arm.joints = shown;
     arm.motorGoals.clear();
+    arm.jointsMadeBy = physics_.makerOfPose(arm);
 }
 
 void SceneEditor::keepAsItIsNow() {
@@ -769,8 +778,9 @@ void SceneEditor::copySelected() {
     }
     Part copy = *original;
     if (copy.followsArm) {
-        copy.followsArm = false;
         copy.joints = followerJoints();
+        copy.jointsMadeBy = physics_.makerOfPose(copy);
+        copy.followsArm = false;
     }
     const std::string base = original->robot && original->name == startOf(PartShape::Robot).name
                                  ? original->name

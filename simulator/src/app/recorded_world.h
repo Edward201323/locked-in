@@ -14,9 +14,6 @@
 #include "arm_jobs.h"
 #include "led_arm.h"
 
-enum class MadeBy { Nothing, Hand, Sliders, Grab, Recording };
-const char* wordFor(MadeBy maker);
-
 class Track {
 public:
     void add(long step, std::vector<double> values);
