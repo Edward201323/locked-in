@@ -90,6 +90,7 @@ add_executable(simulator
   src/app/arm_jobs.cpp
   src/app/recorded_world.cpp
   src/app/world_player.cpp
+  src/app/file_stamp.cpp
   src/app/stop_check.cpp
   src/app/grab.cpp
   src/app/grab_placing.cpp

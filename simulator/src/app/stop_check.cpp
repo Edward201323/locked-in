@@ -26,11 +26,9 @@ void StopCheck::forget() {
 }
 
 void StopCheck::ask(const std::string& file) {
-    std::error_code missing;
-    const auto writtenAt = std::filesystem::last_write_time(file, missing);
-    const auto bytes = missing ? 0 : std::filesystem::file_size(file, missing);
-    if (missing) return forget();
-    const bool isSame = question_ && question_->file == file && question_->writtenAt == writtenAt && question_->bytes == bytes;
+    const std::optional<FileStamp> stamp = stampOf(file);
+    if (!stamp) return forget();
+    const bool isSame = question_ && question_->file == file && question_->stamp == *stamp;
     if (editor_.isBorrowed()) {
         if (!isSame && question_ && question_->file == file) forget();
         return;
@@ -38,7 +36,7 @@ void StopCheck::ask(const std::string& file) {
     if (isSame && (question_->hasItsOwnWorld || question_->around == editor_.layout())) return;
     const bool hasItsOwnWorld = !isSame && RecordedWorld::isIn(file);
     forget();
-    question_ = Question{file, writtenAt, bytes, hasItsOwnWorld, editor_.layout()};
+    question_ = Question{file, *stamp, hasItsOwnWorld, editor_.layout()};
 }
 
 void StopCheck::follow(double now) {

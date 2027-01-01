@@ -1,12 +1,11 @@
 #pragma once
 
-#include <cstdint>
-#include <filesystem>
 #include <optional>
 #include <string>
 
 #include "arm_session.h"
 #include "background_work.h"
+#include "file_stamp.h"
 #include "real_arm_trial.h"
 #include "scene_editor.h"
 
@@ -23,12 +22,12 @@ public:
     const RealArmTrial* answerFor(const std::string& file) const { return question_ && question_->file == file ? answer() : nullptr; }
     void follow(double now);
     bool isLooking() const { return question_ && !answer_; }
+    bool isTrying() const { return isBegun_ && !answer_; }
 
 private:
     struct Question {
         std::string file;
-        std::filesystem::file_time_type writtenAt;
-        std::uintmax_t bytes = 0;
+        FileStamp stamp;
         bool hasItsOwnWorld = false;
         SceneLayout around;
     };

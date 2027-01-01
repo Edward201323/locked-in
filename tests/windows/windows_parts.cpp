@@ -12,6 +12,7 @@
 #include <timeapi.h>
 
 #include "app/choose_files.h"
+#include "app/file_stamp.h"
 #include "app/refresh_clock.h"
 #include "process.h"
 #include "trash.h"
@@ -309,6 +310,18 @@ int exitCodeOf(HANDLE process) {
     return static_cast<int>(code);
 }
 
+}
+
+std::optional<FileStamp> stampOf(const std::string& path) {
+    const DWORD whoeverElseUsesIt = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    const HANDLE file = CreateFileA(path.c_str(), FILE_READ_ATTRIBUTES, whoeverElseUsesIt, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return std::nullopt;
+    FILE_BASIC_INFO times{};
+    BY_HANDLE_FILE_INFORMATION about{};
+    const bool isKnown = GetFileInformationByHandleEx(file, FileBasicInfo, &times, sizeof times) && GetFileInformationByHandle(file, &about);
+    CloseHandle(file);
+    if (!isKnown) return std::nullopt;
+    return FileStamp{static_cast<std::uint64_t>(about.nFileIndexHigh) << 32 | about.nFileIndexLow, times.ChangeTime.QuadPart};
 }
 
 ChildProcess::~ChildProcess() { stop(); }

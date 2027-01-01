@@ -136,6 +136,7 @@ def check_a_fast_end_does_not_move_the_stop(folder):
     check_the_stop_is_what_the_arm_did("a fast end", said, arm, recorded)
     free = PretendArm()
     assert would_stop(path, free)[1] == "plays_to_the_end"
+    assert abs(free.seen[-1][1] - (recorded[-1][0] - recorded[0][0])) < 1e-6, free.seen[-1][1]
     for _, second, _, goal in free.seen:
         at_that_second = test_rehearse.in_degrees(min(recorded, key=lambda sample: abs(sample[0] - recorded[0][0] - second))[1])
         assert second > 3.9 or test_rehearse.farthest(goal, at_that_second) < 3, (second, goal, at_that_second)
