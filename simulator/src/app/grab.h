@@ -41,7 +41,7 @@ struct GrabPlace {
 
 class Grab {
 public:
-    enum class Doing { Nothing, GoingThere, ComingDown, Closing, Lifting, Holding, Carrying, TurningDown, PuttingDown, Opening, Leaving };
+    enum class Doing { Nothing, GoingThere, ComingDown, ComingClose, Closing, Lifting, Holding, Carrying, TurningDown, PuttingDown, Opening, Leaving };
     using SelfDepth = std::function<double(const std::vector<Mat4>& links)>;
 
     Grab(const Arm& arm, const ArmPieces& pieces, SelfDepth selfDepth);
@@ -88,7 +88,7 @@ private:
     };
     struct Grasp {
         Line down;
-        double jaw = 0, shut = 0;
+        double beside = 0, comesCloserBy = 0, jaw = 0, touches = 0, shut = 0;
         Vec3 thingAt;
         std::vector<double> above;
         std::vector<std::vector<double>> way;
@@ -103,7 +103,7 @@ private:
         Grasp grasp;
         std::vector<double> there;
         Grip grip;
-        double beside;
+        double besideJaw;
         double seconds;
     };
     struct Load {
@@ -137,12 +137,13 @@ private:
     std::string planTake(const GrabScene& scene, const std::vector<double>& joints);
     std::vector<Grip> aroundOutside(const Pieces& thing, const std::vector<Vec3>& directions, double belowTop) const;
     std::vector<Grip> byWall(const Pieces& thing, const std::vector<Vec3>& directions) const;
-    std::vector<Reach> reachesFor(const GrabScene& scene, const std::vector<double>& joints, const Pieces& thing, const std::vector<Grip>& grips) const;
+    std::vector<Reach> reachesFor(const GrabScene& scene, const std::vector<double>& joints, const Pieces& thing, const std::vector<Grip>& grips, double beside) const;
+    bool canComeClose(const GrabScene& scene, const Reach& reach, const Pieces& others) const;
     Load loadOf(const GrabScene& scene) const;
     Squeeze squeezeAt(const GrabScene& scene, const Reach& reach, const Pieces& thing) const;
     std::string whyItWouldSlip(const GrabScene& scene, const Reach& reach, double top, const Load& load, double leanRadians, double& holdDegrees, bool& isTight) const;
     std::string findGrasp(const GrabScene& scene, const std::vector<double>& joints, Grasp& found) const;
-    bool fitJaw(const GrabScene& scene, const std::vector<double>& joints, const Pieces& thing, const Grip& grip, double& jaw) const;
+    bool fitJaw(const GrabScene& scene, const std::vector<double>& joints, const Pieces& thing, const Grip& grip, double beside, double& jaw) const;
     std::optional<std::vector<std::vector<double>>> wayTo(const GrabScene& scene, const std::vector<double>& from,
                                                           const std::vector<double>& to, const Free& free, bool holdsThing, Lifts& lifts) const;
     bool isFree(const GrabScene& scene, const std::vector<double>& joints, const Free& free) const;
