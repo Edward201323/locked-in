@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import collections
 import dataclasses
 import fnmatch
 import os
@@ -8,6 +9,7 @@ import posixpath
 import re
 import subprocess
 import sys
+import textwrap
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CODE = (".cpp", ".h", ".h.in", ".metal", ".mm", ".py", ".sh")
@@ -43,24 +45,25 @@ def files_of_the_project() -> list[str]:
     return found
 
 
-def words_of(files: list[str]) -> dict[str, set[str]]:
-    return {
-        file: set(re.findall(r"\w+", (ROOT / file).read_text(encoding="utf-8", errors="replace")))
-        for file in files
-        if file.endswith((*CODE, "CMakeLists.txt"))
-    }
-
-
 def without_ending(file: str) -> str:
     folder, name = posixpath.split(file)
     return posixpath.join(folder, name.split(".")[0])
 
 
+def code_by_family(files: list[str]) -> dict[str, str]:
+    code = collections.defaultdict(str)
+    for file in files:
+        if file.endswith((*CODE, "CMakeLists.txt")):
+            code[without_ending(file)] += (ROOT / file).read_text(encoding="utf-8", errors="replace") + "\n"
+    return code
+
+
 def files_called(name: str, places: list[str], files: list[str]) -> list[str]:
     pattern = re.sub(r"\b[A-Z]+\b", "*", name) + ("*" if name.endswith("/") else "")
-    for place in [*places, "*"]:
+    for place in places:
         path = posixpath.normpath(posixpath.join(place, pattern))
-        found = [file for file in files if fnmatch.filter((file, file.removesuffix(".in")), path)]
+        matches = re.compile(fnmatch.translate(path)).match
+        found = [file for file in files if matches(file) or matches(file.removesuffix(".in"))]
         if found: return found
     return []
 
@@ -68,6 +71,7 @@ def files_called(name: str, places: list[str], files: list[str]) -> list[str]:
 def read_line(number: int, text: str, folder: str, files: list[str]) -> Line:
     line = Line(number, text)
     places = [posixpath.join("simulator", folder), "simulator", ""]
+    anywhere = [] if folder else ["*"]
     for quoted in re.findall(r"`([^`]+)`", text):
         if IDENTIFIER.fullmatch(quoted):
             line.identifiers.append(quoted)
@@ -75,7 +79,7 @@ def read_line(number: int, text: str, folder: str, files: list[str]) -> Line:
         for name in quoted.split():
             is_folder = name == quoted and FOLDER.fullmatch(name)
             if not (is_folder or FILE.fullmatch(name)) or name.startswith("/") or NOT_IN_GIT & set(name.split("/")): continue
-            found = files_called(name, places, files)
+            found = files_called(name, places + (anywhere if "/" not in name.rstrip("/") else []), files)
             if not found:
                 line.wrong_names.append(f"names `{name}`, which does not exist")
             elif is_folder:
@@ -99,19 +103,33 @@ def read_map(text: str, files: list[str]) -> list[Line]:
     return lines
 
 
-def mistakes_in(text: str, files: list[str], words: dict[str, set[str]]) -> list[str]:
+def has(text: str, identifier: str) -> bool:
+    last = re.findall(r"\w+", identifier)[-1]
+    return bool(re.search(rf"\b{last}\b" + (r"\(" if identifier.endswith("()") else ""), text))
+
+
+def what_is_wrong_with(identifier: str, line: Line, code: dict[str, str], all_words: set[str]) -> str:
+    if not set(re.findall(r"\w+", identifier)) <= all_words: return "which is nowhere in the code"
+    if "::" in identifier:
+        owner = identifier.split("::")[-2]
+        begins = re.compile(rf"\b(?:class|struct|namespace) {owner}\b(?!;)")
+        owned = [text for text in code.values() if owner in text and begins.search(text)]
+        return "" if any(has(text, identifier) for text in owned) else f"which {owner} does not have"
+    named = {without_ending(file) for file in [*line.files, *sum(line.groups, [])]}
+    if identifier[0].islower() and not any(has(code.get(family, ""), identifier) for family in named):
+        return "which is in none of the files that this line names"
+    return ""
+
+
+def mistakes_in(text: str, files: list[str], code: dict[str, str]) -> list[str]:
     lines = read_map(text, files)
     mistakes = [f"MAP.md:{line.number} {wrong}" for line in lines for wrong in line.wrong_names]
 
-    everywhere = set().union(*words.values())
+    all_words = set(re.findall(r"\w+", "\n".join(code.values())))
     for line in lines:
-        here = {without_ending(file) for file in [*line.files, *sum(line.groups, [])]}
-        nearby = set().union(*(said for file, said in words.items() if without_ending(file) in here))
         for identifier in line.identifiers:
-            if not set(re.findall(r"\w+", identifier)) <= everywhere:
-                mistakes.append(f"MAP.md:{line.number} names `{identifier}`, which is nowhere in the code")
-            elif identifier[0].islower() and identifier.removesuffix("()") not in nearby:
-                mistakes.append(f"MAP.md:{line.number} names `{identifier}`, which is in none of the files that this line names")
+            wrong = what_is_wrong_with(identifier, line, code, all_words)
+            if wrong: mistakes.append(f"MAP.md:{line.number} names `{identifier}`, {wrong}")
 
     named = {without_ending(file) for line in lines for file in line.files}
     groups = [{without_ending(file) for file in group} for line in lines for group in line.groups]
@@ -121,41 +139,43 @@ def mistakes_in(text: str, files: list[str], words: dict[str, set[str]]) -> list
     ]
 
 
-def mistakes_it_overlooks(text: str, files: list[str], words: dict[str, set[str]]) -> list[str]:
-    known = set(mistakes_in(text, files, words))
+def mistakes_it_overlooks(text: str, files: list[str], code: dict[str, str]) -> list[str]:
+    known = set(mistakes_in(text, files, code))
+    this = "tests/test_map.py"
+    gone = "gone" + "Function"
     spoiled = {
         "new_thing.cpp": (text, [*files, "simulator/src/app/new_thing.cpp"]),
-        "turn.sh": (text, [file for file in files if file != "tests/turn.sh"]),
-        "goneFunction": (text + "\n`goneFunction` in `tests/turn.sh`", files),
-        "files_called": (text + "\n`files_called` in `tests/turn.sh`", files),
+        this: (text, [file for file in files if file != this]),
+        gone: (f"{text}\n`{gone}` in `{this}`", files),
+        "files_called": (f"{text}\n`files_called` in `tests/run_tests.py`", files),
     }
     return [
         what for what, (its_map, its_files) in spoiled.items()
-        if not any(what in mistake for mistake in set(mistakes_in(its_map, its_files, words)) - known)
+        if not any(what in mistake for mistake in set(mistakes_in(its_map, its_files, code)) - known)
     ]
 
 
 def lines_to_read_again(text: str, files: list[str]) -> list[str]:
     began = git("merge-base", "HEAD", "origin/main").strip()
     if not began: return []
-    changed = set(git("diff", "--name-only", began).split("\n"))
+    changed = {without_ending(file) for file in git("diff", "--name-only", began).split("\n")}
     old_lines = set(git("show", f"{began}:MAP.md").split("\n"))
     again = []
     for line in read_map(text, files):
         if line.text not in old_lines: continue
         for file, name in line.files.items():
-            if file in changed:
-                at = line.text.index(name)
-                again.append(f"MAP.md:{line.number} ...{line.text[max(at - 1, 0):at + 200]}")
+            if without_ending(file) in changed:
+                said = textwrap.shorten(line.text[line.text.index(name) - 1:], 200, placeholder=" ...")
+                again.append(f"MAP.md:{line.number} says: {said}")
     return again
 
 
 def main() -> int:
     files = files_of_the_project()
-    words = words_of(files)
+    code = code_by_family(files)
     text = (ROOT / "MAP.md").read_text(encoding="utf-8")
-    mistakes = mistakes_in(text, files, words)
-    mistakes += [f"this test overlooks a mistake about {what}" for what in mistakes_it_overlooks(text, files, words)]
+    mistakes = mistakes_in(text, files, code)
+    mistakes += [f"this test overlooks a mistake about {what}" for what in mistakes_it_overlooks(text, files, code)]
     if mistakes:
         print("\n".join(f"FAIL {mistake}" for mistake in mistakes))
         return 1
@@ -163,7 +183,7 @@ def main() -> int:
     if again:
         print("You changed these files. Does the map still say what they do?")
         print("\n".join(again))
-    print(f"The map names every code file and nothing that is gone. Lines to read again: {len(again)}.")
+    print(f"The map check passed: every code file is named, and nothing that is gone. Lines to read again: {len(again)}.")
     return 0
 
 

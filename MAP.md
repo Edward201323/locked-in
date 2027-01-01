@@ -9,7 +9,7 @@ Which file does what, and which test covers what. The rules are in `AGENTS.md`. 
 - Styles draw the scene: `src/styles/traced` (the default, path-traced) and `src/styles/studio`. The path tracer in `src/pathtracer` takes its shapes, lamps and materials from Studio.
 - On screen a scene is called a world. Each saved one is a folder in `scenes/`, beside `simulator/`, with `scene.xml`, its STL files and, if it has any, its `recordings/`. Recordings that belong to no world yet are in `streamer/recordings/`.
 
-From here to the part about `streamer/`, paths begin in `simulator/`, or in the folder that the heading names. Files in one folder that differ only in their ending belong together, so the map names one of them.
+From here to the part about `streamer/`, paths begin in `simulator/`, or in the folder that the heading names. Files in one folder that differ only in their ending belong together, so the map names one of them. A folder or a pattern like `mujoco_*.py` stands for all its files as long as none of them is named by itself.
 
 ## The real arm: what must stay true
 - **With no arm in the scene that follows the real one (`SceneLayout::arm()`), `ArmSession::start` begins nothing and `sendPose` sends nothing**, whoever asks: `src/app/arm_session.cpp` and `src/app/arm_session_motion.cpp`.
@@ -158,7 +158,7 @@ What an angle of 0 is does not change with a calibration: `REFERENCE_CALIBRATION
 
 No arm:
 - `record_sliders.py`: records a pretend arm posed with the sliders.
-- `make_demo.py`: writes `recordings/demo.txt`.
+- `make_demo.py`: writes `streamer/recordings/demo.txt`.
 
 ## Build, run, test (from the top folder)
     cmake -S simulator -B simulator/build && cmake --build simulator/build -j 4
