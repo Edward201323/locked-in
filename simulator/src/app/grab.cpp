@@ -667,11 +667,6 @@ bool Grab::isCarriedFromBelow(const GrabScene& scene) const {
     return byFingers > kLeastNewtons && gapBetween(load, piecesOf(scene, bodies, false), kMayDropMetres) < kMayDropMetres;
 }
 
-bool Grab::isAsLowAsPlanned(const GrabScene& scene) const {
-    const double kNearMetres = 0.004;
-    return std::fabs(scene.world.pose(scene.thing).position.z - opensAt_.z) < kNearMetres;
-}
-
 bool Grab::isHeldFromBelow(const GrabScene& scene) const {
     bool isHeld = false;
     for (const physics::PressedPoint& point : scene.world.pressedPoints()) {
@@ -880,7 +875,7 @@ void Grab::legIsDone(const GrabScene& scene) {
         case Doing::TurningDown:
             return goesTo_ ? beginLowering(scene, done) : standStill(scene);
         case Doing::PuttingDown:
-            return isCarriedFromBelow(scene) && isAsLowAsPlanned(scene) ? beginOpening(scene) : goOnHolding(scene);
+            return isCarriedFromBelow(scene) && wouldStay(scene) ? beginOpening(scene) : goOnHolding(scene);
         case Doing::Opening: {
             const double kMostFurtherUp = 0.04;
             const WayUp wayUp = wayUpFrom(piecesOf(scene, true), gripperAt(scene, wanted_).position);
@@ -896,7 +891,11 @@ void Grab::legIsDone(const GrabScene& scene) {
         case Doing::Leaving:
             doing_ = Doing::Nothing;
             hasStayed_ = !goesTo_ || isWhereItWasPut(scene);
-            awayMetres_ = goesTo_ ? length(scene.world.pose(scene.thing).position - goesTo_->position) : 0;
+            if (goesTo_) {
+                const Vec3 now = scene.world.pose(scene.thing).position;
+                awayMetres_ = length(now - goesTo_->position);
+                besideMetres_ = std::hypot(now.x - askedAt_.x, now.y - askedAt_.y);
+            }
             if (!triesAgain()) return;
             if (const std::string why = planTake(scene, wanted_); !why.empty()) whatWentWrong_ = why;
             return;

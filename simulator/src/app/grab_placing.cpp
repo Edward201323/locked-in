@@ -15,8 +15,8 @@ const double kPressedInMetres = 0.001;
 const int kTurnsTried = 12;
 const double kSamePlaceMetres = 0.006;
 const double kBesideTriedMetres[] = {0.01, 0.02, 0.03, 0.045, 0.06};
-const double kPushedMetres = 0.003, kPushedRightAboveMetres = 0.001;
-const double kMostBesideWishMetres = 0.0605;
+const double kPushedMetres = 0.003;
+const double kMostBesideWishMetres = 0.06 + 1e-6;
 const int kWaysBesideTried = 8, kTrialsBeside = 2;
 
 physics::Mat3 aboutUp(double radians) { return pointingDown({std::cos(radians), std::sin(radians), 0}); }
@@ -235,9 +235,10 @@ std::optional<Grab::Rest> Grab::whereItRests(const GrabScene& scene, const Hangi
     const double kCalmMetresPerSecond = 0.003, seconds = isBall ? 3 : 1, calmSeconds = isBall ? 0.4 : 0.1;
     const physics::World withoutArm = scene.world.without(scene.arm.base);
     const Vec3 up = physics::intoAxesOf(mat3Of(standing.turn), kUp);
-    const Vec3 kPushes[] = {{}, {pushedMetres, 0, 0}, {-pushedMetres, 0, 0}, {0, pushedMetres, 0}, {0, -pushedMetres, 0}};
+    std::vector<Vec3> pushes{{}};
+    if (pushedMetres > 0) pushes.insert(pushes.end(), {{pushedMetres, 0, 0}, {-pushedMetres, 0, 0}, {0, pushedMetres, 0}, {0, -pushedMetres, 0}});
     Vec3 usually;
-    for (const Vec3 push : kPushes) {
+    for (const Vec3 push : pushes) {
         const physics::Pose by = physics::Pose{letGoAt.position + push, letGoAt.turn} * inverseOf(held.at);
         const bool isPushed = length(push) > 0;
         if (isPushed && gapBetween(moved(held.withLoad, by), held.obstacles, 0) < 0) continue;
@@ -365,6 +366,7 @@ GrabPlace Grab::lookAtPlace(const GrabScene& scene, const std::vector<double>& j
             const bool isWorthIt = care != Care::OpensHigher || best.why == GrabPlace::Why::NoRoomForGripper;
             if (isWorthIt && std::any_of(angles.begin(), angles.end(), [&](double angle) { return isPossible(angle, care); })) break;
         }
+        best.askedAt = wish.at;
         best.besideMetres = std::hypot(best.thing.position.x - wish.at.x, best.thing.position.y - wish.at.y);
         return best;
     };
@@ -412,6 +414,7 @@ void Grab::putAt(const GrabScene& scene, const std::vector<double>& joints, cons
     add(onTheWay, way);
     grasp_.down.across = place.across;
     goesTo_ = place.thing;
+    askedAt_ = place.askedAt;
     besideMetres_ = place.besideMetres;
     opensBeside_ = place.opensBeside;
     isShiftedOnTheWay_ = false;
@@ -420,11 +423,17 @@ void Grab::putAt(const GrabScene& scene, const std::vector<double>& joints, cons
 
 void Grab::goOnHolding(const GrabScene& scene) {
     goesTo_.reset();
-    whatWentWrong_ = "can't be put there any more: something has moved.";
+    whatWentWrong_ = isCarriedFromBelow(scene) ? "can't be put there any more: it would not stay." : "can't be put there any more: something has moved.";
     const Vec3 from = gripperAt(scene, wanted_).position;
     begin({Doing::Carrying, wanted_, Line{from, grasp_.down.from, grasp_.down.across}, wanted_[jaw_], secondsAlong(length(grasp_.down.from - from))});
 }
 
+bool Grab::wouldStay(const GrabScene& scene) const {
+    const double kStillThereMetres = 0.01;
+    const Hanging held = hangingNow(scene, wanted_);
+    const std::optional<Rest> rest = whereItRests(scene, held, held.at, *goesTo_, 0);
+    return rest && !rest->onOtherSide && length(rest->beside) < kStillThereMetres;
+}
 
 void Grab::beginLowering(const GrabScene& scene, Doing onTheWay) {
     const double kStillFreeMetres = 0.002, kStillThereMetres = 0.006, kOverPlaceMetres = 0.001;
@@ -438,8 +447,7 @@ void Grab::beginLowering(const GrabScene& scene, Doing onTheWay) {
         whatWentWrong_ = "can't be put there any more: something has moved.";
         return;
     }
-    opensAt_ = whereToOpen(held, place, opensBeside_, mat3Of(held.at.turn));
-    const Vec3 by = opensAt_ - held.at.position;
+    const Vec3 opensAt = whereToOpen(held, place, opensBeside_, mat3Of(held.at.turn)), by = opensAt - held.at.position;
     const Vec3 from = gripperAt(scene, wanted_).position, aside{by.x, by.y, 0};
     std::vector<double> there = wanted_;
     const bool canCorrect = turnTo(scene, there, from + aside, grasp_.down.across, kRounds) && isWithinLimits(there);
@@ -448,14 +456,8 @@ void Grab::beginLowering(const GrabScene& scene, Doing onTheWay) {
         begin({onTheWay, wanted_, Line{from, from + aside, grasp_.down.across}, wanted_[jaw_], secondsAlong(length(aside))});
         return;
     }
-    const std::optional<Rest> rest = whereItRests(scene, held, {opensAt_, held.at.turn}, place, kPushedRightAboveMetres);
-    const bool isShifted = rest && length(rest->beside) > kSamePlaceMetres;
-    if (!rest || rest->onOtherSide || (isShifted && isShiftedOnTheWay_)) {
-        standStill(scene);
-        whatWentWrong_ = "can't be put there any more: it would not stay.";
-        return;
-    }
-    if (isShifted) {
+    const std::optional<Rest> rest = isShiftedOnTheWay_ ? std::nullopt : whereItRests(scene, held, {opensAt, held.at.turn}, place, 0);
+    if (rest && length(rest->beside) > kSamePlaceMetres) {
         isShiftedOnTheWay_ = true;
         opensBeside_ = opensBeside_ - rest->beside;
         corrections_ = 0;

@@ -31,6 +31,7 @@ struct GrabPlace {
     Vec3 across;
     Why why = Why::Nothing;
     int body = -1;
+    Vec3 askedAt;
     double besideMetres = 0;
     Vec3 opensBeside;
     std::vector<std::vector<double>> way;
@@ -194,7 +195,7 @@ private:
     Pressed pressedNow(const GrabScene& scene) const;
     bool isPressedByFingers(const GrabScene& scene) const;
     bool isCarriedFromBelow(const GrabScene& scene) const;
-    bool isAsLowAsPlanned(const GrabScene& scene) const;
+    bool wouldStay(const GrabScene& scene) const;
     bool isHeldFromBelow(const GrabScene& scene) const;
     bool hangsFree(const GrabScene& scene) const;
     bool isCarried(const GrabScene& scene) const;
@@ -217,8 +218,9 @@ private:
     bool wasStopped_ = false;
     physics::Mat3 standing_;
     std::optional<physics::Pose> goesTo_;
-    Vec3 opensAt_, opensBeside_;
+    Vec3 opensBeside_;
     bool isShiftedOnTheWay_ = false;
+    Vec3 askedAt_;
     double besideMetres_ = 0, awayMetres_ = 0;
     bool hasStayed_ = true;
     Vec3 heldAt_;

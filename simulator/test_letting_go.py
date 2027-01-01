@@ -216,10 +216,12 @@ def turns_on_from_the_checked_turn(check, root, port):
     check("R turns on from the turn that the full check has found", checked.looks == "free" and abs(checked.turn - 30) < 1 and abs(math.remainder(turned.turn - checked.turn - 90, 360)) < 1, (checked, turned))
 
 
-def put_down_beside(check, name: str, run, least_cm: float, may_stand_at=(0,)):
+def put_down_beside(check, name: str, run, asked: tuple, least_cm: float, may_stand_at=(0,)):
     began, down = places(run["start"])["a"], places(run["down"])["a"]
     words = re.fullmatch(r"a is put down ([\d.]+) cm beside\.", run["down"]["status"])
     check(f"{name}: it says how far beside it puts a down", words and least_cm <= float(words[1]) <= 6.5, run["down"]["status"])
+    really_cm = away_from(asked, down) / 10
+    check(f"{name}: a really stands that far beside", words and abs(float(words[1]) - really_cm) < 0.6, (run["down"]["status"], really_cm))
     stands = any(abs(down.z - began.z - height) < 0.002 for height in may_stand_at)
     check(f"{name}: a stands upright", stands and down.lean_degrees() < 2, (down.z - began.z, down.lean_degrees()))
 
@@ -237,7 +239,7 @@ def goes_beside_what_would_not_carry_it(check, root, port):
     check("pointing at a ball shows a free place beside it", seen.looks == "free" and 20 < away_from(seen.place, places(run["pointed"])["ball"]) < 65, seen)
     check("... and says how far beside", beside and abs(float(beside[1]) - away_from((18, 11), places_at(seen.place)) / 10) < 0.6, run["pointed"]["status"])
     check("a lands where the place was shown", away_from(seen.place, down) < 10, away_from(seen.place, down))
-    put_down_beside(check, "over a ball", run, 2)
+    put_down_beside(check, "over a ball", run, (18, 11), 2)
     state_after(check, run)
 
 
@@ -260,9 +262,9 @@ def lets_go_right_here(check, root, port):
     check("... and a stands right below", away_from((hung.x * 100, hung.y * 100), stands) < 10 and stands.lean_degrees() < 2, away_from((hung.x * 100, hung.y * 100), stands))
 
     wall = part_xml("wall", "box", (0.01, 0.12, 0.03), (hung.x + 0.012, hung.y, TABLE_TOP_METRES), anchored=True)
-    put_down_beside(check, "over a wall's edge", let_go("edge", [wall]), 0.9, may_stand_at=(0, 0.03))
+    put_down_beside(check, "over a wall's edge", let_go("edge", [wall]), (hung.x * 100, hung.y * 100), 0.9, may_stand_at=(0, 0.03))
     ball = part_xml("ball", "ball", (0.03,) * 3, (hung.x, hung.y, TABLE_TOP_METRES))
-    put_down_beside(check, "over a ball", let_go("over-ball", [ball]), 2)
+    put_down_beside(check, "over a ball", let_go("over-ball", [ball]), (hung.x * 100, hung.y * 100), 2)
 
 
 def slips(check, root, port):

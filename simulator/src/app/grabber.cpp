@@ -7,7 +7,7 @@
 namespace {
 
 const std::string kPressPlayFirst = "Press Play first.";
-const double kBesideMetres = 0.01;
+const double kBesideMetres = 0.01 - 1e-6;
 
 std::string inCentimetres(double metres) { return std::to_string(std::lround(metres * 100)) + " cm"; }
 
@@ -116,11 +116,7 @@ void Grabber::putWhereItPoints() {
 }
 
 void Grabber::putRightHere() {
-    const Part* const robot = hand_.chosen();
-    const Part* const thing = thingHeld();
-    if (!chooser_.isOn() || !robot || !thing || !mayLetGoNow()) return;
-    chooser_.end();
-    if (const std::string why = physics_.letGo(robot->id); !why.empty()) editor_.notice = {thing->name + " " + why, true};
+    if (chooser_.isOn() && thingHeld() && mayLetGoNow()) chooser_.takeRightHere();
 }
 
 void Grabber::stop() {
@@ -156,6 +152,7 @@ void Grabber::followChoosing(double now) {
     if (!hand_.chosen() || !chooser_.isOf(hand_.chosen()->id)) return chooser_.end();
     if (physics_.isPlaying() && editor_.notice.text == kPressPlayFirst) editor_.notice = {};
     const PlaceChooser::Ended ended = chooser_.follow(editor_.layout(), hand_.collision(), now);
+    if (held && ended == PlaceChooser::Ended::CantHere) return say({held->name + " " + chooser_.whyNotRightHere(), true});
     if (!held || (ended != PlaceChooser::Ended::Slipped && ended != PlaceChooser::Ended::Moved)) return;
     const char* const how = ended == PlaceChooser::Ended::Slipped ? " slipped in the gripper." : " was moved.";
     say({held->name + how + " Press \"Let go\" again to choose a place.", true});
