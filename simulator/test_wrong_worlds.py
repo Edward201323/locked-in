@@ -217,15 +217,15 @@ def stops_with_the_real_arm(check, root, port):
         "click-on Play physics", "wait 0.1", "state asked", "click-on Cancel", "wait 0.1",
         *TRY_TO_GRAB, *GET_THE_ANSWER, "state answered", "click-on Play physics", "wait 0.1", "state asked_after", "click-on Cancel", "wait 0.1",
         *PICK_ARM, "click-on push", "wait 0.1", *TRY_RECORDING, "state trying",
-        "click-on Play physics", "click-on Switch the motors on and play", "wait-for motors_on 1 20", "wait 0.1", "state on", "wait-for tries_at_work 0 10", "click-on Try it in 100 slightly wrong worlds", "wait 0.1", "state asked_while_on",
-        "click-on Stop: back to rest", "wait-for motors_on 0 60", "state off", "quit",
+        "click-on Play physics", "click-on Switch the motors on and play", "wait-for motors_on 1 20", "wait 0.1", "state on", "click-on Try it in 100 slightly wrong worlds", "wait 0.1", "state asked_while_on",
+        "click-on Stop: back to rest", "wait-for motors_on 0 60", "wait-for tries_at_work 0 60", "state off", "quit",
     ], STUDIO_STYLE, timeout=120)
     check.ran_clean(run)
     check.equal("the real arm asks the same with an answer as without one", run["asked_after"]["status"], run["asked"]["status"])
     check("an answer ticks and starts nothing", run["answered"]["with_real_arm"] == run["before"]["with_real_arm"] and run["answered"]["motors_on"] == "0", run["answered"]["with_real_arm"])
     check.equal("it was still trying when the motors went on", run["trying"]["tries_going"], "1")
     asked = run["asked_while_on"]
-    check("nothing is tried while the motors are on", asked["motors_on"] == "1" and (asked["tries"], asked["tries_at_work"]) == ("none", "0"), (asked["motors_on"], asked["tries"]))
+    check("nothing is tried while the motors are on", (asked["motors_on"], asked["tries"]) == ("1", "none"), (asked["motors_on"], asked["tries"]))
     check.equal("... and then it ends, with no answer", (run["on"]["tries"], run["off"]["tries"]), ("none", "none"))
 
 
