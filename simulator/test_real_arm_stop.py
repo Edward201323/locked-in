@@ -168,8 +168,10 @@ def sliders_drag_the_arm_into_a_post(check, root, port):
 
 
 def sliders_drag_the_jaw_shut_on_a_block(check, root, port):
-    answered = recorded_with_sliders(check, root, port, "by jaw", "block", BLOCK_XML, ABOVE_THE_BLOCK, AROUND_THE_BLOCK, with_gripper(AROUND_THE_BLOCK, SHUT_GRIPPER))["answered"]
-    check("the gripper is named", answered["stop_check"] == "stops" and "gripper" in answered["stop_words"], answered["stop_words"])
+    recorded = recorded_with_sliders(check, root, port, "by jaw", "block", BLOCK_XML, ABOVE_THE_BLOCK, AROUND_THE_BLOCK, with_gripper(AROUND_THE_BLOCK, SHUT_GRIPPER))
+    held_open = pose_in_degrees(recorded["saved"])[-1] - SHUT_GRIPPER
+    check("the block held the jaw open", held_open > 0.1, held_open)
+    check("a jaw that holds something is no stop", recorded["answered"]["stop_check"] == "plays", recorded["answered"]["stop_words"])
 
 
 def nobody_waits_for_an_old_trial(check, root, port):

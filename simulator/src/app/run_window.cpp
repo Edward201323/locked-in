@@ -627,7 +627,7 @@ void RunningWindow::followPhysics(Frame& frame) {
 
 SceneView RunningWindow::prepareSceneSeenFrom(const Viewpoint& from, const Frame& frame) {
     touches_.now = touches_.wanted ? physics_.touchesSeenFrom(from.eye) : std::vector<PartTouch>{};
-    const SceneView scene{from.eye, from.target, from.verticalFovRadians, lightRigIndex_, from.up, layout_.lampAt, from.lens};
+    const SceneView scene{from.eye, from.target, from.verticalFovRadians, lightRigIndex_, from.up, layout_.lampAt, from.lens, physics_.worldSeconds()};
     updateTargetMarker(target_, frame.targetGrab.hovered, sceneItems_.targetMarker);
     followLayout(layout_, physics_, renderer_.meshes(), sceneItems_);
     listDrawItems(sceneItems_, target_.shown && !frame.ballIsInWristView, linkPosesInRoom_, drawItems_);

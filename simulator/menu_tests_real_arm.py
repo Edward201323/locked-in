@@ -562,7 +562,7 @@ def play_on_the_arm_to_the_end(check, root, port):
     folder = make_folder(root, "arm_whole", {"wave": wave_samples(5)})
     run = simulate(folder, port, [
         *play_on_real_arm(), "wait 3.0", "state playing", "wait 8", "state played",
-        *play_on_real_arm(again=True), "wait 2.5", "click-on Stop: back to rest", "wait 10", "state stopped",
+        *play_on_real_arm(again=True), "wait 2.5", "click-on Stop: back to rest", "wait-for source None 30", "wait 0.2", "state stopped",
         "quit",
     ], STUDIO_STYLE, timeout=150)
     check.ran_clean(run)
@@ -700,7 +700,7 @@ def build_with_motors(check, root, port):
         "click-on SO-101", "click-on Part X", "type ^5", "dragpart SO-101 60 0", "wait 1.6", "state refused",
         *ADD_BOX, "state added",
         *NEW_WORLD, "state other_scene",
-        "click-on Stop: back to rest", "wait 10", "state stopped",
+        "click-on Stop: back to rest", "wait-for source None 30", "wait 0.2", "state stopped",
         *set_table(width=70), "state free_again",
         "quit",
     ], STUDIO_STYLE)
@@ -721,6 +721,11 @@ def build_with_motors(check, root, port):
         "... but no other scene is opened or begun",
         run["other_scene"]["parts"] == run["added"]["parts"] and "Do not save" not in controls(run["other_scene"]),
         run["other_scene"]["controls"],
+    )
+    check(
+        "the Stop button stops it early",
+        run["stopped"]["status"].startswith("Stopped early. The arm is back at rest"),
+        run["stopped"]["status"],
     )
     check(
         "afterwards it can be changed again",
