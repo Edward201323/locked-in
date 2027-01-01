@@ -420,14 +420,16 @@ RECORD_WHERE_IT_STANDS = ["click-on SO-101", "wait 0.1", "click-on Sliders", "wa
 def keeps_off_it_after_keep_while_following(check, root, port):
     folder = make_folder(root, "kept-following", {})
     write_scene(folder, "world", [], usual=(posed_arm(' joints_by="grab"'), LARGE_TABLE_XML))
-    write_scene(folder, "other", [], usual=(robot_xml(ONE, 0.0, 0.0, anchored=True), LARGE_TABLE_XML))
     run = simulate(folder, port, [
-        *open_and_wait("world"), *ON_SCREEN_ONLY, *PLAY, "wait 0.3", "click-on Pause physics", "wait 0.1", *FOLLOW_THE_ARM,
-        "click-on Keep", "wait 0.4", "state kept", *STOP_FOLLOWING, *SAVE_THE_WORLD, *open_world("other"), *open_world("world"),
-        *RECORD_WHERE_IT_STANDS, "state end", "quit",
+        *open_and_wait("world"), *ON_SCREEN_ONLY, "state begin", *PLAY, "wait 0.3", "click-on Pause physics", "wait 0.1", *FOLLOW_THE_ARM,
+        "click-on Keep", "wait 0.4", "state kept", *STOP_FOLLOWING, *PLAY, "wait 0.5", "click-on Keep", "wait 0.4", "state kept_again", "click-on Undo", "wait 0.3", "state undone",
+        "click-on SO-101", "wait 0.1", "click-on Sliders", "wait 0.1", *SHORT_RECORDING, "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
-    check.equal("the world is kept while the screen follows the arm", run["kept"]["status"], "Kept. All starts from here now. Undo takes it back.")
+    for name in ("kept", "kept_again"): check.equal(f"{name}: all is kept", run[name]["status"], "Kept. All starts from here now. Undo takes it back.")
+    pose = lambda name: [float(angle) for angle in run[name]["arm_pose"].split()]
+    far = {name: max(abs(one - other) for one, other in zip(pose(name), pose("begin"))) for name in ("kept_again", "undone")}
+    check("Undo brings back the pose of Grab", far["undone"] < 0.05 and far["kept_again"] > 0.3, far)
     seen = for_the_real_arm(folder, "take-01")
     check("the pose of Grab has nothing for the real arm after Keep while the screen followed the real one", seen == [(False, False)], seen)
 
