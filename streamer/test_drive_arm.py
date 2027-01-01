@@ -246,7 +246,7 @@ def wait_for_a_slow_elbow():
 
     bus, code, clock, text = run("P. Elbow frozen for good on the way back", REST, [(1.0, ELBOW_OUT)], quit_at=6.0,
                                  weak=(ELBOW, 120), frozen=(8.0, 1e9))
-    assert code == 1 and text.count("Slow getting back") == drive_arm.RETURN_TRIES - 1 and "Letting go" in text
+    assert code == 1 and text.count("Slow getting back") == play_on_arm.RETURN_TRIES - 1 and "Letting go" in text
     assert test_play_on_arm.off_rest(bus) > 50, "this case is meant to end away from rest"
 
 

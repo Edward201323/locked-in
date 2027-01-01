@@ -31,6 +31,10 @@ SERVO_DEGREES_PER_SECOND = 250
 CLOCK_STARTED_AT = 1_800_000_000.0
 
 
+def side(value, reference):
+    return (value > reference) - (value < reference)
+
+
 class Clock:
     def __init__(self):
         self.t = 0.0
@@ -534,7 +538,7 @@ def stop_with_ctrl_c(rec, track):
     turns = [
         joint
         for k, joint in enumerate(JOINTS)
-        if len({play_on_arm.side(b[k], a[k]) for a, b in zip(home, home[1:])} - {0}) > 1
+        if len({side(b[k], a[k]) for a, b in zip(home, home[1:])} - {0}) > 1
     ]
     print(
         f"    stopped {played / 60:.1f} s in; straight home in {arrived / 60:.1f} s at up to "
@@ -643,7 +647,7 @@ def find_the_way_back_when_it_is_blocked(rec, track):
     assert "Could not go straight back to rest" in bus.output and "Back at rest." in bus.output
     retraced = bus.sent[next(k for k, pose in enumerate(bus.sent) if pose != track[k + 1]):]
     assert len(
-        {play_on_arm.side(b[0], a[0]) for a, b in zip(retraced, retraced[1:])} - {0}
+        {side(b[0], a[0]) for a, b in zip(retraced, retraced[1:])} - {0}
     ) > 1, "should have retraced the recording"
 
     bus, code, clock = run("P. Ctrl-C after 4 s, and every way to rest is shut", REST, rec, ctrl_c_at=[4.0],
