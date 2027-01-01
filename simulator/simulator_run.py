@@ -213,7 +213,7 @@ def looks_that_trust_a_fixed_wait(steps: list[str], states: dict) -> list[str]:
     return found
 
 
-def simulate(folder: pathlib.Path, port: int, steps: list[str], args=(), timeout: float = 120) -> Run:
+def simulate(folder: pathlib.Path, port: int, steps: list[str], args=(), timeout: float = 120, environment: dict = {}) -> Run:
     script = []
     for step in steps:
         verb, _, rest = step.partition(" ")
@@ -229,7 +229,7 @@ def simulate(folder: pathlib.Path, port: int, steps: list[str], args=(), timeout
     if script:
         command += ["--do", "; ".join(script)]
     started = time.perf_counter()
-    done = subprocess.run(command + [str(a) for a in args], capture_output=True, text=True, timeout=timeout)
+    done = subprocess.run(command + [str(a) for a in args], capture_output=True, text=True, timeout=timeout, env={**os.environ, **environment})
     run = Run(folder, done, time.perf_counter() - started)
     trusting = looks_that_trust_a_fixed_wait(steps, run.states)
     if trusting:

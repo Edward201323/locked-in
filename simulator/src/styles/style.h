@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -43,7 +44,7 @@ struct Progress {
     double samplesPerPixel = 0;
     double millisecondsUntilShown = 0;
     bool isDrawnWhenPictureCame = false;
-    bool showsLensBefore = false;
+    std::optional<PixelRect> placeOfPictureBefore;
     std::string failureReason;
 };
 

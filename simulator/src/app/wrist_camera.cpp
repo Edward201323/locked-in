@@ -21,8 +21,9 @@ bool readNumber(const char* text, double& value) {
     if (!text || !*text) return false;
     char* end = nullptr;
     value = std::strtod(text, &end);
+    if (end == text) return false;
     while (std::isspace(static_cast<unsigned char>(*end))) ++end;
-    return end != text && !*end && std::isfinite(value);
+    return !*end && std::isfinite(value);
 }
 
 std::string whatIsNotKnown(const tinyxml2::XMLElement& root) {
@@ -35,6 +36,8 @@ std::string whatIsNotKnown(const tinyxml2::XMLElement& root) {
         const std::string name = given->Name();
         if (name != "note" && name != "picture" && name != "lens" && name != "place") return "<" + name + "> is not known here";
         if (!seen.insert(name).second) return "<" + name + "> is there twice";
+        if (given->FirstChildElement()) return std::string("<") + given->FirstChildElement()->Name() + "> in <" + name + "> is not known here";
+        if (name == "note" && given->FirstAttribute()) return std::string(given->FirstAttribute()->Name()) + " in <note> is not known here";
     }
     return "";
 }

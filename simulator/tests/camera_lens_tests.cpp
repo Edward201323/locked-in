@@ -37,7 +37,7 @@ double pixelsApart(const CameraLens& lens, PicturePoint a, PicturePoint b) {
 PicturePoint pointOf(float2 place) { return {place.x, place.y}; }
 
 void testAgainstOpenCv() {
-    test("camera lens: points lie where OpenCV's fisheye and pinhole models put them", [] {
+    test("wrist camera: points lie where OpenCV's fisheye and pinhole models put them", [] {
         const struct {
             int lens;
             Slopes slopes;
@@ -90,7 +90,7 @@ CameraLens randomLens(IndependentDice& dice) {
 }
 
 void testRandomLenses() {
-    test("camera lens: with any lens that is accepted, each place in the picture has one direction and that one leads back", [] {
+    test("wrist camera: with any lens that is accepted, each place in the picture has one direction and that one leads back", [] {
         IndependentDice dice(20);
         const int kLensesTried = 600, kPlaces = 60;
         int accepted = 0;
@@ -122,7 +122,7 @@ void testRandomLenses() {
 }
 
 void testRefusedLenses() {
-    test("camera lens: one that cannot make a whole picture is refused", [] {
+    test("wrist camera: one that cannot make a whole picture is refused", [] {
         for (const CameraLens& lens : kLenses) CHECK_MSG(problemWith(lens).empty(), problemWith(lens));
         const auto refused = [](const char* what, const auto& change) {
             CameraLens lens = kLenses[0];
@@ -159,7 +159,7 @@ Dark middleOfDark(const Picture& picture) {
 }
 
 void testBothEngines() {
-    test("camera lens: the processor and the chip draw a dot where the lens puts it", [] {
+    test("wrist camera: the processor and the chip draw a dot where the lens puts it", [] {
         Settings settings = fewThreads();
         settings.samplesPerPixel = 64;
         settings.skipsNoiseFilter = true;

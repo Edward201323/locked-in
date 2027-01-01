@@ -649,8 +649,7 @@ void RunningWindow::renderPicture(Frame& frame, const Viewpoint& from, const Sce
     tracedViews_.noteRequest(frame.renderProgress, from, armOnScreen_.pose, hasGridOnFirstTable(layout_),
                              lightRigIndex_, width, height);
     stats_.pictureDrawn(frame.renderProgress);
-    const bool showsLensBefore = frame.renderProgress && frame.renderProgress->showsLensBefore;
-    if (captures_.pictureRequest == PictureRequest::ViewOnly && !showsLensBefore) takePictureOfView(frame, scene, place);
+    if (captures_.pictureRequest == PictureRequest::ViewOnly) takePictureOfView(frame, scene, place);
     captures_.saveDrawnPictures(frame.start, toast_);
     worldPlayer_.addToFilm(renderer_, captures_, view.width, view.height, toast_);
     if (isPictureNew) drawPartToPlace(frame, scene);
@@ -658,7 +657,9 @@ void RunningWindow::renderPicture(Frame& frame, const Viewpoint& from, const Sce
 
 void RunningWindow::takePictureOfView(const Frame& frame, const SceneView& scene, const PixelRect& place) {
     if (captures_.lens == Lens::Sharp || !whyPictureStaysSharp(sceneControls_).empty()) {
-        captures_.savePicture(renderer_, place, frame.start, toast_);
+        const Progress* const progress = frame.renderProgress;
+        const PixelRect shown = progress && progress->placeOfPictureBefore ? *progress->placeOfPictureBefore : place;
+        captures_.savePicture(renderer_, shown, frame.start, toast_);
     } else {
         captures_.drawPictureThroughLens(sceneControls_, scene, drawItems_, place.width, place.height, frame.start, toast_);
     }

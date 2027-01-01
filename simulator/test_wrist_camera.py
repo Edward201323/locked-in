@@ -20,7 +20,7 @@ from simulator_run import HERE, chosen_scenarios, free_port, make_folder, run_in
 from test_arms import ONE, TWO, make_world
 from test_lens import TIP, every_order_of_three
 from test_play_loose import FOLDED_JOINTS, robot_xml
-from test_traced import WAIT_UNTIL_TRACED, environment_variables
+from test_traced import WAIT_UNTIL_TRACED
 
 OWN_CAMERAS = HERE / "wrist_cameras"
 EXAMPLE_FILE = OWN_CAMERAS / "innomaker-u20cam-1080p-s1.xml"
@@ -260,11 +260,10 @@ def points_before_the_picture_is_finished(check, root, port):
     for camera in CAMERAS_IN_THE_CLEAR:
         folder, before, places = world_with_points(root, "early" + camera.name.replace(" ", ""), port, camera)
         check.ran_clean(before)
-        with environment_variables(SO101_FAIL_METAL="r1+"):
-            run = simulate(folder, port, [
-                *open_and_wait("points"), "untick Physics", POSE, "key 5", "wait 1.5", "state early", *SAVE_PICTURE,
-                "quit",
-            ], ["--style", "traced", "--size", 1800, 1000, *start_with(camera, folder)])
+        run = simulate(folder, port, [
+            *open_and_wait("points"), "untick Physics", POSE, "key 5", "wait 1.5", "state early", *SAVE_PICTURE,
+            "quit",
+        ], ["--style", "traced", "--size", 1800, 1000, *start_with(camera, folder)], environment=dict(SO101_FAIL_METAL="r1+"))
         check.ran_clean(run)
         state = run["early"]
         check.equal(f"{camera.name}: this is no finished picture", state["traced"], "refining")
@@ -343,7 +342,7 @@ def the_ball_of_the_gripper(check, root, port):
 
 
 PLAIN = "Plain view"
-TWIN = Camera("Same picture, other lens", "pinhole", EXAMPLE.size, (1000.0, 1000.0), (900.0, 560.0), (-0.1, 0.01, 0.0, 0.0), EXAMPLE.place)
+TWIN = Camera("Same picture, other lens", "pinhole", EXAMPLE.size, (1000.0, EXAMPLE.focal[1]), (900.0, 560.0), (-0.1, 0.01, 0.0, 0.0), EXAMPLE.place)
 SIZES = ((1000, 640), (900, 760))
 ORDERS = 20
 
@@ -419,17 +418,17 @@ def two_arms_leave_no_trail(check, root, port):
     block = part_xml("block", "box", (0.05, 0.05, 0.05), (0.2, 0.0, 0.03), anchored=True)
     folder = make_world(root, "two-arms", {ONE: ("",), TWO: ("",)}, things=[block])
     EXAMPLE.write(folder / "cameras")
-    with environment_variables(SO101_FAIL_METAL="r1+"):
-        run = simulate(folder, port, [
-            *open_and_wait("arms"), "untick Physics", f"click-on {ONE}", "key 5", "wait 2", "state one", *SAVE_PICTURE,
-            "key 5", "wait 0.05", "key p", "wait 2", "state two", *SAVE_PICTURE,
-            "key 5", "wait 0.05", "key p", "wait 2", *SAVE_PICTURE, "key 1", WAIT_FOR_CAMERA, "wait 0.5", "key 5", "wait 0.05",
-            "key p", "wait 2", "click-on View", "wait 0.2", *pick_camera(PLAIN), "wait 2", *SAVE_PICTURE,
-            *pick_camera(EXAMPLE.name)[:-1], "key p", "wait 2", "quit",
-        ], ["--style", "traced", "--size", 1280, 800, *start_with(EXAMPLE, folder)])
+    run = simulate(folder, port, [
+        *open_and_wait("arms"), "untick Physics", f"click-on {ONE}", "key 5", "wait 2", "state one", *SAVE_PICTURE,
+        "key 5", "wait 0.05", "key p", "wait 2", "state two", *SAVE_PICTURE,
+        "key 5", "wait 0.05", "key p", "wait 2", *SAVE_PICTURE, "key 1", WAIT_FOR_CAMERA, "wait 0.5", "key 5", "wait 0.05",
+        "key p", "wait 2", "click-on View", "wait 0.2", *pick_camera(PLAIN), "wait 2", *SAVE_PICTURE,
+        *pick_camera(EXAMPLE.name)[:-1], "key p", "wait 2", "quit",
+    ], ["--style", "traced", "--size", 1280, 800, *start_with(EXAMPLE, folder)], environment=dict(SO101_FAIL_METAL="r1+"))
     check.ran_clean(run)
     blurred = [cv2.GaussianBlur(cv2.imread(str(path)).astype(float), (0, 0), 4) for path in saved_pictures(folder)]
     check.equal("all pictures were saved", len(blurred), 8)
+    check.equal("they are traced, and no finished ones", run["two"]["traced"], "refining")
     one, two_at_once, two, one_at_once, one_again, one_from_home, _, one_after_plain = blurred
     apart = lambda a, b: float(np.percentile(np.abs(a - b).max(axis=2), 99))
     check("the two arms see different things", apart(one, two) > 40, apart(one, two))
@@ -446,9 +445,10 @@ def films_show_no_mix_of_two_arms(check, root, port):
     EXAMPLE.write(folder / "cameras")
     run = simulate(folder, port, [
         *open_and_wait("arms"), "untick Physics", f"click-on {ONE}", "key 5", "wait 2",
-        "key v", "wait 0.8", "key 5", "wait 1", "key v", "wait 1", "quit",
+        "key v", "wait 0.8", "key 5", "wait 1", "key v", "wait 1", "state filmed", "quit",
     ], ["--style", "traced", "--size", 1280, 800, *start_with(EXAMPLE, folder)])
     check.ran_clean(run)
+    check.equal("it was filmed in Traced", run["filmed"]["traced"], "done")
     film = cv2.VideoCapture(str(next((folder / "videos").glob("*.mp4"))))
     frames = []
     while (read := film.read())[0]: frames.append(cv2.GaussianBlur(read[1][170:630, :840].astype(float), (0, 0), 3))
@@ -458,32 +458,33 @@ def films_show_no_mix_of_two_arms(check, root, port):
     check("each of its pictures is of one of them", max(nearest) < 16, max(nearest))
 
 
-def picture_wanted_before_the_lens_is_ready(check, root, port):
+def pictures_taken_before_the_lens_is_ready(check, root, port):
     folder = make_folder(root, "at-once", {})
     EXAMPLE.write(folder / "cameras")
-    with environment_variables(SO101_SLOW_BENT_METAL="1.5"):
-        run = simulate(folder, port, [
-            "untick Physics", "key 5", WAIT_FOR_CAMERA, "click-on View", "wait 0.2", WAIT_UNTIL_TRACED, *pick_camera(EXAMPLE.name)[:-1],
-            "key p", "wait 4", WAIT_UNTIL_TRACED, "state later", *SAVE_PICTURE, "quit",
-        ], ["--style", "traced", "--size", 1280, 800, "--trace-samples", 16, "--wrist-cameras", folder / "cameras"])
+    run = simulate(folder, port, [
+        "untick Physics", "key 5", WAIT_FOR_CAMERA, "click-on View", "wait 0.2", WAIT_UNTIL_TRACED, *SAVE_PICTURE,
+        *pick_camera(EXAMPLE.name)[:-1], "key p", "wait 0.1", "key p", "wait 4", WAIT_UNTIL_TRACED, *SAVE_PICTURE, "quit",
+    ], ["--style", "traced", "--size", 1280, 800, "--trace-samples", 16, "--wrist-cameras", folder / "cameras"], environment=dict(SO101_SLOW_BENT_METAL="1.5"))
     check.ran_clean(run)
-    at_once, later = (cv2.GaussianBlur(cv2.imread(str(path)).astype(float), (0, 0), 4) for path in saved_pictures(folder))
-    check.equal("it has the shape of the sensor", at_once.shape, later.shape)
-    apart = np.percentile(np.abs(at_once - later).max(axis=2), 99)
-    check("it is the view through the lens that was picked, not the one before", apart < 12, apart)
+    pictures = [cv2.imread(str(path)) for path in saved_pictures(folder)]
+    check.equal("each press saves a picture", len(pictures), 4)
+    before, *at_once, later = pictures
+    for picture in at_once:
+        check("while the old view is still on screen, P saves it whole", np.array_equal(picture, before), (picture.shape, before.shape))
+    check.near("later it has the sensor's shape", later.shape[1] / later.shape[0], 1920 / 1080, 0.01)
 
 
 def other_views_go_on_without_the_lens(check, root, port):
     folder = make_folder(root, "no-bent-shaders", {})
     EXAMPLE.write(folder / "cameras")
-    with environment_variables(SO101_NO_BENT_METAL="1"):
-        run = simulate(folder, port, [
-            "untick Physics", "click-on View", "wait 0.2", WAIT_UNTIL_TRACED, "state home", "key 5", WAIT_FOR_CAMERA,
-            "wait-for traced failed 20", "state wrist", *SAVE_PICTURE, "click-on Style: Studio", "wait 0.4", *SAVE_PICTURE,
-            "click-on Style: Traced", "key 1", WAIT_FOR_CAMERA, WAIT_UNTIL_TRACED, "state home_again", *pick_camera(PLAIN), "key 5",
-            WAIT_FOR_CAMERA, WAIT_UNTIL_TRACED, "state plain", "quit",
-        ], ["--style", "traced", "--size", 1280, 800, "--trace-samples", 16, *start_with(EXAMPLE, folder)])
+    run = simulate(folder, port, [
+        "untick Physics", "click-on View", "wait 0.2", WAIT_UNTIL_TRACED, "state home", "key 5", WAIT_FOR_CAMERA,
+        "wait-for traced failed 20", "state wrist", *SAVE_PICTURE, "state saved", "click-on Style: Studio", "wait 0.4", *SAVE_PICTURE,
+        "click-on Style: Traced", "key 1", WAIT_FOR_CAMERA, WAIT_UNTIL_TRACED, "state home_again", *pick_camera(PLAIN), "key 5",
+        WAIT_FOR_CAMERA, WAIT_UNTIL_TRACED, "state plain", "quit",
+    ], ["--style", "traced", "--size", 1280, 800, "--trace-samples", 16, *start_with(EXAMPLE, folder)], environment=dict(SO101_NO_BENT_METAL="1"))
     check.ran_clean(run)
+    check("the picture is saved before the style is changed", run["saved"]["toast"].startswith("Saved screenshots/"), run["saved"]["toast"])
     instead, studio = (cv2.imread(str(path)).astype(int) for path in saved_pictures(folder))
     check.equal("the picture in Studio's look takes its place", np.abs(instead - studio).max(), 0)
     check.equal("home and the plain view are traced as before", (run["home_again"]["traced"], run["plain"]["traced"]), ("done", "done"))
@@ -518,6 +519,9 @@ def files_and_what_is_said(check, root, port):
         "a comma in a number": good.replace('k1="-0.132518"', 'k1="-0,132518"'), "a unit": good.replace('z="0.01"', 'z="10mm"'),
         "a misspelled attribute": good.replace('example="yes"', 'example="yes" nmae="x"'),
         "an element that is not known": good.replace("<picture ", "<blur/><picture "),
+        "only a space for a number": good.replace('k1="-0.132518"', 'k1=" "'),
+        "something in the lens": good.replace('k4="0.0"/>', 'k4="0.0"><blur/></lens>'),
+        "a note with a name": good.replace("<note>", '<note by="me">'),
         "two lenses": good.replace("<place ", '<lens model="pinhole" fx="999" fy="999" cx="900" cy="500"/><place '),
         "a picture of no size": re.sub(r'width="[^"]+"', 'width="0"', good), "cut off": good[:200],
         "another model": good.replace('"fisheye"', '"mirror"'), "a lens that folds back": good.replace('k1="-0.132518"', 'k1="-0.9"'),
@@ -538,14 +542,12 @@ def files_and_what_is_said(check, root, port):
     check("a name that no file has is an error that lists the names", unknown.code == 1 and EXAMPLE.name in unknown.err, unknown.err)
 
 
-TOGETHER = [
-    in_any_order, points_of_the_example, points_of_a_lens_off_centre, points_of_a_barrel, points_from_an_arm_that_stands_loose,
-    the_ball_of_the_gripper, films_show_no_mix_of_two_arms, files_and_what_is_said, picture_wanted_before_the_lens_is_ready,
+SCENARIOS = [
+    in_any_order, points_of_the_example, points_of_a_lens_off_centre, points_of_a_barrel, points_before_the_picture_is_finished,
+    points_from_an_arm_that_stands_loose, the_ball_of_the_gripper, two_arms_leave_no_trail, films_show_no_mix_of_two_arms,
+    files_and_what_is_said, pictures_taken_before_the_lens_is_ready, other_views_go_on_without_the_lens,
 ]
-ALONE_AS_THE_CHIP_FAILS = [points_before_the_picture_is_finished, two_arms_leave_no_trail, other_views_go_on_without_the_lens]
-SCENARIOS = [*TOGETHER, *ALONE_AS_THE_CHIP_FAILS]
 
 
 if __name__ == "__main__":
-    chosen = chosen_scenarios(SCENARIOS)
-    sys.exit(run_in_turns([[s for s in chosen if s in turn] for turn in (TOGETHER, ALONE_AS_THE_CHIP_FAILS)], "wrist-camera"))
+    sys.exit(run_in_turns([chosen_scenarios(SCENARIOS)], "wrist-camera"))
