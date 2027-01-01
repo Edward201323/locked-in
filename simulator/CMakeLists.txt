@@ -145,6 +145,7 @@ add_executable(simulator
   src/app/world_list.cpp
   src/app/world_page.cpp
   src/arm_body.cpp
+  src/arm_cables.cpp
   src/camera.cpp
   src/icons.cpp
   src/ik.cpp
@@ -221,6 +222,7 @@ add_executable(simulator_tests
   tests/scene_physics_tests.cpp
   tests/loose_scene_tests.cpp
   tests/arm_jobs_tests.cpp
+  tests/cable_tests.cpp
   tests/grab_tests.cpp
   tests/control_part_tests.cpp
   tests/openable_part_tests.cpp
@@ -247,6 +249,7 @@ add_executable(simulator_tests
   src/app/scene_list.cpp
   src/app/scene_physics.cpp
   src/arm_body.cpp
+  src/arm_cables.cpp
   src/camera.cpp
   src/ik.cpp
   src/jointmap.cpp
@@ -403,6 +406,7 @@ target_compile_options(physics_film PRIVATE -Wall -Wextra)
 add_executable(moving_pictures EXCLUDE_FROM_ALL
   tools/moving_pictures.cpp
   src/app/arm_model.cpp
+  src/arm_cables.cpp
   src/jointmap.cpp
   src/kinematics.cpp
   src/mesh_list.cpp

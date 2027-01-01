@@ -338,6 +338,7 @@ std::string constantsSharedWithShaders() {
            glslConstant("kOak", static_cast<int>(Pattern::Oak)) +
            glslConstant("kPrintLines", static_cast<int>(Pattern::PrintLines)) +
            glslConstant("kLinoleum", static_cast<int>(Pattern::Linoleum)) +
+           glslConstant("kCable", static_cast<int>(Pattern::Cable)) +
            glslConstant("kNoGrid", static_cast<int>(GridLines::On::Nothing)) +
            glslConstant("kGridOnTop", static_cast<int>(GridLines::On::Top)) +
            glslConstant("kBrushed", static_cast<int>(Pattern::Brushed)) +

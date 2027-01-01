@@ -42,6 +42,7 @@ SUITES = [
     ("placing", [[PYTHON, str(SIM / "test_placing.py")]]),
     ("desk lamp", [[PYTHON, str(SIM / "test_lamp.py")]]),
     ("grid", [[PYTHON, str(SIM / "test_grid.py")]]),
+    ("cables", [[PYTHON, str(SIM / "test_cables.py")]]),
     ("several arms", [[PYTHON, str(SIM / "test_arms.py")]]),
     ("grab", [[PYTHON, str(SIM / "test_grab.py")]]),
     ("recordings", [[PYTHON, str(SIM / "test_recordings.py")]]),
