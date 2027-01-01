@@ -77,7 +77,7 @@ def check_it_was_carried(bus, what):
 
 
 def check_it_presses_gently(bus, what):
-    assert bus.longest_pressed_hard <= 0.5, f"{what}: the jaw pressed with more than half its strength for {bus.longest_pressed_hard:.1f} s"
+    assert bus.longest_pressed_hard <= 0.3, f"{what}: the jaw pressed with more than half its strength for {bus.longest_pressed_hard:.1f} s"
 
 
 def check_it_stopped(bus, joints, what, before):
@@ -165,12 +165,11 @@ def stop_when_the_jaw_is_jammed():
         thing = box(trouble=is_forced_open, trouble_from=2.9, forced_degrees=6, noise_ticks=noise)
         check_it_stopped(way(carry(2130), 1.5, thing), [JAW], f"{way.__name__}, a jaw forced open by 6 degrees just after it shut", 5)
 
-    hardly_told_to_shut = BOX_30_MM - round(4.5 * TICKS_PER_DEGREE)
-    told_more_later = [[*PLACE_A, OPEN], *[[*PLACE_A, hardly_told_to_shut]] * 2, *carry()[2:]]
-    for way, noise in itertools.product(WAYS, (0, 1)):
-        thing = box(trouble=is_forced_open, trouble_from=CARRIED_FROM + 1, forced_degrees=3.75, noise_ticks=noise)
-        bus = way(told_more_later, bus_kind=thing)
-        check_it_stopped(bus, [JAW], f"{way.__name__}, a jaw forced open before it is told to press, {noise} ticks of noise", PUT_DOWN_AT - 1)
+    for way, (told_to_press, degrees), noise in itertools.product(WAYS, ((4.5, 3.75), (4, 2.5)), range(3)):
+        hardly_shut = [*PLACE_A, BOX_30_MM - round(told_to_press * TICKS_PER_DEGREE)]
+        thing = box(trouble=is_forced_open, trouble_from=CARRIED_FROM + 1, forced_degrees=degrees, noise_ticks=noise)
+        bus = way([[*PLACE_A, OPEN], hardly_shut, hardly_shut, *carry()[2:]], bus_kind=thing)
+        check_it_stopped(bus, [JAW], f"{way.__name__}, a jaw forced open by {degrees} degrees before it is told to press, {noise} ticks of noise", PUT_DOWN_AT - 1)
 
     def lags_and_is_forced_open(bus, was_at):
         bus.position[JAW] = max(bus.position[JAW], was_at[JAW] - 28 * TICKS_PER_DEGREE * bus.seconds_passed)
@@ -204,6 +203,14 @@ def stop_when_the_jaw_crawls():
 
         bus = play(carry(), bus_kind=box(trouble=crawls, trouble_from=2.9))
         check_it_stopped(bus, [JAW], f"a jaw that shuts at {speed} degrees per second", CARRIED_FROM)
+
+    def crawls_then_jams(bus, was_at):
+        speed = 4.5 if bus.clock.t <= 4.3 else 0
+        bus.position[JAW] = max(bus.position[JAW], was_at[JAW] - speed * TICKS_PER_DEGREE * bus.seconds_passed)
+
+    for noise in range(3):
+        bus = play(carry(), bus_kind=box(trouble=crawls_then_jams, trouble_from=3, noise_ticks=noise))
+        check_it_stopped(bus, [JAW], f"a jaw that crawls, then jams, {noise} ticks of noise", CARRIED_FROM)
 
     def sticks_and_slips(bus, was_at):
         speed = 40 if (bus.clock.t - bus.trouble_from) % 0.8 < 0.1 else 0
