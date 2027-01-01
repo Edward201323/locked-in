@@ -71,6 +71,7 @@ void everyMoveWorksWhenNothingIsWrong(Checks& checks, const std::vector<Planned>
         if (one.move.what != What::Push) continue;
         checks.hold(one.right.firstTouchSeconds.value_or(0) >= one.move.beginsAtSeconds, one.move.name + ": the hand first touches the block when the push has begun");
     }
+    checks.hold(worked["stack"].second == 4, "four stacks are tried");
     for (const auto& [move, count] : worked) checks.hold(meant.count(move) == 1, move + ": it is known how many things it should work with");
 }
 

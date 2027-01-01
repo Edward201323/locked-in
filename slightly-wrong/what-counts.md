@@ -35,7 +35,7 @@ Written before the first run. A limit marked "tests" is the one the project's ow
 - No limit changed.
 - A recorded move is now sampled where the program samples it. Before, it was played one physics step (1/240 s) late.
 - A plan counts as put back only if Grab still held the thing before putting it down and finished putting it down.
-- Letting go now goes through the same steps of Grab as "Let go" and Enter in the program: it looks for the place right below and puts the thing down there. The program also gives up when the thing has slipped by 5 mm in the hand before Enter; this does not look for that.
+- Letting go now goes through the same steps of Grab as "Let go" and Enter in the program: it looks for the place right below and puts the thing down there. The program also gives up when the thing has slipped by more than 5 mm or turned in the hand before Enter; this does not look for that.
 - The arm is led as the program leads it when it plays a recording: told anew at each step, so it goes straight between the samples.
 - The size of the error of the joint zeros is the one that belongs to the zeros in `joint_map.txt` now. The one from before serves only to compare with the known grab numbers.
 - Known and left: "blue block on the orange block" fails when nothing is wrong, and that is this program's doing. The orange block then stands inside the bin, on its floor, and the fingers knock it on their way over it. It is named among what was tried, and no share counts it.
