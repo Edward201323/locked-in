@@ -219,7 +219,7 @@ void testComingToRest(const SceneLayout& layout) {
 }
 
 void testTimeSpeedPauseStepAndReset(const SceneLayout& layout) {
-    test("scene physics: half the time speed is half as far, and pausing holds everything and the clock");
+    test("scene physics: half the time speed is half as far, and pausing holds everything and the clock, while the one for what a hand moves goes on");
     ScenePhysics slow;
     slow.timeSpeed = 0.5;
     slow.play(layout);
@@ -235,6 +235,9 @@ void testTimeSpeedPauseStepAndReset(const SceneLayout& layout) {
     const double clock = slow.seconds();
     slow.letTimePass(1);
     CHECK(slow.isOn() && !slow.isPlaying() && slow.seconds() == clock);
+    const double worldClock = slow.worldSeconds();
+    slow.letTimePass(0.05);
+    CHECK_NEAR(slow.worldSeconds() - worldClock, 0.05, 1e-9);
     for (const auto& [id, place] : slow.moved()) CHECK(isSamePlace(place, paused.at(id)));
 
     test("scene physics: a step goes on by 1/60 s and stays there, also from standstill");

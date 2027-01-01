@@ -110,23 +110,23 @@ bool readBlur(const tinyxml2::XMLElement& root, CameraBlur& blur, std::string& e
                          {{"f_number", &fNumber}, {"focal_length_mm", &focalMillimetres}, {"sharp_at_metres", &blur.sharpAtMetres}}, {}, error)) {
             return false;
         }
-        const double kWidestMillimetres = 50, kNearestFocusMetres = 0.01;
+        const double kWidestMillimetres = 50, kNearestFocusMetres = 0.01, kFarthestFocusMetres = 1000;
         const double acrossMillimetres = focalMillimetres / fNumber;
         if (!(fNumber > 0 && focalMillimetres > 0 && acrossMillimetres <= kWidestMillimetres)) {
             error = "f_number and focal_length_mm must be above 0, for an opening of at most 50 mm";
             return false;
         }
-        if (!(blur.sharpAtMetres >= kNearestFocusMetres)) {
-            error = "sharp_at_metres must be at least 0.01";
+        if (!(blur.sharpAtMetres >= kNearestFocusMetres && blur.sharpAtMetres <= kFarthestFocusMetres)) {
+            error = "sharp_at_metres must be from 0.01 to 1000";
             return false;
         }
         blur.apertureRadiusMetres = acrossMillimetres / 2 / 1000;
     }
     if (const tinyxml2::XMLElement* const shutter = root.FirstChildElement("shutter")) {
         if (!readNumbers(shutter, "shutter", {{"open_seconds", &blur.shutterSeconds}}, {}, error)) return false;
-        const double kLongestSeconds = 1;
-        if (blur.shutterSeconds > 0 && blur.shutterSeconds <= kLongestSeconds) return true;
-        error = "open_seconds must be above 0 and at most 1";
+        const double kShortestSeconds = 1e-6, kLongestSeconds = 1;
+        if (blur.shutterSeconds >= kShortestSeconds && blur.shutterSeconds <= kLongestSeconds) return true;
+        error = "open_seconds must be from 0.000001 to 1";
         return false;
     }
     return true;

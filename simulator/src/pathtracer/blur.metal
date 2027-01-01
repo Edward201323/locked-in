@@ -131,26 +131,30 @@ kernel void previewBlur(uint2 at [[thread_position_in_grid]],
     const Spread own = {max(discRadius(view, ownLight.w), leastRadius), lens.slopesPerPixel * smears.read(at).xy};
 
     const float widestPixels = 2.0f * around.radius / lens.slopesAcrossPixel + sqrt(longest);
-    const uint looks = 2u * uint(clamp(0.75f * widestPixels, 12.0f, 28.0f));
+    const Spread kinds[3] = {own, {around.radius, float2(0.0f)}, around};
+    const uint looksPerKind = uint(clamp(0.5f * widestPixels, 14.0f, 22.0f)), looks = 3u * looksPerKind;
     const float shuffled = saturate(widestPixels / float(looks) - 1.0f);
-    const float noise = 0.5f + shuffled * (fract(52.9829189f * fract(dot(float2(at), float2(0.06711056f, 0.00583715f)))) - 0.5f);
-    const float turned = shuffled * fract(52.9829189f * fract(dot(float2(at.yx) + 47.0f, float2(0.06711056f, 0.00583715f))));
+    const float noise = fract(52.9829189f * fract(dot(float2(at), float2(0.06711056f, 0.00583715f))));
+    const float otherNoise = fract(52.9829189f * fract(dot(float2(at.yx) + 47.0f, float2(0.06711056f, 0.00583715f))));
     float4 before = float4(0.0f), beside = float4(0.0f), behind = float4(0.0f);
     float behindShare = 0.0f;
     for (uint i = 0; i < looks; ++i) {
-        const Spread lookedOver = i % 2u == 0u ? own : around;
-        const float number = float(i), evenly = (number + noise) / float(looks);
+        const Spread lookedOver = kinds[i % 3u];
         const bool isLong = length(lookedOver.smear) > lookedOver.radius;
+        const float number = float(i / 3u), ofKind = float(i % 3u) / 3.0f;
+        const float evenly = (number + 0.5f + shuffled * (noise - 0.5f)) / float(looksPerKind);
+        const float turned = ofKind + shuffled * otherNoise;
         const float3 random = isLong ? float3(fract(number * 0.75487767f + turned), fract(number * 0.56984029f + turned), evenly)
                                      : float3(evenly, fract(number * 0.61803399f + turned), fract(number * 0.75487767f + turned));
         const float2 offset = placeInSpread(lookedOver, random);
         const int2 pixel = clamp(int2(floor(float2(at) + 0.5f + lens.pixelsPerSlope * offset)), int2(0), int2(preview.printSize) - 1);
         const float4 light = lightAndInverseDepth.read(uint2(pixel));
         const Spread there = {max(discRadius(view, light.w), leastRadius), lens.slopesPerPixel * smears.read(uint2(pixel)).xy};
-        const float lookedHere = 0.5f * (shareLandingAt(offset, own) + shareLandingAt(offset, around));
+        const float fromOwn = shareLandingAt(offset, own);
+        const float lookedHere = (fromOwn + shareLandingAt(offset, kinds[1]) + shareLandingAt(offset, around)) / 3.0f;
         if (lookedHere <= 0.0f) continue;
         const float fromThere = shareLandingAt(offset, there) / lookedHere;
-        const float fromHere = shareLandingAt(offset, own) / lookedHere;
+        const float fromHere = fromOwn / lookedHere;
         const float nearer = light.w / ownLight.w;
         const float isBefore = smoothstep(1.03f, 1.1f, nearer), isBehind = smoothstep(1.03f, 1.1f, 1.0f / nearer);
         const float kFillsGaps = 0.01f;

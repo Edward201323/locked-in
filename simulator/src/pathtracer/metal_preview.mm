@@ -37,6 +37,8 @@ struct Programs {
     id<MTLComputePipelineState> reuseFineLamps, smoothFineLamps, addFineLamps, smoothSmallMetal, traceThinEdges;
     id<MTLComputePipelineState> averageNearCells, averageFarCells, develop;
     id<MTLComputePipelineState> prepareBlur, widestBlurInTile, blur;
+
+    void loadBlur(bool forBentView);
 };
 
 struct ReusableTextures {
@@ -236,7 +238,7 @@ std::shared_ptr<PreviewMemory> allocate(int maxPrintWidth, int maxPrintHeight) {
 }
 
 bool addBlurMemory(PreviewMemory& memory) {
-    if (memory.blur.light) return true;
+    if (memory.blur.smear && memory.blur.tiles && memory.blur.light) return true;
     Chip& chip = Chip::instance();
     const int width = memory.maxPrintWidth, height = memory.maxPrintHeight;
     memory.blur.smear = chip.newPrivateTexture(MTLPixelFormatRG16Float, width, height);
@@ -854,17 +856,22 @@ Programs loadPrograms(bool forBentView) {
     programs.averageNearCells = chip.program(@"previewAverageNearCells", forBentView);
     programs.averageFarCells = chip.program(@"averageFarCells", forBentView);
     programs.develop = chip.program(@"previewDevelop", forBentView);
-    programs.prepareBlur = chip.program(@"previewPrepareBlur", forBentView);
-    programs.widestBlurInTile = chip.program(@"previewWidestBlurInTile", forBentView);
-    programs.blur = chip.program(@"previewBlur", forBentView);
     return programs;
+}
+
+void Programs::loadBlur(bool forBentView) {
+    if (prepareBlur && widestBlurInTile && blur) return;
+    Chip& chip = Chip::instance();
+    prepareBlur = chip.program(@"previewPrepareBlur", forBentView);
+    widestBlurInTile = chip.program(@"previewWidestBlurInTile", forBentView);
+    blur = chip.program(@"previewBlur", forBentView);
 }
 
 }
 
 struct MetalPreview::Implementation {
     std::optional<Programs> straight, bent;
-    PreviewSize size;
+    PreviewSize sizeWhenSharp, sizeWhenBlurred;
     RenderedPicture last;
     MotionScaler scaler;
     bool isTooSmallToEnlargeUntilStill = false;
@@ -872,15 +879,17 @@ struct MetalPreview::Implementation {
     double tracedSamples = 0;
     std::string failure;
 
-    const Programs& programsFor(bool bentView);
+    const Programs& programsFor(bool bentView, bool withBlur);
+    PreviewSize& sizeFor(const View& view) { return blurs(view) ? sizeWhenBlurred : sizeWhenSharp; }
     std::shared_ptr<PreviewMemory> memoryFor(const View& view) const;
     Outcome attempt(const std::shared_ptr<const World>& world, const View& view, const Settings& settings,
                     double scale, PreviewKind kind, const std::atomic<bool>* stop);
 };
 
-const Programs& MetalPreview::Implementation::programsFor(bool bentView) {
+const Programs& MetalPreview::Implementation::programsFor(bool bentView, bool withBlur) {
     std::optional<Programs>& programs = bentView ? bent : straight;
     if (!programs) programs = loadPrograms(bentView);
+    if (withBlur) programs->loadBlur(bentView);
     return *programs;
 }
 
@@ -894,7 +903,7 @@ std::shared_ptr<PreviewMemory> MetalPreview::Implementation::memoryFor(const Vie
 Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>& world, const View& view,
                                               const Settings& settings, double scale, PreviewKind kind,
                                               const std::atomic<bool>* stop) {
-    const Programs& programs = programsFor(view.isBent);
+    const Programs& programs = programsFor(view.isBent, blurs(view));
     if (last.view.isBent != view.isBent) last = {};
     const double startedMs = nowMs();
     const std::shared_ptr<PreviewMemory> memory = memoryFor(view);
@@ -926,6 +935,7 @@ Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>
     if (things.buildCommands.status != MTLCommandBufferStatusCompleted) return Outcome::ChipFailed;
     if (outcome != Outcome::Rendered) return outcome;
 
+    PreviewSize& size = sizeFor(view);
     if (isMoving) size.learnCost(startedMs, 4.0 * passes.tracedWidth() * passes.tracedHeight());
     size.finished();
     std::swap(memory->reusableOfLastPicture, memory->reusableOfNextPicture);
@@ -943,7 +953,7 @@ Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>
 
 MetalPreview::MetalPreview() : implementation_(std::make_unique<Implementation>()) {
     @autoreleasepool {
-        implementation_->programsFor(false);
+        implementation_->programsFor(false, false);
     }
 }
 
@@ -954,7 +964,7 @@ bool MetalPreview::render(const std::shared_ptr<const World>& world, const View&
     @autoreleasepool {
         implementation_->failure.clear();
         const double viewPixels = static_cast<double>(view.width) * view.height;
-        PreviewSize& size = implementation_->size;
+        PreviewSize& size = implementation_->sizeFor(view);
         const simd::int2 printSize = maxPrintSize(view);
         const double smallestScale = isEnlargedToTwice(printSize.x, printSize.y) ? kSmallestScaleEnlargedToTwice : 0;
         const double affordableScale = kind == PreviewKind::WhileMoving

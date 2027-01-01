@@ -501,7 +501,7 @@ def files_and_what_is_said(check, root, port):
     EXAMPLE.write(folder / "cameras")
     shipped = simulate(folder, port, [
         "key 5", "wait 0.2", "click-on View", "wait 0.2", "state at_start", *pick_camera(EXAMPLE.name), "state picked",
-        *pick_camera(PLAIN), "state back", "quit",
+        *pick_camera(PLAIN), "state back", *pick_camera(EXAMPLE.name), "click-on Style: Traced", "wait 0.3", "state traced", "quit",
     ], ["--style", "studio"])
     check.ran_clean(shipped)
     at_start, picked, back = (shipped[name] for name in ("at_start", "picked", "back"))
@@ -513,7 +513,7 @@ def files_and_what_is_said(check, root, port):
         word in words_on_screen(picked) for word in ("Published", "Worked out", "Guessed")
     ), words_on_screen(picked))
     check("... and that Studio leaves its blur out", "blur shows only in Traced" in words_on_screen(picked)
-          and "blur shows only in Traced" not in words_on_screen(back), words_on_screen(picked))
+          and "blur shows only in Traced" not in words_on_screen(back) + words_on_screen(shipped["traced"]), words_on_screen(picked))
     check("... and in the view itself", "example camera" in picked["texts"] and "example camera" not in back["texts"])
     check.equal("the plain view comes back", numbers(back, "picture"), [0, 0, *view])
 
@@ -532,6 +532,8 @@ def files_and_what_is_said(check, root, port):
         "an aperture without its focal length": re.sub(r' focal_length_mm="[^"]+"', "", good),
         "an aperture of no size": re.sub(r'f_number="[^"]+"', 'f_number="0"', good),
         "sharp behind the lens": re.sub(r'sharp_at_metres="[^"]+"', 'sharp_at_metres="-1"', good),
+        "sharp beyond all numbers": re.sub(r'sharp_at_metres="[^"]+"', 'sharp_at_metres="1e100"', good),
+        "a shutter open for no time to speak of": re.sub(r'open_seconds="[^"]+"', 'open_seconds="1e-60"', good),
         "a shutter that never opens": re.sub(r'open_seconds="[^"]+"', 'open_seconds="0"', good),
         "a shutter in milliseconds": re.sub(r'open_seconds="[^"]+"', 'open_seconds="16.7"', good),
         "two shutters": good.replace("<shutter ", '<shutter open_seconds="0.01"/><shutter '),
@@ -597,11 +599,12 @@ def a_ball_out_of_focus_is_as_wide_as_the_file_says(check, root, port):
 
 
 HAND_OVER_TABLE = -30, 20, 80, 0, 0.5
+SWING_SECONDS = 1.5
 
 
 def swings(seconds: int) -> list:
     way = [(1, [-35, *HAND_OVER_TABLE])]
-    return [*way, *[(1.5, [35 if n % 2 == 0 else -35, *HAND_OVER_TABLE]) for n in range(round(seconds / 1.5))]]
+    return [*way, *[(SWING_SECONDS, [35 if n % 2 == 0 else -35, *HAND_OVER_TABLE]) for n in range(round(seconds / SWING_SECONDS))]]
 
 
 def at_even_speed(way: list) -> list:
@@ -650,10 +653,16 @@ def only_what_moves_smears_in_any_order(check, root, port):
     check.ran_clean(run)
     sharpness = [how_sharp(path) for path in saved_pictures(folder)]
     check.equal("there is a picture for each action", len(sharpness), len(taken))
-    smeared = [sharp for sharp, (plays, slow_shutter, wrist) in zip(sharpness, taken) if wrist and plays and slow_shutter]
-    clear = [sharp for sharp, (plays, slow_shutter, wrist) in zip(sharpness, taken) if wrist and not (plays and slow_shutter)]
-    check("both kinds were seen", min(len(smeared), len(clear)) > 2, (len(smeared), len(clear)))
-    check("with a slow shutter all smears while the arm moves, and only then", max(smeared) < 0.7 * min(clear), (max(smeared), min(clear)))
+
+    def turns_round(at: int) -> bool: return not 0.03 < number(run[str(at)], "jobs_at") % SWING_SECONDS < SWING_SECONDS - 0.1
+
+    seen = {(kind, smears): [] for kind in ("wrist", "home") for smears in (True, False)}
+    for n, (sharp, (plays, slow_shutter, wrist)) in enumerate(zip(sharpness, taken), 1):
+        if not (plays and turns_round(n)): seen["wrist" if wrist else "home", plays and slow_shutter].append(sharp)
+    smeared, clear = seen["wrist", True], seen["wrist", False]
+    check("all kinds were seen", min(map(len, seen.values())) > 1, seen)
+    check("with a slow shutter all smears while the arm moves, and only then", max(smeared) < 0.7 * min(clear), (smeared, clear))
+    check("the view from home stays as sharp", min(seen["home", True]) > 0.95 * min(seen["home", False]), seen)
 
 
 SCENARIOS = [

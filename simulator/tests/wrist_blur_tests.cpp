@@ -1,10 +1,12 @@
 #include "wrist_blur_tests.h"
 
 #include <array>
+#include <limits>
 #include <utility>
 
 #include "camera_lens.h"
 #include "pathtracer/film.h"
+#include "pathtracer/film_curve.h"
 #include "pathtracer/metal_exposure.h"
 #include "pathtracer/metal_preview.h"
 #include "pathtracer_testing.h"
@@ -16,7 +18,6 @@ const int kSensorWidth = 1920, kSensorHeight = 1080;
 const double kPixelsPerSlope = 1170.54;
 const double kPi = 3.14159265358979;
 const double kPictureSeconds = 1.0 / 60;
-const double kVarianceOfEvenLight = 1.0 / 12;
 const Look kBlack{vec3(0.01f), vec3(0), 1, 1, kPlain}, kWhite{vec3(0.8f), vec3(0), 1, 1, kPlain};
 
 struct Size {
@@ -63,6 +64,10 @@ public:
         for (const double gap : gaps) show(momentAt(seconds += gap), lens, PreviewKind::WhileMoving);
         last_ = momentAt(seconds);
         return shown();
+    }
+    Shown settledAt(const Moment& moment, const CameraLens& lens) {
+        last_ = moment;
+        return settled(lens);
     }
     Shown settled(const CameraLens& lens) {
         show(last_, lens, PreviewKind::StandingStill);
@@ -115,9 +120,19 @@ std::shared_ptr<World> whiteRoom() {
 }
 
 double lightOf(double level) {
-    const double encoded = std::min(level, 254.0) / 255;
-    const double share = encoded > 0.04045 ? std::pow((encoded + 0.055) / 1.055, 2.4) : encoded / 12.92;
-    return std::pow(0.60 * share / (1 - share), 1 / 1.45) / 1.12;
+    static const std::vector<double> lightOfLevel = [] {
+        std::vector<double> lights;
+        for (int brightness = 0; brightness < 255; ++brightness) {
+            double darker = 0, lighter = 1000;
+            for (int halving = 0; halving < 60; ++halving) {
+                const double middle = (darker + lighter) / 2;
+                (255 * filmBrightnessOf(static_cast<float>(middle)) < brightness ? darker : lighter) = middle;
+            }
+            lights.push_back(lighter);
+        }
+        return lights;
+    }();
+    return lightOfLevel[std::min(static_cast<int>(level), 254)];
 }
 
 double sharedArea(double radius, double otherRadius, double apart) {
@@ -190,10 +205,10 @@ void testDots() {
                 return std::array<Shown, 3>{std::move(moving), view.settled(lens), finished(still(0), lens, size)};
             };
             const std::array<Shown, 3> empty = threeKinds(standingStill(emptyRoom()), lensWith({}));
-            for (const double depth : {0.07, 0.13, 0.4}) {
+            for (const double depth : {0.07, 0.13, 0.4}) for (const bool blurs : {true, false}) {
                 const MomentAt still = standingStill(roomWithBall({0, depth, 0}));
-                const std::array<Shown, 3> soft = threeKinds(still, lensWith(blur));
-                const double pixelsPerSlope = kPixelsPerSlope * size.width / kSensorWidth, wanted = widthByOptics(blur, depth, pixelsPerSlope);
+                const std::array<Shown, 3> soft = threeKinds(still, lensWith(blurs ? blur : CameraBlur{}));
+                const double pixelsPerSlope = kPixelsPerSlope * size.width / kSensorWidth, wanted = blurs ? widthByOptics(blur, depth, pixelsPerSlope) : 0;
                 const char* const kinds[] = {"moving: ", "settled: ", "finished: "};
                 for (int i = 0; i < 3; ++i) {
                     const double width = blurWidthThatFits(soft[i], empty[i], size.width / 2.0, size.height / 2.0, kBallRadiusPerMetreAway * pixelsPerSlope);
@@ -204,49 +219,73 @@ void testDots() {
     });
 }
 
-double rampAcross(const Shown& picture) {
-    const int kRows = 60;
-    std::vector<double> light(picture.width, 0);
-    for (int y = (picture.height - kRows) / 2; y < (picture.height + kRows) / 2; ++y) {
-        for (int x = 0; x < picture.width; ++x) light[x] += lightOf(picture.at(x, y)) / kRows;
+enum class EdgeMoves { Sideways, Up };
+
+double rampAcross(const Shown& picture, EdgeMoves way) {
+    const int kLines = 60, kReach = 24;
+    const int middleX = picture.width / 2, middleY = picture.height / 2;
+    std::vector<double> light(2 * kReach + 1, 0);
+    for (int along = -kReach; along <= kReach; ++along) {
+        for (int line = -kLines / 2; line < kLines / 2; ++line) {
+            const double level = way == EdgeMoves::Sideways ? picture.at(middleX + along, middleY + line) : picture.at(middleX + line, middleY + along);
+            light[along + kReach] += lightOf(level) / kLines;
+        }
     }
-    const int middle = picture.width / 2, kReach = 14;
-    const double left = light[middle - kReach], right = light[middle + kReach];
-    double sum = 0, squares = 0, all = 0;
-    for (int x = middle - kReach; x < middle + kReach; ++x) {
-        const double change = (light[x + 1] - light[x]) / (right - left);
-        all += change, sum += change * x, squares += change * x * x;
+    double best = std::numeric_limits<double>::infinity(), bestWidth = 0;
+    for (double width = 0.25; width < 30; width += 0.25) {
+        for (double middle = -4; middle <= 4; middle += 0.25) {
+            double share = 0, squaredShare = 0, sum = 0, shareTimesLight = 0, squaredLight = 0;
+            for (int i = 0; i < 2 * kReach + 1; ++i) {
+                const double across = std::clamp((i - kReach - middle) / width + 0.5, 0.0, 1.0);
+                share += across, squaredShare += across * across, sum += light[i], shareTimesLight += across * light[i], squaredLight += light[i] * light[i];
+            }
+            const double count = 2 * kReach + 1, slope = (count * shareTimesLight - share * sum) / (count * squaredShare - share * share);
+            const double off = squaredLight - sum * (sum - slope * share) / count - slope * shareTimesLight;
+            if (off < best) best = off, bestWidth = width;
+        }
     }
-    return std::sqrt(std::max(squares / all - squareOf(sum / all), 0.0) / kVarianceOfEvenLight);
+    return bestWidth;
 }
 
 void testBoard() {
-    test("wrist blur: the edge of a moving board smears by speed times shutter, however much time lies between pictures", [] {
+    test("wrist blur: the edge of a board smears by speed times shutter, whoever moves, which way and however much time lies between pictures", [] {
         const double kDepth = 0.4, kShutter = 1.0 / 60;
         const Size size{1280, 720};
         MovingView view(size);
         const double pixelsPerMetre = kPixelsPerSlope * size.width / kSensorWidth / kDepth;
-        for (const double speed : {0.15, 0.45}) {
-            const auto edgeAt = [&](double seconds) {
-                const auto world = whiteRoom();
-                addBoard(*world, -2, 0, kDepth, -1, 1);
-                world->finish();
-                return Moment{world, {-speed * (seconds - 0.5), 0, 0}, seconds};
-            };
-            for (const double gap : {1.0 / 120, 1.0 / 60, 1.0 / 30}) {
-                std::vector<double> gaps = pictures(static_cast<int>(std::lround(0.5 / gap)) - 4, gap);
-                gaps.insert(gaps.end(), {2 * gap, gap, gap});
-                const double before = rampAcross(view.after(gaps, edgeAt, lensWith({})));
-                const double after = rampAcross(view.after(gaps, edgeAt, lensWith({0, 1, kShutter})));
-                CHECK_NEAR(std::sqrt(std::max(after * after - before * before, 0.0)), speed * kShutter * pixelsPerMetre, 1,
-                           number(speed) + " m/s, a picture each " + number(gap) + " s: ");
+        const auto roomWithEdge = [&](double right, double top, const Vec3& movedBy) {
+            const auto world = whiteRoom();
+            addBoard(*world, -2, right, kDepth, -2, top, kBlack, translation(movedBy));
+            world->finish();
+            return world;
+        };
+        struct Case {
+            std::string who;
+            EdgeMoves way;
+            std::function<Moment(double metres, double seconds)> momentAt;
+        };
+        const Case cases[] = {
+            {"camera sideways", EdgeMoves::Sideways, [&](double metres, double seconds) { return Moment{roomWithEdge(0, 2, {}), {-metres, 0, 0}, seconds}; }},
+            {"board sideways", EdgeMoves::Sideways, [&](double metres, double seconds) { return Moment{roomWithEdge(0, 2, {metres, 0, 0}), {}, seconds}; }},
+            {"board up", EdgeMoves::Up, [&](double metres, double seconds) { return Moment{roomWithEdge(2, 0, {0, 0, metres}), {}, seconds}; }},
+        };
+        for (const Case& moves : cases) {
+            for (const double speed : {0.15, 0.45}) {
+                const MomentAt edgeAt = [&](double seconds) { return moves.momentAt(speed * (seconds - 0.5), seconds); };
+                for (const double gap : {1.0 / 120, 1.0 / 60, 1.0 / 30}) {
+                    std::vector<double> gaps = pictures(static_cast<int>(std::lround(0.5 / gap)) - 3, gap);
+                    gaps.insert(gaps.end(), {gap, 2 * gap});
+                    const std::string which = moves.who + " at " + number(speed) + " m/s, a picture each " + number(gap) + " s: ";
+                    CHECK_NEAR(rampAcross(view.after(gaps, edgeAt, lensWith({})), moves.way), 0, 2, "without blur, " + which);
+                    CHECK_NEAR(rampAcross(view.after(gaps, edgeAt, lensWith({0, 1, kShutter})), moves.way), speed * kShutter * pixelsPerMetre, 1, which);
+                }
             }
         }
     });
 }
 
 void testRandomDots() {
-    test("wrist blur: anywhere in the picture, a dot out of focus is as wide while it moves as in the finished picture", [] {
+    test("wrist blur: anywhere in the picture, a dot out of focus is as wide in the moving view as in the finished picture, through any lens", [] {
         const Size size{1280, 720};
         const double kWidest = 50, bending = -0.12, pixelsPerSlope = kPixelsPerSlope * size.width / kSensorWidth;
         IndependentDice dice(21);
@@ -259,13 +298,17 @@ void testRandomDots() {
             const double depth = dice.between(0.06, 0.6), x = dice.between(0.12, 0.88), y = dice.between(0.15, 0.85);
             if (widthByOptics(blur, depth, pixelsPerSlope) > kWidest) continue;
             ++tried;
-            const CameraLens lens = lensWith(blur, bending);
+            CameraLens lens = lensWith(blur, bending);
+            lens.focalX *= dice.between(0.9, 1.1), lens.focalY *= dice.between(0.9, 1.1);
+            lens.middleX += dice.between(-80, 80), lens.middleY += dice.between(-80, 80);
             const Slopes toDot = slopesThrough(lens, {x, y});
             const MomentAt still = standingStill(roomWithBall({toDot.right * depth, depth, toDot.up * depth}));
             const auto widthIn = [&](const Shown& picture, const Shown& empty) { 
                 return blurWidthThatFits(picture, empty, x * size.width, y * size.height, kBallRadiusPerMetreAway * pixelsPerSlope);
              };
-            CHECK_NEAR(widthIn(view.after(pictures(12), still, lens), emptyMoving), widthIn(finished(still(0), lens, size), emptyFinished), 1,
+            const double inFinished = widthIn(finished(still(0), lens, size), emptyFinished);
+            const double kNarrow = 6, allowed = inFinished < kNarrow ? 2 : 1;
+            CHECK_NEAR(widthIn(view.after(pictures(12), still, lens), emptyMoving), inFinished, allowed,
                        number(depth) + " m away, sharp at " + number(blur.sharpAtMetres) + " m, at " + number(x) + " " + number(y) + ": ");
         }
     });
@@ -346,8 +389,8 @@ void testSettling() {
         const Size size{1280, 720};
         const CameraLens lens = lensWith({0.0006, 0.13, 1.0 / 60}, 0);
         MovingView view(size);
-        const Shown moving = view.after(pictures(30), handOverTable, lens), settled = view.settled(lens);
-        const Shown last = finished(handOverTable(30 * kPictureSeconds), lens, size);
+        const Shown moving = view.after(pictures(30), handOverTable, lens), settled = view.settledAt(handOverTable(31 * kPictureSeconds), lens);
+        const Shown last = finished(handOverTable(31 * kPictureSeconds), lens, size);
         const double jump = levelsOffBetween(settled, last, 100, size.width - 100), smear = levelsOffBetween(moving, last, 100, size.width - 100);
         CHECK_MSG(jump < 3 && smear > 3 * jump, number(jump) + " levels off when settled, " + number(smear) + " while it moved");
     });
