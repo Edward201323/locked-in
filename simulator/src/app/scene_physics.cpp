@@ -542,6 +542,7 @@ void ScenePhysics::noteWhatIsLed(int part, const std::vector<double>& lead) {
         leftByGrab_[part].lead = lead;
         return;
     }
+    if (jobs.isLedByRecording(part)) return;
     const auto left = leftByGrab_.find(part);
     if (left != leftByGrab_.end() && !areSameAngles(lead, left->second.lead) && !areSameAngles(lead, left->second.stands)) leftByGrab_.erase(left);
 }

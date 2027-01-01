@@ -1081,6 +1081,21 @@ void testWhoMovedTheArm() {
     }
     CHECK(makersOf(wasAside, [&] { letTimePass(wasAside.physics, 0.5); }) == Makers{"sliders"});
 
+    HeldByTheArm played(inFrontOfTheArm(usualThing(PartShape::Box, {0.03, 0.03, 0.03})));
+    played.physics.followerIsLedBy = MadeBy::Sliders;
+    const std::vector<double> before = *played.physics.armJoints();
+    const std::filesystem::path moves = std::filesystem::temp_directory_path() / ("so101-grab-moves-" + std::to_string(getpid()) + ".txt");
+    std::ofstream(moves) << "# so101-angles v1\n0 1000.0 0 0 0 0 0 0\n1 1000.5 0.5 0 0 0 0 0\n";
+    SceneLayout playing = played.layout;
+    playing.find(kArmId)->job = {ArmJob::Kind::Recording, "moves"};
+    played.physics.reset();
+    CHECK(played.physics.jobs.beginUnlessOn(playing, before, startScene().arm, [&](const std::string&) { return moves.string(); }).empty());
+    letTimePass(played.physics, 8);
+    CHECK(!played.physics.jobs.followerIsPlaying() && played.physics.jobs.followerIsLedByRecording());
+    played.physics.jobs.leadFrom(*played.layout.arm(), before);
+    CHECK(makersOf(played, [&] { letTimePass(played.physics, 0.5); }).count("grab"));
+    std::filesystem::remove(moves);
+
     for (int steps = 0; steps < 6; ++steps) {
         HeldByTheArm opening(inFrontOfTheArm(usualThing(PartShape::Box, {0.03, 0.03, 0.03})));
         CHECK(opening.isHeld && opening.physics.letGo(kArmId).empty());
