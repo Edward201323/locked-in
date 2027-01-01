@@ -46,6 +46,7 @@ enum BufferIndex {
     kViewBeforeBuffer,
     kPlacementsBeforeBuffer,
     kThingsBeforeBuffer,
+    kBlurBuffer = kSpacingBuffer,
 };
 
 enum RayTestBufferIndex { kRaysBuffer = 0, kRayAnswersBuffer = 1 };
@@ -91,6 +92,10 @@ enum TextureIndex {
     kReachTexture,
     kReachOutTexture,
     kReachBeforeTexture,
+    kBlurLightTexture,
+    kBlurSmearTexture,
+    kBlurTilesTexture,
+    kBlurTilesOutTexture,
 };
 
 struct Shot {
@@ -155,6 +160,12 @@ struct Preview {
     float2 jitter, jitterBefore;
     uint2 printSize;
     uint enlargedPixelsAcrossPrintPixel;
+};
+
+struct Blur {
+    uint2 tiles;
+    uint tilePixels;
+    float smearPerMotion;
 };
 
 #if defined(__METAL_VERSION__)
