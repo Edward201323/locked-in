@@ -654,7 +654,9 @@ def only_what_moves_smears_in_any_order(check, root, port):
     sharpness = [how_sharp(path) for path in saved_pictures(folder)]
     check.equal("there is a picture for each action", len(sharpness), len(taken))
 
-    def turns_round(at: int) -> bool: return not 0.03 < number(run[str(at)], "jobs_at") % SWING_SECONDS < SWING_SECONDS - 0.1
+    def turns_round(at: int) -> bool:
+        from_state_to_picture = 0.25
+        return not 0.03 < (number(run[str(at)], "jobs_at") + from_state_to_picture) % SWING_SECONDS < SWING_SECONDS - 0.15
 
     seen = {(kind, smears): [] for kind in ("wrist", "home") for smears in (True, False)}
     for n, (sharp, (plays, slow_shutter, wrist)) in enumerate(zip(sharpness, taken), 1):

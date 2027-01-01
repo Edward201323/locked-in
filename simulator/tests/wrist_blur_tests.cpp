@@ -384,14 +384,40 @@ void testFingers() {
     });
 }
 
+void testSharpAfterBlurred() {
+    test("wrist blur: a view without blur is as large as ever right after a blurred one that had too little time", [] {
+        const Size size{1280, 720};
+        const double kHardlyAnyMs = 0.01, kSomeMs = 6, kPlentyMs = 1000;
+        const auto widthOfSharp = [&](bool afterBlurred) {
+            MetalPreview preview;
+            double seconds = 0;
+            const auto show = [&](const CameraBlur& blur, double budgetMs, PreviewKind kind) {
+                const Moment moment = handOverTable(seconds += kPictureSeconds);
+                if (!preview.render(moment.world, viewOfMoment(moment, lensWith(blur), size), fewThreads(), budgetMs, kind, nullptr)) throw std::runtime_error(preview.failure());
+            };
+            show({}, kPlentyMs, PreviewKind::StandingStill);
+            std::this_thread::sleep_for(std::chrono::seconds(3));
+            for (int picture = 0; picture < 5; ++picture) show({afterBlurred ? 0.0006 : 0, 0.13, 0}, afterBlurred ? kHardlyAnyMs : kSomeMs, PreviewKind::WhileMoving);
+            const bool isSmall = preview.width() < size.width;
+            CHECK_MSG(isSmall == afterBlurred, "before that it was " + number(preview.width()) + " wide");
+            show({}, kSomeMs, PreviewKind::WhileMoving);
+            return preview.width();
+        };
+        const int usually = widthOfSharp(false), afterBlurred = widthOfSharp(true);
+        CHECK_MSG(usually == size.width && afterBlurred == size.width, number(afterBlurred) + " wide, usually " + number(usually));
+    });
+}
+
 void testSettling() {
     test("wrist blur: once all stands still, the quick picture shows no smear, just as the finished one", [] {
         const Size size{1280, 720};
         const CameraLens lens = lensWith({0.0006, 0.13, 1.0 / 60}, 0);
         MovingView view(size);
         const Shown moving = view.after(pictures(30), handOverTable, lens), settled = view.settledAt(handOverTable(31 * kPictureSeconds), lens);
-        const Shown last = finished(handOverTable(31 * kPictureSeconds), lens, size);
-        const double jump = levelsOffBetween(settled, last, 100, size.width - 100), smear = levelsOffBetween(moving, last, 100, size.width - 100);
+        const auto offFromFinished = [&](const Shown& shown, int picture) {
+            return levelsOffBetween(shown, finished(handOverTable(picture * kPictureSeconds), lens, size), 100, size.width - 100);
+        };
+        const double jump = offFromFinished(settled, 31), smear = offFromFinished(moving, 30);
         CHECK_MSG(jump < 3 && smear > 3 * jump, number(jump) + " levels off when settled, " + number(smear) + " while it moved");
     });
 }
@@ -404,4 +430,5 @@ void testWristBlur() {
     testRandomDots();
     testFingers();
     testSettling();
+    testSharpAfterBlurred();
 }

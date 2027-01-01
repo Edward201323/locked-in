@@ -38,6 +38,8 @@ struct Programs {
     id<MTLComputePipelineState> averageNearCells, averageFarCells, develop;
     id<MTLComputePipelineState> prepareBlur, widestBlurInTile, blur;
 
+    std::string whyNoBlur;
+
     void loadBlur(bool forBentView);
 };
 
@@ -860,11 +862,11 @@ Programs loadPrograms(bool forBentView) {
 }
 
 void Programs::loadBlur(bool forBentView) {
-    if (prepareBlur && widestBlurInTile && blur) return;
+    if (blur || !whyNoBlur.empty()) return;
     Chip& chip = Chip::instance();
-    prepareBlur = chip.program(@"previewPrepareBlur", forBentView);
-    widestBlurInTile = chip.program(@"previewWidestBlurInTile", forBentView);
-    blur = chip.program(@"previewBlur", forBentView);
+    prepareBlur = chip.program(@"previewPrepareBlur", forBentView, whyNoBlur);
+    widestBlurInTile = chip.program(@"previewWidestBlurInTile", forBentView, whyNoBlur);
+    blur = chip.program(@"previewBlur", forBentView, whyNoBlur);
 }
 
 }
@@ -907,7 +909,8 @@ Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>
     if (last.view.isBent != view.isBent) last = {};
     const double startedMs = nowMs();
     const std::shared_ptr<PreviewMemory> memory = memoryFor(view);
-    const std::string& whyUnavailable = Chip::instance().whyUnavailable(view.isBent);
+    const std::string& whyNoPicture = Chip::instance().whyUnavailable(view.isBent);
+    const std::string& whyUnavailable = whyNoPicture.empty() && blurs(view) ? programs.whyNoBlur : whyNoPicture;
     const bool hasRoom = memory && (!blurs(view) || addBlurMemory(*memory));
     if (!whyUnavailable.empty() || !hasRoom) {
         failure = whyUnavailable.empty() ? "the graphics chip has no room for the picture" : whyUnavailable;
@@ -920,7 +923,7 @@ Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>
     } else {
         scaler.startMakingInBackground(memory->enlargedWidth(), memory->enlargedHeight());
     }
-    if (!isMoving) isTooSmallToEnlargeUntilStill = false;
+    if (!isMoving || blurs(view) != blurs(last.view)) isTooSmallToEnlargeUntilStill = false;
     const id<MTLFXTemporalScaler> madeScaler =
         isTooSmallToEnlargeUntilStill || world->thingCount() > kMaxFollowedThings
             ? nil
