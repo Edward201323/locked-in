@@ -289,7 +289,7 @@ ArmLead ScenePhysics::leadOf(int part, const SceneRobot& robot) const {
     for (size_t i = 0; i < lead.joints.size(); ++i) {
         if (isSameAngle(lead.joints[i], joints[i])) lead.joints[i] = motorGoals[i];
     }
-    if (!isLeft && areSameAngles(lead.joints, motorGoals)) lead.madeBy = worseOf(lead.madeBy, madeBy);
+    if (!isLeft && lead.joints == motorGoals) lead.madeBy = worseOf(lead.madeBy, madeBy);
     return lead;
 }
 
@@ -518,7 +518,9 @@ void ScenePhysics::goOn(double seconds) {
             robot.madeBy = makerOfMoves(part, lead, !robot.leadAsPlaced);
             if (recorder_) recorder_->told(part, lead, makerToRecord(part, lead, !robot.leadAsPlaced));
             robot.arm.beforeStep(world, lead);
-            if (const auto held = heldAtStart_.find(part); held != heldAtStart_.end() && !areSameAngles(lead.joints, held->second.motorGoals)) held->second.isLeft = true;
+            const auto held = heldAtStart_.find(part);
+            const bool isLedAway = held != heldAtStart_.end() && isHandOrSliders(lead.madeBy) && lead.joints != held->second.motorGoals;
+            if (isLedAway) held->second.isLeft = true;
         }
         if (recorder_) recorder_->stepIsDone();
         if (again_) ++again_->step;
@@ -643,7 +645,10 @@ bool ScenePhysics::record(const std::filesystem::path& file, const SceneLayout& 
         recorder_.reset();
         return false;
     }
-    if (followerIsLedBy != MadeBy::Nothing) recorder_->followerIsMadeBy(followerIsLedBy);
+    const Part* const arm = placed.arm();
+    const bool isLedBySession = followerIsLedBy != MadeBy::Nothing;
+    const MadeBy firstPose = isLedBySession || !arm ? followerIsLedBy : makerOfPose(*arm);
+    if (isLedBySession || !isHandOrSliders(firstPose)) recorder_->followerIsMadeBy(firstPose);
     if (!run_) return true;
     for (const auto& [part, robot] : run_->robots) recorder_->startsAt(part, robot.arm.jointsIn(run_->playback.world()));
     return true;

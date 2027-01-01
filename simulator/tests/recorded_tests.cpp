@@ -706,6 +706,69 @@ void testWhoseFirstPoseIsRecorded(const std::string& folder) {
         }
         CHECK(mayMoveRealArm({0.01, 0.1}, {0.2, 0.3}));
         CHECK(mayMoveRealArm({0.01, 0.1, 0.01}, {0.0, 0.1}));
+        CHECK(mayMoveRealArm({0.01, 0.1, 0.00005}, {0.0, 0.1}));
+        arm.motorGoals[turning] = arm.joints[turning] - 0.00028;
+        CHECK(mayMoveRealArm({-0.0002}, {-0.0002}));
+    }
+}
+
+std::string movesFromTo(const std::vector<double>& begin, const std::vector<double>& end) {
+    std::string samples = "# so101-angles v1\n";
+    for (int i = 0; i <= 20; ++i) {
+        samples += std::to_string(i) + " " + std::to_string(1000 + i * 0.05);
+        for (int k = 0; k < kJointCount; ++k) {
+            const double from = poseValueFor(start().arm, k, begin), to = poseValueFor(start().arm, k, end);
+            samples += " " + std::to_string(from + (to - from) * std::min(i / 10.0, 1.0));
+        }
+        samples += "\n";
+    }
+    return samples;
+}
+
+void testWhatIsPlayedBeforeATake(const std::string& folder) {
+    test("recorded: where a recording that was played leaves the arm, a take that begins there has nothing for the real arm, also if a slider waits while physics is paused");
+    const SceneWithArm& from = start();
+    const std::string file = folder + "/after-played.txt", moves = folder + "/stands.txt";
+    SceneLayout layout = from.layout;
+    Part& arm = *layout.find(layout.arm()->id);
+    arm.joints = arm.motorGoals = swinging(0.5, 0.7);
+    for (double& goal : arm.motorGoals) goal -= 0.015;
+    arm.jointsMadeBy = MadeBy::Grab;
+    arm.job = {ArmJob::Kind::Recording, "stands"};
+    for (const double away : {0.0, 0.3}) {
+        std::vector<double> end = arm.joints;
+        end[from.arm.jointMaps[0].modelJoint] += away;
+        std::ofstream(moves) << movesFromTo(arm.joints, end);
+        for (const double ledBefore : {0.0, 0.00005, 0.1}) {
+            const bool isLedFirst = ledBefore > 0.01, goalsStay = away == 0;
+            if (ledBefore > 0 && !isLedFirst && !goalsStay) continue;
+            ScenePhysics physics;
+            std::string error;
+            physics.leadArm({arm.joints, false, MadeBy::Grab});
+            CHECK(physics.jobs.beginUnlessOn(layout, arm.joints, from.arm, [&](const std::string&) { return moves; }).empty());
+            physics.play(layout);
+            while (!physics.isOn()) physics.prepare(layout);
+            for (int picture = 0; picture < 600 && physics.jobs.followerIsPlaying(); ++picture) physics.letTimePass(1.0 / 60);
+            const std::vector<double> played = physics.jobs.jointsOfFollower().value_or(folded());
+            for (size_t i = 0; i < end.size(); ++i) CHECK_MSG(std::fabs(played[i] - end[i]) < 1e-5, std::to_string(i));
+            CHECK(!physics.jobs.followerIsPlaying());
+            physics.pause();
+            const auto slide = [&](double turn) {
+                std::vector<double> joints = end;
+                joints[from.arm.jointMaps[0].modelJoint] += turn;
+                physics.jobs.leadFrom(arm, joints);
+                physics.letTimePass(1.0 / 60);
+            };
+            slide(0.00007);
+            if (ledBefore > 0) physics.play(layout);
+            if (ledBefore > 0) slide(ledBefore);
+            CHECK(physics.record(file, layout, {}, error));
+            physics.play(layout);
+            for (const double turn : {0.00007, 0.01, 0.1}) slide(ledBefore + turn);
+            physics.finishRecording();
+            CHECK(addSamplesOfTiedArm(file, from.arm, error) && error.empty());
+            CHECK_MSG(RecordedWorld::mayMoveRealArm(file, from.arm) == isLedFirst, std::to_string(away) + " and led before by " + std::to_string(ledBefore));
+        }
     }
 }
 
@@ -902,6 +965,7 @@ void testRecordedWorlds(const std::string& scratch) {
     testZerosAreNoted(folder);
     testWhoseLeadIsRecorded(folder);
     testWhoseFirstPoseIsRecorded(folder);
+    testWhatIsPlayedBeforeATake(folder);
     testWhoMadeWhatIsKept();
     testKeepInEveryOrder();
     testEvenMovesForTheRealArm(folder);
