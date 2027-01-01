@@ -312,12 +312,15 @@ void testAsRealArm(const Recordings& recordings) {
 
     test("arm jobs: as the real arm, an arm goes home one way if its jaw is held open when the way home begins, and another if not");
     const int jaw = arm.jointMaps[kGripper].modelJoint;
-    const double limit = folded()[jaw] + 0.1;
     std::vector<double> holding = folded();
-    holding[jaw] = limit + 0.1;
-    const auto putsItBack = RecordedMoves::of({{0, folded()}, {1, up}, {4, aside}});
+    holding[jaw] = folded()[jaw] + 0.2;
+    std::vector<double> heldAt;
+    const auto putsItBack = [&](double angle) {
+        heldAt.push_back(angle);
+        return RecordedMoves::of({{0, folded()}, {1, folded()}, {4, aside}});
+    };
     const Rehearse ends = [&](const std::string&, const std::vector<double>&) {
-        return RecordedMoves::of({{0, folded()}, {1, up}, {2, folded()}}, RecordedMoves::WayIfItHolds{1, jaw, limit, putsItBack});
+        return RecordedMoves::of({{0, folded()}, {1, folded()}, {2, folded()}}, RecordedMoves::WayHome{1, jaw, true, putsItBack});
     };
     const SceneLayout alone = [&] {
         SceneLayout one = armsWith({playing("left")});
@@ -339,6 +342,7 @@ void testAsRealArm(const Recordings& recordings) {
         each.advance(8, jawNow);
         CHECK(!each.isPlaying(kFollowerId) && degreesApart(*each.jointsOfFollower(), holds ? aside : folded()) < 1e-9);
     }
+    CHECK_MSG((heldAt == std::vector<double>{holding[jaw], holding[jaw]}), "the way home is worked out for the jaw as it is then");
     each.jumpTo(0);
     each.jumpTo(1.5);
     measured = holding;
@@ -350,25 +354,25 @@ void testAsRealArm(const Recordings& recordings) {
 }
 
 void testRehearsal(const std::string& folder) {
-    test("arm jobs: a rehearsal is told where the arm stands in plain numbers, also tiny ones, and its two ways home are read");
+    test("arm jobs: a rehearsal is told where the arm stands in plain numbers, also tiny ones, and how far its jaw is held open when it goes home");
     const Arm& arm = startScene().arm;
     const std::string script = folder + "/rehearse.sh";
     std::ofstream(script) << "#!/bin/sh\nshift\ncase \"$*\" in *e*) echo 'no plain number'; exit 1;; esac\n"
-                             "echo '# so101-angles v1'\necho \"0 -0.5 $* 0.000\"\n"
+                             "echo '# so101-angles v1'\necho \"0 -0.5 $1 $2 $3 $4 $5 $6 0.000\"\n"
                              "echo '1 0.0 0.1 0.2 0.3 0.4 0.5 0.0 0.000'\necho '2 0.5 0 0 0 0 0 0 0.000'\n"
-                             "echo '# if_jaw_wider_than 0.25'\necho '0 0.5 0.2 0 0 0 0 0 0.000'\necho '1 1.5 0.3 0 0 0 0 0 0.000'\n";
+                             "echo '# way_home_begins 0.25'\necho '# may_hold_something'\n"
+                             "case \"$7\" in --jaw=0.25*) echo '3 1.5 0.3 0 0 0 0 0 0.000';; esac\n";
     std::filesystem::permissions(script, std::filesystem::perms::owner_all);
     const std::vector<double> stands = modelJointsFor(arm, {-0.00001, 0.2, 0.3, 0.4, 0.5, 0.6});
     const Rehearsal done = rehearseOnRealArm(script, "any", stands, arm);
     CHECK_MSG(done.moves != nullptr, done.trouble);
     if (!done.moves) return;
     CHECK(degreesApart(done.moves->jointsAt(0), stands) < 1e-9 && done.moves->seconds() == 1);
-    CHECK(done.moves->ifItHolds().has_value());
-    const RecordedMoves::WayIfItHolds& other = *done.moves->ifItHolds();
-    CHECK(other.beginsAt == 0.5 && other.moves->seconds() == 2);
-    CHECK(other.moves->jointsAt(0.3) == done.moves->jointsAt(0.3) && other.moves->jointsAt(0.5) == done.moves->jointsAt(0.5));
-    CHECK(degreesApart(other.moves->jointsAt(2), modelJointsFor(arm, {0.3, 0, 0, 0, 0, 0})) < 1e-9);
-    CHECK(std::abs(other.widerThan - modelJointsFor(arm, {0, 0, 0, 0, 0, 0.25})[other.jaw]) < 1e-9);
+    CHECK(done.moves->wayHome().has_value());
+    const RecordedMoves::WayHome& wayHome = *done.moves->wayHome();
+    CHECK(wayHome.beginsAt == 0.75 && wayHome.mayHoldSomething);
+    const auto held = wayHome.withJawHeldAt(modelJointsFor(arm, {0, 0, 0, 0, 0, 0.25})[wayHome.jaw]);
+    CHECK(held && held->seconds() == 2 && degreesApart(held->jointsAt(2), modelJointsFor(arm, {0.3, 0, 0, 0, 0, 0})) < 1e-9);
 }
 
 void testSliders(const Recordings& recordings) {

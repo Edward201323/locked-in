@@ -1,6 +1,5 @@
 #include "rehearsal.h"
 
-#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -11,29 +10,20 @@
 
 namespace {
 
-std::optional<RecordedMoves::WayIfItHolds> wayIfItHolds(const Arm& arm, const std::vector<RecordedMoves::Moment>& ifNot,
-                                                        std::vector<RecordedMoves::Moment> after, std::optional<double> widerThan) {
-    if (!widerThan || after.empty()) return std::nullopt;
-    const auto partsAt = std::find_if(ifNot.begin(), ifNot.end(), [&](const auto& moment) { return moment.seconds >= after.front().seconds; });
-    const double beginsAt = partsAt == ifNot.begin() ? 0 : std::prev(partsAt)->seconds;
-    after.insert(after.begin(), ifNot.begin(), partsAt);
-    Pose jaw{};
-    jaw[kGripper] = *widerThan;
-    const int joint = arm.jointMaps[kGripper].modelJoint;
-    return RecordedMoves::WayIfItHolds{beginsAt, joint, modelJointsFor(arm, jaw)[joint], RecordedMoves::of(std::move(after))};
+std::string plainNumber(double value) {
+    char word[32];
+    std::snprintf(word, sizeof word, "%.15f", value);
+    return word;
 }
 
-}
+Rehearsal rehearse(const std::string& script, const std::string& recording, const std::vector<double>& joints, const Arm& arm, std::optional<double> jawOnTheWayHome);
 
-Rehearsal rehearseOnRealArm(const std::string& script, const std::string& recording, const std::vector<double>& joints, const Arm& arm) {
+Rehearsal rehearse(const std::string& script, const std::string& recording, const std::vector<double>& joints, const Arm& arm, std::optional<double> jawOnTheWayHome) {
     using Clock = std::chrono::steady_clock;
     const auto kLongest = std::chrono::seconds(30);
     std::vector<std::string> command = {script, recording};
-    for (const double value : armWith(arm, joints).pose) {
-        char word[32];
-        std::snprintf(word, sizeof word, "%.15f", value);
-        command.push_back(word);
-    }
+    for (const double value : armWith(arm, joints).pose) command.push_back(plainNumber(value));
+    if (jawOnTheWayHome) command.push_back("--jaw=" + plainNumber(*jawOnTheWayHome));
     ChildProcess program;
     std::string error;
     setenv("SO101_JOINTS", linesOfJoints(arm).c_str(), 1);
@@ -46,16 +36,31 @@ Rehearsal rehearseOnRealArm(const std::string& script, const std::string& record
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     if (program.exitCode() != 0) return {nullptr, program.lastLine()};
-    std::vector<RecordedMoves::Moment> moments, ifItHolds;
-    std::optional<double> widerThan;
+    std::vector<RecordedMoves::Moment> moments;
+    std::optional<double> wayHomeBegins;
+    bool mayHoldSomething = false;
     double first = 0;
     for (const std::string& line : program.takeLines()) {
-        const std::string kIfItHolds = "# if_jaw_wider_than ";
-        if (line.rfind(kIfItHolds, 0) == 0) widerThan = std::stod(line.substr(kIfItHolds.size()));
+        const std::string kWayHomeBegins = "# way_home_begins ";
+        if (line.rfind(kWayHomeBegins, 0) == 0) wayHomeBegins = std::atof(line.c_str() + kWayHomeBegins.size()) - first;
+        mayHoldSomething = mayHoldSomething || line == "# may_hold_something";
         const std::optional<RecordedSample> sample = parseRecordedSample(line);
         if (!sample) continue;
         if (moments.empty()) first = sample->seconds;
-        (widerThan ? ifItHolds : moments).push_back({sample->seconds - first, modelJointsFor(arm, sample->pose)});
+        moments.push_back({sample->seconds - first, modelJointsFor(arm, sample->pose)});
     }
-    return {RecordedMoves::of(moments, wayIfItHolds(arm, moments, std::move(ifItHolds), widerThan)), "The real arm's program gave no poses."};
+    if (!wayHomeBegins || jawOnTheWayHome) return {RecordedMoves::of(std::move(moments)), "The real arm's program gave no poses."};
+    const int jaw = arm.jointMaps[kGripper].modelJoint;
+    const auto withJawHeldAt = [=, &arm](double angle) {
+        std::vector<double> held = joints;
+        held[jaw] = angle;
+        return rehearse(script, recording, joints, arm, poseValueFor(arm, kGripper, held)).moves;
+    };
+    return {RecordedMoves::of(std::move(moments), RecordedMoves::WayHome{*wayHomeBegins, jaw, mayHoldSomething, withJawHeldAt}), ""};
+}
+
+}
+
+Rehearsal rehearseOnRealArm(const std::string& script, const std::string& recording, const std::vector<double>& joints, const Arm& arm) {
+    return rehearse(script, recording, joints, arm, std::nullopt);
 }

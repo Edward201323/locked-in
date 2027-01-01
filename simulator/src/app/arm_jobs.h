@@ -31,24 +31,24 @@ public:
         std::vector<double> joints;
     };
 
-    struct WayIfItHolds {
+    struct WayHome {
         double beginsAt;
         int jaw;
-        double widerThan;
-        std::shared_ptr<const RecordedMoves> moves;
+        bool mayHoldSomething;
+        std::function<std::shared_ptr<const RecordedMoves>(double jaw)> withJawHeldAt;
     };
 
     static std::shared_ptr<const RecordedMoves> from(const std::string& path, const Arm& arm);
-    static std::shared_ptr<const RecordedMoves> of(std::vector<Moment> moments, std::optional<WayIfItHolds> ifItHolds = {});
+    static std::shared_ptr<const RecordedMoves> of(std::vector<Moment> moments, std::optional<WayHome> wayHome = {});
     static std::shared_ptr<const RecordedMoves> ofArmIn(const std::string& path, const std::string& armName);
 
     double seconds() const { return moments_.back().seconds; }
     std::vector<double> jointsAt(double seconds) const;
-    const std::optional<WayIfItHolds>& ifItHolds() const { return ifItHolds_; }
+    const std::optional<WayHome>& wayHome() const { return wayHome_; }
 
 private:
     std::vector<Moment> moments_;
-    std::optional<WayIfItHolds> ifItHolds_;
+    std::optional<WayHome> wayHome_;
 };
 
 class ArmJobs {

@@ -54,6 +54,7 @@ public:
 private:
     void setOnPath(physics::World& world, bool isOnPath);
     void putUntouchedJawBackOnPath(physics::World& world);
+    bool loosensItsGrip(const physics::World& world, double newGoal) const;
     bool isJaw(size_t joint) const { return static_cast<int>(joint) == arm_.jawJoint; }
 
     ArmInWorld arm_;

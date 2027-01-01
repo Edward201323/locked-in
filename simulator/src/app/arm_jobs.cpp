@@ -10,6 +10,7 @@
 namespace {
 
 const double kRadiansPerSecondToStart = 60 * kRadiansPerDegree;
+const double kJawIsThereRadians = 0.25 * kRadiansPerDegree;
 
 std::vector<double> between(const std::vector<double>& from, const std::vector<double>& to, double share) {
     std::vector<double> joints = from;
@@ -50,10 +51,10 @@ std::shared_ptr<const RecordedMoves> RecordedMoves::from(const std::string& path
     return moments.empty() ? nullptr : moves;
 }
 
-std::shared_ptr<const RecordedMoves> RecordedMoves::of(std::vector<Moment> moments, std::optional<WayIfItHolds> ifItHolds) {
+std::shared_ptr<const RecordedMoves> RecordedMoves::of(std::vector<Moment> moments, std::optional<WayHome> wayHome) {
     auto moves = std::make_shared<RecordedMoves>();
     moves->moments_ = std::move(moments);
-    moves->ifItHolds_ = std::move(ifItHolds);
+    moves->wayHome_ = std::move(wayHome);
     return moves->moments_.empty() ? nullptr : moves;
 }
 
@@ -127,7 +128,7 @@ bool ArmJobs::playSomething() const {
 }
 
 bool ArmJobs::mayHoldAtTheEnd() const {
-    return std::any_of(atWork_.begin(), atWork_.end(), [](const auto& each) { return each.second.plays && each.second.plays->ifItHolds(); });
+    return std::any_of(atWork_.begin(), atWork_.end(), [](const auto& each) { return each.second.plays && each.second.plays->wayHome() && each.second.plays->wayHome()->mayHoldSomething; });
 }
 
 bool ArmJobs::isLed(int part) const {
@@ -167,10 +168,12 @@ void ArmJobs::holdFrom(const Part& robot, const ArmLead& lead) {
 void ArmJobs::advance(double seconds, const std::function<std::vector<double>(int part)>& measured) {
     seconds_ += seconds;
     for (auto& [part, arm] : atWork_) {
-        if (measured && arm.plays && !arm.ifItHeldNothing && arm.plays->ifItHolds() && secondsIn(arm) >= arm.plays->ifItHolds()->beginsAt) {
-            const RecordedMoves::WayIfItHolds other = *arm.plays->ifItHolds();
+        if (measured && arm.plays && !arm.ifItHeldNothing && arm.plays->wayHome() && secondsIn(arm) >= arm.plays->wayHome()->beginsAt) {
+            const RecordedMoves::WayHome& wayHome = *arm.plays->wayHome();
             arm.ifItHeldNothing = arm.plays;
-            if (measured(part)[other.jaw] > other.widerThan) arm.plays = other.moves;
+            const double jaw = measured(part)[wayHome.jaw];
+            const bool isHeldOpen = jaw > arm.plays->jointsAt(wayHome.beginsAt)[wayHome.jaw] + kJawIsThereRadians;
+            if (const auto other = isHeldOpen ? wayHome.withJawHeldAt(jaw) : nullptr) arm.plays = other;
         }
         if (!arm.plays || arm.loops || secondsIn(arm) < arm.plays->seconds()) continue;
         arm.joints = arm.plays->jointsAt(arm.plays->seconds());
@@ -207,8 +210,8 @@ void ArmJobs::jumpTo(double seconds) {
     for (auto& [part, arm] : atWork_) {
         arm.skipped = 0;
         if (arm.played && seconds < arm.played->seconds()) arm.plays = std::exchange(arm.played, nullptr);
-        if (arm.plays && arm.ifItHeldNothing && seconds < arm.ifItHeldNothing->ifItHolds()->beginsAt) arm.plays = std::exchange(arm.ifItHeldNothing, nullptr);
-        if (arm.plays && arm.plays->ifItHolds() && seconds >= arm.plays->ifItHolds()->beginsAt) arm.ifItHeldNothing = arm.plays;
+        if (arm.plays && arm.ifItHeldNothing && seconds < arm.ifItHeldNothing->wayHome()->beginsAt) arm.plays = std::exchange(arm.ifItHeldNothing, nullptr);
+        if (arm.plays && arm.plays->wayHome() && seconds >= arm.plays->wayHome()->beginsAt) arm.ifItHeldNothing = arm.plays;
     }
 }
 

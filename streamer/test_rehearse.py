@@ -22,7 +22,6 @@ GOALS_PER_SECOND = 60
 ROUNDING_DEGREES = 0.2
 REST_DEGREES = [1.6, -94.2, 96.7, 78.7, 86.4, 0.13 * GRIPPER_DEGREES]
 SHUT = T.CAL["gripper"]["range_min"]
-HELD_TICKS = 60
 LYING = [2046, 1500, 2500, 2800, 2010, 2045]
 
 
@@ -33,9 +32,18 @@ class PromptBus(T.FakeBus):
 
 
 class HoldingBus(PromptBus):
+    width, has_opened, is_between = 0, False, True
+
     def _advance(self):
         super()._advance()
-        if self.stiff and None not in self.goal: self.position[5] = max(self.position[5], SHUT + HELD_TICKS)
+        if not self.stiff or None in self.goal: return
+        is_wider = self.goal[5] > self.width
+        self.is_between = self.is_between and not (is_wider and self.holds)
+        self.has_opened = self.has_opened or is_wider
+        self.holds = self.has_opened and self.is_between and not is_wider
+        if self.holds: self.position[5] = self.width
+
+    holds = False
 
 
 def in_degrees(values):
@@ -51,12 +59,12 @@ def write(path, samples, header="", footer=""):
     path.write_text("# so101-angles v1\n" + header + "\n".join(lines) + "\n" + footer)
 
 
-def rehearse(path, start, calibration=T.CAL):
+def rehearse(path, start, calibration=T.CAL, jaw=None):
     calibration_file = path.with_suffix(".json")
     calibration_file.write_text(json.dumps(calibration))
-    command = [sys.executable, str(HERE / "rehearse.py"), str(path), *(f"{value:.15f}" for value in start)]
+    command = [sys.executable, str(HERE / "rehearse.py"), str(path), *(f"{value:.15f}" for value in start), *([] if jaw is None else [f"--jaw={jaw}"])]
     done = subprocess.run(command, capture_output=True, text=True, env={**os.environ, "SO101_CALIBRATION": str(calibration_file)})
-    return done, moves_in(done.stdout.split("# if_jaw_wider_than")[0])
+    return done, moves_in(done.stdout)
 
 
 def moves_in(text):
@@ -169,23 +177,31 @@ def closing(to, opens_again_to=None):
 
 
 def check_the_way_home_while_it_holds(folder):
-    endings = {"shut": (SHUT + 5,), "half shut": (SHUT + 200,), "opened again": (SHUT + 5, SHUT + 500)}
-    for name, jaw in endings.items():
+    endings = {
+        "shut": ((SHUT + 5,), (60, 100, 160)),
+        "half shut": ((SHUT + 200,), (260, 300, 360)),
+        "opening a little": ((SHUT + 5, SHUT + 90), (110, 140, 165)),
+        "opened again": ((SHUT + 5, SHUT + 500), (60, 100, 160)),
+    }
+    for name, (jaw, widths) in endings.items():
         path = folder / f"{name}.txt"
         write(path, closing(*jaw))
         done, screen = rehearse(path, T.angles(T.REST))
         check_the_same_is_sent(name, path, T.REST, screen)
-        *_, other = done.stdout.split("# if_jaw_wider_than")
-        assert ("# if_jaw_wider_than" in done.stdout) == (name == "shut"), f"{name}: only a jaw that ends shut may hold something unseen"
-        if name != "shut": continue
-        limit, _, poses = other.partition("\n")
-        assert 0 < float(limit) * GRIPPER_DEGREES < HELD_TICKS * 360 / 4096
-        rest = moves_in(poses)
-        begins = parse_sample(poses.splitlines()[0])[1] + 1 / GOALS_PER_SECOND
-        held = told_by_the_real_program(path, T.REST, HoldingBus)
-        shown = [pose for seconds, pose in screen if seconds < begins - 1e-3][1:] + [pose for _, pose in rest]
-        assert len(shown) == len(held), (len(shown), len(held))
-        assert max(farthest(a[:5], b[:5]) for a, b in zip(shown, held)) < 0.01, "holding something, it must go home as the real arm does"
+        begins = float(done.stdout.split("# way_home_begins ")[1].split()[0]) + 1 / GOALS_PER_SECOND
+        assert ("# may_hold_something" in done.stdout) == (name in ("shut", "opening a little")), name
+        for width in widths:
+            HoldingBus.width = SHUT + width
+            _, shown = rehearse(path, T.angles(T.REST), jaw=T.angles([*T.REST[:5], SHUT + width])[5])
+            held = told_by_the_real_program(path, T.REST, HoldingBus)
+            assert len(shown) == len(held) + 1, (name, width, len(shown), len(held))
+            worst = max(farthest(a, b) for (_, a), b in zip(shown[1:], held))
+            assert worst < 0.01, f"{name}: with {width} ticks between the fingers it is {worst:.2f} degrees from what the real arm is sent"
+            part_at = next((seconds for (seconds, a), (_, b) in zip(screen, shown) if a != b), None)
+            if part_at is None:
+                assert name in ("half shut", "opened again"), f"{name}: with {width} ticks between the fingers it goes home the same way"
+            else:
+                assert begins < part_at < begins + 1.5 / GOALS_PER_SECOND, f"{name}: the ways part after {part_at:.3f} s, and the way home begins after {begins:.3f}"
 
 
 def check_what_it_refuses(folder):
