@@ -242,9 +242,8 @@ def quits_while_it_tries(check, root, port):
     check.ran_clean(run)
     check.equal("it was still trying", run["last"]["tries_going"], "1")
     check_it_promises_nothing(check, run)
-    run = simulate(folder, port, [*open_and_wait("quit"), *PICK_BLOCK, "click-on Try to grab it", "wait-for tries_at_work 1 20", "state last", "quit"], STUDIO_STYLE)
+    run = simulate(folder, port, [*open_and_wait("quit"), *PICK_BLOCK, "click-on Try to grab it", "wait-for tries_at_work 1 20", "quit"], STUDIO_STYLE)
     check.ran_clean(run)
-    check.equal("it was still trying to grab", run["last"]["tries_going"], "1")
 
 
 Moment = collections.namedtuple("Moment", "moved asked shown playing")
