@@ -43,11 +43,11 @@ def write(path, samples, header="", footer=""):
     path.write_text("# so101-angles v1\n" + header + "\n".join(lines) + "\n" + footer)
 
 
-def rehearse(path, start, calibration_file=None, packages=""):
+def rehearse(path, start, calibration=T.CAL):
+    calibration_file = path.with_suffix(".json")
+    calibration_file.write_text(json.dumps(calibration))
     command = [sys.executable, str(HERE / "rehearse.py"), str(path), *(f"{value:.5f}" for value in start)]
-    settings = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, (packages, os.environ.get("PYTHONPATH"))))}
-    if calibration_file: settings["SO101_CALIBRATION"] = str(calibration_file)
-    done = subprocess.run(command, capture_output=True, text=True, env=settings)
+    done = subprocess.run(command, capture_output=True, text=True, env={**os.environ, "SO101_CALIBRATION": str(calibration_file)})
     poses = [parse_sample(line)[1:] for line in done.stdout.splitlines() if not line.startswith("#")]
     return done, [(seconds - poses[0][0], in_degrees(values)) for seconds, values in poses]
 
@@ -82,7 +82,10 @@ def random_moves(chance):
 def check_against_the_real_program(folder, name, samples, start):
     path = folder / f"{name}.txt"
     write(path, samples)
-    _, screen = rehearse(path, T.angles(start))
+    return path, *check_the_same_is_sent(name, path, start, rehearse(path, T.angles(start))[1])
+
+
+def check_the_same_is_sent(name, path, start, screen):
     prompt = told_by_the_real_program(path, start, PromptBus)
     assert len(screen) == len(prompt) + 1, (name, len(screen), len(prompt))
     worst = max(farthest(pose, goal) for (_, pose), goal in zip(screen[1:], prompt))
@@ -93,7 +96,7 @@ def check_against_the_real_program(folder, name, samples, start):
     steps = [farthest(a[1], b[1]) * GOALS_PER_SECOND for a, b in zip(screen, screen[1:])]
     rounding = ROUNDING_DEGREES * GOALS_PER_SECOND / 2
     assert max(steps) < FASTEST_DEGREES_PER_SECOND["playing"] + rounding, (name, max(steps))
-    return path, screen, steps
+    return screen, steps
 
 
 def check_a_sluggish_arm_is_sent_the_same(path, screen, samples):
@@ -132,11 +135,10 @@ def check_the_way_there(folder):
 
 
 def check_another_calibration(folder):
-    path, file = folder / "recalibrated.txt", folder / "calibration.json"
+    path = folder / "recalibrated.txt"
     write(path, T.recording(T.REST, come_back=True))
-    file.write_text(json.dumps(T.NEW_CALIBRATION))
     start = T.in_ticks_of(T.REST, T.NEW_CALIBRATION)
-    _, screen = rehearse(path, T.angles(start, T.NEW_CALIBRATION), file)
+    _, screen = rehearse(path, T.angles(start, T.NEW_CALIBRATION), T.NEW_CALIBRATION)
     goals = told_by_the_real_program(path, start, PromptBus, T.NEW_CALIBRATION)
     assert len(screen) == len(goals) + 1 and max(farthest(pose, goal) for (_, pose), goal in zip(screen[1:], goals)) < 0.01
 
@@ -148,25 +150,74 @@ def check_what_it_refuses(folder):
         write(path, T.recording(T.REST, seconds=1), footer=world + maker + "\n")
         done, poses = rehearse(path, T.angles(T.REST))
         assert (done.returncode == 0, bool(poses)) == (is_played, is_played), (maker, done.stderr)
+        if is_played: check_the_same_is_sent(maker, path, T.REST, poses)
     assert "stays on the screen" in done.stderr
     path.write_text("# so101-angles v1\n")
     done, poses = rehearse(path, T.angles(T.REST))
     assert done.returncode and not poses
 
 
+WATCHED = """
+import glob, os, runpy, sys
+sys.path.insert(0, sys.argv[1])
+import play_on_arm, rehearse, stream_angles
+def watch(event, args):
+    if event.startswith("socket.") or event in ("subprocess.Popen", "os.system", "os.posix_spawn", "ctypes.dlopen"): os._exit(9)
+    if event == "open" and (str(args[0]).startswith(PORT) or set(str(args[1])) & set("wax+")): os._exit(9)
+PORT = "/dev/tty.usbmodem"
+glob.glob = lambda pattern: [PORT + "1"] if pattern.startswith(PORT) else []
+{change}
+sys.argv = [sys.argv[0], *sys.argv[2:]]
+sys.addaudithook(watch)
+rehearse.main()
+"""
+OTHER_WAYS_TO_THE_MOTORS = (
+    "play_on_arm.in_position_mode = lambda bus: stream_angles.open_bus(PORT + '1', handshake=True)",
+    "play_on_arm.in_position_mode = lambda bus: stream_angles.connect(PORT + '1', True)",
+    "play_on_arm.in_position_mode = lambda bus: open(PORT + '1', 'rb+')",
+)
+
+
 def check_it_never_opens_the_real_arm(folder):
-    packages = folder / "packages"
-    packages.mkdir()
-    for name in ("lerobot", "serial", "scservo_sdk"):
-        (packages / f"{name}.py").write_text("import os\nos._exit(9)\n")
-    path = folder / "demo.txt"
+    packages, path = folder / "packages", folder / "short.txt"
+    (packages / "lerobot" / "motors").mkdir(parents=True)
+    opens = "open('/dev/tty.usbmodem1', 'rb+')\n"
+    for name in ("lerobot/__init__.py", "serial.py", "scservo_sdk.py"):
+        (packages / name).write_text(opens)
     write(path, T.recording(T.REST, seconds=1))
-    done, poses = rehearse(path, T.angles(T.REST), packages=str(packages))
-    assert done.returncode == 0 and poses, "a rehearsal must not load what talks to the motors"
+    settings = {name: folder / f"{name}.json" for name in ("calibrated", "never calibrated", "broken", "missing")}
+    settings["calibrated"].write_text(json.dumps(T.CAL))
+    settings["never calibrated"].write_text(json.dumps({joint: {**T.CAL[joint], "range_min": 0, "range_max": 4095} for joint in JOINTS}))
+    settings["broken"].write_text("{")
+
+    def exit_code(calibration, change=""):
+        return subprocess.run(
+            [sys.executable, "-c", WATCHED.replace("{change}", change), str(HERE), str(path), *(f"{value:.5f}" for value in T.angles(T.REST))],
+            capture_output=True, text=True, env={
+                **os.environ, "SO101_CALIBRATION": str(calibration), "PYTHONPATH": os.pathsep.join([str(packages), os.environ.get("PYTHONPATH", "")]),
+            },
+        ).returncode
+
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        codes = dict(zip(settings, pool.map(exit_code, settings.values())))
+        otherwise = list(pool.map(lambda change: exit_code(settings["calibrated"], change), OTHER_WAYS_TO_THE_MOTORS))
+    assert codes == {"calibrated": 0, "never calibrated": 0, "broken": 1, "missing": 0}, f"a rehearsal reached for a port, a file or the network: {codes}"
+    assert otherwise == [1, 1, 9], f"the motors must stay out of reach whatever play_on_arm.py does: {otherwise}"
+
+
+def check_random_recordings(folder):
+    chance = random.Random(28)
+    starts, paths = [], [folder / f"random {number}.txt" for number in range(12)]
+    for number, path in enumerate(paths):
+        write(path, random_moves(chance))
+        starts.append(T.REST if number % 2 else [chance.randint(T.CAL[joint]["range_min"] + 30, T.CAL[joint]["range_max"] - 30) for joint in JOINTS])
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        rehearsed = list(pool.map(rehearse, paths, map(T.angles, starts)))
+    for path, start, (_, screen) in zip(paths, starts, rehearsed):
+        check_the_same_is_sent(path.stem, path, start, screen)
 
 
 def main():
-    chance = random.Random(28)
     with tempfile.TemporaryDirectory() as made:
         folder = pathlib.Path(made)
         check_fast_and_slow(folder)
@@ -174,10 +225,8 @@ def main():
         check_another_calibration(folder)
         check_what_it_refuses(folder)
         check_it_never_opens_the_real_arm(folder)
-        for number in range(12):
-            start = T.REST if number % 2 else [chance.randint(T.CAL[joint]["range_min"] + 30, T.CAL[joint]["range_max"] - 30) for joint in JOINTS]
-            check_against_the_real_program(folder, f"random {number}", random_moves(chance), start)
-    print("The screen gets what the real arm gets.")
+        check_random_recordings(folder)
+    print("passed: the screen gets what the real arm gets")
 
 
 if __name__ == "__main__":

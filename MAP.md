@@ -145,7 +145,7 @@ From here to the part about `streamer/`, paths begin in `simulator/`, or in the 
 ## streamer/ (Python; talks to the arm through LeRobot)
 **These move the real arm:**
 - `play_on_arm.py`: plays a recording on it, then folds it to rest.
-- `rehearse.py`: prints every pose that `play_on_arm.py` would send the real arm, and sends nothing. It gives `play_on_arm.py` a pretend arm that is at each goal at once, a clock that never waits and no network.
+- `rehearse.py`: prints every pose that `play_on_arm.py` would send the real arm, and sends nothing. It gives `play_on_arm.py` a pretend arm that is at each goal at once, a clock that never waits and no network. The packages that talk to motors can't be loaded in it, so it can't reach the real arm even when one is plugged in.
 - `drive_arm.py`: follows the simulator's sliders.
 
 Both drive an arm only if its motors hold the saved calibration (`open_bus` in `stream_angles.py`).

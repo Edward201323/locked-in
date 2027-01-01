@@ -14,7 +14,7 @@ Rehearsal rehearseOnRealArm(const std::string& script, const std::string& record
     std::vector<std::string> command = {script, recording};
     for (const double value : armWith(arm, joints).pose) {
         char word[32];
-        std::snprintf(word, sizeof word, "%.5f", value);
+        std::snprintf(word, sizeof word, "%.17g", value);
         command.push_back(word);
     }
     ChildProcess program;

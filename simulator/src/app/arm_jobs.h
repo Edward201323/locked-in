@@ -21,6 +21,7 @@ struct NameOfMoves {
 
     explicit NameOfMoves(const std::string& whole);
 };
+bool playsAsRealArm(const ArmJob& job);
 std::string movesAfterRenaming(const std::string& moves, const std::string& from, const std::string& to);
 
 class RecordedMoves {

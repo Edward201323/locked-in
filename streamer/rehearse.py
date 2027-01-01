@@ -8,6 +8,7 @@ import sys
 import play_on_arm
 from stream_angles import CALIBRATION_FILE, JOINTS, REFERENCE_CALIBRATION, format_sample, was_calibrated
 
+WHAT_TALKS_TO_MOTORS = ("lerobot", "serial", "scservo_sdk")
 ANSWERS = {"Operating_Mode": play_on_arm.POSITION_MODE, "Present_Voltage": 50, "Torque_Enable": 1}
 
 
@@ -73,6 +74,8 @@ def rehearse(recording: str, pose: list[float]) -> list[tuple[float, list[float]
     calibration = calibration_of_the_real_arm()
     clock = ClockThatNeverWaits()
     arm = ArmThatObeysAtOnce(clock, ticks_within_its_ends(pose, calibration))
+    # Without this, a later change in how play_on_arm.py opens the motors could let a rehearsal move the real arm.
+    sys.modules.update(dict.fromkeys(WHAT_TALKS_TO_MOTORS))
     play_on_arm.time, play_on_arm.socket = clock, NoNetwork()
     play_on_arm.input = lambda prompt="": ""
     play_on_arm.open_bus = lambda port, handshake: (arm, calibration)

@@ -718,6 +718,26 @@ def record_with_sliders(check, root, port):
     )
 
 
+def as_the_real_arm_beside_the_motors(check, root, port):
+    folder = make_folder(root, "beside-the-motors", {"wave": wave_samples(8)})
+    run = simulate(folder, port, [
+        *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("wave"), "click-on As the real arm", "untick Physics",
+        "key space", "wait 1", "state asks", "click-on Cancel", "wait 0.5", "state cancelled",
+        "click-on Record the world", "wait 1.5", "state records_the_world",
+        "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    told = lambda name: (run[name]["page"], run[name]["source"], run[name]["jobs_going"], run[name]["with_real_arm"])
+    check.equal("with Move the real arm on, Play asks first, and nothing plays yet", told("asks"), ("ConfirmArmPlayback", "None", "0", "1"))
+    check.equal("... and after Cancel neither arm moves", told("cancelled"), ("Main", "None", "0", "1"))
+    check.equal("while the world is recorded the move plays on screen only", told("records_the_world"), ("Main", "None", "1", "1"))
+    check(
+        "no motor is ever switched on, and no program for the real arm starts",
+        all(state["motors_on"] == "0" for state in run.states.values()) and "[arm]" not in run.out,
+        run.out[-400:],
+    )
+
+
 def build_and_recordings(check, root, port):
     folder = make_folder(root, "build-recordings", {"low": wave_samples(8)})
     small = set_table(**SMALL_TABLE)
@@ -778,6 +798,7 @@ def as_the_real_arm(check, root, port):
     recordings = folder / "streamer" / "recordings"
     flick, by_grab = recordings / "flick.txt", recordings / "grabbed.txt"
     by_grab.write_text(flick.read_text() + grabbed)
+    (recordings / "by helper.txt").write_text("# so101-angles v1\n" + grabbed.replace("#w made_by", "#w arm 0 0 helper\n#w made_by"))
     run = simulate(folder, port, [
         *PICK_ARM, *play_recording("flick"), "click-on Loop", "wait 0.1", "state loops",
         "click-on As the real arm", "wait 0.1", "state ticked",
@@ -785,8 +806,10 @@ def as_the_real_arm(check, root, port):
         "key space", "wait 1", "state early", "wait 2", "state before_the_flick", "wait 2.2", "state flick_1",
         "wait 0.1", "state flick_2", "wait 0.1", "state flick_3", "wait 1", "state after_the_flick",
         *WAIT_UNTIL_RECORDING_ENDS, "state ended", "click-on Reset",
-        "tick Physics", *play_recording("wave"), "key space", *WAIT_UNTIL_RECORDING_ENDS, "wait 0.5", "state ended_with_physics", "click-on Reset",
+        "tick Physics", "wait 0.1", "state loose", "tick Anchored", "wait 0.1", "state anchored", "key space", "wait 1", "state with_physics",
+        *WAIT_UNTIL_RECORDING_ENDS, "wait 0.5", "state ended_with_physics", "click-on Reset",
         *play_recording("grabbed"), "key space", "wait 0.5", "state refused",
+        *play_recording("by helper"), "click-on Loop", "wait 0.1", "state loops_helper",
         "quit",
     ], STUDIO_STYLE, timeout=150)
     check.ran_clean(run)
@@ -802,6 +825,13 @@ def as_the_real_arm(check, root, port):
         [(run[name]["as_real_arm"], run[name]["loops"]) for name in ("loops", "ticked", "undone")],
         [("", "SO-101"), ("SO-101", ""), ("", "SO-101")],
     )
+    check.equal(
+        "with physics a loose arm is said to need its clamp, and an anchored one or none with physics off is not",
+        [any(text.words.startswith("The real arm is") for text in menu_texts(run[name])) for name in ("undone", "before_the_flick", "loose", "anchored")],
+        [False, False, True, False],
+    )
+    check.equal("the moves of an arm on screen still loop", run["loops_helper"]["loops"], "SO-101")
+    check.near("with physics it plays the same way there and back", number(run["with_physics"], "jobs_total"), (len(goals) - 1) / 60, 0.02)
     for name, within in (("ended", 0.1), ("ended_with_physics", 3)):
         at_the_end = test_rehearse.farthest(shown(run[name]), goals[-1])
         check(f"{name}: it is back at rest", at_the_end < within, at_the_end)

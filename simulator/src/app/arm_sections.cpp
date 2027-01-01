@@ -135,18 +135,22 @@ void drawRecordingToPlay(Column& column, PageContext& context, bool canChange) {
     } else if (const auto& moves = recordings.movesIn(playedNow); moves.size() > 1) {
         drawMovesOf(column, context.menu, editor, moves);
     }
-    bool loops = robot.job.loops;
-    if (column.ui.toggle(column.left, column.y, column.width, "Loop", loops, canChange && !robot.job.asRealArm)) {
+    bool asRealArm = playsAsRealArm(robot.job);
+    bool loops = robot.job.loops && !asRealArm;
+    if (column.ui.toggle(column.left, column.y, column.width, "Loop", loops, canChange && !asRealArm)) {
         editor.loopRecordingOfSelected(loops);
         context.sceneControls.physics.jobs.loop(robot.id, loops);
     }
     column.y += kToggleHeight + kGap;
     const bool isOfArmOnScreen = !NameOfMoves(robot.job.recording).arm.empty();
-    bool asRealArm = robot.job.asRealArm && !isOfArmOnScreen;
     if (column.ui.toggle(column.left, column.y, column.width, "As the real arm", asRealArm, canChange && !isOfArmOnScreen)) {
         giveJob(editor, {robot.job.kind, robot.job.recording, asRealArm ? false : robot.job.loops, asRealArm});
     }
     column.y += kToggleHeight + kGap;
+    if (playsAsRealArm(robot.job) && context.menu.physicsWanted && !robot.isAnchored) {
+        column.note("The real arm is clamped down. Anchor " + robot.name + ", or a fast move can tip it over.");
+        column.y += kGap;
+    }
     drawPlaybackPosition(column, context, robot.id);
     if (clicked && *clicked != playedNow) {
         giveJob(editor, {ArmJob::Kind::Recording, movesFor(recordings.movesIn(*clicked), robot.name).job, robot.job.loops, robot.job.asRealArm});

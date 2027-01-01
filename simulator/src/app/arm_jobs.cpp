@@ -28,6 +28,10 @@ NameOfMoves::NameOfMoves(const std::string& whole) : recording(whole.substr(0, w
     if (recording.size() < whole.size()) arm = whole.substr(recording.size() + 1);
 }
 
+bool playsAsRealArm(const ArmJob& job) {
+    return job.asRealArm && NameOfMoves(job.recording).arm.empty();
+}
+
 std::string movesAfterRenaming(const std::string& moves, const std::string& from, const std::string& to) {
     const NameOfMoves name(moves);
     if (name.recording != from) return moves;
@@ -77,7 +81,7 @@ std::vector<std::string> ArmJobs::beginUnlessOn(const SceneLayout& placed, const
         atWork.madeBy = part.followsArm ? followerIsMadeBy : part.jointsMadeBy;
         if (part.job.kind == ArmJob::Kind::Recording) {
             const NameOfMoves name(part.job.recording);
-            const bool isRehearsed = part.job.asRealArm && name.arm.empty() && rehearse;
+            const bool isRehearsed = playsAsRealArm(part.job) && rehearse;
             if (isRehearsed) {
                 atWork.plays = rehearse(pathOf(name.recording), atWork.joints);
             } else {
