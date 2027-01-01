@@ -233,7 +233,7 @@ void ArmInHand::stepTheOneLed(double frameSeconds, double frameStart, bool targe
     startClearOfTheTable();
     ArmStep step;
     for (int i = 0; i < stepCount && !step.blocked && !step.arrived; ++i) {
-        step = stepToward(led_.moved, led_.sliders.goal, seconds / stepCount, penetration_);
+        step = stepToward(led_.moved, led_.sliders.goal, seconds / stepCount, penetration_, {led_.sliders.low, led_.sliders.high});
     }
     step.moved = led_.moved.pose != before;
     if (step.moved) put(jointsFor(led_.moved.pose));
