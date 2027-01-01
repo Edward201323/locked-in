@@ -219,6 +219,8 @@ def stop_when_a_joint_or_the_supply_fails():
     bus = stopped_and_went_home("A stuck shoulder", "shoulder_lift is", wall=(lift, halfway))
     behind = (max(pose[lift] for pose in bus.sent) - halfway) / play_on_arm.TICKS_PER_DEGREE
     assert behind < 10, f"{behind:.1f} degrees"
+    above_the_second = bus.zeros.ticks_of(bus.zeros.way_down(SPOTS[1], np.array([tap_table.TRAVEL_MM]))[0])
+    stopped_and_went_home("A cable that holds the arm just before it is above a spot", "shoulder_pan is", wall=(0, above_the_second[0] - 69))
     flex = JOINTS.index("wrist_flex")
     half_down = bus.zeros.ticks_of(bus.zeros.way_down(SPOTS[0], np.array([60]))[0])
     bus = stopped_and_went_home("A wrist that gets stuck in a tap", "wrist_flex is", catches=(flex, half_down[flex], half_down[0]))

@@ -268,7 +268,7 @@ class Walker:
             return min(range(len(self.track)), key=distance)
         lowest_allowed = self.heights(here, self.track[self.tap_begins]).min() - MOST_MM_LOWER_ON_THE_WAY_HOME
         lowest = {}
-        for place in sorted(range(self.tap_begins, len(self.track), STEPS_BETWEEN_PLACES_TO_JOIN), key=distance):
+        for place in sorted(range(0, len(self.track), STEPS_BETWEEN_PLACES_TO_JOIN), key=distance):
             way = glide_path(self.track[place], here, TRAVEL_DEGREES_PER_SECOND)
             lowest[place] = self.heights(self.track[place], *way).min()
             if lowest[place] >= lowest_allowed:
