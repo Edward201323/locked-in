@@ -157,6 +157,13 @@ bool leadsToward(const WayAround& around, const Pose& pose, const Pose& goal) {
     return true;
 }
 
+bool isAsFarOrFarther(const Pose& pose, const Pose& goal, const Pose& otherGoal) {
+    for (int k = 0; k < 6; ++k) {
+        if (std::fabs(goal[k] - pose[k]) < std::fabs(otherGoal[k] - pose[k])) return false;
+    }
+    return true;
+}
+
 bool isSameWay(const Pose& pose, const Pose& goal, const Pose& otherGoal) {
     for (int k = 0; k < 6; ++k) {
         const double left = goal[k] - pose[k], otherLeft = otherGoal[k] - pose[k];
@@ -180,7 +187,12 @@ ArmStep stepStraightToward(SimulatedArm& arm, const Pose& goal, double seconds, 
 ArmStep stepAround(SimulatedArm& arm, double seconds, const PosePenetrationMetres& depth) {
     ArmStep step;
     Pose next, nextSpeed;
-    accelerateToward(arm, arm.around.poses.front(), seconds, next, nextSpeed);
+    const Pose& waypoint = arm.around.poses.front();
+    accelerateToward(arm, waypoint, seconds, next, nextSpeed);
+    for (int k = 0; k < 6; ++k) {
+        const bool isPast = (waypoint[k] - arm.pose[k]) * (waypoint[k] - next[k]) < 0 || waypoint[k] == arm.pose[k];
+        if (isPast) next[k] = waypoint[k], nextSpeed[k] = 0;
+    }
     if (!isAllowedDepth(depth(next), depth(arm.pose))) {
         if (arm.speed == Pose{}) arm.around = {arm.around.goal, {}, kWaysAround};
         arm.speed = {};
@@ -189,7 +201,7 @@ ArmStep stepAround(SimulatedArm& arm, double seconds, const PosePenetrationMetre
     step.moved = next != arm.pose;
     arm.pose = next;
     arm.speed = nextSpeed;
-    if (next == arm.around.poses.front()) arm.around.poses.erase(arm.around.poses.begin());
+    if (next == waypoint) arm.around.poses.erase(arm.around.poses.begin());
     if (arm.around.poses.empty()) arm.around.tried = 0;
     step.arrived = arm.pose == arm.around.goal;
     return step;
@@ -227,8 +239,9 @@ Pose liftedWithStraightWrist(Pose pose, double shoulderDegrees, double elbowDegr
 ArmStep stepToward(SimulatedArm& arm, const Pose& goal, double seconds, const PosePenetrationMetres& depth, const JointEnds& ends) {
     WayAround& around = arm.around;
     if (around.goal != goal) {
-        if (!leadsToward(around, arm.pose, goal)) around.poses.clear();
-        if (!isSameWay(arm.pose, goal, around.goal)) around.tried = 0;
+        const bool isSame = isSameWay(arm.pose, goal, around.goal);
+        if (!isSame || !leadsToward(around, arm.pose, goal)) around.poses.clear();
+        if (!isSame || !isAsFarOrFarther(arm.pose, goal, around.goal)) around.tried = 0;
         around.goal = goal;
     }
     if (!around.poses.empty()) return stepAround(arm, seconds, depth);
