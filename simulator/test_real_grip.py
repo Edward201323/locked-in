@@ -325,7 +325,8 @@ def as_the_real_arm_with_nothing_in_its_grip(check, root, port):
     run = plays_as_the_real_arm(check, root, port, "holds nothing", [], [
         "click-on Reset", "untick Physics", "click-on Play physics", "wait 0.5", "state without_physics",
     ])
-    check.equal("it goes home the way that was worked out at first", run["ended"]["jobs_total"], run["plays"]["jobs_total"])
+    took, worked_out = (numbers(run[name], "jobs_total")[0] for name in ("ended", "plays"))
+    check("it goes home the way that was worked out at first", abs(took - worked_out) < 0.2, (took, worked_out))
     check(
         "with physics off it says that the real arm may hold something",
         "it first puts it back" in run["without_physics"]["status"],

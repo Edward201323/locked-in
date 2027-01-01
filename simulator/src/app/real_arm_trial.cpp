@@ -21,7 +21,7 @@ using Clock = std::chrono::steady_clock;
 
 class WouldStopScript {
 public:
-    // Without this the program, which does not end when it is interrupted, would hold up the window for two seconds.
+    // Without this a program that does not end when it is interrupted would hold up the window for two seconds.
     ~WouldStopScript() { process_.closeInput(); }
 
     bool start(const std::string& script, const std::string& recording, const Arm& arm, std::string& error) {
