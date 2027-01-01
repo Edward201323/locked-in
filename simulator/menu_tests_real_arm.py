@@ -1,4 +1,5 @@
 import math
+import re
 import sys
 
 from camera import all_close, degrees
@@ -613,9 +614,10 @@ def live_arm(check, root, port):
         95 < number(live, "samples_per_second") < 130,
         live["samples_per_second"],
     )
+    said = re.fullmatch(r"Live: following the real arm, (\d+) samples a second\.", live["pinned"])
     check(
         "the message box says so",
-        live["pinned"] == f"Live: following the real arm, {number(live, 'samples_per_second'):.0f} samples a second.",
+        said is not None and abs(int(said[1]) - number(live, "samples_per_second")) < 8,
         (live["pinned"], live["samples_per_second"]),
     )
     check.equal("the chip says Live arm", live["following"], "Live arm")

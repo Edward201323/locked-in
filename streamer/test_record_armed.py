@@ -145,7 +145,7 @@ def main() -> int:
     port = sock.getsockname()[1]
 
     def start(path: pathlib.Path, armed: bool = True, seconds_to_read: float = 0) -> subprocess.Popen:
-        command = [sys.executable, __file__, "--recorder", str(path), str(port), str(seconds_to_read)] + (["--armed"] if armed else [])
+        command = [sys.executable, __file__, "--recorder", str(path), str(port), f"--read-takes={seconds_to_read}"] + (["--armed"] if armed else [])
         return subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
 
     def arriving(seconds: float) -> int:
@@ -184,5 +184,6 @@ def main() -> int:
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--recorder"]:
-        sys.exit(recorder(sys.argv[2], int(sys.argv[3]), "--armed" in sys.argv, float(sys.argv[4])))
+        read_takes = [float(word.partition("=")[2]) for word in sys.argv if word.startswith("--read-takes=")]
+        sys.exit(recorder(sys.argv[2], int(sys.argv[3]), "--armed" in sys.argv, *read_takes))
     sys.exit(main())

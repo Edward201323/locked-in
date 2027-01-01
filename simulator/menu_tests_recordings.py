@@ -440,13 +440,13 @@ def record_by_hand(check, root, port):
         WAIT_FOR_ARM_SCRIPT, "state first_sample", "wait 0.8", "state counting_on",
         "wait-for rec_live 1 20", "wait 0.3", "state live",
         "wait 1.5", "state live_on",
-        "key space", "wait-for source None 1", "state saved",
+        "key space", "wait-for source None 0.7", "state saved",
         "click-on Record by hand", "wait 0.8", "state second",
         "click-on Cancel", "wait 0.8", "state cancelled",
         "click-on Record by hand", "wait 0.8", "state counting_again",
         "key esc", "wait 0.8", "state escaped",
         "click-on Record by hand", "wait-for rec_live 1 20", "wait 1", "click-on Stop and save (Space)",
-        "wait-for source None 1", "state saved_by_button",
+        "wait-for source None 0.7", "state saved_by_button",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -482,7 +482,7 @@ def record_by_hand(check, root, port):
         live["rec_live"] == "1" and live["countdown_left"] == "0",
         (live["rec_live"], live["countdown_left"]),
     )
-    check("... and the samples go on arriving", number(live, "samples_per_second") > 80, live["samples_per_second"])
+    check("... and the samples go on arriving", number(run["live_on"], "samples_per_second") > 80, run["live_on"]["samples_per_second"])
     check(
         "the chip and the message box say so",
         live["following"] == "Recording take-01" and live["status"].startswith("Recording take-01, 0:0"),
