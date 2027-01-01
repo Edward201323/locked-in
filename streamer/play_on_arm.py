@@ -12,7 +12,6 @@ import math
 import pathlib
 import signal
 import socket
-import statistics
 import sys
 import time
 from collections.abc import Callable
@@ -406,23 +405,18 @@ class JawOnThing:
             self.narrowest = jaw
             self.springs_back_to = jaw + max(0, max(self.pushes) - GENTLE_SQUEEZE_TICKS)
 
-    def now(self) -> int:
-        middle = statistics.median_low(list(self.latest)[-3:])
-        return min(max(self.latest[-1], middle - JAW_MOVED_TICKS), middle + JAW_MOVED_TICKS)
-
     def closed_lately(self) -> int:
         return max(0, self.latest[0] - self.latest[-1] - SETTLE_TICKS)
 
     def gentle_goal(self, goal: int) -> int:
-        return max(goal, self.now() - GENTLE_SQUEEZE_TICKS - self.closed_lately())
+        return max(goal, self.latest[-1] - GENTLE_SQUEEZE_TICKS - self.closed_lately())
 
     def has_shut_on_something(self, jaw: int) -> bool:
         has_stopped = len(self.latest) == HOLD_STEPS and not self.closed_lately()
         return has_stopped and jaw <= self.springs_back_to + JAW_MOVED_TICKS and jaw < self.widest - JAW_MOVED_TICKS
 
     def check_it_stays(self, jaw: int) -> None:
-        springs_back_to = min(self.held_at, self.springs_back_to)
-        if not self.held_at - HOLD_SHIFTS_TICKS <= jaw <= springs_back_to + HOLD_SHIFTS_TICKS:
+        if abs(jaw - self.held_at) > HOLD_SHIFTS_TICKS:
             self.holds = False
             slipped_out = self.closed_lately() > SETTLE_TICKS
             if not slipped_out:

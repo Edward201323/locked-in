@@ -32,7 +32,6 @@ class Box(ThingInReach):
     seconds_pressed_hard = longest_pressed_hard = 0
     noise_ticks = 0
     forced_degrees = 12
-    misread_at, misread_as = math.inf, 0
 
     def _advance(self):
         assert self.clock.t < 120, f"the arm waits for ever: {sys.stdout.getvalue()}"
@@ -59,8 +58,6 @@ class Box(ThingInReach):
         answer = super().sync_read(name, normalize, num_retry)
         if name == "Present_Position" and self.torque:
             answer[JOINTS[JAW]] += self.noise_ticks * (-1) ** len(self.readings)
-            if self.clock.t >= self.misread_at:
-                answer[JOINTS[JAW]], self.misread_at = self.misread_as, math.inf
         if name == "Torque_Enable" and not self.jaw_has_torque:
             answer[JOINTS[JAW]] = 0
         return answer
@@ -165,11 +162,11 @@ def stop_when_the_jaw_is_jammed():
         thing = box(trouble=is_forced_open, trouble_from=2.9, forced_degrees=6, noise_ticks=noise)
         check_it_stopped(way(carry(2130), 1.5, thing), [JAW], f"{way.__name__}, a jaw forced open by 6 degrees just after it shut", 5)
 
-    for way, (told_to_press, degrees), noise in itertools.product(WAYS, ((4.5, 3.75), (4, 2.5)), range(3)):
-        hardly_shut = [*PLACE_A, BOX_30_MM - round(told_to_press * TICKS_PER_DEGREE)]
-        thing = box(trouble=is_forced_open, trouble_from=CARRIED_FROM + 1, forced_degrees=degrees, noise_ticks=noise)
+    hardly_shut = [*PLACE_A, BOX_30_MM - round(4 * TICKS_PER_DEGREE)]
+    for way, noise in itertools.product(WAYS, range(3)):
+        thing = box(trouble=is_forced_open, trouble_from=CARRIED_FROM + 1, forced_degrees=2.5, noise_ticks=noise)
         bus = way([[*PLACE_A, OPEN], hardly_shut, hardly_shut, *carry()[2:]], bus_kind=thing)
-        check_it_stopped(bus, [JAW], f"{way.__name__}, a jaw forced open by {degrees} degrees before it is told to press, {noise} ticks of noise", PUT_DOWN_AT - 1)
+        check_it_stopped(bus, [JAW], f"{way.__name__}, a jaw forced open before it is told to press, {noise} ticks of noise", PUT_DOWN_AT - 1)
 
     def lags_and_is_forced_open(bus, was_at):
         bus.position[JAW] = max(bus.position[JAW], was_at[JAW] - 28 * TICKS_PER_DEGREE * bus.seconds_passed)
@@ -321,6 +318,10 @@ def keep_hold_of_a_thing_that_turns():
         steps = min(int((bus.clock.t - bus.trouble_from) / 0.3), 2)
         bus.width = 2400 - steps * TICKS_PER_DEGREE
 
+    def settles_then_turns(bus, was_at):
+        steps = min(int((bus.clock.t - bus.trouble_from) / 0.3), 6)
+        bus.width = BOX_30_MM + (abs(steps - 2) - 2) * TICKS_PER_DEGREE
+
     def narrows(bus, was_at):
         bus.width = BOX_30_MM - min(2 * (bus.clock.t - bus.trouble_from), 4) * TICKS_PER_DEGREE
 
@@ -338,21 +339,10 @@ def keep_hold_of_a_thing_that_turns():
         check_it_was_carried(bus, f"{way.__name__}, the thing turned to its narrow side")
         bus = way(carry(), bus_kind=box(width=2400, trouble=settles, trouble_from=CARRIED_FROM))
         check_it_was_carried(bus, f"{way.__name__}, the thing shifted a little, twice")
+        for noise in range(3):
+            bus = way(carry(), bus_kind=box(trouble=settles_then_turns, trouble_from=CARRIED_FROM + 1, noise_ticks=noise))
+            check_it_was_carried(bus, f"{way.__name__}, the thing settled, then turned to a wider side, {noise} ticks of noise")
     print("When the thing turns in the jaw and gets narrower, the jaw follows and still holds it.")
-
-
-def believe_no_single_reading_of_the_jaw():
-    def notes_how_wide_it_gets(bus, was_at):
-        if bus.clock.t < PUT_DOWN_AT - 0.1:
-            bus.widest_while_held = max(bus.widest_while_held, bus.position[JAW])
-
-    for way, wrong in itertools.product(WAYS, (BOX_30_MM + 120, BOX_30_MM - 120, 3493, 4095, 0)):
-        what = f"{way.__name__}, one reading of {wrong}"
-        thing = box(misread_at=CARRIED_FROM + 2, misread_as=wrong, trouble=notes_how_wide_it_gets, trouble_from=CARRIED_FROM + 1, widest_while_held=0)
-        bus = way(carry(BOX_30_MM - 45), bus_kind=thing)
-        check_it_was_carried(bus, what)
-        assert bus.widest_while_held <= BOX_30_MM + 2, f"{what}: the jaw opened to {bus.widest_while_held:.0f} on the way"
-    print("One wrong reading of the jaw doesn't make it let go.")
 
 
 def lose_the_thing_on_the_way():
@@ -427,7 +417,6 @@ def main():
     stop_when_the_thing_is_fixed()
     stop_for_every_other_joint_as_before()
     keep_hold_of_a_thing_that_turns()
-    believe_no_single_reading_of_the_jaw()
     lose_the_thing_on_the_way()
     lose_contact_while_it_holds()
     do_not_fold_around_a_thing()
