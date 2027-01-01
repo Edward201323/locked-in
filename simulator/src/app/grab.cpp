@@ -718,10 +718,15 @@ bool Grab::isPressedByFingers(const GrabScene& scene) const {
 bool Grab::isOnSomething(const GrabScene& scene) const {
     const std::vector<int> bodies = loadOf(scene).bodies;
     const auto isCarriedAlong = [&](int body) { return isOfArm(scene, body) || std::find(bodies.begin(), bodies.end(), body) != bodies.end(); };
+    const int jawBody = scene.arm.bodyOfLink[arm_.robot.joints[jaw_].child], handBody = scene.arm.bodyOfLink[arm_.gripperLink];
+    const auto isFinger = [&](int body) { return body == jawBody || body == handBody; };
+    const double lowest = -farthest(piecesOf(scene, bodies, true), kUp * -1);
     double newtons = 0;
     for (const physics::PressedPoint& point : scene.world.pressedPoints()) {
-        if (point.bodyA != scene.thing && point.bodyB != scene.thing) continue;
-        if (!isCarriedAlong(point.bodyA) || !isCarriedAlong(point.bodyB)) newtons += point.normalNewtons;
+        if (isCarriedAlong(point.bodyA) && isCarriedAlong(point.bodyB)) continue;
+        const bool isByThing = point.bodyA == scene.thing || point.bodyB == scene.thing;
+        const bool isByLowerFinger = (isFinger(point.bodyA) || isFinger(point.bodyB)) && point.point.z < lowest;
+        if (isByThing || isByLowerFinger) newtons += point.normalNewtons;
     }
     return newtons > kLeastNewtons;
 }
@@ -737,9 +742,8 @@ bool Grab::isCarried(const GrabScene& scene) const {
 }
 
 void Grab::learnSag(const GrabScene& scene, const std::vector<double>& before) {
-    const bool isAfterTheGrip = doing_ > Doing::Lifting;
-    const double kSeconds = 0.15, kSlowRadiansPerSecond = (isAfterTheGrip ? 4 : 16) * kRadiansPerDegree;
-    if (doing_ == Doing::Closing || doing_ == Doing::Opening || legs_.front().endsAtTouch) return;
+    const double kSeconds = 0.15, kSlowRadiansPerSecond = 16 * kRadiansPerDegree;
+    if (doing_ == Doing::Closing || doing_ == Doing::Opening || doing_ == Doing::Leaving) return;
     for (const IkJoint& joint : chain_) {
         const int k = joint.jointIndex;
         const double speed = (wanted_[k] - before[k]) / kStep / kSlowRadiansPerSecond;
