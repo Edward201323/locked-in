@@ -697,7 +697,7 @@ void testWhoseFirstPoseIsRecorded(const std::string& folder) {
             for (const double turn : turnsMeanwhile) slide(turn);
             physics.finishRecording();
             CHECK(addSamplesOfTiedArm(file, from.arm, error) && error.empty());
-            return RecordedWorld::mayMoveRealArm(file);
+            return RecordedWorld::mayMoveRealArm(file, from.arm);
         };
         const bool isBySliders = maker == MadeBy::Sliders;
         for (const double first : {0.0, 0.00002, 0.00007}) {
