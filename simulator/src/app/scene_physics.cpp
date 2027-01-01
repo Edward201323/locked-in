@@ -398,11 +398,23 @@ std::string ScenePhysics::grab(const Part& robot, int thing, const Arm& arm, Gra
     return "";
 }
 
+std::string whyNotRightHere(const GrabPlace& place) {
+    if (place.why == GrabPlace::Why::NothingCarriesIt) return "can't stay here: nothing below would carry it. Take it to a free spot.";
+    if (place.why != GrabPlace::Why::Nothing) return "can't be put down here. Take it to where the gripper can point down.";
+    return "";
+}
+
 std::string ScenePhysics::letGo(int robot) {
     const auto grabbing = grabs_.find(robot);
     if (grabbing == grabs_.end()) return "is not held.";
     const std::optional<GrabScene> scene = grabScene(robot, grabbing->second.thing);
-    return scene ? grabbing->second.grab.letGo(*scene, leadOf(robot, run_->robots.at(robot)).joints) : "is not held.";
+    if (!scene) return "is not held.";
+    const std::vector<double> joints = leadOf(robot, run_->robots.at(robot)).joints;
+    GrabPlace place = grabbing->second.grab.lookRightBelow(*scene, joints);
+    refuseToStandOnRobots(place, run_->ownerOfBody);
+    if (const std::string why = whyNotRightHere(place); !why.empty()) return why;
+    grabbing->second.grab.putAt(*scene, joints, place, Grab::Doing::TurningDown);
+    return "";
 }
 
 std::optional<physics::Pose> ScenePhysics::thingInGripper(int robot) const {
@@ -426,24 +438,32 @@ std::optional<GrabPlace> ScenePhysics::lookAtPlace(int robot, const PlaceWish& w
 }
 
 std::function<GrabPlace()> ScenePhysics::checkOfPlace(int robot, const PlaceWish& wish, Grab::SelfDepth selfDepth) const {
+    return checkWith(robot, std::move(selfDepth), [wish](const Grab& grab, const GrabScene& scene, const std::vector<double>& joints) { return grab.lookAtPlace(scene, joints, wish, false); });
+}
+
+std::function<GrabPlace()> ScenePhysics::checkRightBelow(int robot, Grab::SelfDepth selfDepth) const {
+    return checkWith(robot, std::move(selfDepth), [](const Grab& grab, const GrabScene& scene, const std::vector<double>& joints) { return grab.lookRightBelow(scene, joints); });
+}
+
+std::function<GrabPlace()> ScenePhysics::checkWith(int robot, Grab::SelfDepth selfDepth, Look look) const {
     const Grabbing* const grabbing = grabbingOf(robot);
     const std::optional<GrabScene> scene = grabbing ? grabScene(robot, grabbing->thing) : std::nullopt;
     if (!scene) return {};
     Grabbing own = *grabbing;
     own.grab.measureSelfDepthWith(std::move(selfDepth));
-    return [own = std::move(own), wish, world = scene->world, arm = scene->arm, body = scene->thing, owners = run_->ownerOfBody,
+    return [own = std::move(own), look = std::move(look), world = scene->world, arm = scene->arm, body = scene->thing, owners = run_->ownerOfBody,
             joints = leadOf(robot, run_->robots.at(robot)).joints] {
-        GrabPlace place = own.grab.lookAtPlace({world, arm, body}, joints, wish, false);
+        GrabPlace place = look(own.grab, {world, arm, body}, joints);
         refuseToStandOnRobots(place, owners);
         return place;
     };
 }
 
-void ScenePhysics::putAt(int robot, const GrabPlace& place) {
+void ScenePhysics::putAt(int robot, const GrabPlace& place, Grab::Doing onTheWay) {
     const auto grabbing = grabs_.find(robot);
     if (grabbing == grabs_.end()) return;
     const std::optional<GrabScene> scene = grabScene(robot, grabbing->second.thing);
-    if (scene) grabbing->second.grab.putAt(*scene, leadOf(robot, run_->robots.at(robot)).joints, place);
+    if (scene) grabbing->second.grab.putAt(*scene, leadOf(robot, run_->robots.at(robot)).joints, place, onTheWay);
 }
 
 void ScenePhysics::stopGrabbing(int robot) {

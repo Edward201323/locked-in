@@ -2,6 +2,7 @@
 __pycache__/
 simulator/build/
 streamer/drive_arm.log
+streamer/taps/
 screenshots/
 videos/
 # Recordings stay on this computer, all but the demonstration made by streamer/make_demo.py.

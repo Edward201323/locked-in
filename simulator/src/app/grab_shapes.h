@@ -8,6 +8,8 @@
 const Vec3 kUp{0, 0, 1};
 const double kFreeOnTheWayMetres = 0.004;
 const double kFreeBesideThingMetres = 0.0012;
+const double kTipsZInGripperMetres = -0.1055;
+const double kMayDropMetres = 0.0045;
 const double kOpensRadians = 9 * kRadiansPerDegree;
 
 int zeroThenOutwards(int i);
