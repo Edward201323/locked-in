@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import builtins
+import concurrent.futures
 import contextlib
 import dataclasses
 import io
@@ -27,6 +28,7 @@ WIDE = (3.0, 3.0, 5.0)
 MOST_MM_PUSHED = 15
 MOST_DEGREES_PER_SECOND = 31
 HOME_IS_WITHIN_TICKS = 12
+SCENARIOS_AT_ONCE = 4
 SHAPE = tap_table.ArmShape()
 tap_table.ArmShape = lambda: SHAPE
 FREE = subprocess.CompletedProcess([], 0, "the arm stays clear", "")
@@ -370,21 +372,39 @@ def find_many_secret_zeros():
     assert found >= 3, "most tables that are 1 mm uneven must do"
 
 
+SCENARIOS = (
+    find_the_zeros,
+    keep_zeros_that_are_right,
+    say_when_the_taps_disagree,
+    tap_only_once,
+    stop_at_a_wrong_table,
+    stop_when_a_joint_or_the_supply_fails,
+    go_back_up_when_pushed_aside,
+    notice_servos_that_let_go_while_it_thinks,
+    stay_away_from_the_base_while_unsure,
+    go_home_after_a_fault_in_the_program,
+    stop_when_told,
+    move_only_when_all_is_well,
+    move_only_when_asked,
+    find_many_secret_zeros,
+)
+
+
+def what_it_says(scenario) -> str:
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        try:
+            scenario()
+        except BaseException:
+            sys.stderr.write(said.getvalue())
+            raise
+    return said.getvalue()
+
+
 def main():
-    find_the_zeros()
-    keep_zeros_that_are_right()
-    say_when_the_taps_disagree()
-    tap_only_once()
-    stop_at_a_wrong_table()
-    stop_when_a_joint_or_the_supply_fails()
-    go_back_up_when_pushed_aside()
-    notice_servos_that_let_go_while_it_thinks()
-    stay_away_from_the_base_while_unsure()
-    go_home_after_a_fault_in_the_program()
-    stop_when_told()
-    move_only_when_all_is_well()
-    move_only_when_asked()
-    find_many_secret_zeros()
+    with concurrent.futures.ProcessPoolExecutor(SCENARIOS_AT_ONCE) as at_once:
+        for said in at_once.map(what_it_says, SCENARIOS):
+            print(said, end="")
     print("\nAll checks of tapping the table passed.")
 
 
