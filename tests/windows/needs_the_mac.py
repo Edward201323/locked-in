@@ -16,7 +16,7 @@ GROUPS = {
 CHIP = "runs on the graphics chip"
 NO_METAL = r"\| there is no Metal on Windows$"
 PARTS = {
-    "path tracer": [("metal", [CHIP]), ("job", [CHIP]), ("wrist blur", [CHIP])],
+    "path tracer": [("metal", [CHIP]), ("job", [CHIP]), ("wrist blur", [CHIP]), ("wrist sensor", [CHIP])],
 }
 
 PICTURE = "looks at a picture"
@@ -76,6 +76,12 @@ SCENARIOS = {
     "wrist camera: other_views_go_on_without_the_lens": TRACED,
     "wrist camera: a_ball_out_of_focus_is_as_wide_as_the_file_says": TRACED,
     "wrist camera: only_what_moves_smears_in_any_order": TRACED,
+    "wrist camera: exposure_is_right_in_any_order": TRACED,
+    "wrist camera: a_paused_picture_keeps_its_noise": TRACED,
+    "wrist camera: noise_goes_on_only_while_something_plays": TRACED,
+    "wrist camera: a_fixed_exposure_stays_as_it_is": TRACED,
+    "wrist camera: a_jump_or_the_end_of_a_replay_starts_the_exposure_anew": TRACED,
+    "wrist camera: films_of_one_recording_are_equally_bright": "makes a video",
 }
 
 CHECKS = {
