@@ -250,7 +250,7 @@ def go_home_when_stopped_before_the_first_goal():
         bus.enable_torque = switch_on_and_stop
 
     bus = run("Stopped before the first goal", made=moved_and_stopped_as_the_motors_go_on)
-    assert is_home(bus), f"let go at {bus.released_at}"
+    assert bus.code and is_home(bus) and len(bus.sent) < 5 * play_on_arm.CONTROL_HZ, f"sent {len(bus.sent)} goals, let go at {bus.released_at}"
 
 
 def stop_when_a_joint_or_the_supply_fails():
