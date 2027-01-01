@@ -17,8 +17,8 @@ from menu_state import (
 )
 from menu_steps import (
     DELETE_ARM, OPEN_REAL_ARM_SECTION, PICK_ARM, REAL_ARM_LABELS, SWITCH_MOTORS_ON, WAIT_FOR_ARM_SCRIPT,
-    WAIT_FOR_ARM_SLIDERS, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_REAL_ARM_ARRIVES, play_on_real_arm,
-    play_recording, save_as,
+    WAIT_FOR_ARM_SLIDERS, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_ARM_SCRIPT_ENDS,
+    WAIT_UNTIL_REAL_ARM_ARRIVES, play_on_real_arm, play_recording, save_as,
 )
 from pictures import png_pixels
 from scene_files import (
@@ -446,9 +446,13 @@ here = pathlib.Path(__file__).resolve().parent
 heard, sent = open(here / "heard.log", "ab", 0), open(here / "sent.log", "a", 1)
 
 class Clock(T.Clock):
+    home_by = float("inf")
     def sleep(self, seconds):
         time.sleep(seconds)
         super().sleep(seconds)
+        if self.t > self.home_by:
+            (here / "not home in time.txt").write_text(f"{{self.t - self.home_by:.1f}} s late on its own clock")
+            os._exit(3)
 
 class Servos(T.FakeBus):
     def write(self, name, joint, value, **how):
@@ -468,6 +472,7 @@ read = os.read
 def listen(file, most):
     data = read(file, most)
     heard.write(data)
+    if b"q" in data: clock.home_by = min(clock.home_by, clock.t + 30)
     return data
 os.read = listen
 
@@ -483,6 +488,7 @@ servos = Servos(clock, T.REST)
 if args.session:
     P.RECORDINGS = here / "recordings"
     samples = load_session(P.recording_file(args.session))
+    clock.home_by = samples[-1][0] - samples[0][0] + 40
     code = P.play(servos, T.CAL, samples, 1, args.udp_port, args.from_anywhere)
 else:
     code = D.drive(servos, T.CAL, D.Goals(), args.udp_port)
@@ -566,13 +572,13 @@ def the_arm_is_sent_the_same(check, root, port):
             for step in (f"slide {name} {to}", *WAIT_UNTIL_REAL_ARM_ARRIVES, f"state slid_{n}", *(pause(physics) if n == 2 else []))
         ),
         "state end",
-        "click-on Stop: back to rest", "wait-for source None 30",
+        "click-on Stop: back to rest", WAIT_UNTIL_ARM_SCRIPT_ENDS,
     ]
     on_arm = lambda physics: [
         *(["click-on Reset", "wait 0.2"] if physics else []), *play_on_real_arm("wave"),
         *(["wait 0.1", "tick Physics", "click-on Play physics"] if physics else []), WAIT_FOR_ARM_SCRIPT,
         "wait 3", "state end",
-        "wait-for source None 30",
+        WAIT_UNTIL_ARM_SCRIPT_ENDS,
     ]
 
     def once(log):
@@ -680,7 +686,7 @@ def the_ball_sends_the_goal(check, root, port):
         "state early",
         "wait 0.3", "state held",
         "wait 3", "state there",
-        "click-on Stop: back to rest", "wait-for source None 30", "quit",
+        "click-on Stop: back to rest", WAIT_UNTIL_ARM_SCRIPT_ENDS, "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
     there, shown = run["there"], numbers(run["there"], "arm_pose")
@@ -805,7 +811,7 @@ def without_it_nothing_reaches_the_real_arm(check, root, port):
     run = simulate(folder, port, [
         *drive, "click-on Switch the motors on", WAIT_FOR_ARM_SLIDERS, "slide Elbow 0.4", "wait 0.5",
         "state driven",
-        "click-on Stop: back to rest", "wait-for source None 30", "click-on Follow live arm", WAIT_FOR_ARM_SCRIPT,
+        "click-on Stop: back to rest", WAIT_UNTIL_ARM_SCRIPT_ENDS, "click-on Follow live arm", WAIT_FOR_ARM_SCRIPT,
         "click-on Stop following", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)

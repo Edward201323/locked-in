@@ -255,6 +255,8 @@ def simulate(folder: pathlib.Path, port: int, steps: list[str], args=(), timeout
     started = time.perf_counter()
     done = subprocess.run(command + [str(a) for a in args], capture_output=True, text=True, timeout=timeout, env={**os.environ, **environment})
     run = Run(folder, done, time.perf_counter() - started)
+    not_home = folder / "streamer" / "not home in time.txt"
+    if not_home.exists(): raise AssertionError(f"the pretend arm did not come back to rest: {not_home.read_text()}")
     trusting = looks_that_trust_a_fixed_wait(steps, run.states)
     if trusting:
         raise AssertionError(

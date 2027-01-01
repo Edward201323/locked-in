@@ -6,7 +6,7 @@ import sys
 import scene_files
 import test_arms
 from menu_state import controls, largest_difference
-from menu_steps import OPEN_REAL_ARM_SECTION, WAIT_FOR_ARM_SLIDERS, WAIT_UNTIL_ARM_ARRIVES
+from menu_steps import OPEN_REAL_ARM_SECTION, WAIT_FOR_ARM_SLIDERS, WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_ARM_SCRIPT_ENDS
 from scene_files import ARM_XML, TABLE_TOP_METRES, moved_parts, open_and_wait, part_xml, places, write_scene
 from simulator_run import REST_POSE, STREAMER, STUDIO_STYLE, chosen_scenarios, make_folder, run_in_turns, simulate
 from test_arms import ARM_PLACES, ONE, TWO, arms_xml, largest_joint_difference, poses_in_degrees
@@ -296,7 +296,7 @@ def nothing_of_it_reaches_the_real_arm(check, root, port):
         *OPEN_REAL_ARM_SECTION, "tick Move the real arm", "wait 0.1", "click-on a", "wait 0.1", "state ticked",
         "click-on SO-101", "wait 0.1", "slide Elbow 0.5", "wait 0.1", "click-on Switch the motors on",
         WAIT_FOR_ARM_SLIDERS, "wait 0.5", "click-on a", "wait 0.1", "state driving",
-        "click-on SO-101", "wait 0.1", *slides, "click-on Stop: back to rest", "wait-for source None 30",
+        "click-on SO-101", "wait 0.1", *slides, "click-on Stop: back to rest", WAIT_UNTIL_ARM_SCRIPT_ENDS,
         "untick Move the real arm",
     ]
     record = [

@@ -12,8 +12,8 @@ import check_fk
 import menu_steps
 from menu_state import check_tidy, controls, menu_says, menu_texts, number, numbers, things
 from menu_steps import (
-    ADD_BOX, NEW_WORLD, PICK_ARM, SWITCH_MOTORS_ON, WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_REAL_ARM_ARRIVES, open_world,
-    play_on_real_arm, play_recording, save_as,
+    ADD_BOX, NEW_WORLD, PICK_ARM, SWITCH_MOTORS_ON, WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_ARM_SCRIPT_ENDS,
+    WAIT_UNTIL_REAL_ARM_ARRIVES, open_world, play_on_real_arm, play_recording, save_as,
 )
 from scene_files import TABLE_TOP_METRES, open_and_wait, part_xml, write_scene
 from simulator_run import (
@@ -745,14 +745,14 @@ def only_one_reaches_the_real_arm_by_sliders(check, root, port):
             for step in (f"slide {name} {to}", *WAIT_UNTIL_REAL_ARM_ARRIVES, f"state slid_{n}")
         ),
         "state end",
-        "click-on Stop: back to rest", "wait-for source None 30",
+        "click-on Stop: back to rest", WAIT_UNTIL_ARM_SCRIPT_ENDS,
     ]
     the_arm_is_sent_the_same(check, root, port, "sliders", begin, steps)
 
 
 def only_one_reaches_the_real_arm_by_recording(check, root, port):
     steps = [
-        "wait 1", "state slid_0", "wait 2", "state end", "wait-for source None 30",
+        "wait 1", "state slid_0", "wait 2", "state end", WAIT_UNTIL_ARM_SCRIPT_ENDS,
     ]
     the_arm_is_sent_the_same(check, root, port, "recording", play_on_real_arm(), steps)
 

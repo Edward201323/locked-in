@@ -52,6 +52,7 @@ running_now = set()
 one_starts_at_a_time = threading.Lock()
 # These measure real time themselves, and fail beside the others.
 TIMED = ["physics: pieces", "menu: command_line", "menu: played_from_command_line", "menu: live_arm", "menu: record_by_hand", "unit tests: session"]
+ON_A_PRETEND_CLOCK = ["tap the table", "way home"]
 PARTS_OF_PROGRAMS = {"unit tests": "unit_tests.cpp", "physics": "physics_tests.cpp"}
 SAID_AT_THE_END = {"forward kinematics": "kinematics agree to within", "inverse kinematics": "when other starting shapes are tried"}
 
@@ -419,7 +420,7 @@ def main() -> int:
     skipped = [job for job in jobs if job.key in needs_the_mac.SCENARIOS]
     jobs = [job for job in jobs if job.key not in needs_the_mac.SCENARIOS]
 
-    for number, job in enumerate(jobs): job.first_port, job.runs_first = 20000 + 20 * number, job.key in TIMED
+    for number, job in enumerate(jobs): job.first_port, job.runs_first = 20000 + 20 * number, job.key in TIMED or (job.kind == "script" and job.key not in ON_A_PRETEND_CLOCK)
 
     memory = RUNS / "seconds.json"
     times = json.loads(memory.read_text()) if memory.exists() else {}
@@ -428,7 +429,7 @@ def main() -> int:
     for first in (True, False):
         with (concurrent.futures.ThreadPoolExecutor(SCENARIOS_AT_ONCE) as scenarios,
               concurrent.futures.ThreadPoolExecutor(PROGRAMS_AT_ONCE) as others):
-            now = longest_first([job for job in jobs if (job.runs_first or job.kind == "script") == first], times)
+            now = longest_first([job for job in jobs if job.runs_first == first], times)
             running = [(scenarios if job.kind == "scenario" else others).submit(run_job, job, out) for job in now]
             for done in concurrent.futures.as_completed(running):
                 number += 1

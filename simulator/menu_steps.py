@@ -28,6 +28,7 @@ WAIT_FOR_FILES = "wait-for scene_busy 0 60"
 WAIT_FOR_ARM_SCRIPT = "wait-for arm_script_sends 1 20"
 WAIT_FOR_ARM_SLIDERS = "wait-for have_ranges 1 20"
 WAIT_UNTIL_REAL_ARM_ARRIVES = ["wait 0.3", "wait-for real_arm_at_goal 1 30", "wait 0.2"]
+WAIT_UNTIL_ARM_SCRIPT_ENDS = "wait-for source None 100"
 WAIT_UNTIL_REAL_ARM_RESTS = ["wait-for source None 40", "wait 0.1"]
 FOCUS_SCENE_NAME = "focus 200"
 FOCUS_PART_NAME = "focus 201"

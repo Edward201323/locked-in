@@ -10,8 +10,8 @@ import time
 from menu_state import added_parts, arms_that_follow, check_tidy, controls, menu_says, menu_texts, number
 from menu_steps import (
     ADD_BOX, DELETE_ARM, FOCUS_SCENE_NAME, GO_TO_WORLD_PAGE, NEW_WORLD, OPEN_REAL_ARM_SECTION, PICK_ARM,
-    RECORDING_LABELS, SWITCH_MOTORS_ON, WAIT_FOR_ARM_SCRIPT, WAIT_FOR_CAMERA, WAIT_FOR_FILES, open_world,
-    play_on_real_arm, play_recording, save_as, type_in,
+    RECORDING_LABELS, SWITCH_MOTORS_ON, WAIT_FOR_ARM_SCRIPT, WAIT_FOR_CAMERA, WAIT_FOR_FILES, WAIT_UNTIL_ARM_SCRIPT_ENDS,
+    open_world, play_on_real_arm, play_recording, save_as, type_in,
 )
 from simulator_run import (
     LIFT, STREAMER, STUDIO_STYLE, TemporaryDisk, chosen_scenarios, make_folder, run_in_turns, simulate, wave_samples,
@@ -1139,7 +1139,7 @@ def the_one_that_is_checked_is_played(check, root, port):
             *open_world(world)[:-2], "click-on Do not save", "wait 0.1", WAIT_FOR_FILES, *PICK_ARM, *give(world),
             "click-on Switch the motors on and play", WAIT_FOR_ARM_SCRIPT, "wait 3", "click-on World",
             f"click-on {other}", "click-on Open", "click-on New", "wait 0.1", "state plays",
-            "wait-for source None 40", "wait 0.1", "state end",
+            WAIT_UNTIL_ARM_SCRIPT_ENDS, "wait 0.1", "state end",
             "quit",
         ], STUDIO_STYLE)
         check.ran_clean(run)

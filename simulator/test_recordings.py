@@ -7,7 +7,7 @@ import sys
 from menu_state import controls, menu_texts
 from menu_steps import (
     FOCUS_PART_NAME, OPEN_REAL_ARM_SECTION, PICK_ARM, RECORDING_LABELS, WAIT_FOR_ARM_SCRIPT,
-    WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_RECORDING_ENDS, play_recording,
+    WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_ARM_SCRIPT_ENDS, WAIT_UNTIL_RECORDING_ENDS, play_recording,
 )
 from scene_files import TABLE_TOP_METRES, moved_parts, open_and_wait, part_xml, places, write_scene
 from simulator_run import (
@@ -540,7 +540,7 @@ def only_what_was_made_on_the_tied_arm_reaches_the_real_one(check, root, port):
     ]
     for name in marked:
         end = (
-            [WAIT_FOR_ARM_SCRIPT, "wait 2", f"state {name}", "wait-for source None 40"]
+            [WAIT_FOR_ARM_SCRIPT, "wait 2", f"state {name}", WAIT_UNTIL_ARM_SCRIPT_ENDS]
             if name in allowed
             else ["wait 1.5", f"state {name}"]
         )

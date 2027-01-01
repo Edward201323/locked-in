@@ -14,7 +14,7 @@ from menu_state import (
 from menu_steps import (
     ADD_BOX, FOCUS_SCENE_NAME, FOCUS_TOOLBOX_SEARCH, GRID_LABEL, JOINT_LABELS, NEW_WORLD, OPEN_REAL_ARM_SECTION,
     PICK_ARM, REAL_ARM_LABELS, SWITCH_MOTORS_ON, WAIT_FOR_CAMERA, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES,
-    play_on_real_arm, play_recording, save_as, type_in,
+    WAIT_UNTIL_ARM_SCRIPT_ENDS, play_on_real_arm, play_recording, save_as, type_in,
 )
 from scene_files import ARM_XML, TABLE_TOP_METRES, moved_parts, open_and_wait, places, write_scene
 from simulator_run import (
@@ -946,7 +946,7 @@ def two_clicks_are_for_one_button(check, root, port):
     twice = lambda at: [f"click {at[0]:.0f} {at[1]:.0f}"] * 2
     where = simulate(folder, port, [
         *begin, "state on",
-        "click-on Stop: back to rest", "wait-for source None 30", "state off",
+        "click-on Stop: back to rest", WAIT_UNTIL_ARM_SCRIPT_ENDS, "state off",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(where)
@@ -954,7 +954,7 @@ def two_clicks_are_for_one_button(check, root, port):
     at = ((stop.left + stop.right) / 2, (stop.top + stop.bottom) / 2)
     run = simulate(folder, port, [
         *begin, *twice(at), "wait 0.3", "state stopping",
-        "wait-for source None 30", "state stopped",
+        WAIT_UNTIL_ARM_SCRIPT_ENDS, "state stopped",
         "untick Move the real arm", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -1030,7 +1030,7 @@ def saves_the_arm_as_shown(check, root, port):
         "state placed",
         *save_as("mine"), *SWITCH_MOTORS_ON, "wait 0.3", "slide Shoulder pan 0.3",
         "wait 3", "state driven",
-        "click-on Stop: back to rest", "wait-for source None 30", "untick Move the real arm", "wait 0.3", "state ended",
+        "click-on Stop: back to rest", WAIT_UNTIL_ARM_SCRIPT_ENDS, "untick Move the real arm", "wait 0.3", "state ended",
         "key cmd-s", "wait 0.1", WAIT_FOR_FILES, "state saved",
         "click-on World", "click-on other", "click-on Open", "wait 0.1", WAIT_FOR_FILES, "click-on mine",
         "click-on Open", "wait 0.1", WAIT_FOR_FILES, "state opened",
