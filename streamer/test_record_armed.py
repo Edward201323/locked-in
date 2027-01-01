@@ -19,7 +19,11 @@ HZ = 100
 
 
 class PretendBus:
+    def __init__(self, seconds_to_read=0):
+        self.seconds_to_read = seconds_to_read
+
     def sync_read(self, name, num_retry=0):
+        time.sleep(self.seconds_to_read)
         reading = dict.fromkeys(stream_angles.JOINTS, 0.0)
         reading["elbow_flex"] = 40 * math.sin(time.time())
         reading["gripper"] = 50.0
@@ -29,8 +33,8 @@ class PretendBus:
         pass
 
 
-def recorder(path: str, udp_port: int, armed: bool) -> int:
-    stream_angles.open_bus = lambda port, handshake=False: (PretendBus(), {"pretend": True})
+def recorder(path: str, udp_port: int, armed: bool, seconds_to_read: float = 0) -> int:
+    stream_angles.open_bus = lambda port, handshake=False: (PretendBus(seconds_to_read), {"pretend": True})
     stream_angles.find_port = lambda: "pretend arm"
     return stream_angles.live(argparse.Namespace(port=None, hz=HZ, record=path, udp_port=udp_port, armed=armed))
 
@@ -48,10 +52,10 @@ def check(what: str, ok: bool, detail: str) -> None:
         sys.exit(1)
 
 
-def check_armed(folder, start, arriving):
+def check_armed(folder, start, arriving, until_it_sends):
     path = pathlib.Path(folder) / "take.txt"
     recorder_ = start(path)
-    arriving(0.5)
+    until_it_sends(recorder_)
     watched = arriving(0.7)
     check("armed: the arm is sent to the socket before go", watched > 50, f"{watched} samples in 0.7 s")
     check("armed: nothing is saved before go", not saved(path), f"{len(saved(path))} samples in the file")
@@ -69,20 +73,37 @@ def check_armed(folder, start, arriving):
           f"first {samples[0][0]}, last {samples[-1][0]}")
 
 
-def check_stopped_before_go(folder, start, arriving):
+def check_go_while_the_arm_is_read(folder, start, arriving, until_it_sends):
+    path = pathlib.Path(folder) / "slow-arm.txt"
+    seconds_to_read = 0.3
+    recorder_ = start(path, seconds_to_read=seconds_to_read)
+    until_it_sends(recorder_)
+    arriving(seconds_to_read / 3)
+    went = time.time()
+    recorder_.stdin.write(b"go\n")
+    recorder_.stdin.flush()
+    arriving(4 * seconds_to_read)
+    recorder_.send_signal(signal.SIGINT)
+    recorder_.wait(timeout=3)
+    samples = saved(path)
+    check("go while the arm is being read: what was measured before go is not saved", samples and samples[0][1] >= went,
+          f"{(samples[0][1] - went) * 1000:.0f} ms after go" if samples else "nothing was saved")
+
+
+def check_stopped_before_go(folder, start, arriving, until_it_sends):
     path = pathlib.Path(folder) / "called-off.txt"
     recorder_ = start(path)
-    arriving(0.8)
+    until_it_sends(recorder_)
     recorder_.send_signal(signal.SIGINT)
     recorder_.wait(timeout=3)
     check("stopped before go: no file is left", recorder_.returncode == 0 and not path.exists(),
           f"exit {recorder_.returncode}, file {'exists' if path.exists() else 'absent'}")
 
 
-def check_whoever_was_to_say_go_is_gone(folder, start, arriving):
+def check_whoever_was_to_say_go_is_gone(folder, start, arriving, until_it_sends):
     path = pathlib.Path(folder) / "abandoned.txt"
     recorder_ = start(path)
-    arriving(0.8)
+    until_it_sends(recorder_)
     recorder_.stdin.close()
     recorder_.wait(timeout=3)
     check(
@@ -92,9 +113,10 @@ def check_whoever_was_to_say_go_is_gone(folder, start, arriving):
     )
 
 
-def check_not_armed(folder, start, arriving):
+def check_not_armed(folder, start, arriving, until_it_sends):
     path = pathlib.Path(folder) / "plain.txt"
     recorder_ = start(path, armed=False)
+    until_it_sends(recorder_)
     arriving(1.0)
     recorder_.send_signal(signal.SIGINT)
     recorder_.wait(timeout=3)
@@ -121,8 +143,8 @@ def main() -> int:
     sock.settimeout(0.05)
     port = sock.getsockname()[1]
 
-    def start(path: pathlib.Path, armed: bool = True) -> subprocess.Popen:
-        command = [sys.executable, __file__, "--recorder", str(path), str(port)] + (["--armed"] if armed else [])
+    def start(path: pathlib.Path, armed: bool = True, seconds_to_read: float = 0) -> subprocess.Popen:
+        command = [sys.executable, __file__, "--recorder", str(path), str(port), str(seconds_to_read)] + (["--armed"] if armed else [])
         return subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
 
     def arriving(seconds: float) -> int:
@@ -135,11 +157,16 @@ def main() -> int:
                 pass
         return count
 
+    def until_it_sends(recorder_: subprocess.Popen) -> None:
+        while recorder_.poll() is None:
+            if arriving(0.01): return
+        check("the recorder sends the arm", False, f"it ended with {recorder_.returncode}")
+
     with tempfile.TemporaryDirectory() as folder:
-        check_armed(folder, start, arriving)
-        check_stopped_before_go(folder, start, arriving)
-        check_whoever_was_to_say_go_is_gone(folder, start, arriving)
-        check_not_armed(folder, start, arriving)
+        for check_one in (
+            check_armed, check_go_while_the_arm_is_read, check_stopped_before_go, check_whoever_was_to_say_go_is_gone, check_not_armed,
+        ):
+            check_one(folder, start, arriving, until_it_sends)
 
     check_which_file_is_recorded()
     print("\nAll armed-recording checks passed.")
@@ -148,5 +175,5 @@ def main() -> int:
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--recorder"]:
-        sys.exit(recorder(sys.argv[2], int(sys.argv[3]), "--armed" in sys.argv))
+        sys.exit(recorder(sys.argv[2], int(sys.argv[3]), "--armed" in sys.argv, float(sys.argv[4])))
     sys.exit(main())

@@ -389,6 +389,33 @@ def long_list(check, root, port):
     check.equal("... and given to the arm", run["picked_of_arm"]["jobs"], "SO-101:recording:r01")
 
 
+def call_off_before_the_recorder_has_loaded(check, root, port):
+    folder = make_folder(root, "loads-slowly", {})
+    recorder = folder / "streamer" / "record.py"
+    first_line, rest = recorder.read_text().split("\n", 1)
+    recorder.write_text(f"{first_line}\nimport time\ntime.sleep(60)\n{rest}")
+    ways = {"Cancel": "click-on Cancel", "Esc": "key esc"}
+    run = simulate(folder, port, [
+        *OPEN_REAL_ARM_SECTION,
+        *(
+            step
+            for name, call_off in ways.items()
+            for step in ("click-on Record by hand", "wait 0.5", f"state counting_{name}", call_off, "wait 0.1", f"state after_{name}")
+        ),
+        "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    for name in ways:
+        counting, after = run[f"counting_{name}"], run[f"after_{name}"]
+        check.equal(f"{name}: no sample has come yet", (counting["source"], counting["samples_received"]), ("Record", "0"))
+        check.equal(
+            f"{name}: it is called off, which is no mistake",
+            (after["source"], after["countdown_left"], after["status"], after["status_is_warning"]),
+            ("None", "0", "Cancelled. Nothing was recorded.", "0"),
+        )
+    check.equal("nothing was recorded", run.recordings(), [])
+
+
 def record_by_hand(check, root, port):
     folder = make_folder(root, "by_hand", {"wave": wave_samples(4)})
     recordings = folder / "streamer" / "recordings"
