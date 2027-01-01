@@ -425,7 +425,7 @@ int main(int argc, char** argv) {
     }
     std::string error;
     Arm arm;
-    if (!loadArm(TEST_URDF, TEST_JOINT_MAP, arm, error)) {
+    if (!loadArm(TEST_URDF, TEST_JOINT_MAP, TEST_CALIBRATION, arm, error)) {
         std::fprintf(stderr, "%s\n", error.c_str());
         return 1;
     }

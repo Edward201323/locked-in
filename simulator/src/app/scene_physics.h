@@ -27,6 +27,7 @@ struct SceneRobot {
     LedArm arm;
     std::optional<ArmLead> leadAsPlaced;
     MadeBy madeBy = MadeBy::Unknown;
+    std::vector<double> toldBefore;
 };
 struct SceneMovingPiece {
     int base = -1, body = -1, hinge = -1;

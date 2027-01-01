@@ -37,7 +37,7 @@ Part partOf(const std::shared_ptr<const ReadyMesh>& stl) {
 struct Loaded {
     Loaded() {
         std::string error;
-        CHECK_MSG(loadArm(TEST_URDF, TEST_JOINT_MAP, arm, error), error);
+        CHECK_MSG(loadArm(TEST_URDF, TEST_JOINT_MAP, TEST_CALIBRATION, arm, error), error);
         meshes = loadMeshesOf(arm.robot);
         robot = makeRobotModel(arm.robot, meshes, modelJointsFor(arm, kFoldedPose));
     }

@@ -282,7 +282,7 @@ struct RaisedBlock {
     ScenePhysics physics;
 
     RaisedBlock(double side, const PartMaterial& material) {
-        const Pose kLowFingersDown{0, 0, 20, 70, 0, 0.35}, kHighFingersDown{0, -15, 20, 85, 0, 0.35};
+        const Pose kLowFingersDown{0, 3.5, 20, 73.2, 0, 0.35}, kHighFingersDown{0, -11.5, 20, 88.2, 0, 0.35};
         const std::vector<double> low = startScene().joints(kLowFingersDown),
                                   high = startScene().joints(kHighFingersDown);
         layout.parts[0].isAnchored = true;
