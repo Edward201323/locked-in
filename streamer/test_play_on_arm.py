@@ -16,6 +16,7 @@ import unittest.mock
 
 import play_on_arm
 import stream_angles
+from joint_zeros import line_of_zeros
 from stream_angles import HOST, JOINTS, REFERENCE_CALIBRATION, PORT, parse_sample
 
 CAL = REFERENCE_CALIBRATION
@@ -280,7 +281,7 @@ def check_what_may_move_the_arm():
         "from before": before,
         "by hand": marked + "#w made_by 0 3 hand\n",
         "with the sliders": marked + "#w made_by 0 3 sliders\n",
-        "by both": marked + "#w made_by 0 3 hand\n#w made_by 9 3 sliders\n",
+        "by both, with the joint zeros of now": marked.replace("v1\n", "v1\n" + line_of_zeros()) + "#w made_by 0 3 hand\n#w made_by 9 3 sliders\n",
         "beside another arm that Grab moved": marked + "#w made_by 0 3 hand\n#w made_by 0 4 grab\n",
     }
     by_simulator = marked.replace("v1\n", "v1\n# made with the simulator: what its arm was told\n") + "#w made_by 0 3 sliders\n"
@@ -299,6 +300,7 @@ def check_what_may_move_the_arm():
         "by Grab": marked + "#w made_by 0 3 grab\n",
         "by Grab later on": marked + "#w made_by 0 3 hand\n#w made_by 700 3 grab\n",
         "by a recording": marked + "#w made_by 0 3 recording\n",
+        "by both, before the joint zeros were noted": marked + "#w made_by 0 3 hand\n#w made_by 9 3 sliders\n",
         "by nothing": marked + "#w made_by 0 3 nothing\n",
         "by nobody": marked,
         "on another arm": marked + "#w made_by 0 4 hand\n",

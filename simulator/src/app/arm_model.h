@@ -24,6 +24,7 @@ class ArmCables;
 struct Arm {
     Robot robot;
     ArmToModelJoint jointMaps[kJointCount];
+    Pose lowestTold{}, highestTold{};
     int tipLink = -1;
     int gripperLink = -1;
     std::shared_ptr<const ArmCables> cables;
@@ -35,7 +36,7 @@ struct ArmOnScreen {
     MadeBy madeBy = MadeBy::Unknown;
 };
 
-bool loadArm(const std::string& urdfPath, const std::string& jointMapPath, Arm& arm, std::string& error);
+bool loadArm(const std::string& urdfPath, const std::string& jointMapPath, const std::string& calibrationPath, Arm& arm, std::string& error);
 
 Pose poseFromDegrees(Pose pose);
 void setPose(const Arm& arm, const Pose& pose, ArmOnScreen& armOnScreen);

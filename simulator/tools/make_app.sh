@@ -16,7 +16,7 @@ cp "$BUILD/simulator" "$APP/Contents/MacOS/simulator"
 cp -R "$HERE/model" "$APP/Contents/Resources/model"
 cp -R "$HERE/default_worlds" "$APP/Contents/Resources/default_worlds"
 cp -R "$HERE/wrist_cameras" "$APP/Contents/Resources/wrist_cameras"
-cp "$HERE/joint_map.txt" "$APP/Contents/Resources/joint_map.txt"
+cp "$HERE/joint_map.txt" "$HERE/../streamer/reference_calibration.txt" "$APP/Contents/Resources/"
 cp "$HERE/assets/font.pgm" "$APP/Contents/Resources/assets/font.pgm"
 cp "$HERE/assets/small_empty_room_1_white_2k.hdr" "$HERE/assets/small_empty_room_1-LICENSE.txt" "$APP/Contents/Resources/assets/"
 cp "$BUILD/normals.bin" "$APP/Contents/Resources/normals.bin" || true

@@ -122,6 +122,8 @@ const char* const kUsage = R"(Usage: simulator [options]
                            (no window)
   --urdf FILE              robot description to load
   --joint-map FILE         table matching measured values to the model's joints (default simulator/joint_map.txt)
+  --calibration FILE       calibration whose ends of travel the arm's joints have (default
+                           streamer/reference_calibration.txt)
 )";
 
 struct OptionRule {
@@ -196,6 +198,7 @@ const OptionRule kOptionRules[] = {
     {"--check-ik", 1, [](Options& o, char** v) { o.inverseKinematicsTrials = std::atoi(v[0]); }},
     {"--urdf", 1, [](Options& o, char** v) { o.urdf = v[0]; }},
     {"--joint-map", 1, [](Options& o, char** v) { o.jointMap = v[0]; }},
+    {"--calibration", 1, [](Options& o, char** v) { o.calibration = v[0]; }},
     {"--live", 0, [](Options& o, char**) { o.followLiveArm = true; }},
     {"--play", 1, [](Options& o, char** v) { o.playRecordingName = v[0]; }},
     {"--click", 2, [](Options& o, char** v) { o.testInput.clicks.push_back({std::atof(v[0]), std::atof(v[1])}); }},
@@ -275,6 +278,7 @@ void useBundledFilesWhereDefaultsAreMissing(Options& options) {
     };
     useBundledIfMissing(options.urdf, "model/so101_new_calib.urdf");
     useBundledIfMissing(options.jointMap, "joint_map.txt");
+    useBundledIfMissing(options.calibration, "reference_calibration.txt");
     useBundledIfMissing(options.font, "assets/font.pgm");
     useBundledIfMissing(options.normals, "normals.bin");
     useBundledIfMissing(options.roomPhoto, "assets/small_empty_room_1_white_2k.hdr");
