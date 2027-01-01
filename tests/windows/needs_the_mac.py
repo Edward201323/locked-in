@@ -8,6 +8,7 @@ WHY = {
 GROUPS = {
     "build": "builds with the Mac's own compiler and Metal, here another build is made",
     "traced view": "needs the graphics chip for almost every check",
+    "wrist camera": "looks at a picture in almost every check",
     "calibration": "needs LeRobot and a Mac's terminal (termios)",
     "turns": "tests tests/turn.sh, which only runs on the Mac",
 }

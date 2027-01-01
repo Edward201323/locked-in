@@ -25,20 +25,20 @@ in vec2 vInPicture;
 uniform sampler2D uWide;
 uniform vec2 uMiddle, uHalfAtOneMetre, uEdge;
 uniform float uCornerRadiusSquared;
-uniform float uSinePerRadius[129];
+uniform float uSinePerRadius[193];
 out vec4 color;
 void main() {
     vec2 unbent = (vInPicture - uMiddle) * vec2(2.0, -2.0) * uHalfAtOneMetre;
     float radiusSquared = dot(unbent, unbent);
-    float place = clamp(radiusSquared / uCornerRadiusSquared, 0.0, 1.0) * 128.0;
-    int before = min(int(place), 127);
+    float place = clamp(radiusSquared / uCornerRadiusSquared, 0.0, 1.0) * 192.0;
+    int before = min(int(place), 191);
     float sine = mix(uSinePerRadius[before], uSinePerRadius[before + 1], place - float(before));
     vec2 slopes = unbent * sine / sqrt(1.0 - sine * sine * radiusSquared);
     color = texture(uWide, 0.5 + 0.5 * slopes / uEdge);
 }
 )";
 
-static_assert(pathtracer::kLensSteps == 128, "the shader above counts on it");
+static_assert(pathtracer::kLensSteps == 192, "the shader above counts on it");
 
 }
 

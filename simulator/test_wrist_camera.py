@@ -7,6 +7,7 @@ import random
 import re
 import sys
 import xml.etree.ElementTree
+from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
@@ -56,8 +57,8 @@ class Camera:
         if self.model == "fisheye":
             pixels, _ = cv2.fisheye.projectPoints(points, still, still, self.matrix(), np.array(self.bending, float))
         else:
-            k1, k2, k3, k4 = self.bending
-            pixels, _ = cv2.projectPoints(points, still, still, self.matrix(), np.array([k1, k2, 0, 0, k3, k4, 0, 0]))
+            k1, k2, k3, _ = self.bending
+            pixels, _ = cv2.projectPoints(points, still, still, self.matrix(), np.array([k1, k2, 0, 0, k3]))
         return (pixels.reshape(-1, 2) + 0.5) / np.array(self.size, float)
 
     def way_through(self, share) -> np.ndarray:
@@ -65,10 +66,10 @@ class Camera:
         if self.model == "fisheye":
             x, y = cv2.fisheye.undistortPoints(pixel, self.matrix(), np.array(self.bending, float)).ravel()
         else:
-            k1, k2, k3, k4 = self.bending
+            k1, k2, k3, _ = self.bending
             most = (cv2.TERM_CRITERIA_COUNT + cv2.TERM_CRITERIA_EPS, 500, 1e-12)
             x, y = cv2.undistortPointsIter(
-                pixel, self.matrix(), np.array([k1, k2, 0, 0, k3, k4, 0, 0]), None, None, most,
+                pixel, self.matrix(), np.array([k1, k2, 0, 0, k3]), None, None, most,
             ).ravel()
         way = np.array([x, y, 1.0])
         return way / np.linalg.norm(way)
@@ -398,11 +399,13 @@ def in_any_order(check, root, port):
         check.ran_clean(fresh)
         return cv2.imread(str(saved_pictures(own)[0]))
 
-    afresh, wrong = {}, []
+    kinds = {(seen, style, size): (seen, chosen, style, size) for seen, chosen, style, size in taken}
+    with ThreadPoolExecutor(3) as several:
+        afresh = dict(zip(kinds, several.map(taken_afresh, kinds.values())))
+    wrong = []
     for n, (config, path) in enumerate(zip(taken, pictures), 1):
         seen, chosen, style, size = config
         check.equal(f"picture {n}: the camera picked last is the one still picked", run[str(n)]["wrist_camera"], chosen)
-        if (seen, style, size) not in afresh: afresh[seen, style, size] = taken_afresh(config)
         wanted, got = afresh[seen, style, size], cv2.imread(str(path))
         if wanted.shape != got.shape or (wanted != got).any():
             worst = "another size" if wanted.shape != got.shape else np.abs(wanted.astype(int) - got).max()

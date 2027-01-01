@@ -81,7 +81,7 @@ struct Room {
     float photoBrightness;
 };
 
-SHARED_CONSTANT int kLensSteps = 128;
+SHARED_CONSTANT int kLensSteps = 192;
 
 struct View {
     float3 eye, forward;

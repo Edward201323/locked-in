@@ -82,10 +82,10 @@ double between(IndependentDice& dice, double low, double high) { return low + (h
 CameraLens randomLens(IndependentDice& dice) {
     const bool isFisheye = dice.next() < 0.5;
     const int width = static_cast<int>(between(dice, 320, 4000)), height = static_cast<int>(between(dice, 240, 3000));
-    const double focal = between(dice, 0.25, 2) * width, bend = isFisheye ? 0.15 : 0.25;
+    const double focal = between(dice, 0.25, 2) * width, bend = isFisheye ? 0.15 : 0.25, next = isFisheye ? 4 : 8;
     return lensOf(isFisheye ? CameraLens::Model::Fisheye : CameraLens::Model::Pinhole, width, height, focal,
                   focal * between(dice, 0.9, 1.1), between(dice, 0.35, 0.65) * width, between(dice, 0.35, 0.65) * height,
-                  {between(dice, -bend, bend), between(dice, -bend, bend) / 4, between(dice, -bend, bend) / 16, 0});
+                  {between(dice, -bend, bend), between(dice, -bend, bend) / next, between(dice, -bend, bend) / (next * next), 0});
 }
 
 void testRandomLenses() {
