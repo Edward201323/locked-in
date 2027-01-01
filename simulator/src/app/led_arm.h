@@ -13,6 +13,7 @@ struct ArmLead {
     bool isMeasured = false;
     MadeBy madeBy = MadeBy::Sliders;
     std::optional<int> stepsUntilNext;
+    bool loosensGently = false;
 };
 
 class LeadPace {

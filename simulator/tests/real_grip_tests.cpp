@@ -740,18 +740,21 @@ void testLoosensItsGrip() {
             const int body = scene.world.add(plan);
             FollowingArm arm(scene, poses.open);
             arm.lead.isMeasured = false;
+            arm.lead.loosensGently = true;
             for (int k = 0; k < kGripper; ++k) scene.world.setOnPath(scene.hinge(k), true);
-            double heldAt = 0, widest = -1000;
+            double heldAt = 0, widest = -1000, pressedWith = 0, pressesWith = 0;
             for (double now = 0; now < 4; now += kStep) {
                 std::vector<double> target = poses.open;
                 moveArmTowards(target, poses.raised, progress(now, kLoosensAt + 0.5, 1.5));
                 turnJawTowards(target, fullyShutRadians(), progress(now, 0.3, 0.6));
                 if (now >= kLoosensAt) target[modelJointOf(kGripper)] = loosenedDegrees * kRadiansPerDegree;
                 arm.step(target);
+                (now < kLoosensAt ? pressedWith : pressesWith) = std::fabs(scene.world.drive(scene.hinge(kGripper)));
                 if (now < kLoosensAt) heldAt = arm.jawDegrees();
                 else widest = std::max(widest, arm.jawDegrees());
             }
             const double millimetresUp = (scene.world.pose(body).position.z - poses.objectMiddle.z) * 1000;
+            if (degreesBeyond == 3) CHECK_MSG(pressesWith < 0.95 * pressedWith, std::string(object.name) + ": its motor goes from " + number(pressedWith) + " to " + number(pressesWith));
             CHECK_MSG(widest < heldAt + 0.5 && (millimetresUp > kLifted || !isLiftedThatWay),
                       std::string(object.name) + ", told to press from " + number(degreesBeyond) + " degrees inside: the jaw opens by " +
                           number(widest - heldAt) + " degrees, and the thing is " + number(millimetresUp) + " mm up");

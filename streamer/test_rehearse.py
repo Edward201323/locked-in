@@ -240,20 +240,21 @@ OTHER_WAYS_TO_THE_MOTORS = (
 
 
 def check_it_never_opens_the_real_arm(folder):
-    packages, path = folder / "packages", folder / "short.txt"
+    packages, path, shuts = folder / "packages", folder / "short.txt", folder / "shuts.txt"
     (packages / "lerobot" / "motors").mkdir(parents=True)
     opens = "open('/dev/tty.usbmodem1', 'rb+')\n"
     for name in ("lerobot/__init__.py", "serial.py", "scservo_sdk.py"):
         (packages / name).write_text(opens)
     write(path, T.recording(T.REST, seconds=1))
+    write(shuts, closing(SHUT + 5))
     settings = {name: folder / f"{name}.json" for name in ("calibrated", "never calibrated", "broken", "missing")}
     settings["calibrated"].write_text(json.dumps(T.CAL))
     settings["never calibrated"].write_text(json.dumps({joint: {**T.CAL[joint], "range_min": 0, "range_max": 4095} for joint in JOINTS}))
     settings["broken"].write_text("{")
 
-    def exit_code(calibration, change=""):
+    def exit_code(calibration, change="", path=path, more=()):
         return subprocess.run(
-            [sys.executable, "-c", WATCHED.replace("{change}", change), str(HERE), str(path), *(f"{value:.15f}" for value in T.angles(T.REST))],
+            [sys.executable, "-c", WATCHED.replace("{change}", change), str(HERE), str(path), *(f"{value:.15f}" for value in T.angles(T.REST)), *more],
             capture_output=True, text=True, env={
                 **os.environ, "SO101_CALIBRATION": str(calibration), "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": os.pathsep.join([str(packages), os.environ.get("PYTHONPATH", "")]),
             },
@@ -261,8 +262,10 @@ def check_it_never_opens_the_real_arm(folder):
 
     with concurrent.futures.ThreadPoolExecutor() as pool:
         codes = dict(zip(settings, pool.map(exit_code, settings.values())))
+        while_it_holds = pool.submit(exit_code, settings["calibrated"], "", shuts, ["--jaw=0.1"]).result()
         otherwise = list(pool.map(lambda change: exit_code(settings["calibrated"], change), OTHER_WAYS_TO_THE_MOTORS))
     assert codes == {"calibrated": 0, "never calibrated": 0, "broken": 1, "missing": 0}, f"a rehearsal reached for a port, a file or the network: {codes}"
+    assert while_it_holds == 0, f"a rehearsal of a way home with something in the gripper reached for a port, a file or the network: {while_it_holds}"
     assert otherwise == [1, 1, 9], f"the motors must stay out of reach whatever play_on_arm.py does: {otherwise}"
 
 

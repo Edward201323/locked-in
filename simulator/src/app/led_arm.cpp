@@ -117,7 +117,7 @@ void LedArm::beforeStep(physics::World& world, const ArmLead& lead) {
     wentStraight_ = goesStraight;
     bool leadJumped = false;
     for (size_t joint = 0; joint < jointsAtStart_.size(); ++joint) {
-        const bool mayMoveThatFast = isJaw(joint) && (isOnPath_ || loosensItsGrip(world, lead.joints[joint]));
+        const bool mayMoveThatFast = isJaw(joint) && (isOnPath_ || (lead.loosensGently && loosensItsGrip(world, lead.joints[joint])));
         if (mayMoveThatFast) continue;
         leadJumped |= std::fabs(lead.joints[joint] - goals_[joint].angle) > kJumpRadians;
     }
@@ -131,7 +131,7 @@ void LedArm::beforeStep(physics::World& world, const ArmLead& lead) {
         }
         if (beginsToGoStraight || leadJumped) ways_[joint] = StraightWay(goal.angle);
         goal = goesStraight && !isJaw(joint) ? ways_[joint].goalOnTheWayTo(lead.joints[joint], pace_.stepsLeft()) : followedSmoothly(goal, lead.joints[joint]);
-        const bool wouldPushTheJawOpen = isJaw(joint) && !isOnPath_ && loosensItsGrip(world, goal.angle + goal.speed * kStep);
+        const bool wouldPushTheJawOpen = lead.loosensGently && isJaw(joint) && !isOnPath_ && loosensItsGrip(world, goal.angle + goal.speed * kStep);
         world.setGoal(hinge, wouldPushTheJawOpen ? physics::Goal{goal.angle, 0} : goal);
         goal.angle += goal.speed * kStep;
         if (!isOnPath_) motorLoadShares_[joint] += (std::fabs(world.drive(hinge)) - motorLoadShares_[joint]) * kStep / kReadableLoadSeconds;

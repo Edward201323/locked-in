@@ -313,7 +313,7 @@ void testAsRealArm(const Recordings& recordings) {
     test("arm jobs: as the real arm, an arm goes home one way if its jaw is held open when the way home begins, and another if not");
     const int jaw = arm.jointMaps[kGripper].modelJoint;
     std::vector<double> holding = folded();
-    holding[jaw] = folded()[jaw] + 0.2;
+    holding[jaw] = folded()[jaw] + 2 * 2 * M_PI / 4096;
     std::vector<double> heldAt;
     const auto putsItBack = [&](double angle) {
         heldAt.push_back(angle);
@@ -357,14 +357,17 @@ void testRehearsal(const std::string& folder) {
     test("arm jobs: a rehearsal is told where the arm stands in plain numbers, also tiny ones, and how far its jaw is held open when it goes home");
     const Arm& arm = startScene().arm;
     const std::string script = folder + "/rehearse.sh";
-    std::ofstream(script) << "#!/bin/sh\nshift\ncase \"$*\" in *e*) echo 'no plain number'; exit 1;; esac\n"
+    std::ofstream(script) << "#!/bin/sh\ngrep -q 'what was recorded' \"$1\" || exit 1\nshift\ncase \"$*\" in *e*) echo 'no plain number'; exit 1;; esac\n"
                              "echo '# so101-angles v1'\necho \"0 -0.5 $1 $2 $3 $4 $5 $6 0.000\"\n"
                              "echo '1 0.0 0.1 0.2 0.3 0.4 0.5 0.0 0.000'\necho '2 0.5 0 0 0 0 0 0 0.000'\n"
                              "echo '# way_home_begins 0.25'\necho '# may_hold_something'\n"
                              "case \"$7\" in --jaw=0.25*) echo '3 1.5 0.3 0 0 0 0 0 0.000';; esac\n";
     std::filesystem::permissions(script, std::filesystem::perms::owner_all);
     const std::vector<double> stands = modelJointsFor(arm, {-0.00001, 0.2, 0.3, 0.4, 0.5, 0.6});
-    const Rehearsal done = rehearseOnRealArm(script, "any", stands, arm);
+    const std::string recording = folder + "/pick up.txt";
+    std::ofstream(recording) << "what was recorded\n";
+    const Rehearsal done = rehearseOnRealArm(script, recording, stands, arm);
+    std::filesystem::rename(recording, folder + "/renamed while it plays.txt");
     CHECK_MSG(done.moves != nullptr, done.trouble);
     if (!done.moves) return;
     CHECK(degreesApart(done.moves->jointsAt(0), stands) < 1e-9 && done.moves->seconds() == 1);

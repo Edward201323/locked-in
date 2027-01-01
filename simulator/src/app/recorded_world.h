@@ -32,7 +32,7 @@ class RecordedWorld {
 public:
     struct OfPart {
         std::vector<double> start;
-        Track told, stepsUntilNext, place, opening, joints;
+        Track told, stepsUntilNext, loosensGently, place, opening, joints;
         std::vector<MadeBy> makers;
     };
 

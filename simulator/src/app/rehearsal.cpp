@@ -3,10 +3,13 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <memory>
 #include <thread>
 
 #include "../process.h"
 #include "recorded_samples.h"
+#include "scratch_folder.h"
 
 namespace {
 
@@ -16,12 +19,20 @@ std::string plainNumber(double value) {
     return word;
 }
 
-Rehearsal rehearse(const std::string& script, const std::string& recording, const std::vector<double>& joints, const Arm& arm, std::optional<double> jawOnTheWayHome);
+struct CopyOfRecording {
+    ScratchFolder folder;
+    std::string path;
 
-Rehearsal rehearse(const std::string& script, const std::string& recording, const std::vector<double>& joints, const Arm& arm, std::optional<double> jawOnTheWayHome) {
+    explicit CopyOfRecording(const std::filesystem::path& recording) : path((folder.path / recording.filename()).string()) {
+        std::error_code ignored;
+        std::filesystem::copy_file(recording, path, ignored);
+    }
+};
+
+Rehearsal rehearse(const std::string& script, const std::shared_ptr<const CopyOfRecording>& recording, const std::vector<double>& joints, const Arm& arm, std::optional<double> jawOnTheWayHome) {
     using Clock = std::chrono::steady_clock;
     const auto kLongest = std::chrono::seconds(30);
-    std::vector<std::string> command = {script, recording};
+    std::vector<std::string> command = {script, recording->path};
     for (const double value : armWith(arm, joints).pose) command.push_back(plainNumber(value));
     if (jawOnTheWayHome) command.push_back("--jaw=" + plainNumber(*jawOnTheWayHome));
     ChildProcess program;
@@ -62,5 +73,5 @@ Rehearsal rehearse(const std::string& script, const std::string& recording, cons
 }
 
 Rehearsal rehearseOnRealArm(const std::string& script, const std::string& recording, const std::vector<double>& joints, const Arm& arm) {
-    return rehearse(script, recording, joints, arm, std::nullopt);
+    return rehearse(script, std::make_shared<const CopyOfRecording>(recording), joints, arm, std::nullopt);
 }

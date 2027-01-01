@@ -10,7 +10,7 @@
 namespace {
 
 const double kRadiansPerSecondToStart = 60 * kRadiansPerDegree;
-const double kJawIsThereRadians = 0.25 * kRadiansPerDegree;
+const double kHalfAMotorTickRadians = 2 * M_PI / 4096 / 2;
 
 std::vector<double> between(const std::vector<double>& from, const std::vector<double>& to, double share) {
     std::vector<double> joints = from;
@@ -87,6 +87,7 @@ std::vector<std::string> ArmJobs::beginUnlessOn(const SceneLayout& placed, const
             const bool isRehearsed = playsAsRealArm(part.job) && rehearse;
             if (isRehearsed) {
                 atWork.plays = rehearse(pathOf(name.recording), atWork.joints);
+                atWork.isAsRealArm = true;
             } else {
                 const auto [known, isNew] = read.insert({part.job.recording, nullptr});
                 const std::string path = isNew ? pathOf(name.recording) : "";
@@ -131,6 +132,11 @@ bool ArmJobs::mayHoldAtTheEnd() const {
     return std::any_of(atWork_.begin(), atWork_.end(), [](const auto& each) { return each.second.plays && each.second.plays->wayHome() && each.second.plays->wayHome()->mayHoldSomething; });
 }
 
+bool ArmJobs::isAsRealArm(int part) const {
+    const auto found = atWork_.find(part);
+    return found != atWork_.end() && found->second.isAsRealArm;
+}
+
 bool ArmJobs::isLed(int part) const {
     const auto found = atWork_.find(part);
     return found != atWork_.end() && !found->second.plays;
@@ -172,7 +178,7 @@ void ArmJobs::advance(double seconds, const std::function<std::vector<double>(in
             const RecordedMoves::WayHome& wayHome = *arm.plays->wayHome();
             arm.ifItHeldNothing = arm.plays;
             const double jaw = measured(part)[wayHome.jaw];
-            const bool isHeldOpen = jaw > arm.plays->jointsAt(wayHome.beginsAt)[wayHome.jaw] + kJawIsThereRadians;
+            const bool isHeldOpen = jaw > arm.plays->jointsAt(wayHome.beginsAt)[wayHome.jaw] + kHalfAMotorTickRadians;
             if (const auto other = isHeldOpen ? wayHome.withJawHeldAt(jaw) : nullptr) arm.plays = other;
         }
         if (!arm.plays || arm.loops || secondsIn(arm) < arm.plays->seconds()) continue;

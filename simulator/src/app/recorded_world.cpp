@@ -10,9 +10,9 @@
 #include <set>
 #include <sstream>
 
-#include <unistd.h>
 
 #include "recorded_samples.h"
+#include "scratch_folder.h"
 
 namespace fs = std::filesystem;
 
@@ -50,23 +50,6 @@ std::string decoded(const std::string& text) {
     }
     return bytes;
 }
-
-class ScratchFolder {
-public:
-    ScratchFolder() {
-        static std::atomic<int> count{0};
-        path = fs::temp_directory_path() / ("so101-recording-" + std::to_string(getpid()) + "-" + std::to_string(++count));
-        fs::create_directories(path);
-    }
-    ~ScratchFolder() {
-        std::error_code ignored;
-        fs::remove_all(path, ignored);
-    }
-    ScratchFolder(const ScratchFolder&) = delete;
-    ScratchFolder& operator=(const ScratchFolder&) = delete;
-
-    fs::path path;
-};
 
 std::string wholeFile(const fs::path& path) {
     std::ifstream file(path, std::ios::binary);
@@ -371,6 +354,10 @@ std::shared_ptr<const RecordedWorld> RecordedWorld::from(const fs::path& file, c
         if (kind == "told" && values.size() == joints + 1) of.told.add(step, std::move(values));
         const bool isCount = values.size() == 1 && values[0] >= 1 && values[0] <= kMostStepsUntilNext;
         if (kind == "steps_until_next" && isCount) of.stepsUntilNext.add(step, std::move(values));
+        if (kind == "loosens_gently" && values.size() == 1) {
+            if (step > 0 && of.loosensGently.isEmpty()) of.loosensGently.add(0, {0});
+            of.loosensGently.add(step, std::move(values));
+        }
         if (kind == "at" && values.size() == 7) of.place.add(step, std::move(values));
         if (kind == "opened" && values.size() == 8) of.opening.add(step, std::move(values));
         if (kind == "joints" && values.size() == joints) of.joints.add(step, std::move(values));
@@ -406,6 +393,8 @@ std::optional<ArmLead> RecordedWorld::leadAt(size_t part, long step) const {
     ArmLead lead{std::move(values), isMeasured, MadeBy::Recording};
     const Track& stepsUntilNext = parts[part].stepsUntilNext;
     if (!stepsUntilNext.isEmpty()) lead.stepsUntilNext = static_cast<int>(stepsUntilNext.until(step)[0]);
+    const Track& loosensGently = parts[part].loosensGently;
+    lead.loosensGently = !loosensGently.isEmpty() && loosensGently.until(step)[0] != 0;
     return lead;
 }
 
@@ -522,13 +511,16 @@ void WorldRecorder::followerIsMadeBy(MadeBy maker) {
 void WorldRecorder::told(int partId, const ArmLead& lead, MadeBy maker) {
     const int part = indexOfPart_.at(partId);
     const auto before = toldBefore_.find(partId);
-    const bool isNew = before == toldBefore_.end() || before->second.joints != lead.joints || before->second.isMeasured != lead.isMeasured;
+    const bool isNew = before == toldBefore_.end() || before->second.joints != lead.joints || before->second.isMeasured != lead.isMeasured ||
+                       before->second.loosensGently != lead.loosensGently;
     if (!isNew) return;
     noteMaker(partId, maker);
     if (lead.stepsUntilNext && stepsUntilNextBefore_[partId] != *lead.stepsUntilNext) {
         stepsUntilNextBefore_[partId] = *lead.stepsUntilNext;
         out_ << kMark << "steps_until_next " << step_ << " " << part << " " << *lead.stepsUntilNext << "\n";
     }
+    const bool loosenedGently = before != toldBefore_.end() && before->second.loosensGently;
+    if (lead.loosensGently != loosenedGently) out_ << kMark << "loosens_gently " << step_ << " " << part << " " << lead.loosensGently << "\n";
     std::vector<double> values = lead.joints;
     values.push_back(lead.isMeasured ? 1 : 0);
     writeLine("told", part, values, kExact, step_);

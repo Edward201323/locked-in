@@ -293,7 +293,7 @@ ArmLead ScenePhysics::leadOf(int part, const SceneRobot& robot) const {
 }
 
 ArmLead ScenePhysics::askedOf(int part, const SceneRobot& robot) const {
-    if (std::optional<std::vector<double>> atWork = jobs.jointsOf(part)) return {std::move(*atWork), false, jobs.makerOf(part)};
+    if (std::optional<std::vector<double>> atWork = jobs.jointsOf(part)) return {std::move(*atWork), false, jobs.makerOf(part), std::nullopt, jobs.isAsRealArm(part)};
     return robot.leadAsPlaced ? *robot.leadAsPlaced : armLead_;
 }
 
@@ -657,7 +657,7 @@ void ScenePhysics::recordWithoutPhysics(double seconds) {
     notRecordedYet_ += seconds;
     const int followerId = recorder_->follower();
     const std::optional<std::vector<double>> followerAtWork = jobs.jointsOfFollower();
-    ArmLead follower = followerAtWork ? ArmLead{*followerAtWork, armLead_.isMeasured, jobs.makerOf(followerId)} : armLead_;
+    ArmLead follower = followerAtWork ? ArmLead{*followerAtWork, armLead_.isMeasured, jobs.makerOf(followerId), std::nullopt, jobs.isAsRealArm(followerId)} : armLead_;
     const auto isTold = [&](int part, const ArmLead& lead) {
         noteWhatIsLed(part, lead);
         recorder_->told(part, lead, makerToRecord(part, lead, part == followerId));
@@ -667,7 +667,7 @@ void ScenePhysics::recordWithoutPhysics(double seconds) {
     for (; notRecordedYet_ >= physics::World::kStepSeconds; notRecordedYet_ -= physics::World::kStepSeconds) ++stepsOfPicture;
     if (!follower.isMeasured) follower.stepsUntilNext = stepsOfPicture;
     for (int step = 0; step < stepsOfPicture; ++step) {
-        for (const auto& [part, joints] : others) isTold(part, {joints, false, jobs.makerOf(part), stepsOfPicture});
+        for (const auto& [part, joints] : others) isTold(part, {joints, false, jobs.makerOf(part), stepsOfPicture, jobs.isAsRealArm(part)});
         if (followerId != 0) isTold(followerId, follower);
         recorder_->stepIsDone();
     }

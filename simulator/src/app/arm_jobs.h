@@ -73,6 +73,7 @@ public:
     void holdFrom(const Part& robot, const ArmLead& lead);
     void advance(double seconds, const std::function<std::vector<double>(int part)>& measured = {});
     bool mayHoldAtTheEnd() const;
+    bool isAsRealArm(int part) const;
     double seconds() const { return seconds_; }
 
     struct Position {
@@ -98,6 +99,7 @@ private:
         std::shared_ptr<const RecordedMoves> ifItHeldNothing = nullptr;
         MadeBy madeBy = MadeBy::Unknown;
         bool isMovedBySliders = false;
+        bool isAsRealArm = false;
     };
     double secondsIn(const AtWork& arm) const;
     std::vector<double> jointsNow(const AtWork& arm) const;
