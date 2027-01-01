@@ -556,6 +556,7 @@ void testPhotoRoomWhileMoving() {
 
 const double kPaperBelowTable = -0.7324;
 const int kDeskLamp = studio::lightRigNamed("Desk lamp");
+const int kLightsWithPaper[] = {studio::lightRigNamed("Studio"), studio::lightRigNamed("Daylight"), kDeskLamp};
 
 std::shared_ptr<World> paperUnder(int light, const std::optional<Vec3>& lampAt, std::vector<DrawItem> things,
                                   MeshList& meshes) {
@@ -574,9 +575,11 @@ void switchOffLightFromAbove(Room& room) {
     room.skyBrightnessAddedOverhead = 0;
 }
 
-double brightestGreen(const BgraPicture& picture) {
+double brightestLevel(const BgraPicture& picture) {
     int brightest = 0;
-    for (size_t green = 1; green < picture.bytes(); green += 4) brightest = std::max<int>(brightest, picture.bgra[green]);
+    for (size_t blue = 0; blue < picture.bytes(); blue += 4) {
+        for (size_t color = blue; color < blue + 3; ++color) brightest = std::max<int>(brightest, picture.bgra[color]);
+    }
     return brightest;
 }
 
@@ -584,7 +587,7 @@ void testPaperWithoutLight() {
     test("job: with the lamps and the even light from above off, the paper is black in the finished picture and while "
          "the camera moves", [] {
         const double kLevelsOfFilmGrain = 3;
-        for (int light = 0; light < 3; ++light) {
+        for (const int light : kLightsWithPaper) {
             MeshList meshes;
             const auto world = paperUnder(light, {}, {}, meshes);
             world->room.softboxCount = 0;
@@ -594,8 +597,8 @@ void testPaperWithoutLight() {
             };
             MetalPreview preview;
             renderWhileMoving(preview, sceneAt, kUsualBudgetMs);
-            const double moving = brightestGreen(pictureOf(preview));
-            const double finished = brightestGreen(FinishedPicture(sceneAt(kMovingPictures)).picture());
+            const double moving = brightestLevel(pictureOf(preview));
+            const double finished = brightestLevel(FinishedPicture(sceneAt(kMovingPictures)).picture());
             CHECK_MSG(moving <= kLevelsOfFilmGrain && finished <= kLevelsOfFilmGrain,
                       studio::lightRigs()[light].name + (": " + number(moving)) + " moving, " + number(finished) + " finished");
         }
@@ -624,7 +627,7 @@ double directLightOnPaper(const std::shared_ptr<World>& world, Vec3 place) {
 void testShadowOnPaper() {
     test("job: a board before the desk lamp takes all its direct light from the paper, and the shadow goes along with "
          "the lamp", [] {
-        const Vec3 board{0.2, 0, -0.1};
+        const Vec3 board{-0.3, 0, -0.1};
         const Vec3 lamps[2] = {{0.6, 0.3, 0.7}, {0.6, -0.3, 0.7}};
         const auto behindBoard = [&](Vec3 lamp) {
             return lamp + (board - lamp) * ((kPaperBelowTable - lamp.z) / (board.z - lamp.z));
@@ -651,7 +654,7 @@ void testPaperWhileMoving() {
     test("job: the paper, its curve and a shadow on it look as in the finished picture while the camera moves", [] {
         const int kWidth = 1280, kHeight = 800;
         const double kEnoughMsForFullSize = 80;
-        for (int light = 0; light < 3; ++light) {
+        for (const int light : kLightsWithPaper) {
             MeshList meshes;
             const auto world = paperUnder(light, {}, {boardAt({0.1, 0, -0.35}, meshes)}, meshes);
             const auto sceneAt = [&](int i) {
