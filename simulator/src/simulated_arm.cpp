@@ -67,6 +67,52 @@ void holdBackJointsThatGoDeeper(const Pose& current, const PosePenetrationMetres
     next = kept;
 }
 
+Pose turned(Pose pose, int joint, double degrees) {
+    pose[joint] += degrees * poseUnitsPerDegreeOf(joint);
+    return pose;
+}
+
+double degreesLeft(const Pose& pose, const Pose& goal, int joint) { return (goal[joint] - pose[joint]) / poseUnitsPerDegreeOf(joint); }
+
+bool isFreeAllTheWay(Pose from, const std::vector<Pose>& way, double depthNow, const PosePenetrationMetres& depth) {
+    const double kDegreesBetweenLooks = 0.05;
+    for (const Pose& to : way) {
+        double farthest = 0;
+        for (int k = 0; k < 6; ++k) farthest = std::max(farthest, std::fabs(degreesLeft(from, to, k)));
+        const int looks = static_cast<int>(std::ceil(farthest / kDegreesBetweenLooks));
+        for (int n = 1; n <= looks; ++n) {
+            Pose between;
+            for (int k = 0; k < 6; ++k) between[k] = from[k] + (to[k] - from[k]) * n / looks;
+            if (!isAllowedDepth(depth(between), depthNow)) return false;
+        }
+        from = to;
+    }
+    return true;
+}
+
+std::vector<Pose> findWayAround(const Pose& pose, const Pose& goal, const PosePenetrationMetres& depth) {
+    const double depthNow = depth(pose);
+    for (const double ahead : {0.5, 1.0, 2.0, 3.0}) {
+        for (int k = 0; k < 6; ++k) {
+            if (pose[k] == goal[k]) continue;
+            const double left = degreesLeft(pose, goal, k);
+            Pose past = turned(pose, k, std::copysign(ahead, left));
+            if (std::fabs(left) <= ahead) past[k] = goal[k];
+            if (isFreeAllTheWay(pose, {past}, depthNow, depth)) return {past};
+            if (!staysClear(depth(past), depthNow)) continue;
+            for (const double back : {0.1, 0.2, 0.4, 0.8}) {
+                for (int other = 0; other < 6; ++other) {
+                    if (other == k || pose[other] == goal[other]) continue;
+                    const double degreesBack = -std::copysign(back, degreesLeft(pose, goal, other));
+                    const std::vector<Pose> way = {turned(pose, other, degreesBack), turned(past, other, degreesBack), past};
+                    if (isFreeAllTheWay(pose, way, depthNow, depth)) return way;
+                }
+            }
+        }
+    }
+    return {};
+}
+
 bool moveUntilArrived(SimulatedArm& arm, const Pose& goal, const PosePenetrationMetres& depth) {
     const int kStepsPerSecond = 60;
     const int kLongestSteps = 30 * kStepsPerSecond;
@@ -97,15 +143,38 @@ Pose liftedWithStraightWrist(Pose pose, double shoulderDegrees, double elbowDegr
 }
 
 ArmStep stepToward(SimulatedArm& arm, const Pose& goal, double seconds, const PosePenetrationMetres& depth) {
+    if (arm.around.goal != goal) arm.around = {goal, {}, false};
+    std::vector<Pose>& around = arm.around.poses;
+    const bool stoodStill = arm.speed == Pose{};
     ArmStep step;
     Pose next, nextSpeed;
-    for (int k = 0; k < 6; ++k) {
-        const JointMotion now{arm.pose[k], arm.speed[k]};
-        const JointMotion motion = accelerateToward(goal[k], now, seconds, poseUnitsPerDegreeOf(k));
-        next[k] = motion.position;
-        nextSpeed[k] = motion.speed;
+    const auto accelerate = [&](const Pose& to) {
+        for (int k = 0; k < 6; ++k) {
+            const JointMotion now{arm.pose[k], arm.speed[k]};
+            const JointMotion motion = accelerateToward(to[k], now, seconds, poseUnitsPerDegreeOf(k));
+            next[k] = motion.position;
+            nextSpeed[k] = motion.speed;
+        }
+    };
+    if (!around.empty()) {
+        accelerate(around.front());
+        if (isAllowedDepth(depth(next), depth(arm.pose))) {
+            if (next == around.front()) around.erase(around.begin());
+        } else {
+            arm.around = {goal, {}, true};
+            next = arm.pose;
+            nextSpeed = {};
+        }
+    } else {
+        accelerate(goal);
+        if (next != arm.pose) holdBackJointsThatGoDeeper(arm.pose, depth, next, nextSpeed, step);
+        const bool isStuck = step.blocked && next == arm.pose && stoodStill;
+        if (isStuck && !arm.around.isTriedInVain) {
+            around = findWayAround(arm.pose, goal, depth);
+            arm.around.isTriedInVain = around.empty();
+            if (!around.empty()) step.blocked = false;
+        }
     }
-    if (next != arm.pose) holdBackJointsThatGoDeeper(arm.pose, depth, next, nextSpeed, step);
     step.moved = next != arm.pose;
     arm.pose = next;
     arm.speed = nextSpeed;

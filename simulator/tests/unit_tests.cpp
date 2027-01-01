@@ -2579,12 +2579,122 @@ void testComingOffACorner() {
     CHECK_MSG(stopped > 2, std::to_string(stopped) + " were stopped");
 }
 
+struct SliderMove {
+    int joint;
+    double goal;
+    double afterSeconds;
+};
+
+ArmStep followSliders(SimulatedArm& arm, const std::vector<SliderMove>& moves, const std::function<double()>& secondsOfPicture,
+                      const PosePenetrationMetres& depth, const std::string& name) {
+    const double kLongestStepSeconds = 1 / 30.0, kStillForSeconds = 1.0, kMostSeconds = 60;
+    Pose goal = arm.pose;
+    ArmStep step;
+    size_t given = 0;
+    double seconds = 0, still = 0;
+    while (given < moves.size() || (!step.arrived && still < kStillForSeconds)) {
+        for (; given < moves.size() && moves[given].afterSeconds <= seconds; ++given) goal[moves[given].joint] = moves[given].goal;
+        const double picture = secondsOfPicture();
+        step = stepToward(arm, goal, std::min(picture, kLongestStepSeconds), depth);
+        CHECK_MSG(depth(arm.pose) <= 0, name);
+        seconds += picture;
+        still = step.moved ? 0 : still + picture;
+        CHECK_MSG(seconds < kMostSeconds, name + " never comes to rest");
+        if (seconds >= kMostSeconds) return step;
+    }
+    return step;
+}
+
+void testLeavingTheFold(Random& random) {
+    SelfAvoidingArm model;
+    const Pose rest{0.02762, -1.62795, 1.66861, 1.37402, 1.5075, 0.13022};
+    model.self.ignoreContactsAlreadyIn(model.linkPoses(rest), kClearanceMetres);
+    const PosePenetrationMetres depth = [&](const Pose& pose) {
+        return kClearanceMetres - model.self.nearest(model.linkPoses(pose), kClearanceMetres + kKeptFreeForTheWayOutMetres).distanceMetres;
+    };
+
+    test("pretend arm: folded, it opens with the shoulder and the elbow at once, whenever the elbow's slider follows and however late the pictures are");
+    for (int trial = 0; trial < 60; ++trial) {
+        const bool isEven = trial < 20;
+        const double picturesPerSecond = isEven ? 12 : random.between(8, 120), after = isEven ? trial / 12.0 : random.between(0, 0.8);
+        const double uneven = isEven ? 0 : random.between(0, 0.9);
+        SimulatedArm arm{rest, {}};
+        const Pose goal{rest[0], 0.35, 0.55, rest[3], rest[4], rest[5]};
+        const std::string name = number(picturesPerSecond) + " pictures a second, the elbow " + number(after) + " s later";
+        followSliders(arm, {{1, goal[1], 0}, {2, goal[2], after}}, [&] { return random.between(1 - uneven, 1 + uneven) / picturesPerSecond; }, depth, name);
+        CHECK_MSG(arm.pose == goal, name + ": it stays at " + number(arm.pose[1] / kRadiansPerDegree) + " and " + number(arm.pose[2] / kRadiansPerDegree));
+    }
+
+    test("pretend arm: whatever the sliders ask of the folded arm, it only comes to rest where no joint can go on by itself");
+    int stopped = 0;
+    const int moves = 150;
+    for (int trial = 0; trial < moves; ++trial) {
+        const Pose anywhere = anyPose(random);
+        std::vector<SliderMove> sliders;
+        double after = 0;
+        Pose goal = rest;
+        for (int n = 0; n < 3; ++n) {
+            const int joint = std::min(5, static_cast<int>(random.between(0, 6)));
+            sliders.push_back({joint, anywhere[joint], after});
+            goal[joint] = anywhere[joint];
+            after += random.between(0, 0.6);
+        }
+        SimulatedArm arm{rest, {}};
+        const double picturesPerSecond = random.between(8, 120);
+        const std::string name = "move " + std::to_string(trial);
+        const ArmStep step = followSliders(arm, sliders, [&] { return random.between(0.2, 1.8) / picturesPerSecond; }, depth, name);
+        stopped += !step.arrived;
+        for (int k = 0; k < 6; ++k) {
+            const double unit = k == 5 ? 1.0 / 122 : kRadiansPerDegree, left = (goal[k] - arm.pose[k]) / unit;
+            if (left == 0) continue;
+            const double farther = std::min(std::fabs(left), 3.0);
+            bool isFree = true;
+            for (double degrees = 0.02; isFree && degrees < farther + 0.02; degrees += 0.02) {
+                Pose there = arm.pose;
+                there[k] += std::copysign(std::min(degrees, farther) * unit, left);
+                isFree = depth(there) <= 0;
+            }
+            CHECK_MSG(!isFree, name + ": joint " + std::to_string(k) + " could go on");
+        }
+    }
+    CHECK_MSG(stopped > moves / 10 && stopped < moves * 9 / 10, std::to_string(stopped) + " were stopped");
+}
+
+void testAroundSmallThings() {
+    test("pretend arm: two joints that are both stopped at a small bump get past it");
+    const double degree = kRadiansPerDegree;
+    const auto wallWithBump = [=](double bumpMetres) -> PosePenetrationMetres {
+        return [=](const Pose& pose) {
+            const double lift = pose[1] / degree, elbow = pose[2] / degree;
+            return 0.001 * (lift - 2) + 0.00005 * std::min(elbow, 2.0) + bumpMetres * std::max(0.0, 1 - std::fabs(elbow + 2) / 0.4);
+        };
+    };
+    SimulatedArm arm;
+    const Pose opened{0, 10 * degree, -12 * degree, 0, 0, 0};
+    goUntilStill(arm, {0, opened[1], 0, 0, 0, 0}, wallWithBump(0.0003));
+    goUntilStill(arm, opened, wallWithBump(0.0003));
+    CHECK_MSG(arm.pose[2] == opened[2], number(arm.pose[2] / degree));
+
+    test("pretend arm: at a bump that is too big it stops and stays still");
+    arm = {};
+    goUntilStill(arm, {0, opened[1], 0, 0, 0, 0}, wallWithBump(0.01));
+    CHECK(!goUntilStill(arm, opened, wallWithBump(0.01)).moved);
+    CHECK_MSG(arm.pose[1] > 1.5 * degree && arm.pose[2] > -2 * degree && arm.pose[2] < -1 * degree, number(arm.pose[1] / degree) + ", " + number(arm.pose[2] / degree));
+
+    test("pretend arm: a joint goes on through a long narrow way");
+    const PosePenetrationMetres narrow = [=](const Pose& pose) { return pose[2] < -degree ? -0.00001 : -0.001; };
+    arm = {};
+    CHECK(goUntilStill(arm, {0, 0, -20 * degree, 0, 0, 0}, narrow).arrived);
+}
+
 void testSimulatedArm() {
     Random random(51);
     testSpeedOfPretendArm(random);
     testTurningRoundIsNotArriving();
     testBlockedJointWaits();
     testComingOffACorner();
+    testLeavingTheFold(random);
+    testAroundSmallThings();
     testStraightWayHome();
     testWayHomeFromAnywhere(random);
 }

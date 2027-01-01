@@ -7,8 +7,15 @@
 
 using PosePenetrationMetres = std::function<double(const Pose&)>;
 
+struct WayAround {
+    Pose goal{};
+    std::vector<Pose> poses;
+    bool isTriedInVain = false;
+};
+
 struct SimulatedArm {
     Pose pose{}, speed{};
+    WayAround around{};
 };
 
 struct ArmStep {
