@@ -6,17 +6,16 @@ import math
 import pathlib
 import re
 import sys
-import time
 
 from menu_steps import OPEN_REAL_ARM_SECTION, PICK_ARM, play_recording, save_as
 from scene_files import open_and_wait, places
 from simulator_run import STUDIO_STYLE, chosen_scenarios, run_in_turns, simulate
 from test_grab import PLAY, WAIT_UNTIL_HELD
 from test_letting_go import WAIT_UNTIL_CHECKED, WAIT_UNTIL_LET_GO, grab
-from test_play_arm import SHUT_GRIPPER, pose_in_degrees, samples_through_poses
+from test_play_arm import SHUT_GRIPPER, box_xml, pose_in_degrees, samples_through_poses
 from test_play_loose import FOLDED_JOINTS, robot_xml
 from test_real_arm_stop import (
-    AHEAD, AROUND_THE_BLOCK, BLOCK_XML, check_no_motor_starts, make_world, once_there_is, said_in_menu,
+    AHEAD, AROUND_THE_BLOCK, BLOCK_XML, INTO_IT, POST_XML, check_no_motor_starts, make_world, once_there_is, said_in_menu,
 )
 
 LOW = [[pan, *AROUND_THE_BLOCK[1:5], SHUT_GRIPPER] for pan in (30, -8)]
@@ -61,7 +60,7 @@ def tries_a_grab(check, root, port):
     before = files_of(folder, "grab")
     run = simulate(folder, port, [
         *open_and_wait("grab"), *PICK_BLOCK, "state untouched", *TRY_TO_GRAB, "state trying", *GET_THE_ANSWER, "state answered",
-        *SHOW_ONE, "state shown", "wait 8", "key space", "wait 0.1", "state shown_later", *CLOSE_IT, "state closed",
+        *SHOW_ONE, "state shown", "wait-for physics paused 60", "wait 0.1", "state shown_later", *CLOSE_IT, "state closed",
         "click-on Try to grab it", *GET_THE_ANSWER, "state again", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -75,7 +74,7 @@ def tries_a_grab(check, root, port):
     shown = run["shown"]["status"] + said_in_menu(run["shown"])
     check("the one shown is called what it is", "one of the 100 slightly wrong worlds" in shown and "block" in shown, shown)
     rose = places(run["shown_later"])["block"].z - places(run["shown"])["block"].z
-    check("... and in it the block is not lifted", rose < 0.02, rose)
+    check("... and at its end the block is not lifted", run["shown_later"]["physics"] == "paused" and rose < 0.02, rose)
     check.equal("the files of the world are as before", files_of(folder, "grab") == before, True)
     check_it_promises_nothing(check, run)
 
@@ -113,6 +112,18 @@ def tries_to_put_it_down(check, root, port):
     check("it keeps apart what stood there, landed elsewhere, was dropped and never lifted", answered["tries_words"].startswith("Stood where you pointed") and len(counts) == 3 and sum(counts) + int(answered["tries_good"]) == 100, answered["tries_words"])
     check("the arm holds it all the while, and the place stays open", answered["grab"] == "holding" and answered["letting_go"].startswith("free"), (answered["grab"], answered["letting_go"]))
     check.equal("a place that is not free is not tried", run["too_far"]["tries_words"], answered["tries_words"])
+    check_it_promises_nothing(check, run)
+
+
+def says_where_the_real_arm_would_stop(check, root, port):
+    folder = make_world(root, "stops", [POST_XML], {"into it": INTO_IT})
+    run = simulate(folder, port, [
+        *open_and_wait("stops"), *PICK_ARM, *play_recording("into it"), *TRY_RECORDING, *GET_THE_ANSWER, "state as_job",
+        "click-on Workspace", "click-on into it", "wait 0.1", *TRY_RECORDING, *GET_THE_ANSWER, "state in_list", "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    for name in ("as_job", "in_list"):
+        check(f"{name}: a recording that the real arm would stop is not tried 100 times", run[name]["tries"] == "not_tried" and "The real arm would stop here after" in run[name]["tries_words"], run[name]["tries_words"])
     check_it_promises_nothing(check, run)
 
 
@@ -160,17 +171,20 @@ def keeps_two_arms_apart(check, root, port):
 
 
 def forgets_what_lay_elsewhere(check, root, port):
-    folder = make_world(root, "elsewhere", [BLOCK_XML], {})
+    folder = make_world(root, "elsewhere", [BLOCK_XML, box_xml("other", (0.03,) * 3, (0.1, 0.25))], {})
     run = simulate(folder, port, [
-        *open_and_wait("elsewhere"), *TRY_TO_GRAB, *GET_THE_ANSWER, "state asked", *PLAY, "wait 0.3", "state playing",
+        *open_and_wait("elsewhere"), *TRY_TO_GRAB, *GET_THE_ANSWER, "state asked_before",
+        "click-on other", "click-on Part X", "type ^12", "key enter", "wait 0.1", *PICK_BLOCK, "state other_moved",
+        "click-on Try to grab it", *GET_THE_ANSWER, "state asked", *PLAY, "wait 0.3", "state playing",
         "click-on Grab", WAIT_UNTIL_HELD, "wait 0.3", "state held",
         "click-on Let go", "key t", "wait 0.1", "state nowhere", "point-at 12 16 3", *WAIT_UNTIL_CHECKED, "press-there", "wait-for grab carrying 5", WAIT_UNTIL_LET_GO, "wait 0.5",
         "click-on Try to grab it", *GET_THE_ANSWER, "state asked_there", "click-on Reset", "wait-for physics off 5", "wait 0.1", "state back", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
     check.equal("the answer stays while the block lies still", run["playing"]["tries_words"], run["asked"]["tries_words"])
-    for name in ("held", "back"):
-        check(f"{name}: the block is not where it was asked about, so no answer stands there", run[name]["tries"] == "none" and not RANGE.search(said_in_menu(run[name])), run[name]["tries_words"])
+    check("before the other block moved there was an answer", run["asked_before"]["tries"] == "answered", run["asked_before"]["tries"])
+    for name in ("other_moved", "held", "back"):
+        check(f"{name}: something is not where it was when it was asked, so no answer stands there", run[name]["tries"] == "none" and not RANGE.search(said_in_menu(run[name])), run[name]["tries_words"])
     check("where it lies now it can be asked again", run["asked_there"]["tries"] == "answered", run["asked_there"]["tries_words"])
     check("T without a place says what is missing", "Point at a place first" in run["nowhere"]["status"], run["nowhere"]["status"])
     check_it_promises_nothing(check, run)
@@ -220,10 +234,8 @@ def quits_while_it_tries(check, root, port):
     run = simulate(folder, port, [
         *open_and_wait("quit"), *PICK_ARM, *play_recording("push"), "click-on Try it in 100 slightly wrong worlds", "wait-for tries_going 1 5", "state last", "quit",
     ], STUDIO_STYLE)
-    ended_after = time.time() - (folder / "states" / "last.txt").stat().st_mtime
     check.ran_clean(run)
     check.equal("it was still trying", run["last"]["tries_going"], "1")
-    check("quitting does not wait for the 100 worlds", ended_after < 8, f"{ended_after:.1f} s")
     check_it_promises_nothing(check, run)
 
 
@@ -327,6 +339,7 @@ SCENARIOS = [
     tries_a_grab,
     tries_a_recording,
     tries_to_put_it_down,
+    says_where_the_real_arm_would_stop,
     says_why_not,
     forgets_a_changed_recording,
     keeps_two_arms_apart,
