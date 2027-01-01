@@ -1482,12 +1482,13 @@ void testPuttingDownWhereItStays() {
         seen.what = trial.what + " over " + std::to_string(heap.size());
         return seen;
     });
+    const double kHighestSupportMetres = 0.06;
     int held = 0, down = 0, refused = 0, moved = 0, fell = 0;
     for (const LetGo& seen : random) {
         if (!seen.wasHeld) continue;
         ++held;
         ++(seen.isRefused ? refused : seen.saysItStayed ? down : moved);
-        const bool isSaidToHaveFallen = !seen.isRefused && !seen.saysItStayed && !whatIsWrongWith(seen).empty();
+        const bool isSaidToHaveFallen = !seen.isRefused && !seen.saysItStayed && !whatIsWrongWith(seen).empty() && seen.droppedMetres < kHighestSupportMetres;
         fell += isSaidToHaveFallen;
         CHECK_MSG(isSaidToHaveFallen || whatIsWrongWith(seen).empty(), seen.what + " " + whatIsWrongWith(seen));
     }
@@ -1868,25 +1869,27 @@ void testClicksBeforeTheCheck() {
         block.arm.waitForTheArm([] {});
         letTimePass(block.arm.physics, 1);
         const Vec3 stands = placeOf(block.arm.thingAt());
-        const double away = std::hypot(stands.x - support.xMetres, stands.y - support.yMetres), above = heightOfThing(block.arm.physics) - startScene().layout.floorZ;
-        CHECK_MSG(away < 0.003 && above > kHighMetres, number(1000 * wide) + " mm wide: " + millimetres(away) + " mm away, " + millimetres(above) + " mm high");
+        const double away = std::hypot(stands.x - support.xMetres, stands.y - support.yMetres), above = heightOfThing(block.arm.physics) - block.aside(0, 0).z - 0.03 / 2;
+        CHECK_MSG(away < 0.003 && std::fabs(above - kHighMetres) < 0.002, number(1000 * wide) + " mm wide: " + millimetres(away) + " mm away, " + millimetres(above) + " mm high");
     }
 
     test("grab: in every order of Enter, a click, R, pause, play and Esc, the arm goes only where the last of them sends it");
     enum class Does { Enter, Click, Turn, Pause, Play, End };
     const int kActions = 6, kSteps = 3, kOrders = kActions * kActions * kActions;
-    const std::vector<std::string> wrong = inThreads<std::string>(2 * kOrders, [&](size_t order) {
-        const bool isCheckUnderWay = order >= kOrders;
+    const std::vector<std::string> wrong = inThreads<std::string>(3 * kOrders, [&](size_t order) {
+        const bool isClickUnderWay = order / kOrders == 1, isEnterUnderWay = order / kOrders == 2;
         order %= kOrders;
         ChoosingWithAHeldBlock block;
-        const Vec3 hung = placeOf(block.arm.thingAt()), there = block.aside(0.17, 0.13);
-        std::string did = isCheckUnderWay ? "with a check under way: " : "";
+        const Vec3 hung = placeOf(block.arm.thingAt()), there = block.aside(0.17, 0.13), elsewhere = block.aside(0.15, -0.12);
+        std::string did = isClickUnderWay ? "while a click elsewhere is checked: " : isEnterUnderWay ? "while Enter is checked: " : "";
         std::optional<Vec3> goal;
         bool isOn = true, isPlaying = true;
-        if (isCheckUnderWay) {
-            block.chooser.pointAt(block.aside(0.15, -0.12));
+        if (isClickUnderWay) block.clickAt(elsewhere);
+        if (isEnterUnderWay) block.chooser.takeRightHere();
+        if (isClickUnderWay || isEnterUnderWay) {
+            goal = isClickUnderWay ? elsewhere : hung;
             block.showAPicture();
-            if (!block.chooser.place() || block.chooser.place()->isChecked) return did + "no check is under way";
+            if (block.arm.grab().isMoving()) return did + "went before the check was read";
         }
         for (int step = 0; step < kSteps; ++step, order /= kActions) {
             const Does does = static_cast<Does>(order % kActions);
@@ -1920,7 +1923,6 @@ void testClicksBeforeTheCheck() {
                     goal.reset();
                     break;
             }
-            if (step == 0 && isCheckUnderWay) block.showAPicture();
         }
         for (int picture = 0; picture < (goal ? 2000 : 60) && !block.arm.grab().isMoving(); ++picture) {
             block.showAPicture();
