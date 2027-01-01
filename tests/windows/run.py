@@ -1,5 +1,6 @@
 import collections
 import concurrent.futures
+import contextlib
 import ctypes
 import dataclasses
 import importlib.util
@@ -10,9 +11,11 @@ import os
 import pathlib
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import threading
 import time
 import zipfile
@@ -51,7 +54,8 @@ LEAST_FREE_BYTES, SECONDS_BETWEEN_STARTS = 3 * 2 ** 30, 0.05
 running_now = set()
 one_starts_at_a_time = threading.Lock()
 # These measure real time themselves, and fail beside the others.
-TIMED = ["physics: pieces", "menu: command_line"]
+TIMED = ["physics: pieces", "menu: command_line", "menu: played_from_command_line", "menu: live_arm", "menu: record_by_hand", "unit tests: session", "path tracer: stopping"]
+ON_A_PRETEND_CLOCK = ["tap the table", "way home"]
 PARTS_OF_PROGRAMS = {"unit tests": "unit_tests.cpp", "physics": "physics_tests.cpp"}
 SAID_AT_THE_END = {"forward kinematics": "kinematics agree to within", "inverse kinematics": "when other starting shapes are tried"}
 
@@ -246,6 +250,12 @@ def wait_for_memory() -> None:
         time.sleep(SECONDS_BETWEEN_STARTS)
 
 
+def remove_write_protected(remove, path: str, _: OSError) -> None:
+    with contextlib.suppress(OSError):
+        os.chmod(path, stat.S_IWRITE)
+        remove(path)
+
+
 def run_job(job: Job, out: pathlib.Path) -> Job:
     environment = {
         **os.environ, **PYTHON_SETTINGS, "SO101_TRASH": str(out / "trash" / job.file), "SO101_FIRST_PORT": str(job.first_port),
@@ -253,6 +263,9 @@ def run_job(job: Job, out: pathlib.Path) -> Job:
     priority = PRIORITY["script" if job.runs_first else job.kind]
     # Windows starts what a program of high priority starts with a normal one.
     if job.kind != "program": environment["SO101_PRIORITY"] = str(priority)
+    # Windows gives the number of an ended program to a new one, which would then find the files of the old one.
+    own_folder = tempfile.mkdtemp(prefix="so101-run-") if job.kind == "program" else ""
+    if own_folder: environment.update(TEMP=own_folder, TMP=own_folder)
     wait_for_memory()
     running_now.add(job.key)
     began = time.perf_counter()
@@ -268,6 +281,7 @@ def run_job(job: Job, out: pathlib.Path) -> Job:
     job.said = "".join(file.read_text(encoding="utf8", errors="replace") for file in (said, complained)) + late
     job.seconds = time.perf_counter() - began
     running_now.discard(job.key)
+    if own_folder: shutil.rmtree(own_folder, onexc=remove_write_protected)
     said.write_text(job.said, encoding="utf8")
     understand(job, out)
     return job
@@ -419,7 +433,7 @@ def main() -> int:
     skipped = [job for job in jobs if job.key in needs_the_mac.SCENARIOS]
     jobs = [job for job in jobs if job.key not in needs_the_mac.SCENARIOS]
 
-    for number, job in enumerate(jobs): job.first_port, job.runs_first = 20000 + 20 * number, job.key in TIMED
+    for number, job in enumerate(jobs): job.first_port, job.runs_first = 20000 + 20 * number, job.key in TIMED or (job.kind == "script" and job.key not in ON_A_PRETEND_CLOCK)
 
     memory = RUNS / "seconds.json"
     times = json.loads(memory.read_text()) if memory.exists() else {}
@@ -428,7 +442,7 @@ def main() -> int:
     for first in (True, False):
         with (concurrent.futures.ThreadPoolExecutor(SCENARIOS_AT_ONCE) as scenarios,
               concurrent.futures.ThreadPoolExecutor(PROGRAMS_AT_ONCE) as others):
-            now = longest_first([job for job in jobs if (job.runs_first or job.kind == "script") == first], times)
+            now = longest_first([job for job in jobs if job.runs_first == first], times)
             running = [(scenarios if job.kind == "scenario" else others).submit(run_job, job, out) for job in now]
             for done in concurrent.futures.as_completed(running):
                 number += 1

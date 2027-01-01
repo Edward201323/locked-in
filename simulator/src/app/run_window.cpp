@@ -150,8 +150,8 @@ bool tracingEnded(const Progress* progress) {
            state == Progress::State::Failed;
 }
 
-bool screenshotDue(const Options& options, const FrameStats& stats, double now) {
-    if (options.screenshotPath.empty() || stats.frames < 3) return false;
+bool screenshotDue(const Options& options, const FrameStats& stats, const TestScript& testScript, double now) {
+    if (options.screenshotPath.empty() || stats.frames < 3 || testScript.hasStepsLeft()) return false;
     return now - stats.startedAt >= options.screenshotAfterSeconds;
 }
 
@@ -407,7 +407,7 @@ RunningWindow::RunningWindow(const Options& options, const Arm& arm, const MeshF
       placedArmShown_(idOfPlacedArm()),
       armCable_(options.armCableFiles),
       sectionBefore_(menu_.section),
-      stateSources_{sceneControls_, window, interactive, ui, armWithoutPhysics_, receiver, session_, target_,
+      stateSources_{sceneControls_, window, interactive, ui, armWithoutPhysics_, lastSample_, receiver, session_, target_,
                     menu_, recordings_, input, stats_, tracedViews_, sceneItems_, linkPosesInRoom_},
       testScript_(options.testInput,
                   {ui, input, armWithoutPhysics_, menu_.recordingScroll.notches, quitRequested_, sceneControls_, stateSources_}) {
@@ -476,7 +476,7 @@ int RunningWindow::run() {
         ++stats_.frames;
         testScript_.saveRequestedShot(renderer_, frame.pixels.width, frame.pixels.height);
         const double now = glfwGetTime();
-        if (screenshotDue(options_, stats_, now) && tracingEnded(renderer_.progress())) {
+        if (screenshotDue(options_, stats_, testScript_, now) && tracingEnded(renderer_.progress())) {
             screenshotSaved = saveScreenshot(options_.screenshotPath, renderer_, frame.pixels.width, frame.pixels.height);
             break;
         }
@@ -580,7 +580,7 @@ void RunningWindow::choosePlaceInView(bool isInView, const Pointer& pointer, con
 }
 
 void RunningWindow::takeNewSample(const Frame& frame) {
-    if (!interactive_ || screenshotDue(options_, stats_, frame.start)) return;
+    if (!interactive_ || screenshotDue(options_, stats_, testScript_, frame.start)) return;
     if (receiver_.drain(lastSample_) == 0) return;
     setPose(arm_, lastSample_.measured, armWithoutPhysics_);
     armWithoutPhysics_.madeBy = session_.makerOf(lastSample_);

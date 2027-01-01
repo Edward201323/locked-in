@@ -21,6 +21,10 @@ def largest_difference(one, other) -> float:
     return max(abs(a - b) for a, b in zip(one, other))
 
 
+def written_at(folder, name: str) -> float:
+    return (folder / "states" / f"{name}.txt").stat().st_mtime
+
+
 def difference(before: dict, after: dict, key: str = "time") -> float:
     return number(after, key) - number(before, key)
 

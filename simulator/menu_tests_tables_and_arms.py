@@ -11,8 +11,8 @@ from menu_state import (
 from menu_steps import (
     ADD_BOX, DELETE_ARM, FOCUS_PART_NAME, FOCUS_SEARCH, FOCUS_TOOLBOX_SEARCH, GO_TO_WORLD_PAGE, JOINT_LABELS,
     LOW_LEGLESS_TABLE, NEW_WORLD, NO_ARM_MESSAGE, OPEN_REAL_ARM_SECTION, PICK_ARM, REAL_ARM_LABELS, SMALL_TABLE,
-    WAIT_FOR_CAMERA, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO, add_from_toolbox, open_world,
-    play_on_real_arm, play_recording, save_as, set_table, type_in,
+    WAIT_FOR_ARM_SCRIPT, WAIT_FOR_CAMERA, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO,
+    add_from_toolbox, open_world, play_on_real_arm, play_recording, save_as, set_table, type_in,
 )
 from pictures import png_pixels
 from simulator_run import PAN, STUDIO_STYLE, TemporaryDisk, make_folder, simulate, wave_samples
@@ -156,7 +156,7 @@ def build_while_moving(check, root, port):
 
 def build_stop_keys(check, root, port):
     folder = make_folder(root, "build-stop", {"wave": wave_samples(8)})
-    begun = ["click-on Switch the motors on and play", "wait 2"]
+    begun = ["click-on Switch the motors on and play", WAIT_FOR_ARM_SCRIPT, "wait 2"]
     first, again = [*play_on_real_arm(), "wait 2"], ["click-on View", "click-on Home", "click-on Play physics", *begun]
     run = simulate(folder, port, [
         *first, *ADD_BOX, "click-on Part width", "state typing",
@@ -212,13 +212,14 @@ def build_stop_keys(check, root, port):
     fails = folder / "streamer" / "play_on_arm.py"
     fails.write_text(
         f"#!{sys.executable}\n"
-        "import sys, time\n"
-        "time.sleep(4)\n"
+        "import pathlib, sys, time\n"
+        "began = time.monotonic()\n"
+        f"while not pathlib.Path({str(folder / 'states' / 'running.txt')!r}).exists() and time.monotonic() < began + 60: time.sleep(0.05)\n"
         "print('Joint elbow_flex did not answer.', file=sys.stderr)\n"
         "sys.exit(1)\n"
     )
     run = simulate(folder, port, [
-        *first, *ADD_BOX, "state running",
+        *play_on_real_arm()[:-1], *ADD_BOX, "state running",
         "wait-for motors_on 0 20", "wait 0.2", "state failed",
         *add_from_toolbox("Ball"), "state went_on",
         "quit",

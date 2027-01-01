@@ -314,36 +314,25 @@ void testMetresUntilPast() {
     CHECK(metresUntilPast(placedAt(box, Vec3{0.05, 0, 0}), placedAt(box, Vec3{}), {0, 0, 1}) == 0);
 }
 
+struct BigBalls {
+    SolidPointer ball = solidOf(makeSphere(0.05, 354));
+    Mat4 turn = rotationAboutAxis({0.3, 0.5, 0.8}, 0.7);
+    Vec3 toward = normalize({0.6, 0.64, 0.48});
+
+    Body first() const { return placedAt(ball, Vec3{}); }
+    Body second(double apart) const { return placedAt(ball, translation(toward * apart) * turn); }
+    std::optional<Contact> meeting() const { return firstContact(second(0.12), toward * -0.05, first()); }
+    std::optional<Contact> sliding() const { return firstContact(second(0.1), {0.0128, -0.012, 0}, first()); }
+};
+
 void testBigOnes() {
-    test("touching: two balls with half a million triangles each are quick to check, also while they touch");
-    const Mesh mesh = makeSphere(0.05, 354);
-    auto start = std::chrono::steady_clock::now();
-    const SolidPointer ball = solidOf(mesh);
-    const double makingSeconds = secondsSince(start);
-    CHECK_MSG(ball->triangleCount() > 490000, std::to_string(ball->triangleCount()));
-    const Mat4 turn = rotationAboutAxis({0.3, 0.5, 0.8}, 0.7);
-    const auto time = [&](const std::function<void()>& work) {
-        const int kTimes = 20;
-        const auto begin = std::chrono::steady_clock::now();
-        for (int i = 0; i < kTimes; ++i) work();
-        return secondsSince(begin) / kTimes * 1000;
-    };
-    const Vec3 toward = normalize({0.6, 0.64, 0.48});
-    const auto beside = [&](double apart) { return placedAt(ball, translation(toward * apart) * turn); };
-    const double apart = time([&] { CHECK(!areInsideEachOther(placedAt(ball, Vec3{}), beside(0.1001))); });
-    const double touching = time([&] { CHECK(!areInsideEachOther(placedAt(ball, Vec3{}), beside(0.1))); });
-    const double inside = time([&] { CHECK(areInsideEachOther(placedAt(ball, Vec3{}), beside(0.0995))); });
-    const double meeting =
-        time([&] { CHECK(firstContact(beside(0.12), toward * -0.05, placedAt(ball, Vec3{})).has_value()); });
-    const double sliding = time([&] { firstContact(beside(0.1), {0.0128, -0.012, 0}, placedAt(ball, Vec3{})); });
-    const double stretching = time([&] { Solid(*ball, {1, 1.1, 1}); });
-    std::printf(
-        "      made in %.0f ms, stretched in %.1f ms; apart %.3f, touching %.3f, inside %.3f, "
-        "meeting %.3f, sliding %.3f ms\n",
-        makingSeconds * 1000, stretching, apart, touching, inside, meeting, sliding);
-    for (const double milliseconds : {apart, touching, inside, meeting, sliding}) {
-        CHECK_MSG(milliseconds < 30, number(milliseconds));
-    }
+    test("touching: two balls with half a million triangles each are checked like small ones");
+    const BigBalls balls;
+    CHECK_MSG(balls.ball->triangleCount() > 490000, std::to_string(balls.ball->triangleCount()));
+    CHECK(!areInsideEachOther(balls.first(), balls.second(0.1001)));
+    CHECK(!areInsideEachOther(balls.first(), balls.second(0.1)));
+    CHECK(areInsideEachOther(balls.first(), balls.second(0.0995)));
+    CHECK(balls.meeting().has_value());
 }
 
 }
@@ -361,4 +350,25 @@ void testTouching(const std::string&) {
     testRandomMoves();
     testMetresUntilPast();
     testBigOnes();
+}
+
+void testSpeedOfTouching() {
+    test("speed: two balls with half a million triangles each are quick to check, also while they touch");
+    const BigBalls balls;
+    const auto time = [](const std::function<void()>& work) {
+        const int kTimes = 20;
+        const auto begin = std::chrono::steady_clock::now();
+        for (int i = 0; i < kTimes; ++i) work();
+        return secondsSince(begin) / kTimes * 1000;
+    };
+    const double apart = time([&] { areInsideEachOther(balls.first(), balls.second(0.1001)); });
+    const double touching = time([&] { areInsideEachOther(balls.first(), balls.second(0.1)); });
+    const double inside = time([&] { areInsideEachOther(balls.first(), balls.second(0.0995)); });
+    const double meeting = time([&] { balls.meeting(); });
+    const double sliding = time([&] { balls.sliding(); });
+    std::printf("      apart %.3f, touching %.3f, inside %.3f, meeting %.3f, sliding %.3f ms\n",
+                apart, touching, inside, meeting, sliding);
+    for (const double milliseconds : {apart, touching, inside, meeting, sliding}) {
+        CHECK_MSG(milliseconds < 30, number(milliseconds));
+    }
 }

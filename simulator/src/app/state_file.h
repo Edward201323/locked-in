@@ -26,6 +26,7 @@ struct StateSources {
     bool interactive;
     const Ui& ui;
     const ArmOnScreen& armWithoutPhysics;
+    const Sample& lastSample;
     const UdpReceiver& receiver;
     const ArmSession& session;
     const GripperTarget& target;
