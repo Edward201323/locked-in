@@ -238,6 +238,21 @@ def stop_at_a_wrong_table():
     stopped_and_went_home("A book on the table", "don't fit together", things=[(TableBus(Clock()).where(SPOTS[5]), 12)], unsure=(1.7, 0.6, 0.9))
 
 
+def go_home_when_stopped_before_the_first_goal():
+    def moved_and_stopped_as_the_motors_go_on(bus):
+        switch_on = bus.enable_torque
+
+        def switch_on_and_stop(**more):
+            switch_on(**more)
+            bus.position[JOINTS.index("shoulder_lift")] += 69
+            signal.raise_signal(signal.SIGINT)
+
+        bus.enable_torque = switch_on_and_stop
+
+    bus = run("Stopped before the first goal", made=moved_and_stopped_as_the_motors_go_on)
+    assert bus.code and is_home(bus) and len(bus.sent) < 5 * play_on_arm.CONTROL_HZ, f"sent {len(bus.sent)} goals, let go at {bus.released_at}"
+
+
 def stop_when_a_joint_or_the_supply_fails():
     lift = JOINTS.index("shoulder_lift")
     bus = TableBus(Clock())
@@ -245,6 +260,7 @@ def stop_when_a_joint_or_the_supply_fails():
     bus = stopped_and_went_home("A stuck shoulder", "shoulder_lift is", wall=(lift, halfway))
     behind = (max(pose[lift] for pose in bus.sent) - halfway) / play_on_arm.TICKS_PER_DEGREE
     assert behind < 10, f"{behind:.1f} degrees"
+    stopped("A stuck shoulder while the gripper shuts", "shoulder_lift is", wall=(lift, halfway), start=[*REST[:-1], 3000])
     above_the_second = bus.zeros.ticks_of(bus.zeros.way_down(SPOTS[1], np.array([tap_table.TRAVEL_MM]))[0])
     stopped_and_went_home("A cable that holds the arm just before it is above a spot", "shoulder_pan is", wall=(0, above_the_second[0] - 69))
     flex = JOINTS.index("wrist_flex")
@@ -620,6 +636,7 @@ SCENARIOS = (
     tap_only_once,
     stop_at_a_wrong_table,
     stop_when_a_joint_or_the_supply_fails,
+    go_home_when_stopped_before_the_first_goal,
     get_home_from_any_cable,
     get_home_from_deep_in_the_table,
     rest_a_joint_that_hung_though_it_hangs_less_now,

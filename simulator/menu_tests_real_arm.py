@@ -723,6 +723,11 @@ def build_with_motors(check, root, port):
         run["other_scene"]["controls"],
     )
     check(
+        "the Stop button stops it early",
+        run["stopped"]["status"].startswith("Stopped early. The arm is back at rest"),
+        run["stopped"]["status"],
+    )
+    check(
         "afterwards it can be changed again",
         run["stopped"]["motors_on"] == "0" and all_close(table("free_again")[:1], [70]),
         table("free_again"),
