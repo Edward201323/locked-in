@@ -1,9 +1,11 @@
 #pragma once
 
 #include <map>
+#include <memory>
 #include <optional>
 #include <vector>
 
+#include "../arm_cables.h"
 #include "../part_mesh.h"
 #include "../renderer.h"
 #include "../scene.h"
@@ -44,6 +46,8 @@ struct SceneItems {
     std::vector<DrawItem> objects;
     DrawItem targetMarker;
     std::vector<ArmPart> armParts;
+    std::shared_ptr<const ArmCables> cables;
+    MeshHandle cablePiece;
 };
 
 SceneItems makeSceneItems(const Arm& arm, const MeshFiles& meshFiles, const SceneLayout& layout,

@@ -1,5 +1,5 @@
 STYLE_LABELS = "Traced|Studio"
-LIGHT_LABELS = "Studio|Daylight|Desk lamp"
+LIGHT_LABELS = "Studio|Daylight|Desk lamp|Room"
 GRID_LABEL = "10 cm grid (G)"
 JOINT_LABELS = "Shoulder pan|Shoulder lift|Elbow|Wrist flex|Wrist roll|Gripper"
 ARM_LABELS = "Hold still|Sliders|Recording|" + JOINT_LABELS + "|Grab a thing|Back to rest|Wrist view (5)"
@@ -15,7 +15,7 @@ VIEW_PAGE_LABELS = (
     + STYLE_LABELS
     + "|Light|"
     + LIGHT_LABELS
-    + "|Save|Picture (P)|Video (V)|Show touches"
+    + "|Save|Picture (P)|Video (V)|Sharp|f/8|f/4|Show touches"
 )
 PHYSICS_BAR_LABELS = "Reset|Play physics|Physics|Speed|Gravity like on|Record the world"
 RAIL_LABELS = "Home|Toolbox|World|View|Keys|Hide menu"
@@ -37,6 +37,9 @@ SWITCH_MOTORS_ON = [
 ]
 ADD_BOX = ["click-on + Box", "key enter"]
 WAIT_FOR_CAMERA = "wait-for gliding 0 3"
+WAIT_UNTIL_ARM_ARRIVES = ["wait 0.3", "wait-for chosen_moving 0 20", "wait 0.2"]
+WAIT_UNTIL_BALL_LET_GO = "wait-for ik_grabbed 0 10"
+WAIT_UNTIL_RECORDING_ENDS = ["wait-for chosen_usable 0 20", "wait-for chosen_usable 1 60", "wait 0.2"]
 
 
 def labels_with_rail(page: str = "") -> str:

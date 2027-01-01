@@ -2094,6 +2094,7 @@ int runPartsNamed(const std::string& asked, const std::string& program) {
         {"control switch", testArmFlipsSwitches},
         {"control knob", testArmTurnsKnobs},
         {"real arm", testRealRuns},
+        {"led arm", testLedStraight},
         {"real grip", testRealGrip},
         {"pretend hand", testPretendHand},
         {"far off", testHandOff},

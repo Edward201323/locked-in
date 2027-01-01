@@ -32,6 +32,7 @@
 #include "jointmap.h"
 #include "kinematics.h"
 #include "arm_jobs_tests.h"
+#include "cable_tests.h"
 #include "loose_scene_tests.h"
 #include "control_part_tests.h"
 #include "openable_part_tests.h"
@@ -3994,6 +3995,7 @@ int main(int argc, char** argv) {
         {"grab", [&] { testGrab(); }},
         {"recorded", [&] { testRecordedWorlds(scratch); }},
         {"touches", [&] { testPartTouches(); }},
+        {"cables", [&] { testCables(scratch); }},
         {"openable", [&] { testOpenableParts(scratch); }},
         {"control part", [&] { testControlParts(scratch); }},
         {"session", [&] { testSession(scratch); }},

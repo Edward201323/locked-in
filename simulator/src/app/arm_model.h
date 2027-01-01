@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -17,11 +18,14 @@ constexpr Pose kFoldedPose{0.02762, -1.62795, 1.66861, 1.37402, 1.50750, 0.13022
 constexpr const char* kTipLinkName = "gripper_frame_link";
 constexpr const char* kGripperLinkName = "gripper_link";
 
+class ArmCables;
+
 struct Arm {
     Robot robot;
     ArmToModelJoint jointMaps[kJointCount];
     int tipLink = -1;
     int gripperLink = -1;
+    std::shared_ptr<const ArmCables> cables;
 };
 
 struct ArmOnScreen {

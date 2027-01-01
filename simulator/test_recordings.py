@@ -5,7 +5,10 @@ import re
 import sys
 
 from menu_state import controls, menu_texts
-from menu_steps import FOCUS_PART_NAME, OPEN_REAL_ARM_SECTION, PICK_ARM, RECORDING_LABELS, play_recording
+from menu_steps import (
+    FOCUS_PART_NAME, OPEN_REAL_ARM_SECTION, PICK_ARM, RECORDING_LABELS, WAIT_UNTIL_ARM_ARRIVES,
+    WAIT_UNTIL_RECORDING_ENDS, play_recording,
+)
 from scene_files import TABLE_TOP_METRES, moved_parts, open_and_wait, part_xml, places, write_scene
 from simulator_run import (
     STREAMER, STUDIO_STYLE, chosen_scenarios, make_folder, move_recordings_to_world, run_in_turns, simulate,
@@ -22,8 +25,8 @@ import play_on_arm
 GO_HOME = ["click-on View", "click-on Home"]
 SHOW_RECORDINGS_LIST = [*GO_HOME, "click-on Workspace", "wait 0.1"]
 RECORD_WORLD = ["click-on Record the world"]
-record_with_slider = lambda seconds, pan: [
-    *PICK_ARM, "wait 0.1", *RECORD_WORLD, "wait 0.2", f"slide Shoulder pan {pan}", f"wait {seconds}",
+record_with_slider = lambda pan: [
+    *PICK_ARM, "wait 0.1", *RECORD_WORLD, "wait 0.2", f"slide Shoulder pan {pan}", *WAIT_UNTIL_ARM_ARRIVES,
 ]
 STOP_AND_SAVE = ["click-on Stop and save the world", "wait 0.4"]
 
@@ -96,7 +99,7 @@ def replay_and_run_again(check, root, port):
         *opened, "state start",
         *RECORD_WORLD, "wait 0.3", "click-on Record the world", "wait 0.1", "state recording",
         "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.7", "wait 1.2", "state middle",
-        "wait 5.5", *STOP_AND_SAVE, "state end",
+        *WAIT_UNTIL_ARM_ARRIVES, "wait 2", *STOP_AND_SAVE, "state end",
         "state stopped",
         "click-on Reset", "wait 0.2", "state reset",
         "click-on box-1", "wait 0.1", "key delete", "wait 0.2", "state changed",
@@ -115,7 +118,8 @@ def replay_and_run_again(check, root, port):
                 "wait-for recorded_world run_again 10",
                 "wait 0.4",
                 f"state again_{n}",
-                "wait 9",
+                "wait-for physics paused 30",
+                "wait 0.1",
                 f"state again_{n}_end",
                 "click-on Reset",
                 "wait 0.2",
@@ -329,11 +333,12 @@ def one_that_was_cut_off(check, root, port):
 
 def recorded_with_the_sliders(check, root, port):
     folder, opened = busy_world(root, "by-sliders")
-    make = [*record_with_slider(1.5, 0.7), "state made", "key space", "wait 0.6"]
+    make = [*record_with_slider(0.7), "state made", "key space", "wait 0.6"]
     run = simulate(folder, port, [
         *opened, "click-on Play physics", "wait 0.3", *make, "state saved",
         "click-on Reset", "wait 0.2", *recording_page("take-01"), "state page",
-        *PICK_ARM, *play_recording("take-01"), "click-on Play physics", "wait 1.6", "state plays",
+        *PICK_ARM, *play_recording("take-01"), "click-on Play physics", "wait 0.1", "state plays",
+        *WAIT_UNTIL_RECORDING_ENDS, "state played",
         "click-on Reset", "wait 0.3", *show_recording("take-01", "replay", "Replay"), "wait-for physics paused 30",
         "wait 0.1", "state replay_end",
         "click-on Reset", "wait 0.2", "quit",
@@ -367,10 +372,11 @@ def recorded_with_the_sliders(check, root, port):
         ),
         (run["plays"]["jobs"], run["plays"]["recorded_world"]),
     )
+    made, played = (poses_in_degrees(run[state])[ONE] for state in ("made", "played"))
     check(
         "... to where the slider took it",
-        largest_joint_difference(poses_in_degrees(run["plays"])[ONE], REST_DEGREES) > 5,
-        poses_in_degrees(run["plays"])[ONE],
+        largest_joint_difference(played, made) < 3 and largest_joint_difference(played, REST_DEGREES) > 30,
+        (played, made),
     )
     check(
         "Replay shows the other arm too",
@@ -430,10 +436,10 @@ def two_arms_never_share_a_name(check, root, port):
         *open_and_wait("world"), *ON_SCREEN_ONLY, f"click-on {TWO}", "wait 0.1", *call_it(ONE), "state taken",
         "key enter", "wait 0.1", "state kept",
         "state start",
-        *RECORD_WORLD, "wait 0.2", "slide Shoulder pan 0.85", "wait 3", "state moved",
+        *RECORD_WORLD, "wait 0.2", "slide Shoulder pan 0.85", *WAIT_UNTIL_ARM_ARRIVES, "state moved",
         *STOP_AND_SAVE, "click-on Reset", "wait 0.2", f"click-on {TWO}", "wait 0.1", *play_recording("take-01"),
         "state given",
-        "click-on Play physics", "wait 5", "state played",
+        "click-on Play physics", *WAIT_UNTIL_RECORDING_ENDS, "state played",
         "click-on Reset", "wait 0.2", *call_it("left arm"), "key enter", "wait 0.1", "state free",
         "quit",
     ], STUDIO_STYLE)
@@ -492,8 +498,8 @@ def only_what_was_made_on_the_tied_arm_reaches_the_real_one(check, root, port):
     folder, opened = busy_world(root, "real")
     by_nobody = ["click-on SO-101", "wait 0.1", "click-on Hold still", "wait 0.1", "click-on Workspace", "wait 0.1"]
     run = simulate(folder, port, [
-        *opened, *record_with_slider(5, 0.6), *STOP_AND_SAVE, "click-on Reset", "wait 0.2", *by_nobody, *RECORD_WORLD,
-        "wait 1.5", *STOP_AND_SAVE, "quit",
+        *opened, *record_with_slider(0.6), "wait 3", *STOP_AND_SAVE, "click-on Reset", "wait 0.2", *by_nobody,
+        *RECORD_WORLD, "wait 1.5", *STOP_AND_SAVE, "quit",
     ], STUDIO_STYLE, timeout=150)
     check.ran_clean(run)
     text = recording_file(folder, "take-01").read_text()

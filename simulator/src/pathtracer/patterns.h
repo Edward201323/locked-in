@@ -70,6 +70,10 @@ inline float visibleShareOfDetail(float pixelMetres, float sizeMetres) {
     return 1.0f - smoothstep(0.35f, 0.9f, pixelMetres / sizeMetres);
 }
 
+inline float leanOfArmsPrintLines() { return 0.50f; }
+
+inline float leanOfThingsPrintLines() { return 0.25f; }
+
 inline float3 inAxesWithZAlongPattern(float3 inPartMetres, float3 along) {
     return vec3(dot(inPartMetres, along.zxy), dot(inPartMetres, along.yzx), dot(inPartMetres, along));
 }
@@ -130,6 +134,12 @@ inline float3 oakColor(float3 color, float3 at, float pixelMetres) {
            mix(kSummerWoodTint, kSpringWoodTint,
                mix(kAverageSpringWood, springWood, visibleShareOfDetail(pixelMetres, kThinnestRingMetres))) *
            (1.0f + 0.22f * kAveragePores - 0.22f * mix(kAveragePores, pores, visibleShareOfDetail(pixelMetres, kPoreMetres)));
+}
+
+inline float3 cableColor(float acrossMetres) {
+    const float kHalfOfMiddleWireMetres = 0.00065f;
+    if (acrossMetres < -kHalfOfMiddleWireMetres) return vec3(0.42f, 0.018f, 0.014f);
+    return acrossMetres < kHalfOfMiddleWireMetres ? vec3(0.62f, 0.61f, 0.58f) : vec3(0.012f, 0.012f, 0.013f);
 }
 
 inline float leanOfScratches(float3 at, float pixelMetres) {

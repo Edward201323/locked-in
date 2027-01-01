@@ -9,13 +9,14 @@ from menu_state import (
     table_size_and_place, window_says,
 )
 from menu_steps import (
-    ARM_LABELS_WITH_A_RECORDING, OPEN_REAL_ARM_SECTION, PHYSICS_BAR_LABELS, PICK_ARM, SMALL_TABLE, labels_with_rail,
-    play_recording, set_table, type_in,
+    ARM_LABELS_WITH_A_RECORDING, OPEN_REAL_ARM_SECTION, PHYSICS_BAR_LABELS, PICK_ARM, SMALL_TABLE,
+    WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO, labels_with_rail, play_recording, set_table, type_in,
 )
 from simulator_run import (
     ELBOW, GRIPPER, LIFT, PAN, REST_POSE, ROLL, SIMULATOR, STUDIO_STYLE, WRIST, TemporaryDisk, make_folder,
     rest_of_pretend_servos, simulate, wave_samples, write_recording,
 )
+from test_traced import FrameLog
 
 import play_on_arm
 import stream_angles
@@ -537,15 +538,15 @@ def record_with_sliders(check, root, port):
         *PICK_ARM, "wait 0.1", "untick Physics", "click-on Sliders", "wait 0.1", "state ready",
         "click-on Record the world", "wait 0.6", "state live",
         "slide Elbow 0.3", "wait 2.5", "state elbow_moving",
-        "wait 4", "state elbow_there",
-        "slide Gripper 1", "slide Wrist roll 0.3", "wait 8", "state two_more",
+        *WAIT_UNTIL_ARM_ARRIVES, "state elbow_there",
+        "slide Gripper 1", "slide Wrist roll 0.3", *WAIT_UNTIL_ARM_ARRIVES, "state two_more",
         "dragball -40 -110", "wait 0.8", "state dragging",
-        "wait 4", "state dragged",
-        "dragball 80 600", "wait 7.5", "state pushed_down",
-        "click-on Back to rest", "wait 13", "state rested",
+        WAIT_UNTIL_BALL_LET_GO, *WAIT_UNTIL_ARM_ARRIVES, "state dragged",
+        "dragball 80 600", "wait 0.3", WAIT_UNTIL_BALL_LET_GO, *WAIT_UNTIL_ARM_ARRIVES, "state pushed_down",
+        "click-on Back to rest", *WAIT_UNTIL_ARM_ARRIVES, "state rested",
         "key space", "wait 0.6", "state saved",
         "quit",
-    ], STUDIO_STYLE, timeout=150)
+    ], [*STUDIO_STYLE, "--frame-log", folder / "frames.csv"], timeout=150)
     check.ran_clean(run)
     live = run["live"]
     check(
@@ -574,12 +575,12 @@ def record_with_sliders(check, root, port):
     moving, there = run["elbow_moving"], run["elbow_there"]
     check.near("a slider sets the pose asked for", numbers(moving, "slider_goal")[ELBOW], wanted, 1e-6)
     gone = degrees(abs(numbers(moving, "led_pose")[ELBOW] - REST_POSE[ELBOW]))
-    took = difference(live, moving)
+    took = FrameLog(folder / "frames.csv").seconds_the_arm_had(live, moving)
     top_speed, acceleration = 40, 60
     farthest = top_speed * took - top_speed ** 2 / (2 * acceleration)
     check(
         "the arm heads there at no more than 40 degrees a second",
-        60 < gone < farthest + 1,
+        0.56 * farthest < gone < farthest + 1,
         f"{gone:.1f} degrees in {took:.2f} s, in which it can go {farthest:.1f}",
     )
     check.near("... and arrives", numbers(there, "led_pose")[ELBOW], wanted, 1e-6)
@@ -720,7 +721,8 @@ def build_and_recordings(check, root, port):
     folder = make_folder(root, "build-recordings", {"low": wave_samples(8)})
     small = set_table(**SMALL_TABLE)
     lower_it = [
-        *PICK_ARM, "wait-for have_ranges 1 10", "slide Elbow 0.5", "wait 2.5", "slide Shoulder lift 0.9", "wait 7",
+        *PICK_ARM, "wait-for have_ranges 1 10", "slide Elbow 0.5", *WAIT_UNTIL_ARM_ARRIVES, "slide Shoulder lift 0.9",
+        *WAIT_UNTIL_ARM_ARRIVES,
     ]
     run = simulate(folder, port, [*small, *lower_it, "state lowered", "quit"], STUDIO_STYLE)
     check.ran_clean(run)

@@ -52,6 +52,7 @@ void SeeThrough::show(const PartToPlace& held, const SceneItems& scene, const st
     alone.parts = {part};
     alone.floorZ = scene.shown.floorZ;
     if (shown_.armParts.empty()) shown_.armParts = scene.armParts;
+    shown_.cables = scene.cables;
     followLayout(alone, kNoPhysics, meshes, shown_);
     listDrawItems(shown_, false, {}, items_);
     items_.pop_back();

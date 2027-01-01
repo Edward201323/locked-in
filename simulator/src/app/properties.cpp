@@ -415,6 +415,14 @@ void drawGridBox(Column& column, SceneEditor& editor) {
     column.y += kToggleHeight;
 }
 
+void drawCablesBox(Column& column, SceneEditor& editor) {
+    Part changed = *editor.selected();
+    if (column.ui.toggle(column.left, column.y, column.width, "Cables", changed.hasCables, !editor.cannotChange())) {
+        editor.changeSelected(changed, kWholeEdit);
+    }
+    column.y += kToggleHeight;
+}
+
 double densityOnLogScale(double density) {
     return std::log(density / kDensityKgPerM3.low) / std::log(kDensityKgPerM3.high / kDensityKgPerM3.low);
 }
@@ -639,6 +647,7 @@ void drawProperties(Column& column, PageContext& context) {
         drawSwatches(lines, build, editor);
         if (build.showsColorSliders) drawColorSliders(lines, build, editor);
         if (!isRobot) drawGridBox(lines, editor);
+        if (isRobot) drawCablesBox(lines, editor);
     });
     if (isOpenable(*editor.selected())) section("Opening", [&](Column& lines) { drawOpening(lines, editor); });
     if (isControl(*editor.selected())) section("Setting", [&](Column& lines) { drawControl(lines, editor, controls.physics); });

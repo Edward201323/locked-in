@@ -163,6 +163,33 @@ void testRecordedMoves(const Recordings& recordings) {
 const std::pair<int, const char*> kThreePlays[] = {{kFollowerId, "left"}, {kSecondId, "right"}, {kThirdId, "nod"}};
 SceneLayout threePlaying() { return armsWith({playing("left"), playing("right"), playing("nod")}); }
 
+void testAnyPictures(const Recordings& recordings) {
+    test("arm jobs: with physics a recording is played the same way however long the pictures last");
+    const SceneLayout layout = threePlaying();
+    const int kLongestSteps = 12;
+    using Joints = std::vector<std::vector<double>>;
+    const auto after = [&](Run& run, int stepsOfPicture) {
+        for (int step = 0; step < kLongestSteps; step += stepsOfPicture) run.physics.letTimePass(stepsOfPicture * physics::World::kStepSeconds);
+        return Joints{run.jointsOf(kFollowerId), run.jointsOf(kSecondId), run.jointsOf(kThirdId)};
+    };
+    const auto isSame = [](const Joints& a, const Joints& b) {
+        const double kRoundingDegrees = 1e-6;
+        return degreesApart(a[0], b[0]) < kRoundingDegrees && degreesApart(a[1], b[1]) < kRoundingDegrees && degreesApart(a[2], b[2]) < kRoundingDegrees;
+    };
+    Run inOne(layout, recordings, With::Physics), inThree(layout, recordings, With::Physics), stepByStep(layout, recordings, With::Physics);
+    const Joints start = after(inOne, kLongestSteps);
+    CHECK(isSame(start, after(inThree, 4)) && isSame(start, after(stepByStep, 1)));
+    int same = 0;
+    const int kTimes = 60;
+    for (int i = 0; i < kTimes; ++i) {
+        const Joints joints = after(inOne, kLongestSteps);
+        const Joints three = after(inThree, 4), each = after(stepByStep, 1);
+        same += isSame(joints, three) && isSame(joints, each);
+        if (i == kTimes / 2) CHECK(degreesApart(joints[0], start[0]) > 5);
+    }
+    CHECK_MSG(same == kTimes, number(same) + " of " + number(kTimes));
+}
+
 void testThreeWithoutPhysics(const Recordings& recordings) {
     test("arm jobs: without physics three arms play three recordings at once, and each ends in the last pose of its own");
     const SceneLayout layout = threePlaying();
@@ -348,6 +375,7 @@ PictureTimes timesWhilePlayingDemo(const SceneLayout& layout) {
 void testArmJobs(const std::string& folder) {
     const Recordings recordings(folder);
     testRecordedMoves(recordings);
+    testAnyPictures(recordings);
     testThreeWithoutPhysics(recordings);
     testThreeWithPhysics(recordings);
     testSameRecording(recordings);

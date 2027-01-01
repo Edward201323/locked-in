@@ -8,7 +8,7 @@ struct Ray {
     float3 origin, direction;
 };
 
-enum LookKind { kPlain, kPrinted, kServo, kLinoleumOnPlywood, kWood, kBrushedMetal, kOakBoard };
+enum LookKind { kPlain, kPrinted, kServo, kLinoleumOnPlywood, kWood, kBrushedMetal, kOakBoard, kPrintedThing, kCable };
 
 enum GridOn { kNoGrid, kGridOnTop, kGridOnAllFaces };
 
@@ -73,12 +73,19 @@ struct Room {
     float wallLampBrightness;
     float3 wallLight;
     int lightRigIndex;
+    int hasPhoto;
+    int photoTexelsAcross[3];
+    METAL_DEVICE const uint* photoTexels;
+    float3 photoLow, photoHigh;
+    float2 photoWindowLow, photoWindowHigh;
+    float photoBrightness;
 };
 
 struct View {
     float3 eye, forward;
     float3 right, up;
     int width, height;
+    float lensRadiusMetres = 0.0f, focusMetres = 1.0f;
 };
 
 struct Surface {
@@ -90,6 +97,7 @@ struct Surface {
     float roughness;
     float coat;  // 0 or 1. As a bool or an int it makes Metal's compiler put random blue blocks into the previews.
     bool isTranslucent = false;
+    float hasPrintLines = 0.0f;
 };
 
 struct Found {

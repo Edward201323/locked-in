@@ -30,7 +30,7 @@ auto valuesOf(Vec3 v) {
 auto savedValuesOf(const Part& part) {
     return std::tuple_cat(
         std::tie(part.name, part.shape, part.followsArm, part.joints, part.motorGoals, part.job.kind,
-                 part.job.recording, part.job.loops, part.keepsProportions, part.xMetres, part.yMetres,
+                 part.job.recording, part.job.loops, part.hasCables, part.keepsProportions, part.xMetres, part.yMetres,
                  part.upMetres, part.color.hue, part.color.strength, part.color.brightness, part.isPainted, part.hasGrid,
                  part.isAnchored, part.densityKgPerM3, part.friction, part.bounce, part.look, part.opening.share,
                  part.opening.moves, part.opening.hingeSide, part.opening.color.hue, part.opening.color.strength,
@@ -325,7 +325,8 @@ void makeOf(Part& part, const PartMaterial& material) {
 
 const PartMaterial* materialOf(const Part& part) {
     const PartMaterial* const material = materialWithNumbersOf(part);
-    return material && material->look == part.look ? material : nullptr;
+    const bool isSmoothPlastic = material && material->look == kPlastic.look && part.look == kTableTop.look;
+    return material && (material->look == part.look || isSmoothPlastic) ? material : nullptr;
 }
 
 physics::Material physicsOf(const Part& part) {

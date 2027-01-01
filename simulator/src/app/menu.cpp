@@ -249,6 +249,7 @@ void SceneControls::lookFromWristOf(int robot) {
 void SceneControls::goToOpenedScene() {
     const std::optional<SavedView> opened = editor.takeOpenedView();
     if (!opened) return;
+    captures.lens = Lens::Sharp;
     camera.goTo(opened->camera, collision.outlinePointsInWorld(armOnScreen.modelJoints));
     const int light = opened->light ? studio::lightRigNamed(*opened->light) : -1;
     if (light >= 0) lightRigIndex = light;
@@ -435,7 +436,10 @@ void followLeaving(MenuState& menu, const ArmSession& session, SceneControls& sc
     if (leaving.step != LeavingScene::Step::Agreed) return;
     editor.cancelWaitingSave();
     if (leaving.to == LeavingScene::To::Quit) return;
-    if (leaving.to == LeavingScene::To::NewScene) editor.startNewScene();
+    if (leaving.to == LeavingScene::To::NewScene) {
+        editor.startNewScene();
+        sceneControls.captures.lens = Lens::Sharp;
+    }
     if (leaving.to == LeavingScene::To::SavedScene) editor.open(leaving.sceneToOpen);
     if (leaving.to == LeavingScene::To::DefaultWorld) editor.openCopyOfDefault(leaving.sceneToOpen);
     leaving = {};

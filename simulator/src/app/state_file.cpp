@@ -185,6 +185,9 @@ void writeView(std::ostream& out, const StateSources& from) {
     out << "grids=";
     for (const Part& part : parts) out << (part.hasGrid ? part.name + "|" : "");
     out << "\n";
+    out << "cables=";
+    for (const Part& part : parts) out << (part.hasCables ? part.name + "|" : "");
+    out << "\n";
     out << "light=" << studio::lightRigs()[from.controls.lightRigIndex].name << "\n";
     writeViewpoint(out, "", from.controls.camera.viewpoint());
     out << "gliding=" << from.controls.camera.gliding() << "\n";
@@ -424,6 +427,8 @@ void writeStats(std::ostream& out, const StateSources& from) {
     out << "frames=" << from.stats.frames << "\n";
     out << "window=" << window.width << " " << window.height << "\n";
     out << "filming=" << from.controls.captures.video.filming() << "\n";
+    out << "lens=" << static_cast<int>(from.controls.captures.lens) << "\n";
+    out << "pictures_being_drawn=" << from.controls.captures.picturesBeingDrawn() << "\n";
     out << "video_pictures=" << from.controls.captures.video.frames() << "\n";
 }
 

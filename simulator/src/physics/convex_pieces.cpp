@@ -47,8 +47,8 @@ Vec3 nearestOn(const Triangle& t, Vec3 p) {
 
 class TriangleTree {
 public:
-    explicit TriangleTree(std::vector<Triangle> triangles) : triangles_(std::move(triangles)) {
-        build(0, static_cast<int>(triangles_.size()));
+    TriangleTree(std::vector<Triangle> triangles, const std::atomic<bool>& isCancelled) : triangles_(std::move(triangles)) {
+        build(0, static_cast<int>(triangles_.size()), isCancelled);
     }
 
     const Bounds& bounds() const { return nodes_[0].bounds; }
@@ -83,20 +83,20 @@ private:
         int secondChild = 0;
     };
 
-    int build(int first, int count) {
+    int build(int first, int count, const std::atomic<bool>& isCancelled) {
         const int index = static_cast<int>(nodes_.size()), kFew = 4;
         Bounds bounds;
         for (int i = first; i < first + count; ++i) bounds.add(triangles_[i]);
         nodes_.push_back({bounds, first, count, 0});
-        if (count <= kFew) return index;
+        if (count <= kFew || isCancelled) return index;
         const Vec3 size = bounds.size();
         const int axis = size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2;
         const auto from = triangles_.begin() + first;
         std::nth_element(from, from + count / 2, from + count, [axis](const Triangle& a, const Triangle& b) {
             return alongAxis(a[0] + a[1] + a[2], axis) < alongAxis(b[0] + b[1] + b[2], axis);
         });
-        build(first, count / 2);
-        const int second = build(first + count / 2, count - count / 2);
+        build(first, count / 2, isCancelled);
+        const int second = build(first + count / 2, count - count / 2, isCancelled);
         nodes_[index].count = 0;
         nodes_[index].secondChild = second;
         return index;
@@ -154,7 +154,7 @@ private:
 
 class VolumeSampler {
 public:
-    explicit VolumeSampler(const TriangleTree& mesh) {
+    VolumeSampler(const TriangleTree& mesh, const std::atomic<bool>& isCancelled) {
         const int kAcross = 48, kFewest = 6;
         const Vec3 low = mesh.bounds().low, size = mesh.bounds().size();
         for (int axis = 0; axis < 3; ++axis) {
@@ -162,7 +162,7 @@ public:
             const double wide = alongAxis(size, u), tall = alongAxis(size, v), cell = std::max(wide, tall) / kAcross;
             if (!(cell > 0)) continue;
             const int columns = std::max(kFewest, static_cast<int>(wide / cell)), rows = std::max(kFewest, static_cast<int>(tall / cell));
-            for (int i = 0; i < columns * rows; ++i) {
+            for (int i = 0; i < columns * rows && !isCancelled; ++i) {
                 Ray ray{low - size, axis, wide * tall / (columns * rows) / 3, solid_.size(), 0};
                 alongAxis(ray.from, u) = alongAxis(low, u) + wide * (i % columns + 0.4871) / columns;
                 alongAxis(ray.from, v) = alongAxis(low, v) + tall * (i / columns + 0.5133) / rows;
@@ -246,7 +246,9 @@ struct ConcaveEdge {
 };
 
 std::vector<ConcaveEdge> concaveEdgesOf(const std::vector<Vec3>& points, const std::vector<uint32_t>& corners,
-                                      const std::vector<Triangle>& triangles, double rounding) {
+                                      const std::vector<Triangle>& triangles, double rounding,
+                                      const std::atomic<bool>& isCancelled) {
+    if (isCancelled) return {};
     struct Side {
         uint32_t from, to;
         size_t triangle;
@@ -279,11 +281,11 @@ public:
     ConvexCutter(const std::vector<Vec3>& points, const std::vector<uint32_t>& corners, const std::vector<Triangle>& triangles,
            const std::atomic<bool>& isCancelled)
         : isCancelled_(isCancelled),
-          mesh_(triangles),
-          rays_(mesh_),
+          mesh_(triangles, isCancelled),
+          rays_(mesh_, isCancelled),
           size_(length(mesh_.bounds().size())),
           rounding_(1e-6 * size_),
-          edges_(concaveEdgesOf(points, corners, triangles, rounding_)) {}
+          edges_(concaveEdgesOf(points, corners, triangles, rounding_, isCancelled)) {}
 
     double size() const { return size_; }
     bool isCancelled() const { return isCancelled_; }
@@ -388,6 +390,7 @@ private:
     }
 
     void buildHull(Part& part) const {
+        if (isCancelled()) return;
         for (const Triangle& t : part.surface) part.points.insert(part.points.end(), t.begin(), t.end());
         addCornersWhereCutsMeet(part);
         part.points = withoutDuplicates(std::move(part.points));
@@ -408,7 +411,7 @@ private:
         const std::vector<Plane>& cuts = part.cuts;
         for (size_t i = 0; i < cuts.size(); ++i) {
             for (size_t j = i + 1; j < cuts.size(); ++j) {
-                for (size_t k = j + 1; k < cuts.size(); ++k) {
+                for (size_t k = j + 1; k < cuts.size() && !isCancelled(); ++k) {
                     const Vec3 along = cross(cuts[i].normal, cuts[j].normal);
                     const double determinant = dot(along, cuts[k].normal);
                     if (std::fabs(determinant) < 1e-6) continue;
@@ -432,7 +435,7 @@ private:
             return dot(outwardNormalTimesTwiceArea(a), outwardNormalTimesTwiceArea(a)) <
                    dot(outwardNormalTimesTwiceArea(b), outwardNormalTimesTwiceArea(b));
         });
-        while (!left.empty()) {
+        while (!left.empty() && !isCancelled()) {
             const Triangle t = left.back();
             left.pop_back();
             int longest = 0;
@@ -600,6 +603,7 @@ ConvexPieces convexPiecesOf(const std::vector<Vec3>& points, const std::vector<u
     const double goodEnough = std::max(kGoodShareOfSize * cutter.size(), kGoodMetres);
     const size_t kMostParts = 80;
     std::vector<Part> parts = {cutter.whole(triangles)}, uncuttable;
+    if (isCancelled) return {};
     if (parts[0].maxDeviation <= goodEnough) return {{hullAround(points)}, parts[0].maxDeviation};
     while (!parts.empty() && parts.size() + uncuttable.size() < kMostParts && !isCancelled) {
         const auto worst = std::max_element(parts.begin(), parts.end(),

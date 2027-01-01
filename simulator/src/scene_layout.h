@@ -43,6 +43,7 @@ struct Part {
     std::vector<double> joints;
     std::vector<double> motorGoals;
     ArmJob job;
+    bool hasCables = false;
 
     Vec3 sizeMetres{0.04, 0.04, 0.04};
     bool keepsProportions = false;

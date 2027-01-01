@@ -20,6 +20,7 @@ const char* const kExact = " %.17g";
 const char* const kMakerWords[] = {"nothing", "hand", "sliders", "grab", "recording"};
 const char kDigits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const size_t kBytesInLine = 30000;
+const double kMostStepsUntilNext = 240;
 
 std::string encoded(const std::string& bytes) {
     std::string text;
@@ -324,6 +325,8 @@ std::shared_ptr<const RecordedWorld> RecordedWorld::from(const fs::path& file, c
         const size_t joints = robot->robot->joints.size();
         if (kind == "start" && values.size() == joints) of.start = std::move(values);
         if (kind == "told" && values.size() == joints + 1) of.told.add(step, std::move(values));
+        const bool isCount = values.size() == 1 && values[0] >= 1 && values[0] <= kMostStepsUntilNext;
+        if (kind == "steps_until_next" && isCount) of.stepsUntilNext.add(step, std::move(values));
         if (kind == "at" && values.size() == 7) of.place.add(step, std::move(values));
         if (kind == "opened" && values.size() == 8) of.opening.add(step, std::move(values));
         if (kind == "joints" && values.size() == joints) of.joints.add(step, std::move(values));
@@ -356,7 +359,10 @@ std::optional<ArmLead> RecordedWorld::leadAt(size_t part, long step) const {
     std::vector<double> values = parts[part].told.until(step);
     const bool isMeasured = values.back() != 0;
     values.pop_back();
-    return ArmLead{std::move(values), isMeasured};
+    ArmLead lead{std::move(values), isMeasured};
+    const Track& stepsUntilNext = parts[part].stepsUntilNext;
+    if (!stepsUntilNext.isEmpty()) lead.stepsUntilNext = static_cast<int>(stepsUntilNext.until(step)[0]);
+    return lead;
 }
 
 physics::Pose RecordedWorld::placeAt(size_t part, double step) const { return poseFrom(parts[part].place.between(step)); }
@@ -475,14 +481,18 @@ void WorldRecorder::told(int partId, const ArmLead& lead, MadeBy maker) {
     const bool isNew = before == toldBefore_.end() || before->second.joints != lead.joints || before->second.isMeasured != lead.isMeasured;
     if (!isNew) return;
     noteMaker(partId, maker);
+    if (lead.stepsUntilNext && stepsUntilNextBefore_[partId] != *lead.stepsUntilNext) {
+        stepsUntilNextBefore_[partId] = *lead.stepsUntilNext;
+        out_ << kMark << "steps_until_next " << step_ << " " << part << " " << *lead.stepsUntilNext << "\n";
+    }
     std::vector<double> values = lead.joints;
     values.push_back(lead.isMeasured ? 1 : 0);
     writeLine("told", part, values, kExact, step_);
     toldBefore_[partId] = lead;
 }
 
-void WorldRecorder::followerIsLed(const std::vector<double>& joints, bool isMeasured, MadeBy maker) {
-    if (follower_ != 0) told(follower_, {joints, isMeasured}, maker);
+void WorldRecorder::followerIsLed(const ArmLead& lead, MadeBy maker) {
+    if (follower_ != 0) told(follower_, lead, maker);
 }
 
 void WorldRecorder::note(int kind, int partId, const std::vector<double>& values) {

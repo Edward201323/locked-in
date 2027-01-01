@@ -407,7 +407,7 @@ void PreviewPasses::bindPictureBefore(id<MTLComputeCommandEncoder> encoder) cons
 }
 
 void PreviewPasses::bindScene(id<MTLComputeCommandEncoder> encoder) const {
-    [encoder setBytes:&world_.room length:sizeof(Room) atIndex:kRoomBuffer];
+    Chip::instance().bindRoom(encoder, world_.room);
     [encoder setBuffer:Chip::instance().coatReflectance() offset:0 atIndex:kCoatReflectanceBuffer];
     [encoder setAccelerationStructure:things_.structure atBufferIndex:kThingsBuffer];
     [encoder setBuffer:things_.placements offset:0 atIndex:kPlacementsBuffer];
@@ -537,7 +537,7 @@ Chip::Work PreviewPasses::addingFineLamps(id<MTLTexture> smoothedLamp) const {
     return [=](id<MTLComputeCommandEncoder> encoder) {
         bind(encoder);
         [encoder setTexture:now_.fineSurfaces atIndex:kFineSurfacesTexture];
-        [encoder setBytes:&world_.room length:sizeof(Room) atIndex:kRoomBuffer];
+        Chip::instance().bindRoom(encoder, world_.room);
         [encoder setTexture:memory_->matteColor atIndex:kMatteColorTexture];
         [encoder setTexture:smoothedLamp atIndex:kLampTexture];
         [encoder setTexture:memory_->unshadowedFineLamp atIndex:kUnshadowedLampTexture];
@@ -566,7 +566,7 @@ Chip::Work PreviewPasses::composing(const LightAndShine& smoothed) const {
     return [=](id<MTLComputeCommandEncoder> encoder) {
         bind(encoder);
         [encoder setTexture:now_.surfaces atIndex:kSurfacesTexture];
-        [encoder setBytes:&world_.room length:sizeof(Room) atIndex:kRoomBuffer];
+        Chip::instance().bindRoom(encoder, world_.room);
         [encoder setTexture:smoothed.shine atIndex:kShineTexture];
         [encoder setTexture:smoothed.light.matteAndNoise atIndex:kMatteLightTexture];
         [encoder setTexture:smoothed.light.restAndNoise atIndex:kRestTexture];
@@ -683,6 +683,7 @@ Chip::Work PreviewPasses::reusingLight() const {
 Chip::Work PreviewPasses::invertingReach() const {
     return [this](id<MTLComputeCommandEncoder> encoder) {
         bind(encoder);
+        [encoder setTexture:now_.surfaces atIndex:kSurfacesTexture];
         [encoder setTexture:memory_->penumbraA atIndex:kPenumbraTexture];
         [encoder setTexture:memory_->reachA atIndex:kReachTexture];
         [encoder setTexture:memory_->reachB atIndex:kReachOutTexture];

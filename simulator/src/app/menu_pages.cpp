@@ -7,6 +7,7 @@
 
 #include "../styles/studio/light_rig.h"
 #include "home_page.h"
+#include "lens_pictures.h"
 #include "playing.h"
 
 namespace {
@@ -382,6 +383,21 @@ void drawPictureAndVideoButtons(Column& column, Captures& captures) {
     column.y += kTallButtonHeight + kSectionGap;
 }
 
+void drawLensChoice(Column& column, SceneControls& controls) {
+    Captures& captures = controls.captures;
+    const int picked = column.choice({"Sharp", "f/8", "f/4"}, static_cast<int>(captures.lens));
+    if (picked >= 0) captures.lens = static_cast<Lens>(picked);
+    const std::string whySharp = whyPictureStaysSharp(controls);
+    if (captures.lens == Lens::Sharp) {
+        column.note("f/8 and f/4 blur saved pictures, but only in Traced and not from the wrist.");
+    } else if (!whySharp.empty()) {
+        column.note(whySharp);
+    } else {
+        column.note("Blurred, so not quite what the window shows. The gripper is in focus, or else the middle.");
+    }
+    column.y += kGap;
+}
+
 void drawWristChoice(Column& column, MenuState& menu, SceneControls& controls) {
     std::vector<const Part*> robots;
     for (const Part& part : controls.editor.layout().parts) {
@@ -428,6 +444,7 @@ void drawViewPage(Column& column, PageContext& context) {
 
     column.caption("Save");
     drawPictureAndVideoButtons(column, sceneControls.captures);
+    drawLensChoice(column, sceneControls);
 
     column.ui.toggle(column.left, column.y, column.width, "Show touches", sceneControls.touches.wanted);
     column.y += kToggleHeight;

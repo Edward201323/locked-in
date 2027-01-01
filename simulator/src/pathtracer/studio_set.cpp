@@ -1,6 +1,7 @@
 #include "studio_set.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 
 #include "../styles/studio/geometry.h"
@@ -8,6 +9,7 @@
 #include "../styles/studio/materials.h"
 #include "parallel.h"
 #include "plastic.h"
+#include "room_photo.h"
 #include "screws_and_pinholes.h"
 #include "surfaces.h"
 
@@ -15,13 +17,19 @@ namespace pathtracer {
 
 namespace {
 
-const float kMeanFreePathInPlasticMetres = 0.0002f;
-
 const Look kZincPlatedSteel{vec3(0.74f, 0.745f, 0.765f), vec3(0), 0.14f, 1, kPlain};
 const Look kDullCrossRecess{vec3(0.14f, 0.14f, 0.145f), vec3(0), 0.50f, 1, kPlain};
 const Look kLinoleumTable{vec3(0), vec3(0), 0.27f, 0, kLinoleumOnPlywood};
 
 static_assert(kTableCornerRadiusOnChipMetres == static_cast<float>(kTableCornerRadiusMetres));
+
+float3 colorThatSixMillimetresKeep(float3 color) {
+    const auto kept = [](float share) {
+        const float kThickness = 5.1f, absorbing = 1.0f - share * share;
+        return std::min(share * (1.0f + absorbing * std::exp(-kThickness * absorbing / std::max(share, 1e-3f))), 1.0f);
+    };
+    return vec3(kept(color.x), kept(color.y), kept(color.z));
+}
 
 std::shared_ptr<const Shape> shapeFrom(const studio::MeshData& mesh) {
     if (mesh.indices.empty()) return nullptr;
@@ -75,6 +83,10 @@ LookKind kindFor(Pattern pattern) {
         return kOakBoard;
     case Pattern::Linoleum:
         return kLinoleumOnPlywood;
+    case Pattern::PrintLines:
+        return kPrintedThing;
+    case Pattern::Cable:
+        return kCable;
     }
 }
 
@@ -95,8 +107,8 @@ Look lookOf(const DrawItem& item, const Shape* shape, Vec3 printedAlong) {
         look.kind = kPrinted;
         look.patternAlong = toFloat(printedAlong);
         if (shape && shape->closed()) {
-            look.scatterDistanceMetres = kMeanFreePathInPlasticMetres;
-            look.scatterAlbedo = scatterAlbedoFor(look.color);
+            look.scatterAlbedo = scatterAlbedoFor(colorThatSixMillimetresKeep(look.color));
+            look.scatterDistanceMetres = freePathWithPigment(look.scatterAlbedo);
         }
     }
     if (item.role == Role::Servo) {
@@ -165,6 +177,7 @@ std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& ite
     for (const DrawItem& item : items) {
         if (item.role == Role::Platform) {
             addPaperAroundTable(world->room, item, meshes[item.meshIndex]);
+            if (studio::lightRigs()[lightRigIndex].isPhotoOfRoom) addRoomPhoto(world->room);
             place(prepared_.at(item.meshIndex).shape, item, lookOfTable(item));
             continue;
         }
