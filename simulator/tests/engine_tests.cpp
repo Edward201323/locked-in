@@ -685,6 +685,60 @@ void testLightThroughPlates(const Candidate& engine) {
     });
 }
 
+Look lookOfPrintedPart(std::optional<Vec3> paint = std::nullopt) {
+    MeshList meshes;
+    DrawItem part;
+    part.meshIndex = meshes.add(makeSlab({0.05, 0.05, 0.01, 0.005, 0.001}));
+    part.role = Role::Printed;
+    part.paint = paint;
+    return StudioSet().arrange({part}, meshes, 0)->placement(0).look;
+}
+
+MeasuredLight greenLightOfWall(const Candidate& engine, const Look& look, double millimetres, bool below) {
+    const float thickness = static_cast<float>(millimetres / 1000);
+    const Vec3 at = {0, 0, below ? -thickness : 0.0};
+    World world;
+    lightRoomEvenly(world, 0);
+    addSoftbox(world, makeSoftbox({0, 0, 0.2}, {40, 0, 0}, {0, 40, 0}, {1, 1, 1}, 0, 0.3));
+    world.place(world.add(slabBelowOrigin(thickness).shape()), Mat4(), look);
+    world.finish();
+    const View view = viewOfPoint(at, at + Vec3{0.02, -0.03, below ? -0.08 : 0.08});
+    return measureLight(picturesOfSeveralSeeds(engine, std::make_shared<World>(world), view, 40000, 8), 0);
+}
+
+void testPrintedWalls(const Candidate& engine) {
+    test(engine.name + ": light through plastic: printed walls let through as much as published for PLA", [&] {
+        const struct {
+            double millimetres, leastThrough, mostThrough;
+        } published[] = {{0.4, 0.54, 0.74}, {0.8, 0.36, 0.65}, {1.2, 0.24, 0.58}, {2, 0.12, 0.48}, {3, 0.05, 0.39}, {4, 0.02, 0.32}};
+        for (const auto& [millimetres, least, most] : published) {
+            const MeasuredLight through = greenLightOfWall(engine, lookOfPrintedPart(), millimetres, true);
+            CHECK_MSG(through.mean > least && through.mean < most,
+                      number(millimetres) + " mm: " + number(through.mean) + " +- " + number(through.standardError) +
+                          " goes through, published are " + number(least) + " to " + number(most));
+        }
+    });
+    test(engine.name + ": light through plastic: a printed wall painted black lets almost no light through", [&] {
+        const MeasuredLight through = greenLightOfWall(engine, lookOfPrintedPart(Vec3{0.15, 0.15, 0.15}), 0.8, true);
+        CHECK_MSG(through.mean < 0.01, number(through.mean) + " goes through");
+    });
+    test(engine.name + ": light through plastic: a printed wall of 6 mm is as bright as its colour says", [&] {
+        const double kGreenOfTheArm = 0.788, kScreenToLinearExponent = 2.2, coat = lightFromCoat(engine);
+        const auto checkPart = [&](std::optional<Vec3> paint, double wanted, double tolerance) {
+            Look look = lookOfPrintedPart(paint);
+            look.kind = kPlain;
+            const MeasuredLight back = greenLightOfWall(engine, look, 6, false);
+            const double share = (back.mean - coat) / (1 - coat), error = back.standardError / (1 - coat);
+            CHECK_MSG(error < tolerance / 4 && std::fabs(share - wanted) < tolerance,
+                      number(share) + " +- " + number(error) + " comes back of " + number(wanted));
+        };
+        checkPart(std::nullopt, kGreenOfTheArm, 0.01);
+        for (const double green : {0.5, 0.73, 0.85}) {
+            checkPart(Vec3{green, green, green}, std::pow(green, kScreenToLinearExponent), 0.03);
+        }
+    });
+}
+
 void testColourOfThickPieces(const Candidate& engine) {
     test(engine.name + ": light through plastic: a thick piece is as bright as its colour says", [&] {
         const double kThickColourTolerance = 0.035;
@@ -713,6 +767,7 @@ void testColourOfThickPieces(const Candidate& engine) {
 void testPlastic(const Candidate& engine) {
     testBodyInEvenRoom(engine);
     testLightThroughPlates(engine);
+    testPrintedWalls(engine);
     testColourOfThickPieces(engine);
 }
 
