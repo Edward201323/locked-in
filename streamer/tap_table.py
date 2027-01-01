@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 import argparse
 import collections
+import contextlib
 import dataclasses
 import itertools
 import json
 import math
 import pathlib
+import select
 import signal
 import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Iterator
 
 import numpy as np
 
@@ -20,7 +23,6 @@ from play_on_arm import (
     MAX_DROPOUTS,
     RETURN_TRIES,
     SETTLE_TICKS,
-    SHORTCUT_TICKS,
     TICKS_PER_DEGREE,
     WAITING_LAG_TICKS,
     Blocked,
@@ -35,7 +37,6 @@ from play_on_arm import (
     in_position_mode,
     release,
     rest_pose,
-    side,
     supply_summary,
     switch_motors_on,
     to_angles,
@@ -94,8 +95,8 @@ GIVES_WAY_MM = 4.5
 GIVES_WAY_IN_ALL_MM = 8
 SLOW_RISE_STEPS = 90
 RISE_TIMES_FASTER = 2
-HUNG_TICKS = round(5 * TICKS_PER_DEGREE)
-MOST_TICKS_SPRUNG_BACK = round((MOST_DEGREES_BEHIND_ON_THE_WAY + 1) * TICKS_PER_DEGREE)
+BEHIND_TICKS = round(2 * TICKS_PER_DEGREE)
+PULLED_BACK_TICKS = round(1 * TICKS_PER_DEGREE)
 MOST_SDS_OFF = 2.5
 TAPS_TO_BE_SURER = 6
 MOST_DEGREES_OFF_THEN = 3
@@ -235,24 +236,31 @@ def plan_tap(zeros: Zeros, spot: Spot) -> Tap:
     return Tap(spot, approach[0], approach, between(top, bottom, TAP_MM_PER_SECOND), unsure)
 
 
-def without_pulling_again(way: list[list[int]], goal: list[int]) -> list[list[int]]:
-    held = [list(pose) for pose in way]
-    for joint, here in enumerate(way[-1]):
-        if abs(goal[joint] - here) < HUNG_TICKS:
+def lines_waiting() -> Iterator[str]:
+    with contextlib.suppress(OSError, ValueError):
+        while select.select([sys.stdin], [], [], 0)[0] and (line := sys.stdin.readline()):
+            yield line
+
+
+def pulled_back(steps: list[tuple], here: list[int]) -> tuple[str, int] | None:
+    goals, readings = (np.array([step[column] for step in steps]) for column in (1, 2))
+    for joint, name in enumerate(JOINTS):
+        if abs(goals[-1, joint] - here[joint]) < BEHIND_TICKS:
             continue
-        beyond = [side(goal[joint], here) * (pose[joint] - here) for pose in way]
-        begins = max((place for place, ticks in enumerate(beyond) if ticks < -SHORTCUT_TICKS), default=0)
-        if beyond[begins] <= 0 and max(beyond[begins:]) <= MOST_TICKS_SPRUNG_BACK:
-            for place in range(begins, len(way)):
-                if beyond[place] > 0:
-                    held[place][joint] = here
-    return held
+        ahead = np.sign(goals[-1, joint] - here[joint])
+        goal, reading = ahead * (goals[:, joint] - here[joint]), ahead * (readings[:, joint] - here[joint])
+        goal_went_back = goal - np.minimum.accumulate(goal[::-1])[::-1]
+        back = int((np.minimum(reading, goal) - goal_went_back).max())
+        if back >= PULLED_BACK_TICKS:
+            return name, back
+    return None
 
 
 class Walker:
     def __init__(self, driver: CarefulDriver, home: list[int], stop: StopRequests) -> None:
         self.driver, self.stop = driver, stop
         self.track, self.was_at = [home], [home]
+        self.steps_until_it_hung = None
 
     def stop_if_asked(self) -> None:
         if self.stop.presses:
@@ -275,13 +283,28 @@ class Walker:
             self.driver.send(self.track[end - 1])
             del self.track[end:], self.was_at[end:]
 
+    def hold_still_until_freed(self, joint: str, ticks: int) -> None:
+        collections.deque(lines_waiting(), maxlen=0)
+        print(
+            f"\nSomething pulled {joint} back by {ticks / TICKS_PER_DEGREE:.0f} degrees, perhaps a cable or the table. The arm holds still there.\n"
+            "Free what is caught, then press Enter, and the arm goes back to rest. Ctrl-C twice lets go at once: hold the arm first.",
+            flush=True,
+        )
+        here = self.driver.measured
+        while not any(lines_waiting()):
+            self.driver.send_once(here)
+
     def rest_then_go_back_through_where_it_was(self) -> None:
+        self.steps_until_it_hung = self.steps_until_it_hung or list(self.driver.trace)
         self.driver.rest_motors()
-        here, goal = self.driver.measured, self.track[-1]
+        pulled = pulled_back(self.steps_until_it_hung, self.driver.measured)
+        if pulled:
+            self.hold_still_until_freed(*pulled)
+        self.steps_until_it_hung = None
+        here = self.driver.measured
         self.track = self.was_at[:1]
         for before, after in itertools.pairwise([*self.was_at, here]):
             self.track += glide_path(before, after, TRAVEL_DEGREES_PER_SECOND)
-        self.track = without_pulling_again(self.track, goal)
         self.was_at = list(self.track)
 
     def back_to_rest(self, lost_contact: bool) -> None:

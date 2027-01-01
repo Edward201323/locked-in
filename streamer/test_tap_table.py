@@ -11,6 +11,7 @@ import pathlib
 import random
 import re
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -41,7 +42,7 @@ class DatedClock(Clock):
 
 
 class TableBus(FakeBus):
-    def __init__(self, clock, secret=(0, 0, 0), table_mm=0.0, uneven_mm=0.0, things=(), gives_way=0.0, volts=None, mode=0, catches=None, moved_while_checking=False, cable=None, cable_from=None, seed=1, start=REST, **more):
+    def __init__(self, clock, secret=(0, 0, 0), table_mm=0.0, uneven_mm=0.0, things=(), gives_way=0.0, volts=None, mode=0, catches=None, moved_while_checking=False, cable=None, cable_from=None, springs=0, seed=1, start=REST, **more):
         super().__init__(clock, start, **more)
         self.zeros = tap_table.Zeros(CAL, JOINT_MAP, WIDE)
         self.secret = np.array([0, *secret, 0, 0], float)
@@ -50,6 +51,7 @@ class TableBus(FakeBus):
         self.catches, self.caught = catches, False
         self.bumps = np.random.default_rng(seed).normal(size=(40, 40)) * uneven_mm
         self.cable, self.cable_from, self.is_there_a_cable = cable, cable_from, False
+        self.springs, self.sprung_at = springs, None
         self.goes_where_it_is = []
         self.pushed_mm = 0.0
         self.lies_at = self.zeros.shape.lowest_points(self.zeros.pose_of(start) + self.secret)[0]
@@ -81,7 +83,12 @@ class TableBus(FakeBus):
             joint, direction, tick = self.cable
             self.is_there_a_cable = self.is_there_a_cable or play_on_arm.farthest(self.position, self.cable_from) < 30
             if self.is_there_a_cable and direction * (self.position[joint] - tick) > 0:
+                self.sprung_at = self.sprung_at or self.clock.t
                 self.position[joint] = tick
+            if self.sprung_at:
+                sprung = min(self.springs, 200 * max(0, self.clock.t - self.sprung_at - 0.05))
+                if direction * (self.position[joint] - tick) > -sprung:
+                    self.position[joint] = tick - direction * sprung
         if not self.stiff or min(self.tip_above_table(self.position), 50) > 0.05:
             return
         pushed = max(0.0, -self.tip_above_table(self.goal))
@@ -112,8 +119,12 @@ class TableBus(FakeBus):
         return answer
 
 
+def nobody():
+    raise AssertionError("it must not wait for someone when nothing was pulled back")
+
+
 @contextlib.contextmanager
-def pretending(clock, simulator_says=FREE, answer="yes"):
+def pretending(clock, simulator_says=FREE, answer="yes", someone=nobody):
     with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as patches:
         taps = pathlib.Path(folder) / "taps"
         for patch in (
@@ -122,20 +133,22 @@ def pretending(clock, simulator_says=FREE, answer="yes"):
             unittest.mock.patch.object(play_on_arm, "socket", FakeSocket()),
             unittest.mock.patch.object(tap_table, "TAPS", taps),
             unittest.mock.patch.object(builtins, "input", side_effect=[answer]),
+            unittest.mock.patch.object(tap_table, "lines_waiting", someone),
             unittest.mock.patch.object(tap_table.subprocess, "run", side_effect=simulator_says if isinstance(simulator_says, list) else [simulator_says] * 2),
         ):
             patches.enter_context(patch)
         yield taps
 
 
-def run(name, only_one=False, ctrl_c_at=(), simulator_says=FREE, answer="yes", unsure=WIDE, stays_stiff=False, **table):
+def run(name, only_one=False, ctrl_c_at=(), simulator_says=FREE, answer="yes", unsure=WIDE, stays_stiff=False, someone=nobody, made=lambda bus: None, **table):
     clock = DatedClock()
     bus = TableBus(clock, **table)
+    made(bus)
     for t in ctrl_c_at:
         clock.events.append((t, lambda: signal.raise_signal(signal.SIGINT)))
     zeros = tap_table.Zeros(CAL, JOINT_MAP, unsure)
     output = io.StringIO()
-    with pretending(clock, simulator_says, answer) as taps:
+    with pretending(clock, simulator_says, answer, someone) as taps:
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
             bus.code = tap_table.run(bus, CAL, zeros, only_one)
         bus.saved = [json.loads(file.read_text()) for file in taps.glob("*.json")] if taps.exists() else []
@@ -264,6 +277,21 @@ def get_home_from_any_cable():
     zeros = tap_table.Zeros(CAL, JOINT_MAP, WIDE)
     ready = zeros.ticks_of(zeros.way_down(tap_table.READY, np.array([tap_table.READY_MM]))[0])
     hung = 0
+    for joint, cable, spot in cables(zeros, ready, draw):
+        with only(spot):
+            bus = run(f"A cable that stops {JOINTS[joint]} at {cable[2]} on the way to {spot}", cable=cable, cable_from=ready, only_one=True)
+        hung += bus.code
+        assert is_home(bus), "it must get home"
+    assert hung >= 4, "some cables must have stopped it"
+
+
+@contextlib.contextmanager
+def only(spot):
+    with unittest.mock.patch.object(tap_table, "SPOTS", [spot]), unittest.mock.patch.object(tap_table, "CHECK_SPOTS", []):
+        yield
+
+
+def cables(zeros, ready, draw):
     for joint, leg, spot in itertools.product(range(4), range(3), SPOTS):
         tap = tap_table.plan_tap(zeros, spot)
         way = [play_on_arm.glide_path(ready, tap.hover, 25), tap.approach, tap.down][leg]
@@ -271,11 +299,7 @@ def get_home_from_any_cable():
         cable = (joint, np.sign(ends - begins), round(begins + draw.uniform(0.1, 0.9) * (ends - begins)))
         if abs(ends - cable[2]) < 70 or any(cable[1] * (pose[joint] - cable[2]) > 0 for pose in (REST, ready, way[0])):
             continue
-        with unittest.mock.patch.object(tap_table, "SPOTS", [spot]), unittest.mock.patch.object(tap_table, "CHECK_SPOTS", []):
-            bus = run(f"A cable that stops {JOINTS[joint]} at {cable[2]} on the way to {spot}", cable=cable, cable_from=ready, only_one=True)
-        hung += bus.code
-        assert is_home(bus), "it must get home"
-    assert hung >= 4, "some cables must have stopped it"
+        yield joint, cable, spot
 
 
 def get_home_from_deep_in_the_table():
@@ -307,7 +331,7 @@ def rest_a_joint_that_hung_though_it_hangs_less_now():
     zeros = tap_table.Zeros(CAL, JOINT_MAP, WIDE)
     goal = zeros.ticks_of(zeros.way_down(SPOTS[0], np.array([-5]))[0])
     here = [goal[0], goal[1], goal[2], goal[3] - play_on_arm.WAITING_LAG_TICKS - 1, *goal[4:]]
-    driver = unittest.mock.Mock(measured=here)
+    driver = unittest.mock.Mock(measured=here, trace=[(0, goal, here, 5)])
     driver.read.return_value = [*here[:3], here[3] + 1, *here[4:]]
     walker = tap_table.Walker(driver, REST, play_on_arm.StopRequests())
     walker.go(goal)
@@ -315,46 +339,80 @@ def rest_a_joint_that_hung_though_it_hangs_less_now():
     assert driver.rest_motors.called
 
 
-def go_home_without_pulling_a_cable_tight_again():
+def hold_still_until_someone_frees_what_was_pulled_back():
+    draw = np.random.default_rng(11)
     zeros = tap_table.Zeros(CAL, JOINT_MAP, WIDE)
     ready = zeros.ticks_of(zeros.way_down(tap_table.READY, np.array([tap_table.READY_MM]))[0])
-    draw = np.random.default_rng(8)
-    for caught, other, side in itertools.product(range(5), range(5), (-1, 1)):
-        if caught == other:
+    asked = set()
+    for (joint, cable, spot), lets_go in zip(cables(zeros, ready, draw), itertools.cycle((False, False, True))):
+        bus, waits_at = None, None
+        held = []
+
+        def someone_comes():
+            nonlocal waits_at
+            held.append(len(bus.sent))
+            if len(held) == 1:
+                return iter(("an Enter pressed long before\n",))
+            if len(held) == 50:
+                waits_at = list(bus.position)
+            if len(held) == 60 and goes_silent:
+                bus.silent = (bus.clock.t, bus.clock.t + 0.6)
+            if len(held) == 130:
+                bus.position[1] += 3
+            if len(held) < 200:
+                return iter(())
+            if lets_go:
+                signal.raise_signal(signal.SIGINT)
+                signal.raise_signal(signal.SIGINT)
+                return iter(())
+            bus.cable = None
+            return iter(("\n",))
+
+        def remember(made):
+            nonlocal bus
+            bus = made
+
+        springs, goes_silent = int(draw.integers(12, 100)), draw.random() < 0.5
+        with only(spot):
+            run(f"A cable pulls {JOINTS[joint]} back by {springs} ticks on the way to {spot}", cable=cable, cable_from=ready, springs=springs, only_one=True, someone=someone_comes, made=remember)
+        if not held:
+            assert is_home(bus) and bus.code == 0, "it must ask for help, not go home by itself"
             continue
-        way_out, pose = [ready], list(ready)
-        slack, turns_on, sprang_back = (int(ticks) for ticks in draw.integers((120, 30, 4), (200, 200, 100)))
-        for joint, ticks, direction in ((caught, slack, side), (other, turns_on, 1), (caught, sprang_back, -side)):
-            for _ in range(0, ticks, 4):
-                pose[joint] += 4 * direction
-                way_out.append(list(pose))
-        here = way_out[-1]
-        walker = tap_table.Walker(unittest.mock.Mock(measured=here), ready, play_on_arm.StopRequests())
-        walker.track, walker.was_at = [*way_out[:-1], [ticks + 100 * side * (joint == caught) for joint, ticks in enumerate(here)]], way_out
-        walker.rest_then_go_back_through_where_it_was()
-        farthest = max(side * (pose[caught] - here[caught]) for pose in walker.track)
-        assert farthest <= 0, f"{JOINTS[caught]} pulls {farthest} ticks at what holds it, while {JOINTS[other]} goes back"
-        assert walker.track[0] == ready and len(walker.track) == len(walker.was_at)
-        assert max(play_on_arm.farthest(*poses) for poses in itertools.pairwise(walker.track)) <= 8
+        asked.add((joint, lets_go))
+        goals = bus.sent[held[1] : held[-1]]
+        assert f"pulled {JOINTS[joint]} back" in bus.said
+        assert len(goals) >= 190 and len(set(map(tuple, goals))) == 1, f"{JOINTS[joint]}: it must hold still until someone answers"
+        assert play_on_arm.farthest(goals[0], waits_at) <= 2, f"{JOINTS[joint]}: it must not pull at the cable while it waits"
+        assert is_home(bus) != lets_go
+    assert {joint for joint, _ in asked} >= {0, 1, 3} and {lets_go for _, lets_go in asked} == {False, True}, asked
 
 
-def go_back_just_as_it_came_where_nothing_holds_it():
-    zeros = tap_table.Zeros(CAL, JOINT_MAP, WIDE)
-    ready = zeros.ticks_of(zeros.way_down(tap_table.READY, np.array([tap_table.READY_MM]))[0])
-    for joint, other in itertools.permutations(range(5), 2):
-        for swings, degrees_behind in (((80, -80), 3), ((80, -160, 120, -20), 8)):
-            way_out, pose = [ready], list(ready)
-            for swing in swings:
-                for moved, ticks in ((joint, swing), (other, 60)):
-                    for _ in range(0, abs(ticks), 4):
-                        pose[moved] += 4 if ticks > 0 else -4
-                        way_out.append(list(pose))
-            goal = [ticks + round(degrees_behind * 4096 / 360) * (each == joint) for each, ticks in enumerate(pose)]
-            walker = tap_table.Walker(unittest.mock.Mock(measured=way_out[-1]), ready, play_on_arm.StopRequests())
-            walker.track, walker.was_at = [*way_out[:-1], goal], list(way_out)
-            walker.rest_then_go_back_through_where_it_was()
-            free = way_out if degrees_behind == 3 else way_out[: (80 + 60 + 160) // 4]
-            assert all(pose in walker.track for pose in free), f"{JOINTS[joint]} goes back another way than it came"
+def hear_enter_and_nothing_else():
+    person, program = socket.socketpair()
+    with person, program, program.makefile("r") as terminal, unittest.mock.patch.object(sys, "stdin", terminal):
+        assert not any(tap_table.lines_waiting()), "nobody has pressed Enter yet"
+        person.sendall(b"\n")
+        assert list(tap_table.lines_waiting()) == ["\n"]
+        assert not any(tap_table.lines_waiting()), "one Enter is one answer"
+        person.close()
+        assert not any(tap_table.lines_waiting()), "a closed terminal is no answer"
+    with unittest.mock.patch.object(sys, "stdin", terminal):
+        assert not any(tap_table.lines_waiting()), "a terminal that is gone is no answer"
+
+
+def tell_a_pull_from_a_turn():
+    for joint, ahead in itertools.product(range(6), (-1, 1)):
+        def steps(*places):
+            return [(0, *([3000 + ahead * ticks * (each == joint) for each in range(6)] for ticks in place), 5) for place in places]
+
+        def pulled(places, here):
+            return tap_table.pulled_back(steps(*places), steps((here, here))[0][1])
+
+        turned_back = [(0, 0), (100, 70), (200, 170), (120, 150), (50, 80), (50, 50)]
+        stuck = [(70, 55), (90, 60), (110, 60), (130, 60)]
+        assert pulled(turned_back + stuck, 60) is None, "turning back by itself is no pull"
+        assert pulled(turned_back + stuck, 40) == (JOINTS[joint], 20), "it was at 60 and is at 40 now"
+        assert pulled(turned_back + stuck[:1] + [(90, 60), (80, 50), (130, 50)], 50) is None, "it went back only as far as its goal did"
 
 
 def notice_servos_that_let_go_while_it_thinks():
@@ -488,8 +546,9 @@ SCENARIOS = (
     get_home_from_any_cable,
     get_home_from_deep_in_the_table,
     rest_a_joint_that_hung_though_it_hangs_less_now,
-    go_home_without_pulling_a_cable_tight_again,
-    go_back_just_as_it_came_where_nothing_holds_it,
+    hold_still_until_someone_frees_what_was_pulled_back,
+    hear_enter_and_nothing_else,
+    tell_a_pull_from_a_turn,
     notice_servos_that_let_go_while_it_thinks,
     stay_away_from_the_base_while_unsure,
     go_home_after_a_fault_in_the_program,
