@@ -15,6 +15,8 @@ const double kPressedInMetres = 0.001;
 const int kTurnsTried = 12;
 const double kSamePlaceMetres = 0.006;
 const double kBesideTriedMetres[] = {0.01, 0.02, 0.03, 0.045, 0.06};
+const double kPushedMetres = 0.003, kPushedRightAboveMetres = 0.001;
+const double kMostBesideWishMetres = 0.0605;
 const int kWaysBesideTried = 8, kTrialsBeside = 2;
 
 physics::Mat3 aboutUp(double radians) { return pointingDown({std::cos(radians), std::sin(radians), 0}); }
@@ -134,7 +136,6 @@ struct Grab::Hanging {
     std::vector<double> joints;
     Pieces thing, withLoad, others, obstacles, ofBase;
     std::vector<int> bodies, bodyOfObstacle, bodyOfOther;
-    physics::World withoutArm;
     physics::Pose at, inHand, hand;
     double heading = 0;
 };
@@ -145,7 +146,6 @@ Grab::Hanging Grab::hangingNow(const GrabScene& scene, const std::vector<double>
     held.joints[jaw_] = jawAngle(scene);
     held.bodies = loadOf(scene).bodies;
     const std::vector<int>& bodies = held.bodies;
-    held.withoutArm = scene.world.without(scene.arm.base);
     held.thing = piecesOf(scene, true);
     held.withLoad = piecesOf(scene, bodies, true);
     held.others = piecesOf(scene, bodies, false);
@@ -227,19 +227,21 @@ bool Grab::isThingFreeAbove(const Hanging& held, const Pieces& leaning, double h
     return true;
 }
 
-std::optional<Vec3> Grab::restsBeside(const GrabScene& scene, const Hanging& held, const physics::Pose& letGoAt, const physics::Pose& standing) const {
-    const double kPushedMetres = 0.003, kFallsMetres = 0.05, kSinksMetres = 0.002 + kSamePlaceMetres, kMostBesideMetres = 0.04;
+std::optional<Grab::Rest> Grab::whereItRests(const GrabScene& scene, const Hanging& held, const physics::Pose& letGoAt, const physics::Pose& standing, double pushedMetres) const {
+    const double kFallsMetres = 0.05, kSinksMetres = 0.002 + kSamePlaceMetres, kMostBesideMetres = 0.04;
     const double kMostLean = 5 * kRadiansPerDegree, kMostLeanWhileMoving = 3 * kRadiansPerDegree;
-    const double kSeconds = 1, kCalmSeconds = 0.1, kCalmMetresPerSecond = 0.003;
+    const double kMostLeanOfAnEdge = 50 * kRadiansPerDegree, kFlat = 2 * kRadiansPerDegree;
     const bool isBall = isRound(held.thing);
+    const double kCalmMetresPerSecond = 0.003, seconds = isBall ? 3 : 1, calmSeconds = isBall ? 0.4 : 0.1;
+    const physics::World withoutArm = scene.world.without(scene.arm.base);
     const Vec3 up = physics::intoAxesOf(mat3Of(standing.turn), kUp);
-    const Vec3 kPushes[] = {{}, {kPushedMetres, 0, 0}, {-kPushedMetres, 0, 0}, {0, kPushedMetres, 0}, {0, -kPushedMetres, 0}};
+    const Vec3 kPushes[] = {{}, {pushedMetres, 0, 0}, {-pushedMetres, 0, 0}, {0, pushedMetres, 0}, {0, -pushedMetres, 0}};
     Vec3 usually;
     for (const Vec3 push : kPushes) {
         const physics::Pose by = physics::Pose{letGoAt.position + push, letGoAt.turn} * inverseOf(held.at);
         const bool isPushed = length(push) > 0;
         if (isPushed && gapBetween(moved(held.withLoad, by), held.obstacles, 0) < 0) continue;
-        physics::World trial = held.withoutArm;
+        physics::World trial = withoutArm;
         for (const int body : held.bodies) {
             trial.holdAt(body, by * scene.world.pose(body));
             trial.letGo(body);
@@ -247,22 +249,26 @@ std::optional<Vec3> Grab::restsBeside(const GrabScene& scene, const Hanging& hel
         const auto fromStanding = [&] { return trial.pose(scene.thing).position - standing.position - push; };
         const double most = length(fromStanding()) + kFallsMetres, lowest = std::min(fromStanding().z, 0.0) - kSinksMetres;
         double calm = 0;
-        while (calm < kCalmSeconds && trial.seconds() < scene.world.seconds() + kSeconds) {
+        while (calm < calmSeconds && trial.seconds() < scene.world.seconds() + seconds) {
             trial.step();
             if (length(fromStanding()) > most || fromStanding().z < lowest) return std::nullopt;
             const double speed = length(trial.velocity(scene.thing)) + length(trial.spin(scene.thing)) * held.thing.front().shape->reach;
             calm = speed < kCalmMetresPerSecond ? calm + physics::World::kStepSeconds : 0;
         }
-        const Vec3 atEnd = physics::intoAxesOf(mat3Of(trial.pose(scene.thing).turn), kUp);
-        const double mostLean = calm < kCalmSeconds ? kMostLeanWhileMoving : kMostLean;
+        const bool isCalm = calm >= calmSeconds;
+        if (isBall && !isCalm) return std::nullopt;
+        const physics::Mat3 atEnd = mat3Of(trial.pose(scene.thing).turn);
+        const double lean = isBall ? 0 : std::acos(std::clamp(dot(physics::intoAxesOf(atEnd, kUp), up), -1.0, 1.0));
         const Vec3 end = fromStanding();
         const Vec3 beside{end.x, end.y, 0};
-        if (std::fabs(end.z) > kSamePlaceMetres || (!isBall && dot(atEnd, up) < std::cos(mostLean))) return std::nullopt;
+        const bool isOnOtherSide = isCalm && lean > kMostLean && lean < kMostLeanOfAnEdge && leanBetween(atEnd, levelled(atEnd)) < kFlat && length(beside) < kSamePlaceMetres;
+        if (!isPushed && isOnOtherSide) return Rest{beside, trial.pose(scene.thing)};
+        if (std::fabs(end.z) > kSamePlaceMetres || lean > (isCalm ? kMostLean : kMostLeanWhileMoving)) return std::nullopt;
         if (!isPushed) usually = beside;
         if (length(beside - usually) > kSamePlaceMetres || length(beside) > kMostBesideMetres) return std::nullopt;
-        if (length(usually) > kSamePlaceMetres) return usually;
+        if (length(usually) > kSamePlaceMetres) break;
     }
-    return usually;
+    return Rest{usually, std::nullopt};
 }
 
 void Grab::findWay(const GrabScene& scene, const Hanging& held, Care care, bool isQuick, Search& search, GrabPlace& place) const {
@@ -276,12 +282,11 @@ void Grab::findWay(const GrabScene& scene, const Hanging& held, Care care, bool 
     std::optional<std::vector<double>> blocked;
     const physics::Pose down{{0, 0, 0}, physics::quatOf(pointingDown(place.across))};
     const physics::Mat3 leaning = mat3Of((down * held.inHand).turn);
-    place.leaning = leaning;
     const Vec3 thingAt = whereToOpen(held, place.thing, place.opensBeside, leaning) + kUp * higher;
     const Vec3 to = thingAt - (down * held.inHand).position;
     const Pieces hanging = moved(held.withLoad, physics::Pose{to, down.turn} * held.inHand * inverseOf(held.at));
     const Pieces standing = moved(held.thing, place.thing * inverseOf(held.at));
-    std::optional<std::optional<Vec3>> rests;
+    std::optional<std::optional<Rest>> rests;
     std::vector<std::vector<double>> poses = posesFor(scene, to, place.across, held.joints);
     const auto isTooFar = [&](const std::vector<double>& joints) { return !isWithinLimits(joints, care == Care::JustLetsGo ? kLeastRoomDegrees : kRoomToCorrectDegrees); };
     poses.erase(std::remove_if(poses.begin(), poses.end(), isTooFar), poses.end());
@@ -312,11 +317,12 @@ void Grab::findWay(const GrabScene& scene, const Hanging& held, Care care, bool 
             if (!isLineFree(scene, {from, to, place.across}, held.joints[jaw_], over, {held.others, {}, clear})) continue;
             if (!rests && search.trialsLeft-- <= 0) return reached(GrabPlace::Why::NothingCarriesIt);
             if (!rests) {
-                rests = restsBeside(scene, held, {thingAt, physics::quatOf(leaning)}, place.thing);
-                const bool isBeside = *rests && length(**rests) > kSamePlaceMetres, isCorrected = length(place.opensBeside) > 0;
+                rests = whereItRests(scene, held, {thingAt, physics::quatOf(leaning)}, place.thing, kPushedMetres);
+                const bool isBeside = *rests && length((*rests)->beside) > kSamePlaceMetres, isCorrected = length(place.opensBeside) > 0;
                 if (!*rests || (isBeside && isCorrected)) return reached(GrabPlace::Why::NothingCarriesIt);
-                if (isBeside) {
-                    place.opensBeside = **rests * -1;
+                if (isBeside || (*rests)->onOtherSide) {
+                    if (isBeside) place.opensBeside = (*rests)->beside * -1;
+                    if ((*rests)->onOtherSide) place.thing = *(*rests)->onOtherSide;
                     return findWay(scene, held, care, isQuick, search, place);
                 }
             }
@@ -374,7 +380,7 @@ GrabPlace Grab::lookAtPlace(const GrabScene& scene, const std::vector<double>& j
             for (int way = 0; way < kWaysBesideTried; ++way) {
                 const double angle = 2 * M_PI * way / kWaysBesideTried;
                 const GrabPlace place = lookAt(wish.at + Vec3{std::cos(angle), std::sin(angle), 0} * far, angles, {Care::Full}, kTrialsBeside);
-                if (place.why == GrabPlace::Why::Nothing && place.besideMetres < kBesideTriedMetres[std::size(kBesideTriedMetres) - 1] + kBesideMetres) return place;
+                if (place.why == GrabPlace::Why::Nothing && place.besideMetres < kMostBesideWishMetres) return place;
             }
         }
     }
@@ -408,7 +414,7 @@ void Grab::putAt(const GrabScene& scene, const std::vector<double>& joints, cons
     goesTo_ = place.thing;
     besideMetres_ = place.besideMetres;
     opensBeside_ = place.opensBeside;
-    leaning_ = place.leaning;
+    isShiftedOnTheWay_ = false;
     corrections_ = 0;
 }
 
@@ -419,22 +425,6 @@ void Grab::goOnHolding(const GrabScene& scene) {
     begin({Doing::Carrying, wanted_, Line{from, grasp_.down.from, grasp_.down.across}, wanted_[jaw_], secondsAlong(length(grasp_.down.from - from))});
 }
 
-bool Grab::findWhereItRests(const GrabScene& scene, const Hanging& held) {
-    const double kLeansAlikeRadians = 2 * kRadiansPerDegree;
-    const int kMostShifts = 1;
-    const physics::Mat3 leaning = mat3Of(held.at.turn);
-    opensAt_ = whereToOpen(held, *goesTo_, opensBeside_, leaning);
-    if (isRound(held.thing) || leanBetween(leaning, leaning_) < kLeansAlikeRadians) return true;
-    leaning_ = leaning;
-    for (int shifts = 0; shifts <= kMostShifts; ++shifts) {
-        const std::optional<Vec3> beside = restsBeside(scene, held, {opensAt_, held.at.turn}, *goesTo_);
-        if (!beside) return false;
-        if (length(*beside) < kSamePlaceMetres) return true;
-        opensBeside_ = opensBeside_ - *beside;
-        opensAt_ = whereToOpen(held, *goesTo_, opensBeside_, leaning);
-    }
-    return false;
-}
 
 void Grab::beginLowering(const GrabScene& scene, Doing onTheWay) {
     const double kStillFreeMetres = 0.002, kStillThereMetres = 0.006, kOverPlaceMetres = 0.001;
@@ -448,11 +438,7 @@ void Grab::beginLowering(const GrabScene& scene, Doing onTheWay) {
         whatWentWrong_ = "can't be put there any more: something has moved.";
         return;
     }
-    if (!findWhereItRests(scene, held)) {
-        standStill(scene);
-        whatWentWrong_ = "can't be put there any more: it swung in the gripper.";
-        return;
-    }
+    opensAt_ = whereToOpen(held, place, opensBeside_, mat3Of(held.at.turn));
     const Vec3 by = opensAt_ - held.at.position;
     const Vec3 from = gripperAt(scene, wanted_).position, aside{by.x, by.y, 0};
     std::vector<double> there = wanted_;
@@ -461,6 +447,19 @@ void Grab::beginLowering(const GrabScene& scene, Doing onTheWay) {
         ++corrections_;
         begin({onTheWay, wanted_, Line{from, from + aside, grasp_.down.across}, wanted_[jaw_], secondsAlong(length(aside))});
         return;
+    }
+    const std::optional<Rest> rest = whereItRests(scene, held, {opensAt_, held.at.turn}, place, kPushedRightAboveMetres);
+    const bool isShifted = rest && length(rest->beside) > kSamePlaceMetres;
+    if (!rest || rest->onOtherSide || (isShifted && isShiftedOnTheWay_)) {
+        standStill(scene);
+        whatWentWrong_ = "can't be put there any more: it would not stay.";
+        return;
+    }
+    if (isShifted) {
+        isShiftedOnTheWay_ = true;
+        opensBeside_ = opensBeside_ - rest->beside;
+        corrections_ = 0;
+        return beginLowering(scene, onTheWay);
     }
     lowerFrom(from, wanted_, grasp_.down.across, std::max(0.0, -by.z), wanted_[jaw_]);
 }

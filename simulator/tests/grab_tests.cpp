@@ -1343,6 +1343,49 @@ void testPuttingDownWhereItStays() {
         CHECK_MSG(seen.isRefused && seen.holdsOn && !seen.said.empty(), std::string(isGone ? "gone: " : "stands there: ") + seen.said);
     }
 
+    test("grab: a small box that hangs on its side is put down on that side");
+    {
+        Part box = usualThing(PartShape::Box, {0.016470934, 0.016470934, 0.012421698});
+        box.xMetres = 0.139265435;
+        box.yMetres = 0.015157578;
+        box.turnDegrees.z = 83.221006896;
+        HeldByTheArm arm(box);
+        CHECK(arm.isHeld && degreesFromUpright(arm.thingAt()) > 60);
+        const LetGo seen = letGoHere(arm, box);
+        CHECK_MSG(whatIsWrongWith(seen).empty() && !seen.isRefused && seen.saysItStayed, seen.said + whatIsWrongWith(seen));
+    }
+
+    test("grab: a ball is not let go on a slope that it would roll down, however slight");
+    const std::vector<double> slopes{0.6, 0.8, 1, 1.5, 2};
+    const std::vector<LetGo> onSlopes = inThreads<LetGo>(slopes.size(), [&](size_t i) {
+        Part slight = standingThere(PartShape::Box, {0.1, 0.1, 0.04}, to, true);
+        slight.turnDegrees.y = slopes[i];
+        HeldByTheArm arm(ball, {slight});
+        LetGo seen = letGoAQuarterFurther(arm, ball);
+        const Vec3 was = placeOf(arm.thingAt());
+        letTimePass(arm.physics, 5);
+        seen.awayMetres = length(placeOf(arm.thingAt()) - was);
+        return seen;
+    });
+    for (size_t i = 0; i < slopes.size(); ++i) {
+        CHECK_MSG(onSlopes[i].wasHeld && whatIsWrongWith({onSlopes[i]}).empty() && onSlopes[i].awayMetres < 0.005, number(slopes[i]) + " degrees: " + onSlopes[i].said + " rolled " + millimetres(onSlopes[i].awayMetres) + " mm");
+    }
+
+    test("grab: where what was to carry it stands aside by now, the thing stays in the gripper");
+    const std::vector<LetGo> aside = inThreads<LetGo>(3, [&](size_t i) {
+        const Vec3 off[] = {{0.051, 0, 0}, {0, 0.055, 0}, {-0.06, 0, 0}};
+        const PlaceWish onIt{{to.x, to.y, startScene().layout.floorZ + block.upMetres + 0.04}, std::nullopt};
+        HeldByTheArm asItWas(block, {standingThere(PartShape::Box, {0.1, 0.1, 0.04}, to, true)});
+        const std::optional<GrabPlace> place = asItWas.physics.lookAtPlace(kArmId, onIt, false);
+        HeldByTheArm arm(block, {standingThere(PartShape::Box, {0.1, 0.1, 0.04}, to + off[i], true)});
+        if (!place || place->why != GrabPlace::Why::Nothing) return LetGo{};
+        return letGoOf(arm, block, [&] {
+            arm.physics.putAt(kArmId, *place);
+            return std::string();
+        });
+    });
+    for (const LetGo& seen : aside) CHECK_MSG(seen.wasHeld && seen.isRefused && seen.holdsOn && !seen.said.empty(), seen.said + " fell " + millimetres(seen.droppedMetres) + " mm");
+
     test("grab: over a random heap, a thing is put down where it stays or kept in the gripper, and never falls");
     const std::vector<LetGo> random = inThreads<LetGo>(120, [](size_t i) {
         std::mt19937 random(3000 + static_cast<unsigned>(i));

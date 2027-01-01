@@ -33,7 +33,6 @@ struct GrabPlace {
     int body = -1;
     double besideMetres = 0;
     Vec3 opensBeside;
-    physics::Mat3 leaning;
     std::vector<std::vector<double>> way;
 
     double heading() const { return std::atan2(across.y, across.x); }
@@ -123,6 +122,10 @@ private:
         double mostTiltDegrees = kAnyTiltDegrees;
     };
     struct Hanging;
+    struct Rest {
+        Vec3 beside;
+        std::optional<physics::Pose> onOtherSide;
+    };
     enum class Care { Full, OpensHigher, JustLetsGo };
     struct Search {
         Lifts lifts;
@@ -176,8 +179,7 @@ private:
     void standStill(const GrabScene& scene);
     void beginLowering(const GrabScene& scene, Doing onTheWay);
     void goOnHolding(const GrabScene& scene);
-    bool findWhereItRests(const GrabScene& scene, const Hanging& held);
-    std::optional<Vec3> restsBeside(const GrabScene& scene, const Hanging& held, const physics::Pose& letGoAt, const physics::Pose& standing) const;
+    std::optional<Rest> whereItRests(const GrabScene& scene, const Hanging& held, const physics::Pose& letGoAt, const physics::Pose& standing, double pushedMetres) const;
     bool isWhereItWasPut(const GrabScene& scene) const;
 
     void begin(Leg leg);
@@ -216,7 +218,7 @@ private:
     physics::Mat3 standing_;
     std::optional<physics::Pose> goesTo_;
     Vec3 opensAt_, opensBeside_;
-    physics::Mat3 leaning_;
+    bool isShiftedOnTheWay_ = false;
     double besideMetres_ = 0, awayMetres_ = 0;
     bool hasStayed_ = true;
     Vec3 heldAt_;
