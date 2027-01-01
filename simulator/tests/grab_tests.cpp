@@ -1437,16 +1437,45 @@ void testPuttingDownWhereItStays() {
     for (const LetGo& seen : tipped) CHECK_MSG(!seen.isRefused && whatIsWrongWith(seen).empty() && seen.leanDegrees < 2, seen.said + " " + whatIsWrongWith(seen));
 
     test("grab: a small box that hangs on its side is put down on that side");
-    {
-        Part box = usualThing(PartShape::Box, {0.028583192, 0.028583192, 0.023843955});
-        box.xMetres = 0.151435030;
-        box.yMetres = -0.009305853;
-        box.turnDegrees.z = 54.256075448;
+    struct Small {
+        double wide, high, x, y, turnDegrees;
+    };
+    const Small kSmall[] = {{29.7, 26.4, 154.6, -1.8, 47}, {32.5, 30.0, 153.9, -6.4, 56}, {30.5, 23.9, 146.2, -9.7, 65}, {32.6, 26.3, 146.6, -8.2, 73},
+                            {34.0, 31.2, 150.7, -6.8, 65}, {32.7, 28.8, 148.0, -17.7, 36}, {39.9, 33.8, 150.4, -6.9, 59}, {31.4, 32.4, 146.6, -16.9, 74}};
+    struct OnItsSide {
+        LetGo letGo;
+        double hungDegrees = 0, turnedOverDegrees = 180;
+    };
+    const std::vector<OnItsSide> hanging = inThreads<OnItsSide>(std::size(kSmall), [&](size_t i) {
+        const auto& [wide, high, x, y, turnDegrees] = kSmall[i];
+        Part box = usualThing(PartShape::Box, Vec3{wide, wide, high} * 0.001);
+        box.xMetres = 0.001 * x;
+        box.yMetres = 0.001 * y;
+        box.turnDegrees.z = turnDegrees;
         HeldByTheArm arm(box);
-        CHECK(arm.isHeld && degreesFromUpright(arm.thingAt()) > 60);
-        const LetGo seen = letGoHere(arm, box);
-        CHECK_MSG(whatIsWrongWith(seen).empty() && !seen.isRefused && seen.saysItStayed, seen.said + whatIsWrongWith(seen));
+        if (!arm.isHeld) return OnItsSide{};
+        const auto upInTheBox = [&] {
+            const Mat4 at = arm.thingAt();
+            return Vec3{at.at(2, 0), at.at(2, 1), at.at(2, 2)};
+        };
+        const Vec3 hung = upInTheBox();
+        OnItsSide seen;
+        seen.hungDegrees = degreesFromUpright(arm.thingAt());
+        seen.letGo = letGoHere(arm, box);
+        seen.turnedOverDegrees = std::acos(std::clamp(dot(hung, upInTheBox()), -1.0, 1.0)) / kRadiansPerDegree;
+        return seen;
+    });
+    const double kOnItsSideDegrees = 90, kMostOffItsSideDegrees = 30, kAnotherSideDegrees = 45;
+    int onTheirSide = 0;
+    for (size_t i = 0; i < hanging.size(); ++i) {
+        const auto& [letGo, hungDegrees, turnedOverDegrees] = hanging[i];
+        if (std::fabs(hungDegrees - kOnItsSideDegrees) > kMostOffItsSideDegrees) continue;
+        ++onTheirSide;
+        const std::string what = "box " + std::to_string(i) + ": " + letGo.said + " " + whatIsWrongWith(letGo) + " ";
+        CHECK_MSG(whatIsWrongWith(letGo).empty() && !letGo.isRefused && letGo.saysItStayed, what);
+        CHECK_MSG(std::fabs(letGo.leanDegrees - kOnItsSideDegrees) < kMostLeanDegrees && turnedOverDegrees < kAnotherSideDegrees, what + "lies " + number(letGo.leanDegrees) + " degrees from upright, turned over by " + number(turnedOverDegrees));
     }
+    CHECK_MSG(onTheirSide > 0, "the grip tips none of " + std::to_string(hanging.size()) + " boxes on its side, so nothing was checked");
 
     test("grab: a ball is not let go on a slope that it would roll down, however slight");
     const std::vector<double> slopes{0.6, 0.8, 1, 1.5, 2};
