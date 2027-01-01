@@ -1190,8 +1190,10 @@ def not_left_while_recording(check, root, port):
         *save_on_page("one"), "state saved",
         "click-on Home", "click-on Undo", "click-on Undo", "click-on Undo", "wait 0.1", "state undone",
         "click-on Stop: back to rest", "wait-for source None 30", *PICK_ARM, "untick Move the real arm",
-        "click-on Record by hand", "wait 0.3", *try_all, "state counting",
-        "wait-for rec_live 1 10", "click-on Home", *try_all, "state by_hand",
+        "click-on Record by hand", "click-on World", "click-on two", "click-on Open", "click-on New", "state counting",
+        "click-on Cancel", "wait-for source None 20", *PICK_ARM,
+        "click-on Record by hand", "click-on World", "click-on one", "click-on Copy", "click-on Rename", "click-on Delete",
+        "state counting_again", "wait-for rec_live 1 10", "click-on Home", *try_all, "state by_hand",
         "key space", "wait-for source None 20", "wait 0.3", "click-on Home", "click-on Record the world", "wait 0.3",
         *try_all, "state recording",
         "key space", "wait 0.6", "click-on Reset", *PICK_ARM, *play_recording("wave"), "untick Physics",
@@ -1201,17 +1203,19 @@ def not_left_while_recording(check, root, port):
         "quit",
     ], STUDIO_STYLE, timeout=150)
     check.ran_clean(run)
+    moments = ["playing", "counting", "counting_again", "by_hand", "recording"]
     check(
         "the scenario looked while each was going on",
         [
             run["playing"]["source"],
             number(run["counting"], "countdown_left") > 0,
+            number(run["counting_again"], "countdown_left") > 0,
             run["by_hand"]["source"],
             run["recording"]["world_is_recorded"],
-        ] == ["ArmPlayback", True, "Record", "take-02"],
-        [run[name]["source"] for name in ("playing", "counting", "by_hand", "recording")],
+        ] == ["ArmPlayback", True, True, "Record", "take-02"],
+        [(run[name]["source"], run[name]["countdown_left"]) for name in moments],
     )
-    for name in ("playing", "counting", "by_hand", "recording"):
+    for name in moments:
         check(
             f"{name}: the world stays open",
             run[name]["scene"] == "one" and "?" not in run[name]["status"] and "Do not save" not in controls(run[name]),
