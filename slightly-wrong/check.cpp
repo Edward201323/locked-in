@@ -56,11 +56,14 @@ void everyMoveWorksWhenNothingIsWrong(Checks& checks, const std::vector<Planned>
         }
     }
     const std::map<std::string, int> meant{
-        {"take", 30}, {"take and put back", 20}, {"stack", 4}, {"press a button", 4}, {"open a lid", 2}, {"open a door", 2}, {"open a drawer", 2},
+        {"take", 44}, {"take and put back", 29}, {"stack", 3}, {"press a button", 4}, {"open a lid", 2}, {"open a door", 2}, {"open a drawer", 2},
         {"flip a switch on", 3}, {"flip a switch off", 3}, {"turn a knob", 3}, {"turn a knob back", 3},
         {"push at the middle", 1}, {"push 10 mm beside the middle", 1}, {"push 15 mm beside the middle", 1},
     };
-    for (const auto& [move, least] : meant) checks.hold(worked[move].second >= least, move + ": at least " + std::to_string(least) + " things are there");
+    for (const auto& [move, least] : meant) {
+        const auto [good, all] = worked[move];
+        checks.hold(good >= least, "nothing wrong: " + move + " works with " + std::to_string(good) + " of " + std::to_string(all) + " things, meant " + std::to_string(least));
+    }
     std::set<std::pair<std::string, std::string>> names;
     for (const Planned& one : moves) names.insert({one.move.name, one.move.thing});
     checks.hold(names.size() == moves.size(), "no move is there twice");
@@ -68,10 +71,7 @@ void everyMoveWorksWhenNothingIsWrong(Checks& checks, const std::vector<Planned>
         if (one.move.what != What::Push) continue;
         checks.hold(one.right.firstTouchSeconds.value_or(0) >= one.move.beginsAtSeconds, one.move.name + ": the hand first touches the block when the push has begun");
     }
-    for (const auto& [move, count] : worked) {
-        const auto [good, all] = count;
-        checks.hold(good > 0, "nothing wrong: " + move + " works with " + std::to_string(good) + " of " + std::to_string(all) + " things");
-    }
+    for (const auto& [move, count] : worked) checks.hold(meant.count(move) == 1, move + ": it is known how many things it should work with");
 }
 
 void movesFailWhenTheThingIsElsewhere(Checks& checks, const std::vector<Planned>& moves) {

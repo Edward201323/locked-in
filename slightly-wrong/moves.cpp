@@ -32,7 +32,7 @@ ByGrab byGrab(const Subject& subject, double panDegrees) {
     ArmCollision itself(start.arm, start.meshes, subject.layout);
     itself.ignoreContactsAlreadyIn(forwardKinematics(start.arm.robot, trial.armAtStart()));
     Grab grab(start.arm, start.layout.arm()->robot->armPieces.get(),
-              [&](const std::vector<Mat4>& links) { return itself.selfPenetrationWithMarginMetres(links); });
+              itself.selfPenetrationAsItIsNow());
     ByGrab plan;
     const auto thing = [&] { return trial.world().pose(trial.grabScene().thing); };
     plan.began = thing();
@@ -77,13 +77,15 @@ ByGrab byGrab(const Subject& subject, double panDegrees) {
         step();
     }
     wait(0.5);
+    if (grab.doing() != Grab::Doing::Holding) return stop("lost on the way: " + grab.whatWentWrong());
     plan.whenItLetsGo = thing().position;
     const GrabPlace below = grab.lookRightBelow(trial.grabScene(), lead);
     if (const std::string why = whyNotRightHere(below); !why.empty()) return stop("not put down: " + why);
     grab.putAt(trial.grabScene(), lead, below, Grab::Doing::TurningDown);
     stepUntilDone();
+    const bool isPutDown = grab.doing() == Grab::Doing::Nothing && grab.whatWentWrong().empty();
     wait(1);
-    return stop("");
+    return stop(isPutDown ? "" : "not put down: " + grab.whatWentWrong());
 }
 
 Move taking(const SceneLayout& layout, int thing) {
@@ -176,7 +178,7 @@ Move recordedMove(const std::filesystem::path& file) {
     }
     const double kWaitsAfterwardsSeconds = 1;
     const long steps = stepsIn(recorded->seconds() + kWaitsAfterwardsSeconds);
-    for (long i = 0; i < steps; ++i) move.lead.push_back(recorded->jointsAt(i * kStep));
+    for (long i = 1; i <= steps; ++i) move.lead.push_back(recorded->jointsAt(i * kStep));
     return move;
 }
 
