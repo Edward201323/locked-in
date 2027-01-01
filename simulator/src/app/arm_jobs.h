@@ -5,6 +5,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../scene_layout.h"
@@ -14,6 +15,7 @@
 using RobotJoints = std::map<int, std::vector<double>>;
 using RecordingPaths = std::function<std::string(const std::string& name)>;
 class RecordedMoves;
+class RealArmProgram;
 using Rehearse = std::function<std::shared_ptr<const RecordedMoves>(const std::string& recording, const std::vector<double>& joints)>;
 
 struct NameOfMoves {
@@ -31,24 +33,42 @@ public:
         std::vector<double> joints;
     };
 
-    struct WayHome {
-        double beginsAt;
+    struct RealArm {
         int jaw;
-        bool mayHoldSomething;
-        std::function<std::shared_ptr<const RecordedMoves>(double jaw)> withJawHeldAt;
+        bool mayHoldAtTheEnd;
+        std::shared_ptr<RealArmProgram> program;
     };
 
     static std::shared_ptr<const RecordedMoves> from(const std::string& path, const Arm& arm);
-    static std::shared_ptr<const RecordedMoves> of(std::vector<Moment> moments, std::optional<WayHome> wayHome = {});
+    static std::shared_ptr<const RecordedMoves> of(std::vector<Moment> moments, std::optional<RealArm> realArm = {});
     static std::shared_ptr<const RecordedMoves> ofArmIn(const std::string& path, const std::string& armName);
 
+    bool isEmpty() const { return moments_.empty(); }
     double seconds() const { return moments_.back().seconds; }
     std::vector<double> jointsAt(double seconds) const;
-    const std::optional<WayHome>& wayHome() const { return wayHome_; }
+    const std::optional<RealArm>& realArm() const { return realArm_; }
+    void goOnWith(const std::vector<Moment>& moments);
 
 private:
     std::vector<Moment> moments_;
-    std::optional<WayHome> wayHome_;
+    std::optional<RealArm> realArm_;
+};
+
+class RealArmProgram {
+public:
+    struct JawAt {
+        double seconds, angle;
+    };
+    struct Heard {
+        std::vector<RecordedMoves::Moment> moments;
+        std::vector<std::string> warnings;
+        std::optional<double> asksForJawAt;
+        bool isGone = false;
+    };
+
+    virtual ~RealArmProgram() = default;
+    virtual Heard playAgain(const std::vector<JawAt>& known) = 0;
+    virtual Heard tellJaw(double angle) = 0;
 };
 
 class ArmJobs {
@@ -73,6 +93,7 @@ public:
     void holdFrom(const Part& robot, const ArmLead& lead);
     void advance(double seconds, const std::function<std::vector<double>(int part)>& measured = {});
     bool mayHoldAtTheEnd() const;
+    std::vector<std::string> takeWarnings() { return std::exchange(warnings_, {}); }
     bool isAsRealArm(int part) const;
     double seconds() const { return seconds_; }
 
@@ -89,6 +110,13 @@ public:
     RobotJoints jointsOfOthers() const;
 
 private:
+    struct OnScreen {
+        RecordedMoves moves;
+        std::vector<RealArmProgram::JawAt> jaws;
+        std::optional<double> asksForJawAt;
+        double at = 0, leaptTo = 0;
+        bool isFollowing = false;
+    };
     struct AtWork {
         std::vector<double> joints;
         std::shared_ptr<const RecordedMoves> plays;
@@ -96,15 +124,19 @@ private:
         double backToStartSeconds = 0;
         double skipped = 0;
         std::shared_ptr<const RecordedMoves> played = nullptr;
-        std::shared_ptr<const RecordedMoves> ifItHeldNothing = nullptr;
+        std::optional<OnScreen> onScreen = {};
         MadeBy madeBy = MadeBy::Unknown;
         bool isMovedBySliders = false;
         bool isAsRealArm = false;
     };
     double secondsIn(const AtWork& arm) const;
+    static double lengthOf(const AtWork& arm);
+    static const RecordedMoves& movesOf(const AtWork& arm, double at);
+    void followTheScreen(AtWork& arm, double jaw);
     std::vector<double> jointsNow(const AtWork& arm) const;
 
     std::map<int, AtWork> atWork_;
+    std::vector<std::string> warnings_;
     int follower_ = 0;
     double seconds_ = 0;
     double recordingsBeginAt_ = 0;

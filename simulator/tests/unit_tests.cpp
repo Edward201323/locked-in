@@ -2581,12 +2581,200 @@ void testComingOffACorner() {
     CHECK_MSG(stopped > 2, std::to_string(stopped) + " were stopped");
 }
 
+struct SliderMove {
+    int joint;
+    double goal;
+    double afterSeconds;
+};
+
+ArmStep followSliders(SimulatedArm& arm, Pose& goal, const std::vector<SliderMove>& moves, const std::function<double()>& secondsOfPicture,
+                      const PosePenetrationMetres& depth, const JointEnds& ends, const std::string& name) {
+    const double kLongestStepSeconds = 1 / 30.0, kGivesUpAfterSeconds = 0.4, kMostSeconds = 60;
+    goal = arm.pose;
+    ArmStep step;
+    size_t given = 0;
+    double seconds = 0, still = 0;
+    bool wasStill = false;
+    const Pose start = arm.pose;
+    while (given < moves.size() || (!step.arrived && still <= kGivesUpAfterSeconds)) {
+        for (; given < moves.size() && moves[given].afterSeconds <= seconds; ++given) goal[moves[given].joint] = moves[given].goal;
+        const double picture = secondsOfPicture();
+        step = stepToward(arm, goal, std::min(picture, kLongestStepSeconds), depth, ends);
+        CHECK_MSG(depth(arm.pose) <= 0, name);
+        for (int k = 0; k < 6; ++k) CHECK_MSG(arm.pose[k] >= std::min(ends.low[k], start[k]) && arm.pose[k] <= std::max(ends.high[k], start[k]), name);
+        seconds += picture;
+        const bool isStill = step.blocked && !step.moved;
+        still = isStill && wasStill ? still + picture : 0;
+        wasStill = isStill;
+        if (still > kGivesUpAfterSeconds && given < moves.size()) goal = arm.pose;
+        CHECK_MSG(seconds < kMostSeconds, name + " never comes to rest");
+        if (seconds >= kMostSeconds) return step;
+    }
+    return step;
+}
+
+void testLeavingTheFold(Random& random) {
+    SelfAvoidingArm model;
+    const Pose rest{0.02762, -1.62795, 1.66861, 1.37402, 1.5075, 0.13022};
+    model.self.ignoreContactsAlreadyIn(model.linkPoses(rest), kClearanceMetres);
+    const PosePenetrationMetres depth = [&](const Pose& pose) {
+        return kClearanceMetres - model.self.nearest(model.linkPoses(pose), kClearanceMetres + kKeptFreeForTheWayOutMetres).distanceMetres;
+    };
+
+    const JointEnds ends{streamedPose({-110.06, -93.27, -95.6, -101.23, -180, 0}), streamedPose({110.06, 93.27, 95.6, 101.23, 180, 1})};
+
+    test("pretend arm: folded, it opens with the shoulder and the elbow at once, whenever the elbow's slider follows and however late the pictures are");
+    for (int trial = 0; trial < 60; ++trial) {
+        const bool isEven = trial < 6;
+        const double picturesPerSecond = isEven ? 12 : random.between(8, 120), after = isEven ? trial % 6 / 12.0 : random.between(0, 0.5);
+        const double uneven = isEven ? 0 : random.between(0, 0.9);
+        SimulatedArm arm{rest, {}};
+        const Pose opened{rest[0], 0.35, 0.55, rest[3], rest[4], rest[5]};
+        Pose goal;
+        const std::string name = number(picturesPerSecond) + " pictures a second, the elbow " + number(after) + " s later";
+        followSliders(arm, goal, {{1, opened[1], 0}, {2, opened[2], after}}, [&] { return random.between(1 - uneven, 1 + uneven) / picturesPerSecond; }, depth, ends, name);
+        CHECK_MSG(arm.pose == opened, name + ": it stays at " + number(arm.pose[1] / kRadiansPerDegree) + " and " + number(arm.pose[2] / kRadiansPerDegree));
+    }
+
+    test("pretend arm: whatever the sliders ask of the folded arm, it only comes to rest where no joint can go on by itself");
+    int stopped = 0;
+    const int moves = 150;
+    for (int trial = 0; trial < moves; ++trial) {
+        const Pose anywhere = anyPose(random);
+        std::vector<SliderMove> sliders;
+        double after = 0;
+        for (int n = 0; n < 3; ++n) {
+            const int joint = std::min(5, static_cast<int>(random.between(0, 6)));
+            sliders.push_back({joint, anywhere[joint], after});
+            after += random.between(0, 0.6);
+        }
+        SimulatedArm arm{rest, {}};
+        const double picturesPerSecond = random.between(8, 120);
+        const std::string name = "move " + std::to_string(trial);
+        Pose goal;
+        const ArmStep step = followSliders(arm, goal, sliders, [&] { return random.between(0.2, 1.8) / picturesPerSecond; }, depth, ends, name);
+        stopped += !step.arrived;
+        for (int k = 0; k < 6; ++k) {
+            const double unit = k == 5 ? 1.0 / 122 : kRadiansPerDegree, left = (goal[k] - arm.pose[k]) / unit;
+            if (left == 0) continue;
+            const double farther = std::min(std::fabs(left), 3.0);
+            bool isFree = true;
+            for (double degrees = 0.02; isFree && degrees < farther + 0.02; degrees += 0.02) {
+                Pose there = arm.pose;
+                there[k] += std::copysign(std::min(degrees, farther) * unit, left);
+                isFree = depth(there) <= 0;
+            }
+            CHECK_MSG(!isFree, name + ": joint " + std::to_string(k) + " could go on");
+        }
+    }
+    CHECK_MSG(stopped > 0, "none was stopped, so this shows nothing");
+}
+
+void testAroundSmallThings() {
+    test("pretend arm: two joints that are both stopped at a small bump get past it");
+    const double degree = kRadiansPerDegree;
+    const auto wallWithBump = [=](double bumpMetres) -> PosePenetrationMetres {
+        return [=](const Pose& pose) {
+            const double lift = pose[1] / degree, elbow = pose[2] / degree;
+            return 0.001 * (lift - 2) + 0.00005 * std::min(elbow, 2.0) + bumpMetres * std::max(0.0, 1 - std::fabs(elbow + 2) / 0.4);
+        };
+    };
+    SimulatedArm arm;
+    const Pose opened{0, 10 * degree, -12 * degree, 0, 0, 0};
+    goUntilStill(arm, {0, opened[1], 0, 0, 0, 0}, wallWithBump(0.0003));
+    goUntilStill(arm, opened, wallWithBump(0.0003));
+    CHECK_MSG(arm.pose[2] == opened[2], number(arm.pose[2] / degree));
+
+    test("pretend arm: it gets past the bump also while the slider is still being dragged");
+    arm = {};
+    goUntilStill(arm, {0, opened[1], 0, 0, 0, 0}, wallWithBump(0.0003));
+    Pose dragged = opened;
+    for (int n = 0; n < 600; ++n) {
+        dragged[2] -= 0.01 * degree;
+        stepToward(arm, dragged, 1 / 60.0, wallWithBump(0.0003));
+    }
+    CHECK_MSG(arm.pose[2] < opened[2], number(arm.pose[2] / degree));
+
+    test("pretend arm: to get past the bump no joint backs up beyond its end");
+    arm = {};
+    const auto closedAtWall = [&](const Pose& pose) { return wallWithBump(0.0003)({0, pose[1] + 1.9 * degree, pose[2], 0, 0, 0}); };
+    JointEnds ends;
+    ends.low[1] = 0;
+    for (int n = 0; n < 600; ++n) {
+        stepToward(arm, opened, 1 / 60.0, closedAtWall, ends);
+        CHECK_MSG(arm.pose[1] >= ends.low[1], number(arm.pose[1] / degree));
+    }
+
+    for (double roomDegrees = 0; roomDegrees < 1; roomDegrees += 0.005) {
+        for (const auto& [picturesPerSecond, panAsksAfter] : {std::pair{12.0, 0}, {30.0, 0}, {60.0, 0}, {90.0, 0}, {30.0, 2}, {60.0, 3}, {60.0, 5}, {90.0, 7}}) {
+            arm = {};
+            goUntilStill(arm, {0, opened[1], 0, 0, 0, 0}, wallWithBump(0.0003));
+            ends.low[1] = arm.pose[1] - roomDegrees * degree;
+            Pose asked = opened;
+            int backingUp = 0;
+            for (int n = 0; n < 600; ++n) {
+                stepToward(arm, asked, std::min(1 / picturesPerSecond, 1 / 30.0), wallWithBump(0.0003), ends);
+                if (arm.speed[1] < 0 && ++backingUp == panAsksAfter) asked[0] = degree;
+                CHECK_MSG(arm.pose[1] >= ends.low[1], number(roomDegrees) + " degrees of room: " + number((ends.low[1] - arm.pose[1]) / degree) + " beyond");
+            }
+        }
+    }
+
+    test("pretend arm: whenever a slider is turned back on the way past the bump, the arm goes where it is told");
+    for (int after = 0; after < 240; after += 4) {
+        arm = {};
+        goUntilStill(arm, {0, opened[1], 0, 0, 0, 0}, wallWithBump(0.0003));
+        for (int n = 0; n < after; ++n) stepToward(arm, opened, 1 / 60.0, wallWithBump(0.0003));
+        const Pose back{0, 0.5 * degree, -12 * degree, 0, 0, 0};
+        const double turnedAt = arm.pose[1];
+        const bool isGoingUp = arm.speed[1] > 0;
+        for (int n = 0; n < 600; ++n) {
+            stepToward(arm, back, 1 / 60.0, wallWithBump(0.0003));
+            CHECK_MSG(isGoingUp || arm.pose[1] <= turnedAt, std::to_string(after) + " pictures later it goes " + number((arm.pose[1] - turnedAt) / degree) + " the wrong way");
+        }
+        CHECK_MSG(arm.pose == back, std::to_string(after) + " pictures later");
+    }
+
+    test("pretend arm: stopped for good, it still makes a shorter move for which there is room");
+    const PosePenetrationMetres step = [=](const Pose& pose) {
+        return pose[1] < 2 * degree ? -0.001 : pose[1] < 2.3 * degree ? -0.00001 : 0.001;
+    };
+    arm = {};
+    CHECK(!goUntilStill(arm, {0, 9 * degree, 0, 0, 0, 0}, step).arrived);
+    CHECK(goUntilStill(arm, {0, 2.2 * degree, 0, 0, 0, 0}, step).arrived);
+
+    test("pretend arm: a thin edge on top of the bump does not stop it either");
+    for (double bumpMetres = 0.0001; bumpMetres < 0.0004; bumpMetres += 0.000005) {
+        for (double edgeAt = 1.9; edgeAt < 2.1; edgeAt += 0.03) {
+            const PosePenetrationMetres bump = wallWithBump(bumpMetres);
+            const PosePenetrationMetres withEdge = [=](const Pose& pose) { return bump(pose) + 0.0003 * std::max(0.0, 0.05 - std::fabs(pose[2] / degree + edgeAt)); };
+            arm = {};
+            goUntilStill(arm, {0, opened[1], 0, 0, 0, 0}, withEdge);
+            goUntilStill(arm, opened, withEdge);
+            CHECK_MSG(arm.pose[2] == opened[2], number(bumpMetres * 1000) + " mm, edge at " + number(edgeAt) + ": " + number(arm.pose[2] / degree));
+        }
+    }
+
+    test("pretend arm: at a bump that is too big it stops and stays still");
+    arm = {};
+    goUntilStill(arm, {0, opened[1], 0, 0, 0, 0}, wallWithBump(0.01));
+    CHECK(!goUntilStill(arm, opened, wallWithBump(0.01)).moved);
+    CHECK_MSG(arm.pose[1] > 1.5 * degree && arm.pose[2] > -2 * degree && arm.pose[2] < -1 * degree, number(arm.pose[1] / degree) + ", " + number(arm.pose[2] / degree));
+
+    test("pretend arm: a joint goes on through a long narrow way");
+    const PosePenetrationMetres narrow = [=](const Pose& pose) { return pose[2] < -degree ? -0.00004 - 0.0000015 * pose[2] / degree : -0.001; };
+    arm = {};
+    CHECK(goUntilStill(arm, {0, 0, -20 * degree, 0, 0, 0}, narrow).arrived);
+}
+
 void testSimulatedArm() {
     Random random(51);
     testSpeedOfPretendArm(random);
     testTurningRoundIsNotArriving();
     testBlockedJointWaits();
     testComingOffACorner();
+    testLeavingTheFold(random);
+    testAroundSmallThings();
     testStraightWayHome();
     testWayHomeFromAnywhere(random);
 }

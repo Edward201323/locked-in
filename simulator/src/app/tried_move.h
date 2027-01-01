@@ -31,6 +31,7 @@ struct TriedMove {
     int arm = 0, thing = 0;
     long closes = 0, lifts = 0, isHeld = 0, opens = 0;
     physics::Pose wanted;
+    double besideMetres = 0;
 
     PlayAsRealArm asRealArm;
     long recordingBegins = 0;

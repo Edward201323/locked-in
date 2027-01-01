@@ -108,7 +108,7 @@ def follow_goals(driver: PatientDriver, goals: Goals, home: list[int], stop: Sto
             if wanted is not None:
                 pose = step_toward(pose, to_ticks(wanted, driver.calibration), step_for(EDIT_DEGREES_PER_SECOND))
             update_track(track, pose)
-            driver.send(pose)
+            driver.send(pose, may_hold=True)
     except Blocked as error:
         had_trouble = True
         print(f"Stopped: {error}. Something may be in its way.", file=sys.stderr, flush=True)

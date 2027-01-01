@@ -31,6 +31,7 @@ Tried tryWith(const std::vector<PlayAsRealArm>& realArms, const PlanOfMove& plan
     tried.answer.whyNot = planned.whyNot;
     if (!planned.move || cancelled) return tried;
     tried.move = std::move(planned.move);
+    tried.answer.besideMetres = tried.move->besideMetres;
     if (!realArms.empty()) tried.move->asRealArm = realArms[0];
     const PlayedMove right = played(*tried.move, {}, arm, Keep::Ends, cancelled);
     if (cancelled) return tried;
@@ -110,7 +111,9 @@ std::string inWords(const TriesAnswer& answer) {
     const std::string held = outOfAll(answer.count(Is::AsWanted), static_cast<int>(answer.outcomes.size()));
     if (answer.kind == Kind::Grab) return "Held in " + held;
     if (answer.kind == Kind::Recording) return "Ended as it should in " + held;
-    return "Stood where you pointed when you pressed T in " + held + " It landed elsewhere in " + std::to_string(answer.count(Is::Elsewhere)) + ", was dropped in " +
+    const long beside = std::lround(answer.besideMetres * 100);
+    const std::string where = beside < 1 ? "where you pointed when you pressed T in " : std::to_string(beside) + " cm beside where you pointed when you pressed T, as the arm would do it, in ";
+    return "Stood " + where + held + " It landed elsewhere in " + std::to_string(answer.count(Is::Elsewhere)) + ", was dropped in " +
            std::to_string(answer.count(Is::Dropped)) + " and never lifted in " + std::to_string(answer.count(Is::Failed)) + ".";
 }
 

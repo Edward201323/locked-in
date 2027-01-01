@@ -48,8 +48,10 @@ public:
             const GrabPlace place = grab_.lookAtPlace(scene(), lead_, *asked_.place, false);
             if (place.why != GrabPlace::Why::Nothing) return cannot("cannot be put there from where it lies now.");
             move_.wanted = place.thing;
+            move_.besideMetres = place.besideMetres;
             grab_.putAt(scene(), lead_, place);
             goUntilDone();
+            if (grab_.doing() == Grab::Doing::Holding) return cannot("is not put down even when nothing is wrong: it " + grab_.whatWentWrong());
             wait(kStandsSeconds);
         }
         told_->steps = now_;

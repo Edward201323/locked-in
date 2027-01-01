@@ -21,10 +21,10 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-class RealArmProgram {
+class WouldStopScript {
 public:
-    // Without this the program, which does not end when it is interrupted, would hold up the window for two seconds.
-    ~RealArmProgram() { process_.closeInput(); }
+    // Without this a program that does not end when it is interrupted would hold up the window for two seconds.
+    ~WouldStopScript() { process_.closeInput(); }
 
     bool start(const std::vector<std::string>& command, const Arm& arm, std::string& error) {
         setenv("SO101_JOINTS", linesOfJoints(arm).c_str(), 1);
@@ -87,7 +87,7 @@ std::optional<Goal> goalIn(std::istringstream& words) {
     return words ? std::optional(goal) : std::nullopt;
 }
 
-RealArmTrial play(RealArmProgram& program, const WorldOfRecording& around, const WorldErrors& errors, const Arm& arm, const std::atomic<bool>& cancelled) {
+RealArmTrial play(WouldStopScript& program, const WorldOfRecording& around, const WorldErrors& errors, const Arm& arm, const std::atomic<bool>& cancelled) {
     const double kSettlesSeconds = 1;
     pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
     if (!around.start.arm()) return {std::nullopt, "its world has no arm that follows the real one"};
@@ -130,7 +130,7 @@ RealArmTrial play(RealArmProgram& program, const WorldOfRecording& around, const
 }
 
 PlayAsRealArm playerFrom(const std::vector<std::string>& command, const Arm& arm) {
-    const auto program = std::make_shared<RealArmProgram>();
+    const auto program = std::make_shared<WouldStopScript>();
     std::string error;
     if (!program->start(command, arm, error)) {
         return [error](const WorldOfRecording&, const WorldErrors&, const std::atomic<bool>&) { return RealArmTrial{std::nullopt, error}; };

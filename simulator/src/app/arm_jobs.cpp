@@ -10,7 +10,7 @@
 namespace {
 
 const double kRadiansPerSecondToStart = 60 * kRadiansPerDegree;
-const double kHalfAMotorTickRadians = 2 * M_PI / 4096 / 2;
+const double kGoalsPerSecond = 60, kLeapSeconds = 0.1, kSecondsAfterALeap = 0.2;
 
 std::vector<double> between(const std::vector<double>& from, const std::vector<double>& to, double share) {
     std::vector<double> joints = from;
@@ -51,15 +51,19 @@ std::shared_ptr<const RecordedMoves> RecordedMoves::from(const std::string& path
     return moments.empty() ? nullptr : moves;
 }
 
-std::shared_ptr<const RecordedMoves> RecordedMoves::of(std::vector<Moment> moments, std::optional<WayHome> wayHome) {
+std::shared_ptr<const RecordedMoves> RecordedMoves::of(std::vector<Moment> moments, std::optional<RealArm> realArm) {
     auto moves = std::make_shared<RecordedMoves>();
     moves->moments_ = std::move(moments);
-    moves->wayHome_ = std::move(wayHome);
+    moves->realArm_ = std::move(realArm);
     return moves->moments_.empty() ? nullptr : moves;
 }
 
 std::shared_ptr<const RecordedMoves> RecordedMoves::ofArmIn(const std::string& path, const std::string& armName) {
     return of(RecordedWorld::movesToldTo(armName, path));
+}
+
+void RecordedMoves::goOnWith(const std::vector<Moment>& moments) {
+    moments_.insert(moments_.end(), moments.begin(), moments.end());
 }
 
 std::vector<double> RecordedMoves::jointsAt(double seconds) const {
@@ -129,7 +133,7 @@ bool ArmJobs::playSomething() const {
 }
 
 bool ArmJobs::mayHoldAtTheEnd() const {
-    return std::any_of(atWork_.begin(), atWork_.end(), [](const auto& each) { return each.second.plays && each.second.plays->wayHome() && each.second.plays->wayHome()->mayHoldSomething; });
+    return std::any_of(atWork_.begin(), atWork_.end(), [](const auto& each) { return each.second.plays && each.second.plays->realArm() && each.second.plays->realArm()->mayHoldAtTheEnd; });
 }
 
 bool ArmJobs::isAsRealArm(int part) const {
@@ -174,31 +178,72 @@ void ArmJobs::holdFrom(const Part& robot, const ArmLead& lead) {
 void ArmJobs::advance(double seconds, const std::function<std::vector<double>(int part)>& measured) {
     seconds_ += seconds;
     for (auto& [part, arm] : atWork_) {
-        if (measured && arm.plays && !arm.ifItHeldNothing && arm.plays->wayHome() && secondsIn(arm) >= arm.plays->wayHome()->beginsAt) {
-            const RecordedMoves::WayHome& wayHome = *arm.plays->wayHome();
-            arm.ifItHeldNothing = arm.plays;
-            const double jaw = measured(part)[wayHome.jaw];
-            const bool isHeldOpen = jaw > arm.plays->jointsAt(wayHome.beginsAt)[wayHome.jaw] + kHalfAMotorTickRadians;
-            if (const auto other = isHeldOpen ? wayHome.withJawHeldAt(jaw) : nullptr) arm.plays = other;
-        }
-        if (!arm.plays || arm.loops || secondsIn(arm) < arm.plays->seconds()) continue;
-        arm.joints = arm.plays->jointsAt(arm.plays->seconds());
+        if (!measured) arm.onScreen.reset();
+        if (measured && arm.plays && arm.plays->realArm()) followTheScreen(arm, measured(part)[arm.plays->realArm()->jaw]);
+        if (!arm.plays || arm.loops || secondsIn(arm) < lengthOf(arm)) continue;
+        arm.joints = movesOf(arm, lengthOf(arm)).jointsAt(lengthOf(arm));
         arm.played = std::move(arm.plays);
         arm.plays.reset();
     }
 }
 
+void ArmJobs::followTheScreen(AtWork& arm, double jaw) {
+    const auto [jawPart, mayHold, program] = *arm.plays->realArm();
+    const double at = secondsIn(arm), kRounding = 1e-6;
+    if (!arm.onScreen) arm.onScreen = OnScreen{{}, {}, {}, at, at - kSecondsAfterALeap, false};
+    OnScreen& screen = *arm.onScreen;
+    if (at < screen.at || at > screen.at + kLeapSeconds) {
+        screen.isFollowing = false;
+        screen.leaptTo = at;
+    }
+    screen.at = at;
+    const auto hear = [&](const RealArmProgram::Heard& heard) {
+        if (heard.isGone) screen.moves = *arm.plays;
+        else screen.moves.goOnWith(heard.moments);
+        screen.asksForJawAt = heard.asksForJawAt;
+        warnings_.insert(warnings_.end(), heard.warnings.begin(), heard.warnings.end());
+    };
+    if (!screen.isFollowing) {
+        if (at - screen.leaptTo < kSecondsAfterALeap - kRounding) return;
+        std::vector<RealArmProgram::JawAt>& jaws = screen.jaws;
+        while (!jaws.empty() && jaws.back().seconds > screen.leaptTo) jaws.pop_back();
+        for (double next = jaws.empty() ? 0 : jaws.back().seconds + 1 / kGoalsPerSecond; next < at - kRounding; next += 1 / kGoalsPerSecond) {
+            jaws.push_back({next, arm.plays->jointsAt(next)[jawPart]});
+        }
+        screen.moves = {};
+        hear(program->playAgain(jaws));
+        screen.isFollowing = true;
+    }
+    while (screen.asksForJawAt && *screen.asksForJawAt <= at + kRounding) {
+        screen.jaws.push_back({*screen.asksForJawAt, jaw});
+        hear(program->tellJaw(jaw));
+    }
+}
+
+const RecordedMoves& ArmJobs::movesOf(const AtWork& arm, double at) {
+    const bool areKnown = arm.onScreen && !arm.onScreen->moves.isEmpty() && (arm.onScreen->isFollowing || at <= arm.onScreen->moves.seconds());
+    return areKnown ? arm.onScreen->moves : arm.plays ? *arm.plays : *arm.played;
+}
+
+double ArmJobs::lengthOf(const AtWork& arm) {
+    const double rehearsed = (arm.plays ? arm.plays : arm.played)->seconds();
+    if (!arm.onScreen || arm.onScreen->moves.isEmpty()) return rehearsed;
+    const double soFar = arm.onScreen->moves.seconds();
+    const bool hasEnded = arm.onScreen->isFollowing && !arm.onScreen->asksForJawAt;
+    return hasEnded ? soFar : std::max(rehearsed, soFar);
+}
+
 double ArmJobs::secondsIn(const AtWork& arm) const {
     const double since = std::max(seconds_ - recordingsBeginAt_ - arm.skipped, 0.0);
-    return arm.loops ? std::fmod(since, arm.plays->seconds() + arm.backToStartSeconds) : since;
+    return arm.loops ? std::fmod(since, lengthOf(arm) + arm.backToStartSeconds) : since;
 }
 
 std::optional<ArmJobs::Position> ArmJobs::positionOf(int part) const {
     const auto found = atWork_.find(part);
     if (found == atWork_.end()) return std::nullopt;
     const AtWork& arm = found->second;
-    if (arm.plays) return Position{std::min(secondsIn(arm), arm.plays->seconds()), arm.plays->seconds()};
-    if (arm.played) return Position{arm.played->seconds(), arm.played->seconds()};
+    if (arm.plays) return Position{std::min(secondsIn(arm), lengthOf(arm)), lengthOf(arm)};
+    if (arm.played) return Position{lengthOf(arm), lengthOf(arm)};
     return std::nullopt;
 }
 
@@ -215,9 +260,7 @@ void ArmJobs::jumpTo(double seconds) {
     seconds_ = recordingsBeginAt_ + std::max(seconds, 0.0);
     for (auto& [part, arm] : atWork_) {
         arm.skipped = 0;
-        if (arm.played && seconds < arm.played->seconds()) arm.plays = std::exchange(arm.played, nullptr);
-        if (arm.plays && arm.ifItHeldNothing && seconds < arm.ifItHeldNothing->wayHome()->beginsAt) arm.plays = std::exchange(arm.ifItHeldNothing, nullptr);
-        if (arm.plays && arm.plays->wayHome() && seconds >= arm.plays->wayHome()->beginsAt) arm.ifItHeldNothing = arm.plays;
+        if (arm.played && seconds < lengthOf(arm)) arm.plays = std::exchange(arm.played, nullptr);
     }
 }
 
@@ -233,9 +276,10 @@ void ArmJobs::loop(int part, bool loops) {
 std::vector<double> ArmJobs::jointsNow(const AtWork& arm) const {
     if (!arm.plays) return arm.joints;
     if (seconds_ < recordingsBeginAt_) return between(arm.joints, arm.plays->jointsAt(0), seconds_ / recordingsBeginAt_);
-    const double at = secondsIn(arm), end = arm.plays->seconds();
-    if (!arm.loops || at <= end) return arm.plays->jointsAt(at);
-    return between(arm.plays->jointsAt(end), arm.plays->jointsAt(0), (at - end) / arm.backToStartSeconds);
+    const double at = secondsIn(arm), end = lengthOf(arm);
+    const RecordedMoves& moves = movesOf(arm, std::min(at, end));
+    if (!arm.loops || at <= end) return moves.jointsAt(at);
+    return between(moves.jointsAt(end), moves.jointsAt(0), (at - end) / arm.backToStartSeconds);
 }
 
 std::optional<std::vector<double>> ArmJobs::jointsOf(int part) const {

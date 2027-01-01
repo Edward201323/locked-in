@@ -420,6 +420,9 @@ void drawWristCameraChoice(Column& column, MenuState& menu, SceneControls& contr
             menu.openList = OpenList::None;
         });
     }
+    const bool blurs = chosen.lens && (chosen.lens->blur.apertureRadiusMetres > 0 || chosen.lens->blur.shutterSeconds > 0);
+    const bool isInStudio = !controls.renderer.progress();
+    if (blurs && isInStudio) column.note("Its blur shows only in Traced.");
     if (!chosen.note.empty()) column.note(chosen.note);
     if (!cameras.trouble.empty()) column.note(cameras.trouble);
 }

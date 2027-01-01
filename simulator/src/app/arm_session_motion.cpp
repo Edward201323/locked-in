@@ -38,7 +38,7 @@ void ArmSession::stepScreenArm(double frameStart, bool targetGrabbed, Toast& toa
     }
 
     if (!screenArm.pathToRest.empty()) sliders.goal = screenArm.pathToRest.front();
-    const ArmStep step = stepToward(screenArm.arm, sliders.goal, stepSeconds, posePenetration_);
+    const ArmStep step = stepToward(screenArm.arm, sliders.goal, stepSeconds, posePenetration_, {sliders.low, sliders.high});
     if (step.moved) sendPose(screenArm.arm.pose);
     const bool stuck = updateStuck(step, frameStart);
     if (returning) {

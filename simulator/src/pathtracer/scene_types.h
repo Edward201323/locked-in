@@ -88,6 +88,8 @@ struct View {
     float3 right, up;
     int width, height;
     float lensRadiusMetres = 0.0f, focusMetres = 1.0f;
+    float shutterSeconds = 0.0f;
+    uint worldMicroseconds = 0;
     int isBent = 0;
     float2 middleOfLens = vec2(0.5f, 0.5f);
     float cornerRadiusSquared = 1.0f, cornerCosine = 0.0f;

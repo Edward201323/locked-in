@@ -17,7 +17,7 @@ from menu_state import menu_texts, number, numbers
 from menu_steps import PICK_ARM, WAIT_FOR_CAMERA
 from scene_files import ARM_XML, FLOOR_METRES, TABLE_XML, open_and_wait, part_xml, write_scene
 from simulator_run import HERE, chosen_scenarios, free_port, make_folder, run_in_turns, simulate
-from test_arms import ONE, TWO, make_world
+from test_arms import ONE, TWO, make_world, to_radians
 from test_lens import TIP, every_order_of_three
 from test_play_loose import FOLDED_JOINTS, robot_xml
 from test_traced import WAIT_UNTIL_TRACED
@@ -31,9 +31,9 @@ POSE = "pose 0 -36.5 30 43.2 20 0.5"
 
 
 class Camera:
-    def __init__(self, name, model, size, focal, middle, bending, place, example="no"):
+    def __init__(self, name, model, size, focal, middle, bending, place, example="no", blur=""):
         self.name, self.model, self.size, self.focal, self.middle = name, model, size, focal, middle
-        self.bending, self.place, self.example = bending, place, example
+        self.bending, self.place, self.example, self.blur = bending, place, example, blur
 
     def write(self, folder: pathlib.Path) -> None:
         folder.mkdir(exist_ok=True)
@@ -43,11 +43,14 @@ class Camera:
             f'<picture {numbers_of(("width", "height"), self.size)}/>'
             f'<lens model="{self.model}" {numbers_of(("fx", "fy", "cx", "cy"), (*self.focal, *self.middle))} '
             f'{numbers_of(("k1", "k2", "k3", "k4"), self.bending)}/>'
-            f'<place {numbers_of(self.place, self.place.values())}/></wrist_camera>\n'
+            f'{self.blur}<place {numbers_of(self.place, self.place.values())}/></wrist_camera>\n'
         )
 
     def at(self, place: dict):
-        return Camera(self.name, self.model, self.size, self.focal, self.middle, self.bending, place, self.example)
+        return Camera(self.name, self.model, self.size, self.focal, self.middle, self.bending, place, self.example, self.blur)
+
+    def blurred(self, name: str, blur: str):
+        return Camera(name, self.model, self.size, self.focal, self.middle, self.bending, self.place, self.example, blur)
 
     def matrix(self) -> np.ndarray:
         return np.array([[self.focal[0], 0, self.middle[0]], [0, self.focal[1], self.middle[1]], [0, 0, 1.0]])
@@ -82,7 +85,7 @@ def read_example() -> Camera:
     return Camera(
         root.get("name"), lens["model"], (int(picture["width"]), int(picture["height"])), values(("fx", "fy")),
         values(("cx", "cy")), values(("k1", "k2", "k3", "k4")), {name: float(value) for name, value in place.items()},
-        root.get("example"),
+        root.get("example"), "".join(xml.etree.ElementTree.tostring(root.find(name), "unicode").strip() for name in ("aperture", "shutter")),
     )
 
 
@@ -498,7 +501,7 @@ def files_and_what_is_said(check, root, port):
     EXAMPLE.write(folder / "cameras")
     shipped = simulate(folder, port, [
         "key 5", "wait 0.2", "click-on View", "wait 0.2", "state at_start", *pick_camera(EXAMPLE.name), "state picked",
-        *pick_camera(PLAIN), "state back", "quit",
+        *pick_camera(PLAIN), "state back", *pick_camera(EXAMPLE.name), "click-on Style: Traced", "wait 0.3", "state traced", "quit",
     ], ["--style", "studio"])
     check.ran_clean(shipped)
     at_start, picked, back = (shipped[name] for name in ("at_start", "picked", "back"))
@@ -509,6 +512,8 @@ def files_and_what_is_said(check, root, port):
     check("... with what is published, worked out and guessed", all(
         word in words_on_screen(picked) for word in ("Published", "Worked out", "Guessed")
     ), words_on_screen(picked))
+    check("... and that Studio leaves its blur out", "blur shows only in Traced" in words_on_screen(picked)
+          and "blur shows only in Traced" not in words_on_screen(back) + words_on_screen(shipped["traced"]), words_on_screen(picked))
     check("... and in the view itself", "example camera" in picked["texts"] and "example camera" not in back["texts"])
     check.equal("the plain view comes back", numbers(back, "picture"), [0, 0, *view])
 
@@ -524,6 +529,14 @@ def files_and_what_is_said(check, root, port):
         "a note with a name": good.replace("<note>", '<note by="me">'),
         "two lenses": good.replace("<place ", '<lens model="pinhole" fx="999" fy="999" cx="900" cy="500"/><place '),
         "a picture of no size": re.sub(r'width="[^"]+"', 'width="0"', good), "cut off": good[:200],
+        "an aperture without its focal length": re.sub(r' focal_length_mm="[^"]+"', "", good),
+        "an aperture of no size": re.sub(r'f_number="[^"]+"', 'f_number="0"', good),
+        "sharp behind the lens": re.sub(r'sharp_at_metres="[^"]+"', 'sharp_at_metres="-1"', good),
+        "sharp beyond all numbers": re.sub(r'sharp_at_metres="[^"]+"', 'sharp_at_metres="1e100"', good),
+        "a shutter open for no time to speak of": re.sub(r'open_seconds="[^"]+"', 'open_seconds="1e-60"', good),
+        "a shutter that never opens": re.sub(r'open_seconds="[^"]+"', 'open_seconds="0"', good),
+        "a shutter in milliseconds": re.sub(r'open_seconds="[^"]+"', 'open_seconds="16.7"', good),
+        "two shutters": good.replace("<shutter ", '<shutter open_seconds="0.01"/><shutter '),
         "another model": good.replace('"fisheye"', '"mirror"'), "a lens that folds back": good.replace('k1="-0.132518"', 'k1="-0.9"'),
     }
     for n, (what, text) in enumerate(broken.items()):
@@ -542,10 +555,123 @@ def files_and_what_is_said(check, root, port):
     check("a name that no file has is an error that lists the names", unknown.code == 1 and EXAMPLE.name in unknown.err, unknown.err)
 
 
+def in_linear_light(picture: np.ndarray) -> np.ndarray: return (picture.astype(float) / 255) ** 2.2
+
+
+def through_an_opening(picture: np.ndarray, pixels_across: float) -> np.ndarray:
+    fine, reach = 8, math.ceil(pixels_across / 2) + 1
+    down, across = np.mgrid[-reach:reach + 1:1 / fine, -reach:reach + 1:1 / fine] + 0.5 / fine - 0.5
+    disc = (np.hypot(down, across) < pixels_across / 2).astype(float)
+    kernel = disc.reshape(2 * reach + 1, fine, 2 * reach + 1, fine).sum((1, 3))
+    return 255 * cv2.filter2D(in_linear_light(picture), -1, kernel / kernel.sum()) ** (1 / 2.2)
+
+
+def a_ball_out_of_focus_is_as_wide_as_the_file_says(check, root, port):
+    metres_across, sharp_at = 0.0028 / 2.3, 0.05
+    sharp = Camera("Sharp", "pinhole", (1920, 1080), (1200.0, 1200.0), (959.5, 539.5), (0.0, 0.0, 0.0, 0.0), CLEAR_OF_THE_ARM)
+    soft = sharp.blurred("Soft", f'<aperture f_number="2.3" focal_length_mm="2.8" sharp_at_metres="{sharp_at}"/>')
+    folder, before, _ = world_with_points(root, "soft", port, sharp)
+    soft.write(folder / "cameras")
+    check.ran_clean(before)
+    scene = [*open_and_wait("points"), "untick Physics", POSE, "key 5", "click-on View", "wait 0.3"]
+    pictures = {}
+    for what, environment in (("finished", {}), ("quick", dict(SO101_FAIL_METAL="r1+"))):
+        wait = [WAIT_UNTIL_TRACED] if what == "finished" else ["wait 2"]
+        own = make_folder(root, f"soft-{what}", {})
+        run = simulate(folder, port, [
+            *scene, *wait, "state sharp", *SAVE_PICTURE, *pick_camera(soft.name), *wait, "state soft", *SAVE_PICTURE, "quit",
+        ], ["--style", "traced", "--size", 1800, 1000, "--trace-samples", 256, "--screenshots", own / "shots", *start_with(sharp, folder)],
+            environment=environment)
+        check.ran_clean(run)
+        check.equal(f"{what}: that is the kind of picture", run["soft"]["traced"], "done" if what == "finished" else "refining")
+        pictures[what] = [cv2.imread(str(path)) for path in saved_pictures(own)]
+    for what, (clear, blurred) in pictures.items():
+        height, width = clear.shape[:2]
+        formula = sharp.focal[0] * width / sharp.size[0] * metres_across * abs(1 / METRES_AWAY - 1 / sharp_at)
+        around = int(0.012 / METRES_AWAY * sharp.focal[0] * width / sharp.size[0])
+        middle = slice(height // 2 - around, height // 2 + around), slice(width // 2 - around, width // 2 + around)
+        off = {}
+        for times in (0, 0.5, 0.75, 1, 1.33, 2):
+            wanted = through_an_opening(clear, times * formula) if times else clear.astype(float)
+            off[times] = float(np.sqrt(((wanted - blurred)[middle] ** 2).mean()))
+        check.equal(f"{what}: of all openings the file's own fits best", min(off, key=off.get), 1)
+        check(f"{what}: ... and fits well", off[1] < 0.5 * off[0], off)
+
+
+HAND_OVER_TABLE = -30, 20, 80, 0, 0.5
+SWING_SECONDS = 1.5
+
+
+def swings(seconds: int) -> list:
+    way = [(1, [-35, *HAND_OVER_TABLE])]
+    return [*way, *[(SWING_SECONDS, [35 if n % 2 == 0 else -35, *HAND_OVER_TABLE]) for n in range(round(seconds / SWING_SECONDS))]]
+
+
+def at_even_speed(way: list) -> list:
+    samples, began = [(1000.0, to_radians(way[0][1]))], 1000.0
+    for (_, before), (seconds, to) in zip(way, way[1:]):
+        before, goal = to_radians(before), to_radians(to)
+        samples += [
+            (began + k / 120, [a + k / (seconds * 120) * (b - a) for a, b in zip(before, goal)]) for k in range(1, round(seconds * 120) + 1)
+        ]
+        began += seconds
+    return samples
+
+
+def how_sharp(picture: pathlib.Path) -> float:
+    grey = cv2.GaussianBlur(cv2.imread(str(picture), cv2.IMREAD_GRAYSCALE).astype(float), (0, 0), 1.5)
+    above_the_fingers = grey[:grey.shape[0] // 3]
+    return float(np.abs(np.diff(above_the_fingers, axis=1)).mean())
+
+
+def only_what_moves_smears_in_any_order(check, root, port):
+    cubes = [
+        part_xml(f"cube{metres}-{n}", "box", (0.012, 0.012, 0.012), (metres * math.cos(turn), metres * math.sin(turn), 0.03), anchored=True)
+        for metres in (0.2, 0.24, 0.28, 0.32) for n, turn in enumerate(np.radians(np.arange(-70, 71, 7)))
+    ]
+    folder = make_world(root, "swings", {ONE: ("recording", "swings")}, {"swings": at_even_speed(swings(60))}, things=cubes)
+    still = Camera("Quick shutter", "pinhole", (1280, 720), (800.0, 800.0), (639.5, 359.5), (0.0, 0.0, 0.0, 0.0), EXAMPLE.place)
+    slow = still.blurred("Slow shutter", '<shutter open_seconds="0.15"/>')
+    for camera in (still, slow): camera.write(folder / "cameras")
+    actions = ["play or pause", "next camera", "wrist or home"]
+    order = every_order_of_three(len(actions), random.Random(ORDERS))
+    steps = [*open_and_wait("arms"), "untick Physics", "click-on View", "key 5", "wait 1"]
+    plays, slow_shutter, wrist, taken = False, False, True, []
+    for action in (actions[n] for n in order):
+        if action == "play or pause":
+            plays = not plays
+            steps.append("key space")
+        elif action == "next camera":
+            slow_shutter = not slow_shutter
+            steps += pick_camera(slow.name if slow_shutter else still.name)
+        else:
+            wrist = not wrist
+            steps += [f"key {5 if wrist else 1}", WAIT_FOR_CAMERA]
+        taken.append((plays, slow_shutter, wrist))
+        steps += ["wait 0.4", f"state {len(taken)}", "key p", "wait 0.3"]
+    run = simulate(folder, port, [*steps, "quit"], ["--style", "traced", "--size", 1000, 640, *start_with(still, folder)], timeout=300)
+    check.ran_clean(run)
+    sharpness = [how_sharp(path) for path in saved_pictures(folder)]
+    check.equal("there is a picture for each action", len(sharpness), len(taken))
+
+    def turns_round(at: int) -> bool:
+        from_state_to_picture = 0.25
+        return not 0.03 < (number(run[str(at)], "jobs_at") + from_state_to_picture) % SWING_SECONDS < SWING_SECONDS - 0.15
+
+    seen = {(kind, smears): [] for kind in ("wrist", "home") for smears in (True, False)}
+    for n, (sharp, (plays, slow_shutter, wrist)) in enumerate(zip(sharpness, taken), 1):
+        if not (plays and turns_round(n)): seen["wrist" if wrist else "home", plays and slow_shutter].append(sharp)
+    smeared, clear = seen["wrist", True], seen["wrist", False]
+    check("all kinds were seen", min(map(len, seen.values())) > 1, seen)
+    check("with a slow shutter all smears while the arm moves, and only then", max(smeared) < 0.7 * min(clear), (smeared, clear))
+    check("the view from home stays as sharp", min(seen["home", True]) > 0.95 * min(seen["home", False]), seen)
+
+
 SCENARIOS = [
     in_any_order, points_of_the_example, points_of_a_lens_off_centre, points_of_a_barrel, points_before_the_picture_is_finished,
     points_from_an_arm_that_stands_loose, the_ball_of_the_gripper, two_arms_leave_no_trail, films_show_no_mix_of_two_arms,
     files_and_what_is_said, pictures_taken_before_the_lens_is_ready, other_views_go_on_without_the_lens,
+    a_ball_out_of_focus_is_as_wide_as_the_file_says, only_what_moves_smears_in_any_order,
 ]
 
 

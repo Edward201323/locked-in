@@ -27,6 +27,7 @@ struct SceneRobot {
     LedArm arm;
     std::optional<ArmLead> leadAsPlaced;
     MadeBy madeBy = MadeBy::Unknown;
+    std::vector<double> toldBefore;
 };
 struct SceneMovingPiece {
     int base = -1, body = -1, hinge = -1;
@@ -50,6 +51,7 @@ struct Grabbing {
 };
 
 Part standingAt(const physics::Pose& place, const Part& part, double floorZ);
+std::string whyNotRightHere(const GrabPlace& place);
 
 class ScenePhysics {
 public:
@@ -63,6 +65,7 @@ public:
     bool playsArmsOnly() const { return !isOn() && !isWaiting() && jobs.areOn(); }
     bool isGoing() const { return isPlaying() || (playsArmsOnly() && !armsArePaused_ && jobs.playSomething()); }
     void goOnWithArmsOnly() { armsArePaused_ = false; }
+    double worldSeconds() const { return worldSeconds_; }
     double seconds() const { return replay_ ? replay_->seconds : run_ ? run_->seconds : 0; }
     const PartPlaces& moved() const { return moved_; }
     const OpenedPlaces& opened() const { return opened_; }
@@ -86,7 +89,8 @@ public:
     std::string letGo(int robot);
     std::optional<GrabPlace> lookAtPlace(int robot, const PlaceWish& wish, bool isQuick) const;
     std::function<GrabPlace()> checkOfPlace(int robot, const PlaceWish& wish, Grab::SelfDepth selfDepth) const;
-    void putAt(int robot, const GrabPlace& place);
+    std::function<GrabPlace()> checkRightBelow(int robot, Grab::SelfDepth selfDepth) const;
+    void putAt(int robot, const GrabPlace& place, Grab::Doing onTheWay = Grab::Doing::Carrying);
     std::optional<physics::Pose> thingInGripper(int robot) const;
     std::optional<int> partOfBody(int body) const;
     void stopGrabbing(int robot);
@@ -112,6 +116,9 @@ public:
     void followClock(double now);
 
 private:
+    using Look = std::function<GrabPlace(const Grab&, const GrabScene&, const std::vector<double>& joints)>;
+    std::function<GrabPlace()> checkWith(int robot, Grab::SelfDepth selfDepth, Look look) const;
+
     struct Run {
         physics::Playback playback;
         std::map<int, int> bodyOfPart;
@@ -155,6 +162,7 @@ private:
     const LedArm* follower() const;
 
     double clock_ = 0;
+    double worldSeconds_ = 0;
     bool armsArePaused_ = false;
     PieceWork pieceWork_;
     WaitingFor waitingFor_ = WaitingFor::Nothing;

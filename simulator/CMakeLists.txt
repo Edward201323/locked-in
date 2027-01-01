@@ -55,7 +55,7 @@ endforeach()
 file(GLOB PATHTRACER_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/*.mm")
 set(SHADER_SOURCE "")
 foreach(name metal_compat.h random.h scene_types.h reflection.h lamps.h paper.h photo_room.h patterns.h surfaces.h plastic.h path.h camera_ray.h
-    film_curve.h shader_types.h trace.metal denoise.metal sample_plan.metal develop.metal preview.metal)
+    film_curve.h shader_types.h trace.metal denoise.metal sample_plan.metal develop.metal preview.metal blur.metal)
   set(path "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/${name}")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
   file(READ "${path}" text)
@@ -351,6 +351,7 @@ add_executable(pathtracer_tests
   tests/job_tests.cpp
   tests/lens_tests.cpp
   tests/camera_lens_tests.cpp
+  tests/wrist_blur_tests.cpp
   tests/photo_room_tests.cpp
   src/mesh_list.cpp
   src/normals.cpp

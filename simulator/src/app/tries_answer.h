@@ -14,6 +14,7 @@ struct TriesAnswer {
     std::vector<Outcome> outcomes;
     std::string whyNot;
     bool isInOwnWorld = false;
+    double besideMetres = 0;
 
     int count(Outcome::Is is) const;
     std::string failedMostOften() const;

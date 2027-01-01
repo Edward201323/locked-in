@@ -2,15 +2,21 @@
 import argparse
 import contextlib
 import dataclasses
+import functools
 import io
+import itertools
 import json
+import signal
 import sys
+from collections.abc import Callable
 
 import play_on_arm
 from stream_angles import CALIBRATION_FILE, JOINTS, REFERENCE_CALIBRATION, format_sample, was_calibrated
 
 WHAT_TALKS_TO_MOTORS = ("lerobot", "serial", "scservo_sdk")
 ANSWERS = {"Operating_Mode": play_on_arm.POSITION_MODE, "Present_Voltage": 50, "Torque_Enable": 1}
+AGAIN = "again"
+TheWayHome = play_on_arm.WayHome
 
 
 class ClockThatNeverWaits:
@@ -32,28 +38,48 @@ class NoNetwork:
         raise OSError("A rehearsal sends nothing.")
 
 
+class NoSignals:
+    SIGINT = signal.SIGINT
+
+    def signal(self, number, handler) -> None:
+        pass
+
+    def getsignal(self, number) -> None:
+        pass
+
+
+def obedient_jaw(now: float, goal: int) -> int:
+    return goal
+
+
+class JawOnAThing:
+    def __init__(self, width: int, can_take_it_until: float) -> None:
+        self.width, self.can_take_it_until = width, can_take_it_until
+        self.is_around_it = False
+
+    def __call__(self, now: float, goal: int) -> int:
+        if goal > self.width:
+            self.is_around_it = now < self.can_take_it_until
+        return max(goal, self.width) if self.is_around_it else goal
+
+
 class ArmThatObeysAtOnce:
-    def __init__(self, clock: ClockThatNeverWaits, start: list[int]) -> None:
-        self.clock = clock
-        self.held_open_at = 0
-        self.position = dict(zip(JOINTS, start))
-        self.told = [(-1 / play_on_arm.CONTROL_HZ, start)]
+    def __init__(self, clock: ClockThatNeverWaits, start: list[int], jaw_at: Callable[[float, int], int], tell: Callable[[float, list[int]], None]) -> None:
+        self.clock, self.jaw_at, self.tell = clock, jaw_at, tell
+        self.goal = dict(zip(JOINTS, start))
+        tell(-1 / play_on_arm.CONTROL_HZ, start)
 
     def sync_read(self, register: str, **_) -> dict[str, int]:
-        return dict(self.position) if register == "Present_Position" else dict.fromkeys(JOINTS, ANSWERS[register])
+        if register != "Present_Position":
+            return dict.fromkeys(JOINTS, ANSWERS[register])
+        return {**self.goal, "gripper": self.jaw_at(self.clock.now, self.goal["gripper"])}
 
     def write(self, register: str, joint: str, value: int, **_) -> None:
-        self.position[joint] = value
+        self.goal[joint] = value
 
     def sync_write(self, register: str, values: dict[str, int], **_) -> None:
-        if values["gripper"] > self.held_open_at:
-            self.held_open_at = 0
-        self.position = {**values, "gripper": max(values["gripper"], self.held_open_at)}
-        self.told.append((self.clock.now, [values[joint] for joint in JOINTS]))
-
-    def hold(self, jaw: int) -> None:
-        self.held_open_at = jaw
-        self.position["gripper"] = max(self.position["gripper"], jaw)
+        self.goal = dict(values)
+        self.tell(self.clock.now, [values[joint] for joint in JOINTS])
 
     def enable_torque(self, **_) -> None:
         pass
@@ -86,18 +112,14 @@ class DoesNotPlay(Exception):
     pass
 
 
-@dataclasses.dataclass
-class Rehearsed:
-    moves: list[tuple[float, list[float]]]
-    way_home_begins: float
-    jaw_then: int
-    puts_something_back: bool
+class StartsAgain(BaseException):
+    pass
 
 
-def play_without_the_real_arm(recording: str, arm: ArmThatObeysAtOnce, calibration: dict, **instead) -> None:
+def play_without_the_real_arm(recording: str, arm: ArmThatObeysAtOnce, calibration: dict, errors=None, **instead) -> None:
     # Without this, a later change in how play_on_arm.py opens the motors could let a rehearsal move the real arm.
     sys.modules.update(dict.fromkeys(WHAT_TALKS_TO_MOTORS))
-    play_on_arm.time, play_on_arm.socket = arm.clock, NoNetwork()
+    play_on_arm.time, play_on_arm.socket, play_on_arm.signal = arm.clock, NoNetwork(), NoSignals()
     play_on_arm.input = lambda prompt="": ""
     play_on_arm.open_bus = lambda port, handshake: (arm, calibration)
     sys.argv = ["play_on_arm.py", recording, "--from-anywhere", "--port", "none"]
@@ -105,7 +127,7 @@ def play_without_the_real_arm(recording: str, arm: ArmThatObeysAtOnce, calibrati
     said = io.StringIO()
     vars(play_on_arm).update(instead)
     try:
-        with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+        with contextlib.redirect_stdout(said), contextlib.redirect_stderr(errors or said):
             failed = play_on_arm.main()
     finally:
         vars(play_on_arm).update(the_real_ones)
@@ -113,29 +135,97 @@ def play_without_the_real_arm(recording: str, arm: ArmThatObeysAtOnce, calibrati
         raise DoesNotPlay(said.getvalue())
 
 
-def rehearse(recording: str, pose: list[float], calibration: dict, jaw_on_the_way_home: int = 0) -> Rehearsed:
-    clock = ClockThatNeverWaits()
-    arm = ArmThatObeysAtOnce(clock, ticks_within_its_ends(pose, calibration))
-    begun = []
+@dataclasses.dataclass
+class Rehearsal:
+    recording: str
+    pose: list[float]
+    calibration: dict
+    way_home_begins: float = 0
+    jaw_then: int = 0
 
-    class WayHome(play_on_arm.WayHome):
-        def go(self) -> None:
-            begun.append((self, arm.told[-1][0], arm.position["gripper"]))
-            arm.hold(jaw_on_the_way_home)
-            super().go()
+    def jaw_ticks(self, jaw: float) -> int:
+        return ticks_within_its_ends([*self.pose[:-1], jaw], self.calibration)[play_on_arm.JAW]
 
-    play_without_the_real_arm(recording, arm, calibration, WayHome=WayHome)
-    way_home, began_at, jaw_then = begun[-1]
-    moves = [(seconds, play_on_arm.to_angles(ticks, calibration)) for seconds, ticks in arm.told]
-    return Rehearsed(moves, began_at, jaw_then, way_home.taken_at is not None)
+    def line(self, number: int, seconds: float, ticks: list[int]) -> str:
+        return format_sample(number, seconds, play_on_arm.to_angles(ticks, self.calibration))
+
+    def note_the_way_home(self, arm: ArmThatObeysAtOnce, *args, **options) -> TheWayHome:
+        self.way_home_begins, self.jaw_then = arm.clock.now, arm.goal["gripper"]
+        return TheWayHome(*args, **options)
+
+    def play(self, jaw_at: Callable[[float, int], int], tell: Callable[[float, list[int]], None], errors) -> None:
+        arm = ArmThatObeysAtOnce(ClockThatNeverWaits(), ticks_within_its_ends(self.pose, self.calibration), jaw_at, tell)
+        play_without_the_real_arm(self.recording, arm, self.calibration, errors, WayHome=functools.partial(self.note_the_way_home, arm))
+
+    def moves(self, jaw_at: Callable[[float, int], int] = obedient_jaw) -> list[tuple[float, list[int]]]:
+        moves = []
+        self.play(jaw_at, lambda seconds, ticks: moves.append((seconds, ticks)), None)
+        return moves
+
+    def may_hold_something(self, moves: list[tuple[float, list[int]]]) -> bool:
+        a_little_wider = JawOnAThing(self.jaw_then + 2 * play_on_arm.JAW_MOVED_TICKS, self.way_home_begins)
+        try:
+            return self.moves(a_little_wider) != moves
+        except DoesNotPlay:
+            return True
 
 
-def way_if_it_holds(recording: str, pose: list[float], calibration: dict, jaw: int) -> Rehearsed | None:
-    try:
-        way = rehearse(recording, pose, calibration, jaw)
-    except DoesNotPlay:
-        return None
-    return way if way.puts_something_back else None
+class TellsTheScreen(io.TextIOBase):
+    def __init__(self, screen) -> None:
+        self.screen, self.begun = screen, ""
+
+    def write(self, text: str) -> int:
+        *lines, self.begun = (self.begun + text).split("\n")
+        for line in filter(None, lines):
+            print(f"# says {line}", file=self.screen)
+        return len(text)
+
+
+class JawOnScreen:
+    def __init__(self, rehearsal: Rehearsal, known: list[tuple[float, int]], screen) -> None:
+        self.rehearsal, self.known, self.screen = rehearsal, iter(known), screen
+        self.seconds, self.jaw = -1.0, 0
+
+    def __call__(self, now: float, goal: int) -> int:
+        while self.seconds < now - 1e-4:
+            self.seconds, self.jaw = next(self.known, None) or (now, self.ask(now))
+        return self.jaw
+
+    def ask(self, now: float) -> int:
+        print(f"# asks {now:.6f}", file=self.screen, flush=True)
+        answer = heard()
+        if answer == AGAIN:
+            raise StartsAgain
+        return self.rehearsal.jaw_ticks(float(answer))
+
+
+def heard() -> str:
+    line = sys.stdin.readline()
+    if not line:
+        sys.exit()
+    return line.strip()
+
+
+def play_with_the_jaw_on_screen(rehearsal: Rehearsal, told_before: str) -> None:
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    screen = sys.stdout
+    print("# ready", flush=True)
+    is_again = heard() == AGAIN
+    while is_again:
+        with open(told_before) as file:
+            known = [(float(seconds), rehearsal.jaw_ticks(float(jaw))) for seconds, jaw in map(str.split, file)]
+        numbers = itertools.count()
+
+        def tell(seconds: float, ticks: list[int]) -> None:
+            print(rehearsal.line(next(numbers), seconds, ticks), file=screen)
+
+        try:
+            with contextlib.suppress(DoesNotPlay):
+                rehearsal.play(JawOnScreen(rehearsal, known, screen), tell, TellsTheScreen(screen))
+            print("# ends", flush=True)
+            is_again = heard() == AGAIN
+        except StartsAgain:
+            pass
 
 
 def main() -> None:
@@ -144,22 +234,24 @@ def main() -> None:
     )
     parser.add_argument("recording")
     parser.add_argument("pose", nargs=len(JOINTS), type=float, help="where the arm stands before: five angles in radians, then the gripper from 0 to 1")
-    parser.add_argument("--jaw", type=float, help="how far something holds the gripper open when the way home begins, from 0 to 1")
+    parser.add_argument(
+        "--screen",
+        metavar="FILE",
+        help=f'after that, play it once more for each line "{AGAIN}", asking how far the gripper on screen is open; FILE has the answers known before, each with its second',
+    )
     args = parser.parse_args()
-    calibration = calibration_of_the_real_arm()
-    jaw = 0 if args.jaw is None else ticks_within_its_ends([*args.pose[:-1], args.jaw], calibration)[play_on_arm.JAW]
+    rehearsal = Rehearsal(args.recording, args.pose, calibration_of_the_real_arm())
     try:
-        way = rehearse(args.recording, args.pose, calibration)
+        moves = rehearsal.moves()
     except DoesNotPlay as why:
         sys.exit(str(why))
-    if jaw:
-        way = way_if_it_holds(args.recording, args.pose, calibration, jaw) or way
     print("# so101-angles v1")
-    print("\n".join(format_sample(number, seconds, pose) for number, (seconds, pose) in enumerate(way.moves)))
-    print(f"# way_home_begins {way.way_home_begins:.6f}")
-    a_little_wider = way.jaw_then + 2 * play_on_arm.JAW_MOVED_TICKS
-    if not way.puts_something_back and way_if_it_holds(args.recording, args.pose, calibration, a_little_wider):
+    for number, (seconds, ticks) in enumerate(moves):
+        print(rehearsal.line(number, seconds, ticks))
+    if rehearsal.may_hold_something(moves):
         print("# may_hold_something")
+    if args.screen:
+        play_with_the_jaw_on_screen(rehearsal, args.screen)
 
 
 if __name__ == "__main__":

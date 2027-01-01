@@ -8,6 +8,7 @@ from rehearse import (
     ClockThatNeverWaits,
     DoesNotPlay,
     calibration_of_the_real_arm,
+    obedient_jaw,
     play_without_the_real_arm,
     ticks_at,
 )
@@ -20,22 +21,17 @@ class StopsHere(Exception):
 
 class ArmInPhysics(ArmThatObeysAtOnce):
     def __init__(self, clock: ClockThatNeverWaits, calibration: dict) -> None:
-        super().__init__(clock, play_on_arm.rest_pose(calibration))
+        super().__init__(clock, play_on_arm.rest_pose(calibration), obedient_jaw, lambda *_: None)
         self.calibration = calibration
-        self.goal = dict(self.position)
+        self.position = dict(self.goal)
         self.seconds_of_recording = 0.0
         self.goals_to_the_start = self.goals_played = 0
 
     def sync_read(self, register: str, **_) -> dict[str, int]:
-        if register == "Present_Position":
-            self.let_time_pass()
-        return super().sync_read(register)
-
-    def write(self, register: str, joint: str, value: int, **_) -> None:
-        self.goal[joint] = value
-
-    def sync_write(self, register: str, values: dict[str, int], **_) -> None:
-        self.goal = dict(values)
+        if register != "Present_Position":
+            return super().sync_read(register)
+        self.let_time_pass()
+        return dict(self.position)
 
     def let_time_pass(self) -> None:
         goal = play_on_arm.to_angles([self.goal[joint] for joint in JOINTS], self.calibration)

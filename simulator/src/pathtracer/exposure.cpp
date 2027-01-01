@@ -30,6 +30,10 @@ View viewOf(const SceneView& scene, int width, int height) {
     if (!scene.lens) return view;
     const CameraLens& lens = *scene.lens;
     view.isBent = 1;
+    view.lensRadiusMetres = static_cast<float>(lens.blur.apertureRadiusMetres);
+    view.focusMetres = static_cast<float>(lens.blur.sharpAtMetres);
+    view.shutterSeconds = static_cast<float>(lens.blur.shutterSeconds);
+    view.worldMicroseconds = static_cast<uint>(std::llround(scene.worldSeconds * 1e6));
     view.right = normalize(view.right) * static_cast<float>(lens.width / (2 * lens.focalX));
     view.up = normalize(view.up) * static_cast<float>(lens.height / (2 * lens.focalY));
     view.middleOfLens = vec2(static_cast<float>(lens.middleX / lens.width), static_cast<float>(lens.middleY / lens.height));

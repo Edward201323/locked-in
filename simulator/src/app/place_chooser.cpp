@@ -7,7 +7,7 @@
 
 namespace {
 
-const double kRestsSeconds = 0.15;
+const double kRestsSeconds = 0.15, kSeenMetres = 0.005;
 
 Vec3 middleOf(const Mat4& at) { return {at.at(0, 3), at.at(1, 3), at.at(2, 3)}; }
 
@@ -29,6 +29,8 @@ std::string whyNotThere(const GrabPlace& place, const std::string& thing, const 
             return "That is out of reach for " + arm + ".";
         case Why::NoRoomForGripper:
             return arm + " has no room there" + (other.empty() ? "." : ": " + other + " is in the way.");
+        case Why::NothingCarriesIt:
+            return thing + " would not stay there.";
         case Why::NoWay:
             return arm + " finds no way there: something is in the way.";
         case Why::NotThatTurn:
@@ -65,7 +67,7 @@ void PlaceChooser::turn() {
     if (choosing_->place && !choosing_->turnsToMake) choosing_->turnsFrom = choosing_->seen.heading();
     ++choosing_->turnsToMake;
     choosing_->lookedAt.reset();
-    choosing_->isClicked = false;
+    choosing_->isClicked = choosing_->isRightHere = false;
 }
 
 bool PlaceChooser::pointAt(const std::optional<Vec3>& inRoom) {
@@ -112,13 +114,19 @@ void PlaceChooser::show(const SceneLayout& layout, const GrabPlace& seen, bool i
     const Part* const thing = layout.find(choosing_->thing);
     if (!thing) return choosing_->place.reset();
     const std::string why = whyNotThere(seen, thing->name, nameOf(layout, choosing_->arm), nameOf(layout, physics_.partOfBody(seen.body)));
+    if (isChecked) {
+        const auto isAsShown = [&](Vec3 at) { return length(seen.thing.position - at) < kSeenMetres; };
+        if (!isAsShown(choosing_->seen.thing.position) && !(choosing_->shownAt && isAsShown(*choosing_->shownAt))) choosing_->isClicked = false;
+        choosing_->shownAt = seen.thing.position;
+    }
     choosing_->seen = seen;
-    choosing_->place = ChosenPlace{standingAt(seen.thing, *thing, layout.floorZ), why.empty(), isChecked, why};
+    choosing_->place = ChosenPlace{standingAt(seen.thing, *thing, layout.floorZ), why.empty(), isChecked, why, seen.besideMetres};
 }
 
 void PlaceChooser::look(const SceneLayout& layout) {
     ++looks_;
     choosing_->place.reset();
+    if (pointsElsewhere()) choosing_->shownAt.reset();
     choosing_->lookedAt = choosing_->pointedAt;
     choosing_->allAround = surroundings();
     if (choosing_->turnsToMake) {
@@ -132,9 +140,7 @@ std::optional<GrabPlace> PlaceChooser::lookQuickly() const {
     return physics_.lookAtPlace(choosing_->arm, {*choosing_->pointedAt, choosing_->heading}, true);
 }
 
-void PlaceChooser::startCheck(const ArmCollision& collision) {
-    if (check_.valid()) return;
-    std::function<GrabPlace()> check = physics_.checkOfPlace(choosing_->arm, {*choosing_->pointedAt, choosing_->heading}, collision.selfPenetrationAsItIsNow());
+void PlaceChooser::startCheck(std::function<GrabPlace()> check) {
     if (!check) return;
     lookChecked_ = looks_;
     check_ = std::async(std::launch::async, std::move(check));
@@ -143,7 +149,9 @@ void PlaceChooser::startCheck(const ArmCollision& collision) {
 void PlaceChooser::readCheck(const SceneLayout& layout) {
     if (!check_.valid() || check_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
     const GrabPlace seen = check_.get();
-    if (!choosing_ || !choosing_->place || lookChecked_ != looks_) return;
+    if (!choosing_ || lookChecked_ != looks_) return;
+    if (choosing_->isRightHere) choosing_->rightHere = seen;
+    if (choosing_->isRightHere || !choosing_->place) return;
     if (!hasSomethingMoved() || choosing_->isCheckedAgain) return show(layout, seen, true);
     if (!choosing_->isClicked) return;
     look(layout);
@@ -157,6 +165,25 @@ bool PlaceChooser::goThereIfChecked() {
     physics_.putAt(choosing_->arm, choosing_->seen);
     choosing_.reset();
     return true;
+}
+
+void PlaceChooser::takeRightHere() {
+    if (!choosing_ || choosing_->isRightHere) return;
+    ++looks_;
+    choosing_->isClicked = false;
+    choosing_->isRightHere = true;
+    choosing_->rightHere.reset();
+}
+
+PlaceChooser::Ended PlaceChooser::putRightHere(const ArmCollision& collision) {
+    if (!choosing_->rightHere) {
+        if (!check_.valid()) startCheck(physics_.checkRightBelow(choosing_->arm, collision.selfPenetrationAsItIsNow()));
+        return Ended::No;
+    }
+    whyNotRightHere_ = ::whyNotRightHere(*choosing_->rightHere);
+    if (whyNotRightHere_.empty()) physics_.putAt(choosing_->arm, *choosing_->rightHere, Grab::Doing::TurningDown);
+    choosing_.reset();
+    return whyNotRightHere_.empty() ? Ended::Goes : Ended::CantHere;
 }
 
 PlaceChooser::Ended PlaceChooser::follow(const SceneLayout& layout, const ArmCollision& collision, double now) {
@@ -174,6 +201,8 @@ PlaceChooser::Ended PlaceChooser::follow(const SceneLayout& layout, const ArmCol
     const physics::Quat turned = physics::inverseOf(choosing_->inHand.turn) * inHand->turn;
     if (length(inHand->position - choosing_->inHand.position) > kSlippedMetres || std::fabs(turned.w) < kSlippedShare) return endedBy(Ended::Slipped);
     if (wasMovedInRoom()) return endedBy(Ended::Moved);
+    if (!physics_.isPlaying() && std::exchange(choosing_->isRightHere, false)) ++looks_;
+    if (choosing_->isRightHere) return putRightHere(collision);
     if (!choosing_->pointedAt) {
         choosing_->place.reset();
         choosing_->lookedAt.reset();
@@ -185,14 +214,15 @@ PlaceChooser::Ended PlaceChooser::follow(const SceneLayout& layout, const ArmCol
     if (pointsElsewhere() || (!choosing_->isClicked && hasSomethingMoved())) {
         look(layout);
         choosing_->restsSince = now;
-    } else if (isUnchecked && (choosing_->isClicked || now - choosing_->restsSince > kRestsSeconds)) {
-        startCheck(collision);
+    } else if (isUnchecked && !check_.valid() && (choosing_->isClicked || now - choosing_->restsSince > kRestsSeconds)) {
+        startCheck(physics_.checkOfPlace(choosing_->arm, {*choosing_->pointedAt, choosing_->heading}, collision.selfPenetrationAsItIsNow()));
     }
     return Ended::No;
 }
 
 void PlaceChooser::takeThere(const SceneLayout& layout) {
     if (!choosing_) return;
+    if (std::exchange(choosing_->isRightHere, false)) ++looks_;
     choosing_->isClicked = choosing_->isCheckedAgain = false;
     if (!choosing_->mouseAt) return;
     choosing_->pointedAt = choosing_->mouseAt;

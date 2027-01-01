@@ -180,6 +180,9 @@ void testWords() {
     CHECK(whyItFails(answerWith(TriedMove::Kind::Grab, {{100, good}})).empty());
     const std::string put = inWords(answerWith(TriedMove::Kind::PutDown, {{50, good}, {30, {Is::Elsewhere, "x"}}, {13, {Is::Dropped, "y"}}, {7, missed}}));
     CHECK_MSG(contains(put, "when you pressed T in 40 to 60 of 100") && contains(put, "elsewhere in 30") && contains(put, "dropped in 13") && contains(put, "never lifted in 7"), put);
+    TriesAnswer aside = answerWith(TriedMove::Kind::PutDown, {{100, good}});
+    aside.besideMetres = 0.032;
+    CHECK_MSG(contains(inWords(aside), "Stood 3 cm beside where you pointed"), inWords(aside));
 
     // The chance that luck alone does it is 2 / 2^n when all n worlds that changed changed the same way.
     const auto compared = [&](int better, int worse) {
@@ -346,6 +349,13 @@ void testPuttingDown() {
     TriedMove onTop = move;
     onTop.wanted.position.z -= 0.01;
     CHECK(outcomeOf(onTop, right, right).is == Is::Elsewhere && outcomeOf(onTop, right, right).how == "block ended higher than it should");
+
+    Part ball = block(kBlock + 1, "ball", x, y);
+    ball.shape = PartShape::Ball;
+    GrabToTry ontoABall = grabOf(with({block(kBlock, "block", 0.18, 0.02), ball}), kBlock);
+    ontoABall.place = PlaceWish{{x, y, 0.06 + grab.start.floorZ}, std::nullopt};
+    const TriesAnswer beside = answerOf(planOf(ontoABall));
+    CHECK_MSG(beside.besideMetres > 0.02 && contains(inWords(beside), std::to_string(std::lround(beside.besideMetres * 100)) + " cm beside"), beside.whyNot + number(beside.besideMetres));
 }
 
 std::shared_ptr<RecordedWorld> ended(const SceneLayout& layout, const std::vector<physics::Pose>& places) {

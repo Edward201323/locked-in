@@ -72,6 +72,10 @@ void beginJobs(const MenuState& menu, SceneControls& controls, const RecordingLi
     controls.editor.notice = {"The recording of " + without[0] + more + " is not there, so it holds still.", true};
 }
 
+void sayWhatTheRealArmMeets(SceneControls& controls) {
+    for (const std::string& warning : controls.physics.jobs.takeWarnings()) controls.editor.notice = {"The real arm would do this too. Its program says: " + warning, true};
+}
+
 void pressPlay(MenuState& menu, ArmSession& session, const RecordingList& recordings, SceneControls& controls) {
     ScenePhysics& physics = controls.physics;
     SceneEditor& editor = controls.editor;
