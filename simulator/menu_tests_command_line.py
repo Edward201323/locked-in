@@ -10,7 +10,6 @@ from simulator_run import (
     ELBOW, LIFT, REST_POSE, SIMULATOR, STREAMER, STUDIO_STYLE, make_folder, rest_of_pretend_servos, simulate, streaming,
     wave_samples, write_recording,
 )
-import tap_table
 
 
 def played_from_command_line(check, root, port):
@@ -305,6 +304,8 @@ def command_line(check, root, port):
 
 
 def tools(check, root, port):
+    import tap_table
+
     folder = make_folder(root, "tools", {"wave": wave_samples(4)})
     demo = STREAMER / "recordings" / "demo.txt"
     if demo.exists():
