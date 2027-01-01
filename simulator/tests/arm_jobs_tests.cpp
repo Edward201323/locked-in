@@ -310,58 +310,111 @@ void testAsRealArm(const Recordings& recordings) {
     CHECK((without == std::vector<std::string>{layout.find(kFollowerId)->name, layout.find(kThirdId)->name}));
     CHECK(!refused.isPlaying(kFollowerId) && refused.isPlaying(kSecondId));
 
-    test("arm jobs: as the real arm, an arm goes home one way if its jaw is held open when the way home begins, and another if not");
+    test("arm jobs: as the real arm, an arm goes where the real program sends it for the jaw on screen, also after a jump");
     const int jaw = arm.jointMaps[kGripper].modelJoint;
-    std::vector<double> holding = folded();
-    holding[jaw] = folded()[jaw] + 2 * 2 * M_PI / 4096;
-    std::vector<double> heldAt;
-    const auto putsItBack = [&](double angle) {
-        heldAt.push_back(angle);
-        return RecordedMoves::of({{0, folded()}, {1, folded()}, {4, aside}});
+    const auto jawOf = [&](double open) {
+        std::vector<double> joints = folded();
+        joints[jaw] += open;
+        return joints;
     };
-    const Rehearse ends = [&](const std::string&, const std::vector<double>&) {
-        return RecordedMoves::of({{0, folded()}, {1, folded()}, {2, folded()}}, RecordedMoves::WayHome{1, jaw, true, putsItBack});
+    struct TurnsAsideOnceHeldOpen : RealArmProgram {
+        std::vector<double> folded, aside;
+        int jaw = 0, step = 0;
+        bool isHeldOpen = false;
+        std::vector<JawAt> known;
+
+        Heard upTo(double seconds) {
+            Heard heard;
+            for (; step / 60.0 <= seconds + 1e-9; ++step) {
+                if (isHeldOpen && step > 120) return heard;
+                heard.moments.push_back({step / 60.0, isHeldOpen ? aside : folded});
+            }
+            if (step <= 180) heard.asksForJawAt = (step - 1) / 60.0;
+            return heard;
+        }
+        Heard playAgain(const std::vector<JawAt>& jaws) override {
+            known = jaws;
+            step = 0;
+            isHeldOpen = false;
+            Heard all = upTo(0);
+            for (const JawAt& each : jaws) {
+                const Heard next = hears(each.angle);
+                all.moments.insert(all.moments.end(), next.moments.begin(), next.moments.end());
+                all.asksForJawAt = next.asksForJawAt;
+            }
+            return all;
+        }
+        Heard tellJaw(double angle) override { return hears(angle); }
+        Heard hears(double angle) {
+            isHeldOpen = isHeldOpen || angle > folded[jaw] + 0.05;
+            Heard heard = upTo(step / 60.0);
+            if (isHeldOpen && heard.asksForJawAt && heard.moments.size() == 1) heard.warnings = {"held"};
+            return heard;
+        }
     };
-    const SceneLayout alone = [&] {
-        SceneLayout one = armsWith({playing("left")});
-        one.find(kFollowerId)->job.asRealArm = true;
-        return one;
-    }();
-    std::vector<double> measured;
-    const auto jawNow = [&](int) { return measured; };
+    const auto program = std::make_shared<TurnsAsideOnceHeldOpen>();
+    program->folded = folded();
+    program->aside = aside;
+    program->jaw = jaw;
+    const Rehearse asReal = [&](const std::string&, const std::vector<double>&) {
+        return RecordedMoves::of({{0, folded()}, {3, folded()}}, RecordedMoves::RealArm{jaw, true, program});
+    };
+    SceneLayout alone = armsWith({playing("left")});
+    alone.find(kFollowerId)->job.asRealArm = true;
     ArmJobs each;
-    each.beginUnlessOn(alone, folded(), arm, recordings.paths(), MadeBy::Unknown, ends);
+    each.beginUnlessOn(alone, folded(), arm, recordings.paths(), MadeBy::Unknown, asReal);
     CHECK(each.mayHoldAtTheEnd());
-    for (const bool holds : {true, false, true}) {
-        each.jumpTo(0);
-        measured = holds ? folded() : holding;
-        each.advance(0.9, jawNow);
-        measured = holds ? holding : folded();
-        each.advance(0.2, jawNow);
-        measured = holds ? folded() : holding;
-        each.advance(8, jawNow);
-        CHECK(!each.isPlaying(kFollowerId) && degreesApart(*each.jointsOfFollower(), holds ? aside : folded()) < 1e-9);
-    }
-    CHECK_MSG((heldAt == std::vector<double>{holding[jaw], holding[jaw]}), "the way home is worked out for the jaw as it is then");
-    each.jumpTo(0);
-    each.jumpTo(1.5);
-    measured = holding;
-    each.advance(8, jawNow);
-    CHECK_MSG(degreesApart(*each.jointsOfFollower(), folded()) < 1e-9, "nothing was taken on the part that was skipped");
+    const auto goTo = [&](double until, double open) {
+        while (each.seconds() < until - 1e-9) each.advance(1 / 240.0, [&](int) { return jawOf(open); });
+    };
+    const auto isAt = [&](const std::vector<double>& joints) { return degreesApart(*each.jointsOfFollower(), joints) < 1e-9; };
+    goTo(1, 0);
+    CHECK(isAt(folded()) && each.takeWarnings().empty());
+    goTo(1.1, 0.1);
+    CHECK_MSG(isAt(aside) && !each.takeWarnings().empty(), "it turns aside as soon as the jaw is held open");
+    goTo(5, 0);
+    CHECK_MSG(!each.isPlaying(kFollowerId) && isAt(aside), "it ends where the real program ended");
+    CHECK_MSG(std::fabs(each.positionInLongest()->total - 2) < 1e-6, number(each.positionInLongest()->total));
+    each.jumpTo(0.5);
+    goTo(1.5, 0);
+    CHECK_MSG(each.isPlaying(kFollowerId) && isAt(folded()), "what happened after the place it jumped to is forgotten");
+    CHECK(program->known.size() > 30 && std::all_of(program->known.begin(), program->known.end(), [&](const auto& at) { return at.angle == folded()[jaw]; }));
+    goTo(1.6, 0.1);
+    CHECK(isAt(aside));
+    each.jumpTo(1.8);
+    goTo(1.85, 0);
+    each.jumpTo(1.7);
+    goTo(1.95, 0);
+    CHECK_MSG(isAt(aside), "what happened before the place it jumped to is known");
     each.jumpTo(0);
     each.advance(8);
-    CHECK(degreesApart(*each.jointsOfFollower(), folded()) < 1e-9);
+    CHECK_MSG(isAt(folded()), "without physics nothing holds the jaw open");
+
+    test("arm jobs: when the real arm's program stops answering, an arm goes on as worked out at Play");
+    struct SaysNothing : RealArmProgram {
+        Heard playAgain(const std::vector<JawAt>&) override { return {{}, {"gone"}, {}}; }
+        Heard tellJaw(double) override { return {}; }
+    };
+    ArmJobs left;
+    left.beginUnlessOn(alone, folded(), arm, recordings.paths(), MadeBy::Unknown, [&](const std::string&, const std::vector<double>&) {
+        return RecordedMoves::of({{0, folded()}, {3, aside}}, RecordedMoves::RealArm{jaw, false, std::make_shared<SaysNothing>()});
+    });
+    for (int k = 0; k < 4 * 240; ++k) left.advance(1 / 240.0, [&](int) { return folded(); });
+    CHECK(left.takeWarnings() == std::vector<std::string>{"gone"} && !left.isPlaying(kFollowerId) && degreesApart(*left.jointsOfFollower(), aside) < 1e-9);
 }
 
 void testRehearsal(const std::string& folder) {
-    test("arm jobs: a rehearsal is told where the arm stands in plain numbers, also tiny ones, and how far its jaw is held open when it goes home");
+    test("arm jobs: a rehearsal is told where the arm stands and how far its jaw is open in plain numbers, also tiny ones");
     const Arm& arm = startScene().arm;
     const std::string script = folder + "/rehearse.sh";
-    std::ofstream(script) << "#!/bin/sh\ngrep -q 'what was recorded' \"$1\" || exit 1\nshift\ncase \"$*\" in *e*) echo 'no plain number'; exit 1;; esac\n"
-                             "echo '# so101-angles v1'\necho \"0 -0.5 $1 $2 $3 $4 $5 $6 0.000\"\n"
-                             "echo '1 0.0 0.1 0.2 0.3 0.4 0.5 0.0 0.000'\necho '2 0.5 0 0 0 0 0 0 0.000'\n"
-                             "echo '# way_home_begins 0.25'\necho '# may_hold_something'\n"
-                             "case \"$7\" in --jaw=0.25*) echo '3 1.5 0.3 0 0 0 0 0 0.000';; esac\n";
+    std::ofstream(script) << "#!/bin/sh\ngrep -q 'what was recorded' \"$1\" || exit 1\nrecording=$1\nshift\ncase \"$1 $2 $3 $4 $5 $6\" in *e*) echo 'no plain number'; exit 1;; esac\n"
+                             "echo '# so101-angles v1'\necho \"0 -0.5 $1 $2 $3 $4 $5 $6 0.000\"\necho '1 0.5 0 0 0 0 0 0 0.000'\n"
+                             "echo '# may_hold_something'\necho '# ready'\njaws=${7#--screen=}\n"
+                             "while read heard; do\ncase \"$heard\" in\n"
+                             "again) cat \"$recording\" > /dev/null || exit 1\necho \"0 -0.5 $1 $2 $3 $4 $5 $6 0.000\"\n"
+                             "if grep -q '^0.25[0-9]* 0.75' \"$jaws\"; then echo '1 1.5 0.3 0 0 0 0 0 0.000'; echo '# ends'; else echo '# asks 0.25'; fi;;\n"
+                             "0.5[0-9]*|0.49999*) echo '1 0.0 0.1 0 0 0 0 0 0.000'; echo '# says it is held'; echo '# ends';;\n"
+                             "*) exit 1;;\nesac\ndone\n";
     std::filesystem::permissions(script, std::filesystem::perms::owner_all);
     const std::vector<double> stands = modelJointsFor(arm, {-0.00001, 0.2, 0.3, 0.4, 0.5, 0.6});
     const std::string recording = folder + "/pick up.txt";
@@ -371,11 +424,18 @@ void testRehearsal(const std::string& folder) {
     CHECK_MSG(done.moves != nullptr, done.trouble);
     if (!done.moves) return;
     CHECK(degreesApart(done.moves->jointsAt(0), stands) < 1e-9 && done.moves->seconds() == 1);
-    CHECK(done.moves->wayHome().has_value());
-    const RecordedMoves::WayHome& wayHome = *done.moves->wayHome();
-    CHECK(wayHome.beginsAt == 0.75 && wayHome.mayHoldSomething);
-    const auto held = wayHome.withJawHeldAt(modelJointsFor(arm, {0, 0, 0, 0, 0, 0.25})[wayHome.jaw]);
-    CHECK(held && held->seconds() == 2 && degreesApart(held->jointsAt(2), modelJointsFor(arm, {0.3, 0, 0, 0, 0, 0})) < 1e-9);
+    CHECK(done.moves->realArm().has_value() && done.moves->realArm()->mayHoldAtTheEnd);
+    const RecordedMoves::RealArm& realArm = *done.moves->realArm();
+    const auto angleOf = [&](double open) { return modelJointsFor(arm, {0, 0, 0, 0, 0, open})[realArm.jaw]; };
+    const auto ends = [&](const RealArmProgram::Heard& heard, double seconds, double turned) {
+        return !heard.moments.empty() && heard.moments.back().seconds == seconds && degreesApart(heard.moments.back().joints, modelJointsFor(arm, {turned, 0, 0, 0, 0, 0})) < 1e-9;
+    };
+    const RealArmProgram::Heard first = realArm.program->playAgain({});
+    CHECK(first.asksForJawAt == 0.25 && first.moments.size() == 1);
+    const RealArmProgram::Heard second = realArm.program->tellJaw(angleOf(0.5));
+    CHECK(!second.asksForJawAt && ends(second, 0.5, 0.1) && second.warnings == std::vector<std::string>{"it is held"});
+    CHECK(ends(realArm.program->playAgain({{0.25, angleOf(0.75)}}), 2, 0.3));
+    CHECK_MSG(!realArm.program->tellJaw(angleOf(0.1)).warnings.empty(), "a program that is gone is told of");
 }
 
 void testSliders(const Recordings& recordings) {

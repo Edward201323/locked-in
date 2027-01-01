@@ -28,22 +28,39 @@ LYING = [2046, 1500, 2500, 2800, 2010, 2045]
 class PromptBus(T.FakeBus):
     def _advance(self):
         super()._advance()
-        if self.stiff and None not in self.goal: self.position = [float(goal) for goal in self.goal]
+        if self.stiff and None not in self.goal: self.position = [*map(float, self.goal[:5]), self.jaw(self.position[5], self.goal[5])]
+
+    def jaw(self, turned, goal):
+        return float(goal)
 
 
-class HoldingBus(PromptBus):
-    width, has_opened, is_between = 0, False, True
+class SluggishJaw(PromptBus):
+    def jaw(self, turned, goal):
+        return turned
 
-    def _advance(self):
-        super()._advance()
-        if not self.stiff or None in self.goal: return
-        is_wider = self.goal[5] > self.width
+
+class JawOnAThing(PromptBus):
+    width, has_opened, is_between, holds = 0, False, True, False
+
+    def jaw(self, turned, goal):
+        is_wider = goal > self.width
         self.is_between = self.is_between and not (is_wider and self.holds)
         self.has_opened = self.has_opened or is_wider
         self.holds = self.has_opened and self.is_between and not is_wider
-        if self.holds: self.position[5] = self.width
+        return self.width if self.holds else goal
 
-    holds = False
+
+class JawThatSticks(PromptBus):
+    def jaw(self, turned, goal):
+        return min(turned, SHUT + 300)
+
+
+class RestlessJaw(PromptBus):
+    seed = 0
+
+    def jaw(self, turned, goal):
+        held = random.Random(f"{self.seed} {int(self.clock.t * 2)}").choice((0, 0, 15, 60, 250))
+        return min(goal + held, T.CAL["gripper"]["range_max"])
 
 
 def in_degrees(values):
@@ -59,12 +76,56 @@ def write(path, samples, header="", footer=""):
     path.write_text("# so101-angles v1\n" + header + "\n".join(lines) + "\n" + footer)
 
 
-def rehearse(path, start, calibration=T.CAL, jaw=None):
+def command_for(path, start, calibration=T.CAL):
     calibration_file = path.with_suffix(".json")
     calibration_file.write_text(json.dumps(calibration))
-    command = [sys.executable, str(HERE / "rehearse.py"), str(path), *(f"{value:.15f}" for value in start), *([] if jaw is None else [f"--jaw={jaw}"])]
-    done = subprocess.run(command, capture_output=True, text=True, env={**os.environ, "SO101_CALIBRATION": str(calibration_file)})
+    command = [sys.executable, str(HERE / "rehearse.py"), str(path), *(f"{value:.15f}" for value in start)]
+    return command, {**os.environ, "SO101_CALIBRATION": str(calibration_file)}
+
+
+def rehearse(path, start, calibration=T.CAL):
+    command, environment = command_for(path, start, calibration)
+    done = subprocess.run(command, capture_output=True, text=True, env=environment)
     return done, moves_in(done.stdout)
+
+
+class WithTheJawOnScreen:
+    def __init__(self, path, start):
+        command, environment = command_for(path, T.angles(start))
+        self.jaws = path.with_suffix(".jaws")
+        self.program = subprocess.Popen([*command, f"--screen={self.jaws}"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=environment)
+        self.hear()
+
+    def hear(self):
+        heard = []
+        for line in self.program.stdout:
+            if line.startswith(("# ready", "# asks", "# ends")): return heard, line
+            heard.append(line)
+        raise AssertionError("the program has ended")
+
+    def tell(self, answer):
+        self.program.stdin.write(f"{answer}\n")
+        self.program.stdin.flush()
+        return self.hear()
+
+    def play(self, jaw_at, known=(), stop_after=math.inf):
+        self.jaws.write_text("".join(f"{at} {jaw}\n" for at, jaw in known))
+        said, asked = [], []
+        heard, last = self.tell("again")
+        while last.startswith("# asks"):
+            said += heard
+            asked.append(float(last.split()[2]))
+            if asked[-1] > stop_after: return said, asked
+            heard, last = self.tell(f"{jaw_at(asked[-1]):.15f}")
+        return said + heard, asked
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.program.stdin.close()
+        self.program.stdout.close()
+        assert self.program.wait(10) == 0, "it ends when the screen is gone"
 
 
 def moves_in(text):
@@ -72,7 +133,7 @@ def moves_in(text):
     return [(seconds - poses[0][0], in_degrees(values)) for seconds, values in poses]
 
 
-def told_by_the_real_program(path, start, bus_kind, calibration=T.CAL):
+def bus_of_the_real_program(path, start, bus_kind, calibration=T.CAL):
     before, T.FakeBus = T.FakeBus, bus_kind
     try:
         with contextlib.redirect_stdout(io.StringIO()):
@@ -80,6 +141,11 @@ def told_by_the_real_program(path, start, bus_kind, calibration=T.CAL):
             bus, code, _ = T.run("the real program", start, samples, from_anywhere=True, calibration=calibration)
     finally:
         T.FakeBus = before
+    return bus, code
+
+
+def told_by_the_real_program(path, start, bus_kind, calibration=T.CAL):
+    bus, code = bus_of_the_real_program(path, start, bus_kind, calibration)
     assert code == 0, bus.output
     return [in_degrees(T.angles(ticks, calibration)) for ticks in bus.sent]
 
@@ -176,7 +242,36 @@ def closing(to, opens_again_to=None):
     return samples
 
 
-def check_the_way_home_while_it_holds(folder):
+def check_it_follows_the_jaw(name, path, start, bus_kind):
+    bus, code = bus_of_the_real_program(path, start, bus_kind)
+    read = {round(seconds, 4): T.angles(ticks)[5] for seconds, ticks in bus.readings}
+    goals = [in_degrees(T.angles(ticks)) for ticks in bus.sent]
+    middle = max(read) / 2
+
+    def jaw_at(seconds):
+        return read[round(seconds, 4)]
+
+    def check_goals(said, when):
+        shown = [pose for _, pose in moves_in("".join(said))][1:]
+        assert len(shown) == len(goals), (name, when, len(shown), len(goals))
+        worst = max(map(farthest, shown, goals))
+        assert worst < 0.01, f"{name}, {when}: the screen is {worst:.2f} degrees from what the real arm is sent"
+
+    with WithTheJawOnScreen(path, start) as screen:
+        said, asked = screen.play(jaw_at)
+        check_goals(said, "asked for each jaw")
+        assert farthest([asked[-1]], [max(read)]) < 0.2, (name, asked[-1], max(read))
+        warnings = [line.removeprefix("# says ").strip() for line in said if line.startswith("# says ")]
+        assert all(warning in bus.output for warning in warnings), (name, warnings)
+        assert bool(warnings) == any(word in bus.output for word in ("Stopped", "Could not")), (name, warnings, bus.output)
+        screen.play(lambda _: 0.5, stop_after=middle)
+        said, asked = screen.play(jaw_at, [(seconds, jaw) for seconds, jaw in read.items() if seconds <= middle])
+        check_goals(said, "the first half known")
+        assert min(asked) > middle, (name, min(asked), middle)
+    return goals, warnings, code
+
+
+def check_the_jaw_on_screen(folder):
     endings = {
         "shut": ((SHUT + 5,), (60, 100, 160)),
         "half shut": ((SHUT + 200,), (260, 300, 360)),
@@ -188,20 +283,30 @@ def check_the_way_home_while_it_holds(folder):
         write(path, closing(*jaw))
         done, screen = rehearse(path, T.angles(T.REST))
         check_the_same_is_sent(name, path, T.REST, screen)
-        begins = float(done.stdout.split("# way_home_begins ")[1].split()[0]) + 1 / GOALS_PER_SECOND
-        assert ("# may_hold_something" in done.stdout) == (name in ("shut", "opening a little")), name
+        with_nothing = told_by_the_real_program(path, T.REST, PromptBus)
+        JawOnAThing.width = jaw[-1] + 2 * T.play_on_arm.JAW_MOVED_TICKS
+        with_something, _ = bus_of_the_real_program(path, T.REST, JawOnAThing)
+        goes_another_way = [in_degrees(T.angles(ticks)) for ticks in with_something.sent] != with_nothing
+        assert ("# may_hold_something" in done.stdout) == goes_another_way, (name, goes_another_way)
         for width in widths:
-            HoldingBus.width = SHUT + width
-            _, shown = rehearse(path, T.angles(T.REST), jaw=T.angles([*T.REST[:5], SHUT + width])[5])
-            held = told_by_the_real_program(path, T.REST, HoldingBus)
-            assert len(shown) == len(held) + 1, (name, width, len(shown), len(held))
-            worst = max(farthest(a, b) for (_, a), b in zip(shown[1:], held))
-            assert worst < 0.01, f"{name}: with {width} ticks between the fingers it is {worst:.2f} degrees from what the real arm is sent"
-            part_at = next((seconds for (seconds, a), (_, b) in zip(screen, shown) if a != b), None)
-            if part_at is None:
-                assert name in ("half shut", "opened again"), f"{name}: with {width} ticks between the fingers it goes home the same way"
-            else:
-                assert begins < part_at < begins + 1.5 / GOALS_PER_SECOND, f"{name}: the ways part after {part_at:.3f} s, and the way home begins after {begins:.3f}"
+            JawOnAThing.width = SHUT + width
+            goals, *_ = check_it_follows_the_jaw(f"{name}, {width} ticks between the fingers", path, T.REST, JawOnAThing)
+            assert goals != with_nothing or name != "shut", f"{width} ticks between the fingers must change the way home"
+        check_it_follows_the_jaw(f"{name}, sluggish", path, T.REST, SluggishJaw)
+    write(path, T.recording(T.REST, seconds=1))
+    assert "# may_hold_something" not in rehearse(path, T.angles(T.REST))[0].stdout, "a gripper that never shut holds nothing"
+    write(path, closing(SHUT + 5, SHUT + 500))
+    _, warnings, code = check_it_follows_the_jaw("sticks", path, T.REST, JawThatSticks)
+    assert warnings[0].startswith("Stopped: gripper"), (warnings, code)
+
+
+def check_random_jaws(folder):
+    chance = random.Random(2828)
+    for number in range(8):
+        path = folder / f"restless {number}.txt"
+        write(path, random_moves(chance))
+        RestlessJaw.seed = number
+        check_it_follows_the_jaw(path.stem, path, T.REST, RestlessJaw)
 
 
 def check_what_it_refuses(folder):
@@ -240,29 +345,30 @@ OTHER_WAYS_TO_THE_MOTORS = (
 
 
 def check_it_never_opens_the_real_arm(folder):
-    packages, path, shuts = folder / "packages", folder / "short.txt", folder / "shuts.txt"
+    packages, path, shuts, nothing_known = (folder / name for name in ("packages", "short.txt", "shuts.txt", "nothing known"))
     (packages / "lerobot" / "motors").mkdir(parents=True)
     opens = "open('/dev/tty.usbmodem1', 'rb+')\n"
     for name in ("lerobot/__init__.py", "serial.py", "scservo_sdk.py"):
         (packages / name).write_text(opens)
     write(path, T.recording(T.REST, seconds=1))
     write(shuts, closing(SHUT + 5))
+    nothing_known.write_text("")
     settings = {name: folder / f"{name}.json" for name in ("calibrated", "never calibrated", "broken", "missing")}
     settings["calibrated"].write_text(json.dumps(T.CAL))
     settings["never calibrated"].write_text(json.dumps({joint: {**T.CAL[joint], "range_min": 0, "range_max": 4095} for joint in JOINTS}))
     settings["broken"].write_text("{")
 
-    def exit_code(calibration, change="", path=path, more=()):
+    def exit_code(calibration, change="", path=path, more=(), told=""):
         return subprocess.run(
             [sys.executable, "-c", WATCHED.replace("{change}", change), str(HERE), str(path), *(f"{value:.15f}" for value in T.angles(T.REST)), *more],
-            capture_output=True, text=True, env={
+            capture_output=True, text=True, input=told, env={
                 **os.environ, "SO101_CALIBRATION": str(calibration), "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": os.pathsep.join([str(packages), os.environ.get("PYTHONPATH", "")]),
             },
         ).returncode
 
     with concurrent.futures.ThreadPoolExecutor() as pool:
         codes = dict(zip(settings, pool.map(exit_code, settings.values())))
-        while_it_holds = pool.submit(exit_code, settings["calibrated"], "", shuts, ["--jaw=0.1"]).result()
+        while_it_holds = pool.submit(exit_code, settings["calibrated"], "", shuts, [f"--screen={nothing_known}"], "again\n" + "0.1\n" * 3000).result()
         otherwise = list(pool.map(lambda change: exit_code(settings["calibrated"], change), OTHER_WAYS_TO_THE_MOTORS))
     assert codes == {"calibrated": 0, "never calibrated": 0, "broken": 1, "missing": 0}, f"a rehearsal reached for a port, a file or the network: {codes}"
     assert while_it_holds == 0, f"a rehearsal of a way home with something in the gripper reached for a port, a file or the network: {while_it_holds}"
@@ -287,7 +393,8 @@ def main():
         check_fast_and_slow(folder)
         check_the_way_there(folder)
         check_another_calibration(folder)
-        check_the_way_home_while_it_holds(folder)
+        check_the_jaw_on_screen(folder)
+        check_random_jaws(folder)
         check_what_it_refuses(folder)
         check_it_never_opens_the_real_arm(folder)
         check_random_recordings(folder)

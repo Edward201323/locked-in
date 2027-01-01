@@ -32,6 +32,7 @@
 #include "overlay.h"
 #include "part_handles.h"
 #include "part_in_view.h"
+#include "playing.h"
 #include "recording_list.h"
 #include "refresh_clock.h"
 #include "scene_editor.h"
@@ -728,6 +729,7 @@ void RunningWindow::updateSceneAndFiles(const Frame& frame) {
     editor_.setJointsOfSliders(armSlidersMoved(session_, arm_));
     editor_.finishBackgroundWork();
     sayWhenSavedByKey(frame);
+    sayWhatTheRealArmMeets(sceneControls_);
     sceneControls_.goToOpenedScene();
     showRecordingsOfWorld(frame.start);
     takeChosenFiles(input_, menu_, session_, editor_);
