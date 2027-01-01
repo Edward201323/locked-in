@@ -92,9 +92,9 @@ def carry_a_30_mm_box():
 
 
 def carry_a_sponge():
-    for width, seconds in ((2591, 1.7), (2339, 1.1), (2477, 1.5)):
+    for width, seconds in ((2450, 1), (2550, 1.5), (2650, 1.5)):
         for way in WAYS:
-            bus = way(carry(), seconds, box(width=width, softness=0.92))
+            bus = way(carry(), seconds, box(width=width, softness=0.95, noise_ticks=1))
             check_it_was_carried(bus, f"{way.__name__}, a sponge {width} wide, {seconds} s for each move")
             check_it_presses_gently(bus, f"{way.__name__}, a sponge {width} wide, {seconds} s for each move")
     print("A sponge that springs back in the jaw is carried too.")
