@@ -154,6 +154,10 @@ id<MTLTexture> Chip::newPrivateTexture(MTLPixelFormat format, int width, int hei
 }
 
 id<MTLComputePipelineState> Chip::program(NSString* name, bool forBentView) {
+    return program(name, forBentView, forBentView ? whyBentIsUnavailable_ : whyUnavailable_);
+}
+
+id<MTLComputePipelineState> Chip::program(NSString* name, bool forBentView, std::string& whyNot) {
     if (forBentView) {
         std::call_once(bentLibraryIsMade_, [&] {
             if (std::getenv("SO101_NO_BENT_METAL")) whyBentIsUnavailable_ = "SO101_NO_BENT_METAL is set";
@@ -167,9 +171,8 @@ id<MTLComputePipelineState> Chip::program(NSString* name, bool forBentView) {
     id<MTLComputePipelineState> program = nil;
     if (function) program = [device_ newComputePipelineStateWithFunction:function error:&error];
     if (!program) {
-        std::string& why = forBentView ? whyBentIsUnavailable_ : whyUnavailable_;
-        why = std::string("no program ") + name.UTF8String;
-        if (error) why += std::string(": ") + error.localizedDescription.UTF8String;
+        whyNot = std::string("no program ") + name.UTF8String;
+        if (error) whyNot += std::string(": ") + error.localizedDescription.UTF8String;
     }
     return program;
 }

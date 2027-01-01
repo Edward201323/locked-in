@@ -55,6 +55,7 @@ public:
     id<MTLBuffer> newBuffer(size_t bytes, MTLResourceOptions options = MTLResourceStorageModeShared);
     id<MTLTexture> newPrivateTexture(MTLPixelFormat format, int width, int height);
     id<MTLComputePipelineState> program(NSString* name, bool forBentView = false);
+    id<MTLComputePipelineState> program(NSString* name, bool forBentView, std::string& whyNot);
 
     Piece start(const Work& work, PieceKind kind, bool stepsMayOverlap = false);
     bool finish(const Piece& piece, double& ms);

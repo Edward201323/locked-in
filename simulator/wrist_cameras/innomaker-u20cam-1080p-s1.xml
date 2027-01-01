@@ -1,6 +1,8 @@
 <wrist_camera name="innomaker U20CAM-1080P-S1" example="yes">
-  <note>An example, no camera of this arm. Published by its maker: 1920 x 1080, 130 degrees across the diagonal, 106 wide. Worked out from those: how the lens bends. Guessed: where it sits on the gripper.</note>
+  <note>An example, no camera of this arm. Published by its maker: 1920 x 1080, 130 degrees across the diagonal, 106 wide, f/2.3, 2.8 mm focal length, manual focus. Worked out from those: how the lens bends. Guessed: where it sits on the gripper, that it is sharp at 13 cm and that its shutter is open for 1/60 s.</note>
   <picture width="1920" height="1080"/>
   <lens model="fisheye" fx="1170.54" fy="1170.54" cx="959.5" cy="539.5" k1="-0.132518" k2="0" k3="0" k4="0"/>
+  <aperture f_number="2.3" focal_length_mm="2.8" sharp_at_metres="0.13"/>
+  <shutter open_seconds="0.0166667"/>
   <place x="-0.0079" y="-0.070" z="0.010" look_x="-0.0079" look_y="-0.0002" look_z="-0.0981" up_x="0" up_y="-1" up_z="0"/>
 </wrist_camera>
