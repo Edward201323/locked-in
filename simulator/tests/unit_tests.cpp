@@ -2703,7 +2703,7 @@ void testAroundSmallThings() {
     CHECK_MSG(arm.pose[1] > 1.5 * degree && arm.pose[2] > -2 * degree && arm.pose[2] < -1 * degree, number(arm.pose[1] / degree) + ", " + number(arm.pose[2] / degree));
 
     test("pretend arm: a joint goes on through a long narrow way");
-    const PosePenetrationMetres narrow = [=](const Pose& pose) { return pose[2] < -degree ? -0.00001 : -0.001; };
+    const PosePenetrationMetres narrow = [=](const Pose& pose) { return pose[2] < -degree ? -0.00004 - 0.0000015 * pose[2] / degree : -0.001; };
     arm = {};
     CHECK(goUntilStill(arm, {0, 0, -20 * degree, 0, 0, 0}, narrow).arrived);
 }

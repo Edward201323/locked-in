@@ -190,6 +190,7 @@ ArmStep stepAround(SimulatedArm& arm, double seconds, const PosePenetrationMetre
     arm.pose = next;
     arm.speed = nextSpeed;
     if (next == arm.around.poses.front()) arm.around.poses.erase(arm.around.poses.begin());
+    if (arm.around.poses.empty()) arm.around.tried = 0;
     step.arrived = arm.pose == arm.around.goal;
     return step;
 }
