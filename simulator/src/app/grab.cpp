@@ -623,6 +623,7 @@ void Grab::beginFrom(const std::vector<double>& now, const std::vector<double>& 
     lead_ = told;
     sag_.assign(told.size(), 0);
     for (const IkJoint& joint : chain_) sag_[joint.jointIndex] = std::clamp(told[joint.jointIndex] - now[joint.jointIndex], -kMostSagRadians, kMostSagRadians);
+    freeSag_ = sag_;
 }
 
 std::string Grab::take(const GrabScene& scene, const std::vector<double>& joints) {
@@ -743,13 +744,20 @@ bool Grab::isCarried(const GrabScene& scene) const {
 
 void Grab::learnSag(const GrabScene& scene, const std::vector<double>& before) {
     const double kSeconds = 0.15, kSlowRadiansPerSecond = 16 * kRadiansPerDegree;
-    if (doing_ == Doing::Closing || doing_ == Doing::Opening || doing_ == Doing::Leaving) return;
+    if (doing_ == Doing::Closing || doing_ == Doing::Opening) return;
+    if (doing_ == Doing::Leaving) {
+        const bool isStillBesideTheThing = legs_.size() > 1;
+        if (isStillBesideTheThing) return;
+        for (const IkJoint& joint : chain_) sag_[joint.jointIndex] += (freeSag_[joint.jointIndex] - sag_[joint.jointIndex]) * kStep / kSeconds;
+        return;
+    }
     for (const IkJoint& joint : chain_) {
         const int k = joint.jointIndex;
         const double speed = (wanted_[k] - before[k]) / kStep / kSlowRadiansPerSecond;
         const double behind = before[k] - angleOf(scene, k);
         sag_[k] = std::clamp(sag_[k] + behind * kStep / kSeconds / (1 + speed * speed), -kMostSagRadians, kMostSagRadians);
     }
+    if (!legs_.front().endsAtTouch) freeSag_ = sag_;
 }
 
 bool Grab::isWhereItShould(const GrabScene& scene) const {

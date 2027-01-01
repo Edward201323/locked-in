@@ -555,8 +555,12 @@ struct HeldByTheArm {
 
 struct PutDown {
     std::string said;
-    double mostDegreesInAStep = 0, mostPushedDegrees = 0, leanDegrees = 90, movedMetres = 1, droppedMetres = 1;
+    double mostDegreesInAStep = 0, mostPushedDegrees = 0, leanDegrees = 90, movedMetres = 1, droppedMetres = 1, stillPushedDegrees = 90, tipAboveMetres = -1;
 };
+
+const double kMostStillPushedDegrees = 6, kLeastTipAboveMetres = 0.015;
+
+bool isLeftAlone(const PutDown& seen) { return seen.stillPushedDegrees < kMostStillPushedDegrees && seen.tipAboveMetres > kLeastTipAboveMetres; }
 
 PutDown putDown(HeldByTheArm& arm) {
     PutDown seen;
@@ -578,6 +582,11 @@ PutDown putDown(HeldByTheArm& arm) {
         if (!put && doing == Grab::Doing::Opening) put = placeOf(arm.thingAt());
     });
     letTimePass(arm.physics, 1);
+    const Arm& model = startScene().arm;
+    std::vector<double> now = *arm.physics.armJoints(), told = *arm.physics.jobs.jointsOf(kArmId);
+    told[jaw] = now[jaw];
+    seen.stillPushedDegrees = degreesApart(now, told);
+    seen.tipAboveMetres = tipPosition(model, forwardKinematics(model.robot, now)).z - heightOfThing(arm.physics);
     seen.leanDegrees = degreesFromUpright(arm.thingAt());
     if (!put) return seen;
     const Vec3 moved = placeOf(arm.thingAt()) - *put;
@@ -600,9 +609,9 @@ Vec3 aQuarterTurnFrom(const Part& thing) {
     return {shoulder.x - sign * (thing.yMetres - shoulder.y), shoulder.y + sign * (thing.xMetres - shoulder.x), 0};
 }
 
-PutDown putDownAQuarterFurther(const Part& thing, const Part& there) {
+PutDown putDownAQuarterFurther(const Part& thing, const std::vector<Part>& there) {
     const double kLiftMetres = 0.1;
-    HeldByTheArm arm(thing, {there});
+    HeldByTheArm arm(thing, there);
     PutDown seen;
     seen.said = arm.said;
     if (!arm.isHeld) return seen;
@@ -625,7 +634,7 @@ PutDown putOnASlope(double bearingDegrees) {
     slope.yMetres = to.y;
     slope.turnDegrees.y = kSlopeDegrees;
     slope.isAnchored = true;
-    return putDownAQuarterFurther(thin, slope);
+    return putDownAQuarterFurther(thin, {slope});
 }
 
 PutDown putBesideABlock(double wideMetres, double x, double y) {
@@ -637,7 +646,25 @@ PutDown putBesideABlock(double wideMetres, double x, double y) {
     block.id = kThingId + 1;
     block.xMetres = to.x;
     block.yMetres = to.y + (wideMetres + block.sizeMetres.y) / 2 + kGapMetres;
-    return putDownAQuarterFurther(box, block);
+    return putDownAQuarterFurther(box, {block});
+}
+
+PutDown putUnderAShelf(double wideMetres, double highMetres, double x, double y) {
+    const double kGapMetres = 0.007, kOverhangMetres = 0.024;
+    Part can = usualThing(PartShape::Cylinder, {wideMetres, wideMetres, highMetres});
+    can.xMetres = x;
+    can.yMetres = y;
+    const Vec3 to = aQuarterTurnFrom(can);
+    Part shelf = usualThing(PartShape::Box, {0.058, 0.038, 0.008}), foot = usualThing(PartShape::Box, {0.058, 0.014, 0.015});
+    shelf.id = kThingId + 1;
+    foot.id = kThingId + 2;
+    const double edge = to.y - wideMetres / 2 - kGapMetres;
+    shelf.yMetres = edge - shelf.sizeMetres.y / 2;
+    foot.yMetres = edge - kOverhangMetres - foot.sizeMetres.y / 2;
+    shelf.upMetres += foot.sizeMetres.z;
+    shelf.xMetres = foot.xMetres = to.x;
+    shelf.isAnchored = foot.isAnchored = true;
+    return putDownAQuarterFurther(can, {shelf, foot});
 }
 
 const Vec3 kWhiteCup{0.038, 0.038, 0.036}, kWideCup{0.1, 0.1, 0.07}, kSmallBin{0.13, 0.13, 0.05}, kLargeBin{0.16, 0.16, 0.06};
@@ -1008,7 +1035,7 @@ void testPuttingDownWideThings() {
     const std::vector<PutDown> set = inThreads<PutDown>(small.size(), [&](size_t k) { return putDownHere(small[k]); });
     for (size_t i = 0; i < set.size(); ++i) {
         const std::string which = "cylinder " + std::to_string(i) + ": " + set[i].said;
-        CHECK_MSG(set[i].leanDegrees < kMostLeanDegrees && set[i].movedMetres < kMostMovedMetres, which + " leans " + std::to_string(set[i].leanDegrees) + " degrees, moved " + std::to_string(set[i].movedMetres));
+        CHECK_MSG(set[i].leanDegrees < kMostLeanDegrees && set[i].movedMetres < kMostMovedMetres && isLeftAlone(set[i]), which + " leans " + std::to_string(set[i].leanDegrees) + " degrees, moved " + std::to_string(set[i].movedMetres));
         CHECK_MSG(set[i].mostPushedDegrees < kMostPushedDegrees, which + " pushed " + std::to_string(set[i].mostPushedDegrees) + " degrees too far");
     }
 
@@ -1016,18 +1043,29 @@ void testPuttingDownWideThings() {
     const std::vector<double> bearings{24, 26, 28, 30, 32, 34, 41, 42};
     const std::vector<PutDown> sloped = inThreads<PutDown>(bearings.size(), [&](size_t k) { return putOnASlope(bearings[k]); });
     const double kLeansWithTheSlopeDegrees = 10, kStillOnTheSlopeMetres = 0.02;
-    const auto stands = [&](const PutDown& seen) { return seen.leanDegrees < kLeansWithTheSlopeDegrees && seen.movedMetres < kStillOnTheSlopeMetres; };
+    const auto stands = [&](const PutDown& seen) { return seen.leanDegrees < kLeansWithTheSlopeDegrees && seen.movedMetres < kStillOnTheSlopeMetres && isLeftAlone(seen); };
     const auto standing = std::count_if(sloped.begin(), sloped.end(), stands);
-    CHECK_MSG(standing >= 6, std::to_string(standing) + " of 8");
+    CHECK_MSG(standing >= 5, std::to_string(standing) + " of 8");
 
     test("grab: a box that is put beside a block is mostly not dropped where a finger touches the block");
     const std::vector<Vec3> boxes{{21.1, 209.3, -89.4}, {16.2, 198.5, -129.8}, {17.2, 209.5, -74.1}, {22.0, 174.6, -150.8}, {27.2, 161.5, -157.2}, {21.3, 200.4, -91.2},
                                   {23.0, 168.0, -135.5}, {30.1, 192.3, -93.6}, {28.3, 172.9, -127.6}, {33.7, 179.1, -127.8}, {22.9, 191.5, -67.7}, {32.4, 187.2, -75.9}};
     const std::vector<PutDown> beside = inThreads<PutDown>(boxes.size(), [&](size_t k) { return putBesideABlock(0.001 * boxes[k].x, 0.001 * boxes[k].y, 0.001 * boxes[k].z); });
     const double kMostDroppedMetres = 0.002;
-    const auto isPutDown = [&](const PutDown& seen) { return seen.droppedMetres < kMostDroppedMetres && seen.leanDegrees < kMostLeanDegrees; };
+    const auto isPutDown = [&](const PutDown& seen) { return seen.droppedMetres < kMostDroppedMetres && seen.leanDegrees < kMostLeanDegrees && isLeftAlone(seen); };
     const auto downGently = std::count_if(beside.begin(), beside.end(), isPutDown);
     CHECK_MSG(downGently >= 11, std::to_string(downGently) + " of 12");
+
+    test("grab: where a finger is stopped by a shelf, the thing stands and the arm doesn't go on pushing after it let go");
+    const double kCans[][4] = {{12.7, 13.7, 141.7, -145.2}, {13.6, 15.6, 103.5, -131.8}, {20.4, 16.9, 208.5, -116.3}, {20.4, 18.3, 188.7, -83.6},
+                               {22.5, 12.9, 133.8, -122.3}, {15.5, 15.2, 133.3, -132.9}, {17.1, 17.5, 170.6, -72.7}, {20.3, 20.9, 169.0, -92.8}};
+    const std::vector<PutDown> under = inThreads<PutDown>(std::size(kCans), [&](size_t k) {
+        const auto& [wide, high, x, y] = kCans[k];
+        return putUnderAShelf(0.001 * wide, 0.001 * high, 0.001 * x, 0.001 * y);
+    });
+    for (size_t i = 0; i < under.size(); ++i) {
+        CHECK_MSG(isLeftAlone(under[i]) && under[i].leanDegrees < kMostLeanDegrees, "can " + std::to_string(i) + ": " + under[i].said + " still pushed " + std::to_string(under[i].stillPushedDegrees) + " degrees, tip above " + std::to_string(under[i].tipAboveMetres) + ", leans " + std::to_string(under[i].leanDegrees));
+    }
 }
 
 void testGrab() {

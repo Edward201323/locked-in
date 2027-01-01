@@ -157,7 +157,7 @@ private:
     Doing doing_ = Doing::Nothing;
     std::string whatWentWrong_;
     std::deque<Leg> legs_;
-    std::vector<double> lead_, wanted_, began_, sag_;
+    std::vector<double> lead_, wanted_, began_, sag_, freeSag_;
     double legSeconds_ = 0, waited_ = 0, otherwiseSeconds_ = 0, settlesFor_ = 0;
     bool wasStopped_ = false;
     Vec3 heldAt_;
