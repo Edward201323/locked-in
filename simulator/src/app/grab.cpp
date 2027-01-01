@@ -404,7 +404,7 @@ Grab::Squeeze Grab::squeezeAt(const GrabScene& scene, const Reach& reach, const 
 
 std::string Grab::whyItWouldSlip(const GrabScene& scene, const Reach& reach, double top, const Load& load, double leanRadians, double& holdDegrees, bool& isTight) const {
     const double kUsualFriction = 0.4, kSlippery = 0.3, kMostByCurvedSides = 0.75, kMostByFlatSides = 0.6, kReserveAgainstPull = 1.4, kReserveOfLean = 1.05;
-    const double kLeaningRadians = 10 * kRadiansPerDegree, kMostGentlyLeaning = 0.45, kHarderByDegrees = 0.5, kHardestHoldDegrees = 1.05 * kFullVoltageDegrees;
+    const double kLeaningRadians = 10 * kRadiansPerDegree, kMostGentlyLeaning = 0.35, kHarderByDegrees = 0.5, kHardestHoldDegrees = 1.05 * kFullVoltageDegrees;
     const Grip& grip = reach.grip;
     const double overlap = std::min(top - grip.tips, kFingerHeightMetres);
     const double hingeAt = linksAt(scene, reach.there)[arm_.robot.joints[jaw_].child].at(2, 3);

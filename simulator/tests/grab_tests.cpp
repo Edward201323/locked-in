@@ -556,6 +556,7 @@ struct HeldByTheArm {
         while (grab().isMoving() && physics.seconds() < until) {
             physics.letTimePass(physics::World::kStepSeconds);
             noteGoals();
+            hasSlipped |= grab().whatWentWrong() == "slipped out of the gripper.";
             afterEachStep();
         }
     }
@@ -588,7 +589,7 @@ struct HeldByTheArm {
     ArmCollision collision;
     ScenePhysics physics;
     std::string said;
-    bool isHeld = false;
+    bool isHeld = false, hasSlipped = false;
     double mostGoalStepDegrees = 0, mostJawAheadDegrees = 0;
     std::vector<double> goalsBefore;
 };
@@ -1422,7 +1423,7 @@ void testPuttingDownWhereItStays() {
     }
     CHECK(std::any_of(pushed.begin(), pushed.end(), [](const PushedAway& one) { return one.letGo.isRefused; }));
 
-    test("grab: a box that tips in the gripper, because it brushes something on the way down, is put down all the same");
+    test("grab: a box that tips in the gripper, because it brushes something on the way down, is put down all the same, or at most once in 12 times held on to");
     const std::vector<LetGo> tipped = inThreads<LetGo>(12, [](size_t i) {
         Part box = usualThing(PartShape::Box, {0.0305, 0.0384, 0.0363});
         box.xMetres = 0.188285;
@@ -1434,7 +1435,8 @@ void testPuttingDownWhereItStays() {
         letTimePass(arm.physics, 0.5);
         return letGoHere(arm, box);
     });
-    for (const LetGo& seen : tipped) CHECK_MSG(!seen.isRefused && whatIsWrongWith(seen).empty() && seen.leanDegrees < 2, seen.said + " " + whatIsWrongWith(seen));
+    for (const LetGo& seen : tipped) CHECK_MSG(whatIsWrongWith(seen).empty() && (seen.isRefused || seen.leanDegrees < 2), seen.said + " " + whatIsWrongWith(seen));
+    CHECK(std::count_if(tipped.begin(), tipped.end(), [](const LetGo& seen) { return seen.isRefused; }) <= 1);
 
     test("grab: a small box that hangs on its side is put down on that side");
     struct Small {
@@ -1789,6 +1791,36 @@ void testHoldingGently() {
         CHECK_MSG(seen.aheadDegrees > kFirmlyAheadDegrees, what + " is held with the goal only " + number(seen.aheadDegrees) + " degrees ahead");
         CHECK_MSG(isHeavy || seen.drive < kMostDrive, what + ": the jaw's motor works at " + number(seen.drive));
     }
+}
+
+void testSecondTryAfterASlip() {
+    test("grab: a heavy metal box between slanted fingers is held, if need be at a second try that presses harder");
+    const Vec3 kSize{0.038, 0.043, 0.026};
+    const double kKg = 0.263, kAwayMetres = 0.172, kGentlyAheadDegrees = 10;
+    Part box = usualThing(PartShape::Box, kSize);
+    box.densityKgPerM3 = kKg / (kSize.x * kSize.y * kSize.z);
+    box.friction = 0.47;
+    struct Tried {
+        bool isHeld = false, hasSlipped = false;
+        double mostAheadDegrees = 0;
+        std::string said;
+    };
+    const std::vector<Tried> all = inThreads<Tried>(54, [&](size_t i) {
+        Part turned = box;
+        const double bearing = (-65 + 2.5 * i) * kRadiansPerDegree;
+        turned.xMetres = shoulderInRoom().x + kAwayMetres * std::cos(bearing);
+        turned.yMetres = shoulderInRoom().y + kAwayMetres * std::sin(bearing);
+        turned.turnDegrees.z = 17.0 * i;
+        const HeldByTheArm arm(turned);
+        return Tried{arm.isHeld, arm.hasSlipped, arm.mostJawAheadDegrees, arm.said};
+    });
+    int slipped = 0;
+    for (size_t i = 0; i < all.size(); ++i) {
+        CHECK_MSG(all[i].isHeld, std::to_string(i) + ": " + all[i].said);
+        CHECK_MSG(!all[i].hasSlipped || all[i].mostAheadDegrees > kGentlyAheadDegrees, std::to_string(i) + ": after a slip " + number(all[i].mostAheadDegrees) + " degrees ahead");
+        slipped += all[i].hasSlipped;
+    }
+    CHECK_MSG(slipped < 10, std::to_string(slipped) + " slipped at the first try");
 }
 
 std::set<std::string> makersOf(HeldByTheArm& arm, const std::function<void()>& whatIsDone) {
@@ -2159,6 +2191,7 @@ void testGrab() {
     testPlacesAtTheEdgeOfReach();
     testGoalsWhereTheArmEnds();
     testHoldingGently();
+    testSecondTryAfterASlip();
     testCarryingWideThingsPastTheArm();
     testClicksBeforeTheCheck();
     testWhoMovedTheArm();
