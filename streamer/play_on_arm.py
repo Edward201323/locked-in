@@ -20,6 +20,7 @@ from stream_angles import (
     REST,
     TICKS_PER_TURN,
     find_port,
+    for_simulator,
     format_sample,
     load_session,
     open_bus,
@@ -55,7 +56,7 @@ RETURN_TRIES = 3
 REST_MOTORS_SECONDS = 1.5
 SETTLE_TICKS = 6
 MAX_ARRIVAL_SECONDS = 3.0
-MAKERS_ON_THE_ARM_ITSELF = {"hand", "sliders"}
+MAKERS_ON_THE_ARM_ITSELF = {b"hand", b"sliders"}
 REPORT_PROGRESS = False
 
 
@@ -71,25 +72,42 @@ def may_move_arm(path: pathlib.Path) -> bool:
     if not path.is_file():
         return True
     has_samples = has_world = False
-    tied_arm, makers_of_arm = None, {}
-    with path.open() as file:
+    tied_arms, makers_of_arm, scene = set(), {}, []
+    made_by_simulator = began_with_play = was_playing = False
+    with path.open("rb") as file:
         for line in file:
-            if line.strip() and not line.startswith("#"):
+            if line.strip() and not line.startswith(b"#"):
                 has_samples = True
-            if not line.startswith("#w "):
+            made_by_simulator |= line.startswith(b"# made with the simulator:")
+            if not line.startswith(b"#w "):
                 continue
             has_world = True
+            began_with_play |= line.startswith(b"#w begins 0 ")
+            was_playing |= line.startswith(b"#w start 0 ")
+            if line.startswith(b"#w scene "):
+                scene.append(line[len(b"#w scene "):])
             match line.split():
-                case [_, "tied", _, arm]:
-                    tied_arm = arm
-                case [_, "made_by", _, arm, maker]:
-                    makers_of_arm.setdefault(arm, set()).add(maker)
-                case [_, "tied" | "made_by", *_]:
+                case [_, b"tied", step, arm] if step.isdigit() and arm.isdigit():
+                    tied_arms.add(int(arm))
+                case [_, b"made_by", step, arm, maker] if step.isdigit() and arm.isdigit():
+                    makers_of_arm.setdefault(int(arm), set()).add(maker)
+                case [_, b"tied" | b"made_by", *_]:
                     return False
     if not has_world:
         return True
-    makers = makers_of_arm.get(tied_arm, set())
-    return has_samples and bool(makers) and makers <= MAKERS_ON_THE_ARM_ITSELF
+    # Recordings from before the worlds noted who made a pose say "sliders" also where Grab had left the arm.
+    if made_by_simulator:
+        tags = b" " + b" ".join(b" ".join(scene).split())
+        followers = [tag for tag in tags.split(b"<") if b' follows_arm="true"' in tag]
+        if len(followers) != 1:
+            return False
+        is_posed = b' joints="' in followers[0]
+        if b' joints_by="' not in followers[0] and (is_posed or (was_playing and not began_with_play)):
+            return False
+    if not has_samples or len(tied_arms) != 1:
+        return False
+    makers = makers_of_arm.get(*tied_arms, set())
+    return bool(makers) and makers <= MAKERS_ON_THE_ARM_ITSELF
 
 
 # Without this, printing to a simulator that has quit would fail and leave the motors on.
@@ -231,7 +249,7 @@ class Driver:
             return
         try:
             line = format_sample(self.seq, read_at, to_angles(ticks, self.calibration))
-            self.socket.sendto(line.encode(), self.simulator_address)
+            self.socket.sendto(for_simulator(line), self.simulator_address)
         except OSError:
             pass
         self.seq += 1

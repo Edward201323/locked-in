@@ -40,9 +40,10 @@ int UdpReceiver::drain(Sample& latest) {
         text[size] = '\0';
         Sample sample;
         Pose& measured = sample.measured;
-        int fields = std::sscanf(text, "%lld %lf %lf %lf %lf %lf %lf %lf", &sample.seq, &sample.sentAtUnixSeconds,
-                                 &measured[0], &measured[1], &measured[2], &measured[3], &measured[4], &measured[5]);
-        if (fields != 8) {
+        int fields = std::sscanf(text, "%lld %lf %lf %lf %lf %lf %lf %lf %lld", &sample.seq, &sample.sentAtUnixSeconds,
+                                 &measured[0], &measured[1], &measured[2], &measured[3], &measured[4], &measured[5],
+                                 &sample.session);
+        if (fields < 8) {
             ++malformed;
             continue;
         }

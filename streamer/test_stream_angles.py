@@ -3,6 +3,7 @@
 import contextlib
 import io
 import math
+import os
 import pathlib
 import signal
 import socket
@@ -312,6 +313,10 @@ def check_sample_format():
         stream_angles.format_sample(0, 0, [0.123456789] * 6).split()[2] == "0.12346",
     )
     check("a ninth field, as a recording has, is ignored", stream_angles.parse_sample(text + " 0.250")[2] == back)
+    for session in ("", "4611686018427387905"):
+        with unittest.mock.patch.dict(os.environ, {"SO101_SESSION": session}):
+            sent = stream_angles.for_simulator(text).decode()
+        check(f"what goes to the simulator ends with the number of the session it started: {session or 'none'}", sent.split() == [*text.split(), *session.split()], sent)
     for bad in ("", "1 2 3", "x 1 0 0 0 0 0 0", "1 1 0 0 0 0 0 zero"):
         try:
             stream_angles.parse_sample(bad)

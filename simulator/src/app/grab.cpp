@@ -6,13 +6,12 @@
 
 #include "../arm_motors.h"
 #include "../kinematics.h"
-#include "../physics/nearest.h"
 #include "arm_session.h"
+#include "grab_shapes.h"
 
 namespace {
 
 const double kStep = physics::World::kStepSeconds;
-const Vec3 kUp{0, 0, 1};
 
 const double kStillFingerXInGripperMetres = -0.0079;
 const double kTipsZInGripperMetres = -0.1055;
@@ -21,14 +20,11 @@ const double kHoldsBelowTopMetres[] = {0.025, 0.015};
 const double kHoldsRoundBelowMiddleMetres = 0.006;
 const double kBesideThingMetres[] = {0.006, 0.003};
 const double kAboveThingMetres[] = {0.03, 0.015, 0.008};
-const double kFreeOnTheWayMetres = 0.004;
-const double kFreeBesideThingMetres = 0.0012;
 const double kFingerHalfWidthMetres = 0.007;
 const double kTestLiftMetres = 0.04;
 const double kMostSagRadians = 12 * kRadiansPerDegree;
 const double kDegreesPerSecond = 40;
 const double kJawDegreesPerSecond = 60;
-const double kMetresPerSecond = 0.06;
 const double kLongestWaitSeconds = 1.2;
 const double kSureAfterSeconds = 0.25;
 const double kSettlesSeconds = 1;
@@ -45,22 +41,6 @@ double smooth(double share) {
 
 double angleOf(const GrabScene& scene, int joint) { return scene.world.angle(scene.arm.hingeOfJoint[joint]); }
 
-int zeroThenOutwards(int i) { return (i % 2 ? 1 : -1) * ((i + 1) / 2); }
-
-double secondsAlong(double metres) { return std::max(0.25, std::fabs(metres) / kMetresPerSecond); }
-
-double gapBetween(const std::vector<physics::Placed>& some, const std::vector<physics::Placed>& others, double enough) {
-    double least = enough;
-    for (const physics::Placed& a : some) {
-        for (const physics::Placed& b : others) {
-            const bool isFloor = b.shape->kind == physics::Shape::Kind::Floor;
-            if (!isFloor && length(a.position - b.position) - a.shape->reach - b.shape->reach > least) continue;
-            least = std::min(least, physics::nearest(a, b, {0, 0, 0}, {least, false}).gap);
-        }
-    }
-    return least;
-}
-
 Vec3 pushBetween(const std::vector<physics::Placed>& some, const std::vector<physics::Placed>& others) {
     physics::Nearest closest;
     closest.gap = 1e9;
@@ -74,12 +54,6 @@ Vec3 pushBetween(const std::vector<physics::Placed>& some, const std::vector<phy
     return closest.normal;
 }
 
-double farthest(const std::vector<physics::Placed>& pieces, Vec3 direction) {
-    double most = -1e9;
-    for (const physics::Placed& piece : pieces) most = std::max(most, dot(piece.farthest(direction), direction));
-    return most;
-}
-
 bool isHeldByCurvedSides(const std::vector<physics::Placed>& thing, Vec3 across, double wideMetres) {
     const double kTurn = 10 * kRadiansPerDegree, kMostWiderMetres = 0.005;
     const Vec3 along{-across.y, across.x, 0};
@@ -88,28 +62,6 @@ bool isHeldByCurvedSides(const std::vector<physics::Placed>& thing, Vec3 across,
         return farthest(thing, direction) + farthest(thing, direction * -1);
     };
     return (wideAt(kTurn) + wideAt(-kTurn)) / 2 - wideMetres < kMostWiderMetres;
-}
-
-Vec3 lowestOf(const std::vector<physics::Placed>& pieces) {
-    Vec3 lowest{0, 0, 1e9};
-    for (const physics::Placed& piece : pieces) {
-        const Vec3 point = piece.farthest(kUp * -1);
-        if (point.z < lowest.z) lowest = point;
-    }
-    return lowest;
-}
-
-std::vector<physics::Placed> moved(std::vector<physics::Placed> pieces, const physics::Pose& by) {
-    const physics::Mat3 turn = mat3Of(by.turn);
-    for (physics::Placed& piece : pieces) piece = {piece.shape, by.position + turn * piece.position, turn * piece.turn};
-    return pieces;
-}
-
-bool isRound(const std::vector<physics::Placed>& thing) {
-    using Kind = physics::Shape::Kind;
-    return std::any_of(thing.begin(), thing.end(), [](const physics::Placed& piece) {
-        return piece.shape->kind == Kind::Ball || (piece.shape->kind == Kind::Cylinder && std::fabs(piece.turn.z.z) < 0.7);
-    });
 }
 
 bool isAlikeAllAround(const std::vector<physics::Placed>& thing) {
@@ -143,8 +95,6 @@ std::vector<Vec3> directionsAcross(const std::vector<physics::Placed>& thing, co
     return found;
 }
 
-physics::Mat3 pointingDown(Vec3 across) { return {across, cross(kUp, across), kUp}; }
-
 }
 
 const char* wordsFor(Grab::Doing doing) {
@@ -155,6 +105,7 @@ const char* wordsFor(Grab::Doing doing) {
         case Grab::Doing::Closing: return "closing";
         case Grab::Doing::Lifting: return "lifting";
         case Grab::Doing::Holding: return "holding";
+        case Grab::Doing::Carrying: return "carrying";
         case Grab::Doing::TurningDown: return "turning down";
         case Grab::Doing::PuttingDown: return "putting down";
         case Grab::Doing::Opening: return "opening";
@@ -203,6 +154,16 @@ Grab::Pieces Grab::armPieces(const GrabScene& scene, const std::vector<Mat4>& li
     return placed;
 }
 
+Grab::Pieces Grab::piecesBehindGripper(const GrabScene& scene, const std::vector<Mat4>& links) const {
+    Pieces behind;
+    for (int link = 0; link < static_cast<int>(links.size()); ++link) {
+        if (link == arm_.gripperLink || link == jawLink()) continue;
+        const Pieces ofLink = armPieces(scene, links, link);
+        behind.insert(behind.end(), ofLink.begin(), ofLink.end());
+    }
+    return behind;
+}
+
 bool Grab::isOfArm(const GrabScene& scene, int body) const {
     const std::vector<int>& bodies = scene.arm.bodyOfLink;
     return std::find(bodies.begin(), bodies.end(), body) != bodies.end();
@@ -220,8 +181,8 @@ Grab::Pieces Grab::piecesOf(const GrabScene& scene, const std::vector<int>& bodi
     return placed;
 }
 
-bool Grab::isWithinLimits(const std::vector<double>& joints) const {
-    const double kLeast = 1 * kRadiansPerDegree;
+bool Grab::isWithinLimits(const std::vector<double>& joints, double leastDegrees) const {
+    const double kLeast = leastDegrees * kRadiansPerDegree;
     return std::all_of(chain_.begin(), chain_.end(), [&](const IkJoint& joint) {
         return joints[joint.jointIndex] > joint.lower + kLeast && joints[joint.jointIndex] < joint.upper - kLeast;
     });
@@ -533,18 +494,19 @@ std::optional<std::vector<std::vector<double>>> Grab::wayTo(const GrabScene& sce
     const double kEvery = 2.5 * kRadiansPerDegree, kNearer = 0.0003;
     const physics::Pose hand = gripperAt(scene, from);
     struct Room {
-        double gap, selfDepth;
+        double gap, selfDepth, fromOwnArm = 1;
     };
     const auto roomAt = [&](const std::vector<double>& joints) {
         const std::vector<Mat4> links = linksAt(scene, joints);
         Pieces arm = armPieces(scene, links);
-        double gap = 1;
+        double gap = 1, fromOwnArm = 1;
         if (!holdsThing) gap = gapBetween(arm, free.thing, free.metres);
         if (holdsThing) {
             const Pieces along = moved(free.thing, physics::poseOf(links[arm_.gripperLink]) * inverseOf(hand));
+            if (free.ofBase) fromOwnArm = std::min(gapBetween(along, *free.ofBase, free.metres), gapBetween(along, piecesBehindGripper(scene, links), free.metres));
             arm.insert(arm.end(), along.begin(), along.end());
         }
-        return Room{std::min(gap, gapBetween(arm, free.others, free.metres)), selfDepth_(forwardKinematics(arm_.robot, joints))};
+        return Room{std::min(gap, gapBetween(arm, free.others, free.metres)), selfDepth_(forwardKinematics(arm_.robot, joints)), fromOwnArm};
     };
     const auto isLegFree = [&](const std::vector<double>& start, const std::vector<double>& end) {
         double most = 0;
@@ -559,6 +521,7 @@ std::optional<std::vector<std::vector<double>>> Grab::wayTo(const GrabScene& sce
         for (int i = samples - 1; i >= 0; --i) {
             const Room now = roomAfter(i);
             if (after.gap < free.metres && after.gap < now.gap - kNearer) return false;
+            if (after.fromOwnArm < free.metres && after.fromOwnArm < now.fromOwnArm - kNearer) return false;
             if (after.selfDepth > 0 && after.selfDepth > now.selfDepth + kNearer) return false;
             after = now;
         }
@@ -566,6 +529,27 @@ std::optional<std::vector<std::vector<double>>> Grab::wayTo(const GrabScene& sce
     };
     if (isLegFree(from, to)) return std::vector<std::vector<double>>{to};
     size_t each = 0;
+    const auto throughAir = [&](const std::vector<double>& up, const std::vector<double>& over) {
+        std::optional<bool>& isUpFree = lifts[each - 1];
+        if (!isUpFree) isUpFree = isLegFree(from, up);
+        return *isUpFree && isLegFree(over, to) && isLegFree(up, over);
+    };
+    for (const double tilt : kTiltsWhileCarrying) {
+        for (const double lift : kLiftsWhileCarrying) {
+            ++each;
+            if (!holdsThing || tilt > free.mostTiltDegrees) continue;
+            const auto raised = [&](std::vector<double> joints) {
+                const double kWristDegrees = 92;
+                joints[chain_[1].jointIndex] = lift * kRadiansPerDegree;
+                joints[chain_[2].jointIndex] = (90 - kWristDegrees - tilt - lift) * kRadiansPerDegree;
+                joints[chain_[3].jointIndex] = kWristDegrees * kRadiansPerDegree;
+                return joints;
+            };
+            const std::vector<double> up = raised(from), over = raised(to);
+            if (isWithinLimits(up) && throughAir(up, over)) return std::vector<std::vector<double>>{up, over, to};
+        }
+    }
+    if (free.mostTiltDegrees < kAnyTiltDegrees) return std::nullopt;
     for (const double shoulder : {-60, -30, 0}) {
         for (const double elbow : {30, 0, 60}) {
             const auto lifted = [&](const std::vector<double>& joints) {
@@ -577,9 +561,8 @@ std::optional<std::vector<std::vector<double>>> Grab::wayTo(const GrabScene& sce
                 return modelJointsFor(arm_, pose);
             };
             const std::vector<double> up = lifted(from), over = lifted(to);
-            std::optional<bool>& isUpFree = lifts[each++];
-            if (!isUpFree) isUpFree = isLegFree(from, up);
-            if (*isUpFree && isLegFree(over, to) && isLegFree(up, over)) return std::vector<std::vector<double>>{up, over, to};
+            ++each;
+            if (throughAir(up, over)) return std::vector<std::vector<double>>{up, over, to};
         }
     }
     return std::nullopt;
@@ -607,6 +590,8 @@ std::string Grab::planTake(const GrabScene& scene, const std::vector<double>& jo
     Grasp grasp;
     if (const std::string why = findGrasp(scene, joints, grasp); !why.empty()) return why;
     grasp_ = grasp;
+    standing_ = mat3Of(scene.world.pose(scene.thing).turn);
+    goesTo_.reset();
     add(Doing::GoingThere, grasp.way);
     return "";
 }
@@ -650,7 +635,6 @@ std::optional<double> Grab::metresDownToTouch(const GrabScene& scene, const Held
 
 void Grab::beginPuttingDown(const std::vector<double>& now, const std::vector<double>& told, std::vector<std::vector<double>> way, Vec3 from,
                             Vec3 across, double down) {
-    const double kSlowMetres = 0.004, kPastTouchMetres = 0.02, kSlowMetresPerSecond = 0.015;
     const double jaw = told[jaw_];
     beginFrom(now, told);
     wasStopped_ = false;
@@ -658,6 +642,13 @@ void Grab::beginPuttingDown(const std::vector<double>& now, const std::vector<do
     const std::vector<double> over = way.back();
     for (std::vector<double>& pose : way) pose[jaw_] = jaw;
     add(Doing::TurningDown, way);
+    goesTo_.reset();
+    isPlaceChosen_ = false;
+    lowerFrom(from, over, across, down, jaw);
+}
+
+void Grab::lowerFrom(Vec3 from, const std::vector<double>& over, Vec3 across, double down, double jaw) {
+    const double kSlowMetres = 0.004, kPastTouchMetres = 0.02, kSlowMetresPerSecond = 0.015;
     const double fast = std::max(0.0, down - kSlowMetres);
     if (fast > 0) begin({Doing::PuttingDown, over, Line{from, from - kUp * fast, across}, jaw, secondsAlong(fast)});
     const Line slowly{from - kUp * fast, from - kUp * (down + kPastTouchMetres), across};
@@ -666,15 +657,15 @@ void Grab::beginPuttingDown(const std::vector<double>& now, const std::vector<do
 }
 
 std::string Grab::letGo(const GrabScene& scene, const std::vector<double>& joints) {
-    const double kHeightStepMetres = 0.02, kLeastLevelShare = 0.2;
+    const double kHeightStepMetres = 0.02;
     const int kHeights = 15, kTurns = 12;
     std::vector<double> now = whereArmHangs(scene, joints);
     now[jaw_] = jawAngle(scene);
     const std::vector<int> bodies = loadOf(scene).bodies;
     const Pieces thing = piecesOf(scene, bodies, true), others = piecesOf(scene, bodies, false);
     const physics::Pose hand = gripperAt(scene, now), thingAt = scene.world.pose(scene.thing);
-    const Vec3 inHand = (inverseOf(hand) * thingAt).position, sideways = mat3Of(hand.turn).x;
-    const double heading = std::hypot(sideways.x, sideways.y) > kLeastLevelShare ? std::atan2(sideways.y, sideways.x) : 0;
+    const Vec3 inHand = (inverseOf(hand) * thingAt).position;
+    const double heading = headingOf(hand);
     Lifts lifts;
     for (int turn = 0; turn < kTurns; ++turn) {
         const double angle = heading + zeroThenOutwards(turn) * 2 * M_PI / kTurns;
@@ -781,22 +772,26 @@ bool Grab::isWhereItShould(const GrabScene& scene) const {
 
 void Grab::stop(const GrabScene& scene) {
     if (!isMoving()) return;
-    legs_.clear();
     wasStopped_ = true;
     whatWentWrong_.clear();
+    standStill(scene);
+}
+
+void Grab::standStill(const GrabScene& scene) {
+    legs_.clear();
     doing_ = isCarried(scene) ? Doing::Holding : Doing::Nothing;
     settlesFor_ = kSettlesSeconds;
-    heldAt_ = thingSeenFromGripper(scene);
+    heldAt_ = thingInGripper(scene).position;
     otherwiseSeconds_ = 0;
 }
 
-Vec3 Grab::thingSeenFromGripper(const GrabScene& scene) const {
+physics::Pose Grab::thingInGripper(const GrabScene& scene) const {
     const physics::Pose gripper = scene.world.pose(scene.arm.bodyOfLink[arm_.gripperLink]);
-    return (physics::inverseOf(gripper) * scene.world.pose(scene.thing)).position;
+    return physics::inverseOf(gripper) * scene.world.pose(scene.thing);
 }
 
 void Grab::noticeWhetherItIsHeld(const GrabScene& scene) {
-    const bool isPutDown = doing_ == Doing::TurningDown || doing_ == Doing::PuttingDown;
+    const bool isPutDown = doing_ == Doing::Carrying || doing_ == Doing::TurningDown || doing_ == Doing::PuttingDown;
     const bool shouldBeHeld = doing_ == Doing::Holding || isPutDown;
     if (!shouldBeHeld && isMoving()) return;
     settlesFor_ = std::max(0.0, settlesFor_ - kStep);
@@ -807,8 +802,8 @@ void Grab::noticeWhetherItIsHeld(const GrabScene& scene) {
     }
     const bool isAsSaid = shouldBeHeld ? isPressedByFingers(scene) : !isCarried(scene);
     otherwiseSeconds_ = isAsSaid ? 0 : otherwiseSeconds_ + kStep;
-    if (shouldBeHeld && isAsSaid) heldAt_ = thingSeenFromGripper(scene);
-    const bool hasSlippedAway = shouldBeHeld && !isAsSaid && length(thingSeenFromGripper(scene) - heldAt_) > kSlippedAwayMetres;
+    if (shouldBeHeld && isAsSaid) heldAt_ = thingInGripper(scene).position;
+    const bool hasSlippedAway = shouldBeHeld && !isAsSaid && length(thingInGripper(scene).position - heldAt_) > kSlippedAwayMetres;
     if (!hasSlippedAway && otherwiseSeconds_ <= kSureAfterSeconds) return;
     otherwiseSeconds_ = 0;
     legs_.clear();
@@ -851,6 +846,31 @@ void Grab::step(const GrabScene& scene) {
     if (isDone || waited_ > kLongestWaitSeconds) legIsDone(scene);
 }
 
+Grab::WayUp Grab::wayUpFrom(const Pieces& thing, Vec3 hand) const {
+    const double kJustAboveMetres = 0.004;
+    const double top = farthest(thing, kUp) - (hand.z + kTipsZInGripperMetres);
+    return {top + kJustAboveMetres, std::max(0.02, top + kAboveThingMetres[0])};
+}
+
+double Grab::metresUpInReach(const GrabScene& scene, std::vector<double> joints, Vec3 from, Vec3 across, double most) const {
+    const double kEvery = 0.005;
+    const int kRounds = 12;
+    double inReach = 0;
+    for (double up = kEvery; inReach < most; up += kEvery) {
+        const double next = std::min(up, most);
+        if (!turnTo(scene, joints, from + kUp * next, across, kRounds) || !isWithinLimits(joints)) break;
+        inReach = next;
+    }
+    return inReach;
+}
+
+bool Grab::isWhereItWasPut(const GrabScene& scene) const {
+    const double kAwayMetres = 0.01, kStillUpright = 0.94;
+    const physics::Pose now = scene.world.pose(scene.thing);
+    const Vec3 up = physics::intoAxesOf(mat3Of(now.turn), kUp), upBefore = physics::intoAxesOf(mat3Of(goesTo_->turn), kUp);
+    return length(now.position - goesTo_->position) < kAwayMetres && (isRound(piecesOf(scene, true)) || dot(up, upBefore) > kStillUpright);
+}
+
 void Grab::tryAgainOrGiveUp(const GrabScene& scene, const std::string& why) {
     ++tries_;
     whatWentWrong_ = why;
@@ -859,7 +879,7 @@ void Grab::tryAgainOrGiveUp(const GrabScene& scene, const std::string& why) {
 
 void Grab::beginOpening(const GrabScene& scene) {
     const double kLeastSeconds = 0.5;
-    const double jaw = jawAngle(scene) + 9 * kRadiansPerDegree;
+    const double jaw = jawAngle(scene) + kOpensRadians;
     begin({Doing::Opening, wanted_, std::nullopt, jaw, std::max(kLeastSeconds, (jaw - wanted_[jaw_]) / kRadiansPerDegree / kJawDegreesPerSecond)});
 }
 
@@ -904,26 +924,31 @@ void Grab::legIsDone(const GrabScene& scene) {
             settlesFor_ = 0;
             whatWentWrong_.clear();
             otherwiseSeconds_ = 0;
-            heldAt_ = thingSeenFromGripper(scene);
+            heldAt_ = thingInGripper(scene).position;
             return;
         }
+        case Doing::Carrying:
+            return beginLowering(scene);
         case Doing::TurningDown:
         case Doing::PuttingDown:
+            if (!goesTo_) goesTo_ = scene.world.pose(scene.thing);
             beginOpening(scene);
             return;
         case Doing::Opening: {
-            const double kAside = 0.004, kLeastUp = 0.02, kMostFurtherUp = 0.04;
-            const double overThing = farthest(piecesOf(scene, true), kUp) - (gripperAt(scene, wanted_).position.z + kTipsZInGripperMetres) + kAboveThingMetres[0];
-            const Line aside = lineFromHere(grasp_.down.across * -kAside);
-            const Line up{aside.to, aside.to + kUp * std::max(kLeastUp, overThing), aside.across};
-            const Line further{up.to, up.to + kUp * kMostFurtherUp, aside.across};
-            begin({Doing::Leaving, wanted_, aside, jawNow, secondsAlong(kAside)});
-            begin({Doing::Leaving, wanted_, up, jawNow, secondsAlong(overThing)});
+            const double kMostFurtherUp = 0.04;
+            const WayUp wayUp = wayUpFrom(piecesOf(scene, true), gripperAt(scene, wanted_).position);
+            const Line aside = lineFromHere(grasp_.down.across * -kAsideMetres);
+            const double up = std::max(metresUpInReach(scene, wanted_, aside.to, aside.across, wayUp.wanted), wayUp.least);
+            const Line rise{aside.to, aside.to + kUp * up, aside.across};
+            const Line further{rise.to, rise.to + kUp * kMostFurtherUp, aside.across};
+            begin({Doing::Leaving, wanted_, aside, jawNow, secondsAlong(kAsideMetres)});
+            begin({Doing::Leaving, wanted_, rise, jawNow, secondsAlong(up)});
             begin({Doing::Leaving, wanted_, further, jawNow, secondsAlong(kMostFurtherUp), false, true});
             return;
         }
         case Doing::Leaving:
             doing_ = Doing::Nothing;
+            hasStayed_ = !goesTo_ || isWhereItWasPut(scene);
             if (!triesAgain()) return;
             if (const std::string why = planTake(scene, wanted_); !why.empty()) whatWentWrong_ = why;
             return;

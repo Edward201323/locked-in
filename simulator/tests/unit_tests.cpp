@@ -3154,6 +3154,16 @@ void testFieldsOfSample(UdpLink& link) {
     CHECK(link.receiver.received == 1 && link.receiver.lost == 0 && link.receiver.malformed == 0);
 }
 
+void testSessionOfSample(UdpLink& link) {
+    test("udp: a sample says which session it is of, and one without says none");
+    link.send("7 1.5 1 1 1 1 1 1 4611686018427387905");
+    CHECK(link.drainFor(1, 0) == 1);
+    CHECK(link.latest.session == 4611686018427387905);
+    link.send("8 1.5 1 1 1 1 1 1");
+    CHECK(link.drainFor(1, 0) == 1);
+    CHECK(link.latest.session == 0);
+}
+
 void testNewestSampleIsKept(UdpLink& link) {
     test("udp: several at once are counted, and the newest is the one kept");
     link.send("1 1.5 1 1 1 1 1 1");
@@ -3256,6 +3266,7 @@ void testUdp() {
     testUnreadableDatagrams(link);
     testOtherWaysOfWritingSamples(link);
     testBurst(link);
+    testSessionOfSample(link);
 }
 
 uint32_t bigEndian(const std::string& bytes, size_t at) {

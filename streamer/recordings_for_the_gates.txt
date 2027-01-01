@@ -1,0 +1,87 @@
+refused: a pose of Grab, cut over two lines
+# so101-angles v1
+# made with the simulator: what its arm was told
+0 1.0 0 0 0 0 0 0 0.000
+#w scene <scene><part name="SO-101" follows_arm="true"
+#w scene joints="0.4 -1.2 1 1.2 1.7 0 0.3"/></scene>
+#w tied 0 0
+#w made_by 0 0 sliders
+===
+refused: two arms that follow the real one
+# so101-angles v1
+# made with the simulator: what its arm was told
+0 1.0 0 0 0 0 0 0 0.000
+#w scene <part name="SO-101" follows_arm="true" joints="0.4 -1.2 1 1.2 1.7 0 0.3"/>
+#w scene <part follows_arm="true"/>
+#w tied 0 0
+#w made_by 0 0 sliders
+===
+refused: tied to one arm and then to another
+# so101-angles v1
+0 1.0 0 0 0 0 0 0 0.000
+#w scene <part follows_arm="true" joints_by="sliders"/>
+#w tied 0 0
+#w made_by 0 0 grab
+#w tied 0 1
+#w made_by 0 1 sliders
+===
+refused: Grab noted with another spelling of the arm's number
+# so101-angles v1
+0 1.0 0 0 0 0 0 0 0.000
+#w scene <part follows_arm="true" joints_by="sliders"/>
+#w tied 0 0
+#w made_by 0 0 sliders
+#w made_by 9 00 grab
+===
+refused: two makers in one line
+# so101-angles v1
+0 1.0 0 0 0 0 0 0 0.000
+#w scene <part follows_arm="true" joints_by="sliders"/>
+#w tied 0 0
+#w made_by 0 0 sliders grab
+===
+refused: an arm whose number is no number
+# so101-angles v1
+0 1.0 0 0 0 0 0 0 0.000
+#w scene <part follows_arm="true" joints_by="sliders"/>
+#w tied 0 0
+#w made_by 0 0 sliders
+#w made_by 9 0x0 grab
+===
+refused: only an empty line where the samples should be
+# so101-angles v1
+  
+#w scene <part follows_arm="true" joints_by="sliders"/>
+#w tied 0 0
+#w made_by 0 0 sliders
+===
+refused: a pose from before the notes, beside an arm with a note in its name
+# so101-angles v1
+# made with the simulator: what its arm was told
+0 1.0 0 0 0 0 0 0 0.000
+#w scene <part name=" joints_by=&quot;sliders&quot;" follows_arm="true" joints="0.4 -1.2 1 1.2 1.7 0 0.3"/>
+#w tied 0 0
+#w made_by 0 0 sliders
+===
+allowed: from rest, beside a posed arm that follows nothing
+# so101-angles v1
+# made with the simulator: what its arm was told
+0 1.0 0 0 0 0 0 0 0.000
+#w scene <part name="SO-101" follows_arm="true"/>
+#w scene <part name="SO-101-2" follows_arm="false" joints="0.4 -1.2 1 1.2 1.7 0 0.3"/>
+#w tied 0 0
+#w made_by 0 0 sliders
+#w made_by 0 1 grab
+===
+allowed: by the sliders and then by hand
+# so101-angles v1
+# made with the simulator: what its arm was told
+0 1.0 0 0 0 0 0 0 0.000
+#w scene <part name="SO-101" follows_arm="true" joints="0.4 -1.2 1 1.2 1.7 0 0.3" joints_by="sliders"/>
+#w tied 0 0
+#w made_by 0 0 sliders
+#w made_by 30 0 hand
+===
+allowed: without a world
+# so101-angles v1
+0 1.0 0 0 0 0 0 0 0.000

@@ -154,6 +154,8 @@ void letGoOfSelection(MenuState& menu, SceneControls& controls) {
     const bool onScenePage = scenePageIsShown(menu), canHold = onScenePage || lampCanBeMovedFrom(menu);
     if (editor.partToPlace()) {
         editor.letGoOfPartToPlace();
+    } else if (controls.grabber.choosing().isOn()) {
+        controls.grabber.giveUpChoosing();
     } else if (canHold && menu.inHand.holdsSomething()) {
         editor.giveUpEdit();
         menu.inHand.grip = GivenUp{};
@@ -355,7 +357,7 @@ bool ballIsWanted(const MenuState& menu, const SceneControls& controls) {
     if (controls.hand.movedBy() == ArmInHand::MovedBy::Session) return true;
     const Part* const picked = controls.editor.selected();
     const bool isInUse = (picked && picked->robot) || controls.grabber.thingHeld() || controls.grabber.isAtWork();
-    return isInUse && scenePageIsShown(menu);
+    return isInUse && !controls.grabber.choosing().isOn() && scenePageIsShown(menu);
 }
 
 bool mustAskBeforeMoving(const MenuState& menu, const ArmSession& session, const ArmInHand& hand) {
@@ -464,7 +466,10 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
         menu.page = Page::ConfirmDelete;
     }
 
-    if (keys.turn) editor.turnPartToPlace();
+    if (keys.turn) {
+        editor.turnPartToPlace();
+        controls.grabber.turnThing();
+    }
 
     if (keys.space && session.motorsOn()) {
         session.sendRealArmToRest();

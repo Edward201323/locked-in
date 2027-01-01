@@ -1,10 +1,19 @@
 #include "grab_tests.h"
 
+#include <unistd.h>
+
 #include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <functional>
 #include <mutex>
 #include <random>
+#include <set>
+#include <thread>
 
 #include "app/arm_session.h"
+#include "app/place_chooser.h"
 #include "app/scene_physics.h"
 #include "ik.h"
 #include "kinematics.h"
@@ -544,6 +553,15 @@ struct HeldByTheArm {
             physics.letTimePass(physics::World::kStepSeconds);
             afterEachStep();
         }
+    }
+
+    double slippedOnTheWay() {
+        const Vec3 before = physics.thingInGripper(kArmId)->position;
+        double most = 0;
+        waitForTheArm([&] {
+            if (grab().doing() == Grab::Doing::Carrying) most = std::max(most, length(physics.thingInGripper(kArmId)->position - before));
+        });
+        return most;
     }
 
     SceneLayout layout;
@@ -1093,6 +1111,311 @@ void testPuttingDownWideThings() {
     }
 }
 
+struct Taken {
+    std::string what, why, said;
+    bool isHeld = false, isFree = false, saysItStayed = false;
+    double awayMetres = 1, leanDegrees = 180, besideMouseMetres = 1, othersMovedMetres = 0, slippedMetres = 0, offTurnDegrees = 0, landedTurnedDegrees = 0;
+};
+
+Taken takenToARandomPlace(unsigned seed) {
+    const double kMostAwayMetres = 0.33;
+    std::mt19937 random(seed);
+    Trial trial = possibleTrial(seed);
+    Part block = usualThing(PartShape::Box, {0.05, 0.05, 0.03}), wall = usualThing(PartShape::Box, {0.02, 0.12, 0.15});
+    block.id = kThingId + 1;
+    wall.id = kThingId + 2;
+    wall.isAnchored = true;
+    for (Part* const other : {&block, &wall}) {
+        do {
+            const double away = between(random, 0.12, 0.35), aside = between(random, -M_PI / 2, M_PI / 2);
+            other->xMetres = shoulderInRoom().x + away * std::cos(aside);
+            other->yMetres = shoulderInRoom().y + away * std::sin(aside);
+            other->turnDegrees = {0, 0, between(random, -180, 180)};
+        } while (touchesTheFoldedArm(*other) || std::hypot(other->xMetres - trial.thing.xMetres, other->yMetres - trial.thing.yMetres) < 0.13);
+    }
+    Taken taken;
+    taken.what = trial.what;
+    HeldByTheArm arm(trial.thing, {block, wall});
+    taken.isHeld = arm.isHeld;
+    if (!arm.isHeld) return taken;
+    const Vec3 shoulder = shoulderInRoom();
+    const double away = std::sqrt(between(random, 0, kMostAwayMetres * kMostAwayMetres)), aside = between(random, -M_PI, M_PI);
+    const Vec3 at{shoulder.x + away * std::cos(aside), shoulder.y + away * std::sin(aside), startScene().layout.floorZ + trial.thing.upMetres};
+    const PlaceWish wish{at, random() % 2 ? std::optional<double>(between(random, -M_PI, M_PI)) : std::nullopt};
+    const Mat4 blockBefore = arm.physics.moved().at(block.id);
+    const std::optional<GrabPlace> seen = arm.physics.lookAtPlace(kArmId, wish, false);
+    if (!seen) return taken;
+    if (wish.heading) taken.offTurnDegrees = std::fabs(std::remainder(seen->heading() - *wish.heading, 2 * M_PI)) / kRadiansPerDegree;
+    const Vec3 beside = seen->thing.position - at;
+    taken.besideMouseMetres = std::hypot(beside.x, beside.y);
+    taken.isFree = seen->why == GrabPlace::Why::Nothing;
+    taken.why = std::to_string(static_cast<int>(seen->why)) + " at " + millimetres(at.x) + " " + millimetres(at.y);
+    if (taken.isFree) arm.physics.putAt(kArmId, *seen);
+    if (!taken.isFree) return taken;
+    taken.slippedMetres = arm.slippedOnTheWay();
+    taken.said = arm.grab().whatWentWrong();
+    taken.saysItStayed = arm.grab().hasStayed();
+    letTimePass(arm.physics, 1);
+    const Mat4 now = arm.thingAt(), goal = physics::matrixOf(seen->thing);
+    if (arm.physics.partOfBody(seen->body) != block.id) taken.othersMovedMetres = length(placeOf(arm.physics.moved().at(block.id)) - placeOf(blockBefore));
+    taken.awayMetres = length(placeOf(now) - placeOf(goal));
+    const auto across = [](const Mat4& of) { return std::atan2(of.at(1, 0), of.at(0, 0)); };
+    const bool isRound = trial.thing.shape == PartShape::Ball || trial.thing.shape == PartShape::Cylinder;
+    if (!isRound) taken.landedTurnedDegrees = std::fabs(std::remainder(across(now) - across(goal), 2 * M_PI)) / kRadiansPerDegree;
+    taken.leanDegrees = std::acos(std::clamp(now.at(0, 2) * goal.at(0, 2) + now.at(1, 2) * goal.at(1, 2) + now.at(2, 2) * goal.at(2, 2), -1.0, 1.0)) / kRadiansPerDegree;
+    return taken;
+}
+
+void testTakingThingsToChosenPlaces() {
+    test("grab: random things are taken to random places, and stand there");
+    const double kRightThereMetres = 0.001, kSlipsMetres = 0.01, kTurnedDegrees = 6, kThereMetres = 0.01, kUprightDegrees = 5, kPushedAsideMetres = 0.12, kLeftAloneMetres = 0.005;
+    const std::vector<Taken> all = inThreads<Taken>(160, [](size_t i) { return takenToARandomPlace(static_cast<unsigned>(500 + i)); });
+    int held = 0, free = 0, exact = 0, there = 0, refused = 0;
+    for (const Taken& taken : all) {
+        if (!taken.isHeld) continue;
+        ++held;
+        CHECK_MSG(!taken.why.empty(), taken.what + " is held, and no place is looked at");
+        ++(taken.isFree ? free : refused);
+        if (!taken.isFree) continue;
+        CHECK_MSG(taken.offTurnDegrees < 0.1 && (taken.landedTurnedDegrees < kTurnedDegrees || !taken.saysItStayed), taken.what + ", " + taken.why + " stands turned otherwise");
+        exact += taken.besideMouseMetres < kRightThereMetres;
+        CHECK_MSG(taken.slippedMetres < kSlipsMetres, taken.what + ", " + taken.why + " moved " + millimetres(taken.slippedMetres) + " mm in the gripper on the way");
+        CHECK_MSG(taken.said.empty(), taken.what + ", " + taken.why + ": " + taken.said);
+        CHECK_MSG(taken.besideMouseMetres < kPushedAsideMetres, taken.what + ", " + taken.why + " is shown " + millimetres(taken.besideMouseMetres) + " mm beside the mouse");
+        CHECK_MSG(taken.othersMovedMetres < kLeftAloneMetres, taken.what + ", " + taken.why + " pushed the block " + millimetres(taken.othersMovedMetres) + " mm");
+        const bool isThere = taken.awayMetres < kThereMetres && (taken.leanDegrees < kUprightDegrees || taken.what.rfind("Ball", 0) == 0);
+        there += isThere;
+        if (!isThere) std::printf("NOT THERE  %s, %s: %s mm away, leans %s\n", taken.what.c_str(), taken.why.c_str(), millimetres(taken.awayMetres).c_str(), number(taken.leanDegrees).c_str());
+        CHECK_MSG(!taken.saysItStayed || isThere, taken.what + ", " + taken.why + " is said to be put down, " + millimetres(taken.awayMetres) + " mm away");
+    }
+    std::printf("Held %d of %zu: %d free places, %d of them right where the mouse points, %d reached, %d others.\n", held, all.size(), free, exact, there, refused);
+    CHECK_MSG(held >= 150 && free >= 45 && refused >= 85, std::to_string(held) + " held, " + std::to_string(free) + " free, " + std::to_string(refused) + " not");
+    CHECK_MSG(exact * 100 >= free * 70, std::to_string(exact) + " of " + std::to_string(free) + " are right where the mouse points");
+    CHECK_MSG(there * 100 >= free * 95, std::to_string(there) + " of " + std::to_string(free) + " are there");
+}
+
+std::set<std::string> makersOf(HeldByTheArm& arm, const std::function<void()>& whatIsDone) {
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / ("so101-grab-tests-" + std::to_string(getpid()) + ".txt");
+    std::string error;
+    CHECK_MSG(arm.physics.record(file, arm.layout, {}, error), error);
+    whatIsDone();
+    arm.physics.finishRecording();
+    std::set<std::string> makers;
+    {
+        std::ifstream in(file);
+        for (std::string line; std::getline(in, line);) {
+            if (line.rfind("#w made_by ", 0) == 0) makers.insert(line.substr(line.rfind(' ') + 1));
+        }
+    }
+    std::filesystem::remove(file);
+    return makers;
+}
+
+void testWhoMovedTheArm() {
+    using Makers = std::set<std::string>;
+    test("grab: where Grab has left the arm counts as its work until the sliders move it, and they may pass there later");
+    HeldByTheArm arm(inFrontOfTheArm(usualThing(PartShape::Box, {0.03, 0.03, 0.03})));
+    arm.physics.followerIsLedBy = MadeBy::Sliders;
+    const std::vector<double> left = *arm.physics.jobs.jointsOf(kArmId);
+    std::vector<double> aside = left;
+    aside[startScene().arm.jointMaps[0].modelJoint] -= 0.3;
+    const auto leadTo = [&](const std::vector<double>& joints) {
+        arm.physics.jobs.lead(kArmId, joints);
+        letTimePass(arm.physics, 0.5);
+    };
+    CHECK(arm.isHeld && makersOf(arm, [&] { letTimePass(arm.physics, 0.5); }).count("grab"));
+    CHECK(makersOf(arm, [&] { leadTo(aside); }) == Makers{"sliders"});
+    CHECK(makersOf(arm, [&] { leadTo(left); }) == Makers{"sliders"});
+
+    HeldByTheArm kept(inFrontOfTheArm(usualThing(PartShape::Box, {0.03, 0.03, 0.03})));
+    kept.physics.followerIsLedBy = MadeBy::Sliders;
+    const std::vector<double> stands = *kept.physics.armJoints();
+    const auto leadKept = [&](const std::vector<double>& joints) {
+        kept.physics.jobs.lead(kArmId, joints);
+        letTimePass(kept.physics, 0.5);
+    };
+    kept.physics.reset();
+    kept.physics.jobs.leadFrom(*kept.layout.arm(), stands);
+    CHECK(kept.isHeld && makersOf(kept, [&] { letTimePass(kept.physics, 0.5); }).count("grab"));
+    kept.physics.jobs.lead(kArmId, aside);
+    CHECK(makersOf(kept, [&] {
+        letTimePass(kept.physics, 0.5);
+        leadKept(stands);
+        leadKept(aside);
+    }) == Makers{"sliders"});
+
+    HeldByTheArm wasAside(inFrontOfTheArm(usualThing(PartShape::Box, {0.03, 0.03, 0.03})));
+    wasAside.physics.followerIsLedBy = MadeBy::Sliders;
+    const std::vector<double> stood = *wasAside.physics.armJoints();
+    wasAside.physics.reset();
+    for (const std::vector<double>& joints : {stood, aside, stood}) {
+        wasAside.physics.leadArm({joints, false});
+        letTimePass(wasAside.physics, 0.1);
+    }
+    CHECK(makersOf(wasAside, [&] { letTimePass(wasAside.physics, 0.5); }) == Makers{"sliders"});
+
+    HeldByTheArm played(inFrontOfTheArm(usualThing(PartShape::Box, {0.03, 0.03, 0.03})));
+    played.physics.followerIsLedBy = MadeBy::Sliders;
+    const std::vector<double> before = *played.physics.armJoints();
+    const std::filesystem::path moves = std::filesystem::temp_directory_path() / ("so101-grab-moves-" + std::to_string(getpid()) + ".txt");
+    std::ofstream(moves) << "# so101-angles v1\n0 1000.0 0 0 0 0 0 0\n1 1000.5 0.5 0 0 0 0 0\n";
+    SceneLayout playing = played.layout;
+    playing.find(kArmId)->job = {ArmJob::Kind::Recording, "moves"};
+    played.physics.reset();
+    CHECK(played.physics.jobs.beginUnlessOn(playing, before, startScene().arm, [&](const std::string&) { return moves.string(); }).empty());
+    letTimePass(played.physics, 8);
+    CHECK(!played.physics.jobs.followerIsPlaying() && played.physics.jobs.followerIsLedByRecording());
+    played.physics.jobs.leadFrom(*played.layout.arm(), before);
+    CHECK(makersOf(played, [&] { letTimePass(played.physics, 0.5); }).count("grab"));
+    std::filesystem::remove(moves);
+
+    for (int steps = 0; steps < 6; ++steps) {
+        HeldByTheArm opening(inFrontOfTheArm(usualThing(PartShape::Box, {0.03, 0.03, 0.03})));
+        CHECK(opening.isHeld && opening.physics.letGo(kArmId).empty());
+        opening.physics.followerIsLedBy = MadeBy::Sliders;
+        while (opening.grab().isMoving() && opening.grab().doing() != Grab::Doing::Opening) opening.physics.letTimePass(physics::World::kStepSeconds);
+        for (int step = 0; step < steps; ++step) opening.physics.letTimePass(physics::World::kStepSeconds);
+        const std::vector<double> now = *opening.physics.armJoints();
+        opening.physics.reset();
+        opening.physics.jobs.leadFrom(*opening.layout.arm(), now);
+        CHECK_MSG(makersOf(opening, [&] { letTimePass(opening.physics, 0.5); }).count("grab"), number(steps) + " steps after it began to open");
+    }
+}
+
+struct ChoosingWithAHeldBlock {
+    ChoosingWithAHeldBlock() : arm(inFrontOfTheArm(usualThing(PartShape::Box, {0.03, 0.03, 0.03}))), chooser(arm.physics) { chooser.begin(kArmId, kThingId); }
+
+    void showAPicture() {
+        now += kPictureSeconds;
+        arm.physics.letTimePass(kPictureSeconds);
+        chooser.follow(arm.layout, arm.collision, now);
+    }
+    void waitForTheCheck() {
+        for (int picture = 0; picture < 2000 && chooser.isOn() && !(chooser.place() && chooser.place()->isChecked); ++picture) {
+            showAPicture();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+    void waitForTheArmToGo() {
+        for (int picture = 0; picture < 500 && !arm.grab().isMoving(); ++picture) {
+            showAPicture();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+    Vec3 aside(double x, double y) const { return {arm.layout.arm()->xMetres + x, arm.layout.arm()->yMetres + y, startScene().layout.floorZ + arm.layout.find(kThingId)->upMetres}; }
+    void clickAt(Vec3 at) {
+        chooser.pointAt(at);
+        chooser.takeThere(arm.layout);
+    }
+
+    HeldByTheArm arm;
+    PlaceChooser chooser;
+    double now = 0;
+};
+
+double levelDistance(const std::optional<physics::Pose>& goal, Vec3 at) { return goal ? std::hypot(goal->position.x - at.x, goal->position.y - at.y) : 1; }
+
+void testClicksBeforeTheCheck() {
+    const double kThereMetres = 0.001;
+    test("grab: a click before the place is checked in full waits for that, and then the arm goes there");
+    {
+        ChoosingWithAHeldBlock block;
+        const Vec3 there = block.aside(0.17, 0.13);
+        block.clickAt(there);
+        CHECK(block.arm.isHeld && block.chooser.isOn() && !block.arm.grab().isMoving());
+        block.waitForTheArmToGo();
+        CHECK(!block.chooser.isOn() && levelDistance(block.arm.grab().chosenPlace(), there) < kThereMetres);
+    }
+
+    test("grab: a second click elsewhere before that is the one that counts");
+    {
+        ChoosingWithAHeldBlock block;
+        const Vec3 there = block.aside(0.15, -0.14);
+        block.clickAt(block.aside(0.17, 0.13));
+        block.showAPicture();
+        block.clickAt(there);
+        block.waitForTheArmToGo();
+        CHECK(levelDistance(block.arm.grab().chosenPlace(), there) < kThereMetres);
+    }
+
+    test("grab: pause, R, or the end of choosing takes back a click that still waits");
+    const auto staysAfter = [](const std::function<void(ChoosingWithAHeldBlock&)>& takeBack) {
+        ChoosingWithAHeldBlock block;
+        block.clickAt(block.aside(0.17, 0.13));
+        takeBack(block);
+        for (int picture = 0; picture < 100; ++picture) {
+            block.showAPicture();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return block.arm.isHeld && block.arm.grab().doing() == Grab::Doing::Holding && !block.arm.grab().isMoving();
+    };
+    CHECK(staysAfter([](ChoosingWithAHeldBlock& block) { block.arm.physics.pause(); }));
+    CHECK(staysAfter([](ChoosingWithAHeldBlock& block) { block.chooser.turn(); }));
+    CHECK(staysAfter([](ChoosingWithAHeldBlock& block) { block.chooser.end(); }));
+
+    test("grab: a turn asked for while no place is shown is there once one is, and is kept from then on");
+    ChoosingWithAHeldBlock block;
+    const Vec3 here = block.aside(0.14, -0.13), beside = block.aside(0.15, -0.12);
+    const auto turnAt = [&](Vec3 at) {
+        block.chooser.pointAt(at);
+        block.waitForTheCheck();
+        CHECK(block.chooser.place() && block.chooser.place()->isChecked);
+        return block.chooser.place() ? block.chooser.place()->thing.turnDegrees.z : 0;
+    };
+    const auto turnedBy = [](double from, double to) { return std::remainder(to - from, 360); };
+    const double before = turnAt(here);
+    block.chooser.pointAt(std::nullopt);
+    block.showAPicture();
+    CHECK(!block.chooser.place());
+    block.chooser.turn();
+    const double after = turnAt(here);
+    CHECK_MSG(std::fabs(turnedBy(before, after) - 90) < 1, number(before) + " " + number(after));
+    CHECK(std::fabs(turnedBy(after, turnAt(beside))) < 1);
+}
+
+struct PastTheShoulder {
+    std::string what, said;
+    bool isFree = false, isThere = false;
+    double slippedMetres = 0;
+};
+
+void testCarryingWideThingsPastTheArm() {
+    test("grab: a wide cup is carried around the arm's own shoulder, not into it");
+    const double kSlipsMetres = 0.005;
+    const int kAsides = 9, kHeadings = 8, kAways = 2;
+    const std::vector<PastTheShoulder> all = inThreads<PastTheShoulder>(kAsides * kHeadings * kAways, [&](size_t i) {
+        Part cup = usualThing(PartShape::Cup, {0.095, 0.095, 0.065});
+        cup.xMetres = 0.19;
+        cup.yMetres = -0.10;
+        cup.turnDegrees.z = -30;
+        const double away = i % kAways ? 0.13 : 0.105, aside = (60 + 15.0 * (i / kAways % kAsides)) * kRadiansPerDegree;
+        const double heading = 2 * M_PI * (i / kAways / kAsides) / kHeadings;
+        PastTheShoulder seen;
+        HeldByTheArm arm(cup);
+        const Vec3 shoulder = shoulderInRoom();
+        const Vec3 at{shoulder.x + away * std::cos(aside), shoulder.y + away * std::sin(aside), startScene().layout.floorZ + cup.upMetres};
+        seen.what = millimetres(at.x) + " " + millimetres(at.y) + " turned " + number(heading / kRadiansPerDegree);
+        if (!arm.isHeld) return seen;
+        const std::optional<GrabPlace> place = arm.physics.lookAtPlace(kArmId, {at, heading}, false);
+        seen.isFree = place && place->why == GrabPlace::Why::Nothing;
+        if (!seen.isFree) return seen;
+        arm.physics.putAt(kArmId, *place);
+        seen.slippedMetres = arm.slippedOnTheWay();
+        seen.said = arm.grab().whatWentWrong();
+        letTimePass(arm.physics, 1);
+        seen.isThere = length(placeOf(arm.thingAt()) - place->thing.position) < 0.01;
+        return seen;
+    });
+    int free = 0;
+    for (const PastTheShoulder& seen : all) {
+        free += seen.isFree;
+        CHECK_MSG(seen.isThere == seen.isFree, seen.what + ": it doesn't stand there");
+        CHECK_MSG(seen.slippedMetres < kSlipsMetres && seen.said.empty(), seen.what + ": " + millimetres(seen.slippedMetres) + " mm " + seen.said);
+    }
+    std::printf("%d of %zu places beside the shoulder are free.\n", free, all.size());
+    CHECK_MSG(free >= 10, std::to_string(free));
+}
+
 void testGrab() {
     test("grab: it takes hold of things that lie around it, and says no to those it can't take");
     const auto [held, refused] = runAll(200, 50, 1);
@@ -1109,6 +1432,10 @@ void testGrab() {
 
     testGrabOfCups();
     testPuttingDownWideThings();
+    testTakingThingsToChosenPlaces();
+    testCarryingWideThingsPastTheArm();
+    testClicksBeforeTheCheck();
+    testWhoMovedTheArm();
 }
 
 int runGrabTrials(int things, int impossible, unsigned seed) {

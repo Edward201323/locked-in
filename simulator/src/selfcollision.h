@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -81,9 +82,9 @@ private:
                                               double limitMetres);
 
     std::optional<size_t> solidOfLink(int link) const;
-    Pair& pairOf(size_t a, size_t b) { return pairs_[a * solids_.size() + b]; }
-    const Pair& pairOf(size_t a, size_t b) const { return pairs_[a * solids_.size() + b]; }
+    Pair& pairOf(size_t a, size_t b) { return pairs_[a * solids_->size() + b]; }
+    const Pair& pairOf(size_t a, size_t b) const { return pairs_[a * solids_->size() + b]; }
 
-    std::vector<Solid> solids_;
+    std::shared_ptr<const std::vector<Solid>> solids_;
     std::vector<Pair> pairs_;
 };

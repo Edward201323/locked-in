@@ -278,15 +278,16 @@ SelfCollision::SelfCollision(const Robot& robot, const std::map<std::string, Mes
         surfaces.push_back(std::move(triangles));
     }
 
-    solids_.resize(links.size());
+    std::vector<Solid> solids(links.size());
     std::vector<std::thread> builders;
-    for (size_t s = 0; s < solids_.size(); ++s) {
-        builders.emplace_back([&, s] { solids_[s] = buildSolid(links[s], surfaces[s]); });
+    for (size_t s = 0; s < solids.size(); ++s) {
+        builders.emplace_back([&, s] { solids[s] = buildSolid(links[s], surfaces[s]); });
     }
     for (std::thread& builder : builders) builder.join();
+    solids_ = std::make_shared<const std::vector<Solid>>(std::move(solids));
 
-    pairs_.resize(solids_.size() * solids_.size());
-    for (size_t s = 0; s < solids_.size(); ++s) pairOf(s, s).isCompared = false;
+    pairs_.resize(solids_->size() * solids_->size());
+    for (size_t s = 0; s < solids_->size(); ++s) pairOf(s, s).isCompared = false;
     for (const Joint& joint : robot.joints) setCompared(joint.parent, joint.child, false);
 }
 
@@ -333,8 +334,8 @@ std::vector<SelfCollision::Cluster> SelfCollision::clusterSurfacePoints(const st
 }
 
 std::optional<size_t> SelfCollision::solidOfLink(int link) const {
-    for (size_t s = 0; s < solids_.size(); ++s) {
-        if (solids_[s].link == link) return s;
+    for (size_t s = 0; s < solids_->size(); ++s) {
+        if ((*solids_)[s].link == link) return s;
     }
     return std::nullopt;
 }
@@ -355,7 +356,7 @@ bool SelfCollision::isCompared(int linkA, int linkB) const {
 
 std::vector<int> SelfCollision::links() const {
     std::vector<int> links;
-    for (const Solid& solid : solids_) links.push_back(solid.link);
+    for (const Solid& solid : *solids_) links.push_back(solid.link);
     return links;
 }
 
@@ -380,18 +381,18 @@ double SelfCollision::distanceFromPointsToSurface(const Solid& points, const Sol
 SelfCollision::Nearest SelfCollision::nearest(const std::vector<Mat4>& linkPoses, double limitMetres) const {
     Nearest best;
     best.distanceMetres = limitMetres;
-    const size_t solidCount = solids_.size();
+    const size_t solidCount = solids_->size();
     std::vector<Mat4> worldToSolid(solidCount);
-    for (size_t s = 0; s < solidCount; ++s) worldToSolid[s] = inverseOfRigid(linkPoses[solids_[s].link]);
+    for (size_t s = 0; s < solidCount; ++s) worldToSolid[s] = inverseOfRigid(linkPoses[(*solids_)[s].link]);
     for (size_t a = 0; a < solidCount; ++a) {
         for (size_t b = 0; b < solidCount; ++b) {
             const Pair& pair = pairOf(a, b);
             if (!pair.isCompared) continue;
-            const Mat4 aToB = worldToSolid[b] * linkPoses[solids_[a].link];
+            const Mat4 aToB = worldToSolid[b] * linkPoses[(*solids_)[a].link];
             const double limit = best.distanceMetres - pair.ignoredMetres;
-            const double distance = distanceFromPointsToSurface(solids_[a], solids_[b], aToB, limit);
+            const double distance = distanceFromPointsToSurface((*solids_)[a], (*solids_)[b], aToB, limit);
             const double distanceAfterIgnoring = distance + pair.ignoredMetres;
-            if (distance < limit) best = {distanceAfterIgnoring, solids_[a].link, solids_[b].link};
+            if (distance < limit) best = {distanceAfterIgnoring, (*solids_)[a].link, (*solids_)[b].link};
         }
     }
     return best;
@@ -401,7 +402,7 @@ double SelfCollision::deepestInto(const DepthAt& depthAt, const std::vector<Mat4
                                   double atLeast) const {
     double deepest = atLeast;
     const auto deepestInSphere = [&](Vec3 centre, double radius) { return depthAt(centre) + radius; };
-    for (const Solid& solid : solids_) {
+    for (const Solid& solid : *solids_) {
         if (solid.link == linkLeftOut) continue;
         const Mat4& pose = linkPoses[solid.link];
         if (deepestInSphere(transformPoint(pose, solid.bounds.centre), solid.bounds.radius) <= deepest) continue;
@@ -419,13 +420,13 @@ double SelfCollision::deepestInto(const DepthAt& depthAt, const std::vector<Mat4
 void SelfCollision::ignoreContactsAlreadyIn(const std::vector<Mat4>& linkPoses, double clearanceMetres) {
     const double kExtraMetres = 0.0005;
     for (Pair& pair : pairs_) pair.ignoredMetres = 0;
-    for (size_t a = 0; a < solids_.size(); ++a) {
-        for (size_t b = a + 1; b < solids_.size(); ++b) {
+    for (size_t a = 0; a < solids_->size(); ++a) {
+        for (size_t b = a + 1; b < solids_->size(); ++b) {
             if (!pairOf(a, b).isCompared) continue;
-            const Mat4 aToB = inverseOfRigid(linkPoses[solids_[b].link]) * linkPoses[solids_[a].link];
+            const Mat4 aToB = inverseOfRigid(linkPoses[(*solids_)[b].link]) * linkPoses[(*solids_)[a].link];
             const Mat4 bToA = inverseOfRigid(aToB);
-            const double aPointsToB = distanceFromPointsToSurface(solids_[a], solids_[b], aToB, clearanceMetres);
-            const double bPointsToA = distanceFromPointsToSurface(solids_[b], solids_[a], bToA, clearanceMetres);
+            const double aPointsToB = distanceFromPointsToSurface((*solids_)[a], (*solids_)[b], aToB, clearanceMetres);
+            const double bPointsToA = distanceFromPointsToSurface((*solids_)[b], (*solids_)[a], bToA, clearanceMetres);
             const double distance = std::min(aPointsToB, bPointsToA);
             if (distance >= clearanceMetres) continue;
             const double ignoredMetres = clearanceMetres - distance + kExtraMetres;

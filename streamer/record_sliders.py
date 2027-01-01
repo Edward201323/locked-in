@@ -17,6 +17,7 @@ from stream_angles import (
     JOINTS,
     PORT,
     RECORDINGS,
+    for_simulator,
     format_sample,
     pace,
     recorded_now,
@@ -90,7 +91,7 @@ def record(path: pathlib.Path | None, calibration: dict, goals: Goals, hz: float
         def send_and_save_pose() -> None:
             nonlocal sent
             line = format_sample(sent, sample_time, arm.pose)
-            sock.sendto(line.encode(), (HOST, udp_port))
+            sock.sendto(for_simulator(line), (HOST, udp_port))
             if file:
                 file.write(f"{line} 0.000\n")
             sent += 1
