@@ -1,8 +1,11 @@
 #include "wrist_camera.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <initializer_list>
+#include <set>
 #include <system_error>
 
 #include <tinyxml2.h>
@@ -14,6 +17,33 @@ struct NamedNumber {
     double* value;
 };
 
+bool readNumber(const char* text, double& value) {
+    if (!text || !*text) return false;
+    char* end = nullptr;
+    value = std::strtod(text, &end);
+    while (std::isspace(static_cast<unsigned char>(*end))) ++end;
+    return end != text && !*end && std::isfinite(value);
+}
+
+std::string whatIsNotKnown(const tinyxml2::XMLElement& root) {
+    for (const tinyxml2::XMLAttribute* given = root.FirstAttribute(); given; given = given->Next()) {
+        const std::string name = given->Name();
+        if (name != "name" && name != "example") return name + " in <wrist_camera> is not known here";
+    }
+    std::set<std::string> seen;
+    for (const tinyxml2::XMLElement* given = root.FirstChildElement(); given; given = given->NextSiblingElement()) {
+        const std::string name = given->Name();
+        if (name != "note" && name != "picture" && name != "lens" && name != "place") return "<" + name + "> is not known here";
+        if (!seen.insert(name).second) return "<" + name + "> is there twice";
+    }
+    return "";
+}
+
+std::string inSmallLetters(std::string text) {
+    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char letter) { return std::tolower(letter); });
+    return text;
+}
+
 bool readNumbers(const tinyxml2::XMLElement* element, const char* what, std::initializer_list<NamedNumber> numbers,
                  std::initializer_list<const char*> otherNames, std::string& error) {
     if (!element) {
@@ -21,7 +51,7 @@ bool readNumbers(const tinyxml2::XMLElement* element, const char* what, std::ini
         return false;
     }
     for (const NamedNumber& number : numbers) {
-        if (element->QueryDoubleAttribute(number.name, number.value) == tinyxml2::XML_SUCCESS && std::isfinite(*number.value)) continue;
+        if (readNumber(element->Attribute(number.name), *number.value)) continue;
         error = std::string(number.name) + " in <" + what + "> is missing or no number";
         return false;
     }
@@ -98,6 +128,8 @@ bool readWristCamera(const std::filesystem::path& path, WristCamera& camera, std
         error = "it needs <wrist_camera name=\"...\">";
         return false;
     }
+    error = whatIsNotKnown(*root);
+    if (!error.empty()) return false;
     WristCamera read;
     read.name = name;
     const char* const isExample = root->Attribute("example");
@@ -127,7 +159,7 @@ WristCameras readWristCameras(const std::filesystem::path& folder) {
     std::vector<std::filesystem::path> files;
     std::error_code ignored;
     for (std::filesystem::directory_iterator entry(folder, ignored), end; !ignored && entry != end; entry.increment(ignored)) {
-        if (entry->path().extension() == ".xml") files.push_back(entry->path());
+        if (inSmallLetters(entry->path().extension().string()) == ".xml") files.push_back(entry->path());
     }
     std::sort(files.begin(), files.end());
     for (const std::filesystem::path& file : files) {

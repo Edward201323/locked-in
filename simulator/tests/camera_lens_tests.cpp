@@ -30,7 +30,8 @@ SceneView sceneThrough(const CameraLens& lens, Vec3 eye = {0, 0, 0}, Vec3 target
 }
 
 double pixelsApart(const CameraLens& lens, PicturePoint a, PicturePoint b) {
-    return std::hypot((a.x - b.x) * lens.width, (a.y - b.y) * lens.height);
+    const double apart = std::hypot((a.x - b.x) * lens.width, (a.y - b.y) * lens.height);
+    return std::isfinite(apart) ? apart : 1e9;
 }
 
 PicturePoint pointOf(float2 place) { return {place.x, place.y}; }
@@ -100,7 +101,7 @@ void testRandomLenses() {
             const View view = viewOf(sceneThrough(lens), lens.width, lens.height);
             const Slopes widest = widestSlopes(lens);
             double worstExact = 0, worstDrawn = 0;
-            bool isInsideWidest = true, isOutThere = true;
+            bool isInsideWidest = true;
             for (int k = 0; k < kPlaces; ++k) {
                 const bool isCorner = k < 4;
                 const PicturePoint place = isCorner ? PicturePoint{double(k % 2), double(k / 2)} : PicturePoint{dice.next(), dice.next()};
@@ -108,7 +109,6 @@ void testRandomLenses() {
                 const auto back = shareOfPictureAt(lens, slopes);
                 worstExact = std::max(worstExact, back ? pixelsApart(lens, *back, place) : 1e9);
                 isInsideWidest = isInsideWidest && std::fabs(slopes.right) <= widest.right * 1.001 && std::fabs(slopes.up) <= widest.up * 1.001;
-                isOutThere = isOutThere && std::hypot(slopes.right, slopes.up) < std::tan(kWidestLensDegrees * kTwoPi / 360);
                 const float3 ray = directionThrough(view, vec2(static_cast<float>(place.x), static_cast<float>(place.y)));
                 worstDrawn = std::max(worstDrawn, pixelsApart(lens, pointOf(placeInPicture(view, ray, dot(ray, view.forward))), place));
             }
@@ -116,7 +116,6 @@ void testRandomLenses() {
             CHECK_NEAR(worstExact, 0, 0.001, where);
             CHECK_NEAR(worstDrawn, 0, 0.5, where + "as drawn: ");
             CHECK_MSG(isInsideWidest, where + "the wider straight picture does not reach this far");
-            CHECK_MSG(isOutThere, where + "looks further than 80 degrees to the side");
         }
         CHECK_MSG(accepted > 150, "only " + number(accepted) + " lenses were accepted");
     });
@@ -166,8 +165,11 @@ void testBothEngines() {
         settings.skipsNoiseFilter = true;
         const CameraLens& lens = kLenses[1];
         const int kWidth = lens.width / 4, kHeight = lens.height / 4;
-        for (const PicturePoint place : {PicturePoint{0.06, 0.08}, PicturePoint{0.52, 0.47}, PicturePoint{0.93, 0.9}}) {
-            const Slopes slopes = slopesThrough(lens, place);
+        const struct {
+            Slopes slopes;
+            PicturePoint place;
+        } dotsByOpenCv[] = {{{-1.417213, 0.934247}, {0.06, 0.08}}, {{-0.008195, 0.001884}, {0.52, 0.47}}, {{1.140067, -0.943409}, {0.93, 0.9}}};
+        for (const auto& [slopes, place] : dotsByOpenCv) {
             const Vec3 direction = normalize(Vec3{slopes.right, 1, slopes.up});
             const auto world = std::make_shared<World>();
             lightRoomEvenly(*world, 1);

@@ -50,7 +50,7 @@ public:
     id<MTLDevice> device() const { return device_; }
     id<MTLCommandQueue> queue() const { return queue_; }
     id<MTLBuffer> coatReflectance() const { return coatReflectance_; }
-    const std::string& whyUnavailable() const { return whyUnavailable_; }
+    const std::string& whyUnavailable(bool forBentView = false) const { return forBentView && whyUnavailable_.empty() ? whyBentIsUnavailable_ : whyUnavailable_; }
 
     id<MTLBuffer> newBuffer(size_t bytes, MTLResourceOptions options = MTLResourceStorageModeShared);
     id<MTLTexture> newPrivateTexture(MTLPixelFormat format, int width, int height);
@@ -88,7 +88,7 @@ private:
     std::once_flag bentLibraryIsMade_;
     id<MTLResidencySet> shapesInMemory_, photoInMemory_;
     id<MTLBuffer> coatReflectance_, photoTexels_;
-    std::string whyUnavailable_;
+    std::string whyUnavailable_, whyBentIsUnavailable_;
     std::atomic<double> samplesPerMs_{100000};
     std::mutex shapesMutex_, photoMutex_;
     std::map<const Shape*, ShapeOnChip> shapes_;

@@ -343,6 +343,7 @@ def the_ball_of_the_gripper(check, root, port):
 
 
 PLAIN = "Plain view"
+TWIN = Camera("Same picture, other lens", "pinhole", EXAMPLE.size, (1000.0, 1000.0), (900.0, 560.0), (-0.1, 0.01, 0.0, 0.0), EXAMPLE.place)
 SIZES = ((1000, 640), (900, 760))
 ORDERS = 20
 
@@ -354,8 +355,8 @@ def pick_camera(name: str) -> list: return ["click-on Wrist camera", "wait 0.1",
 
 
 def in_any_order(check, root, port):
-    folder, cameras = make_folder(root, "orders", {}), (PLAIN, EXAMPLE.name, OFF_CENTRE.name)
-    for camera in (EXAMPLE, OFF_CENTRE.at(EXAMPLE.place)): camera.write(folder / "cameras")
+    folder, cameras = make_folder(root, "orders", {}), (PLAIN, EXAMPLE.name, TWIN.name)
+    for camera in (EXAMPLE, TWIN): camera.write(folder / "cameras")
     begin = ["untick Physics", "pose 10 -20 40 60 10 0.6", "click-on View", "wait 0.2"]
     save = ["wait-for gliding 0 5", "wait 0.25"]
     args = ["--grid", "--object", "box", 0.25, 0.03, "--trace-samples", 2, "--wrist-cameras", folder / "cameras"]
@@ -439,6 +440,55 @@ def two_arms_leave_no_trail(check, root, port):
         check(f"{name}: right after the switch nothing of the view before is left", apart(early, late) < 12, apart(early, late))
 
 
+def films_show_no_mix_of_two_arms(check, root, port):
+    block = part_xml("block", "box", (0.05, 0.05, 0.05), (0.2, 0.0, 0.03), anchored=True)
+    folder = make_world(root, "filmed", {ONE: ("",), TWO: ("",)}, things=[block])
+    EXAMPLE.write(folder / "cameras")
+    run = simulate(folder, port, [
+        *open_and_wait("arms"), "untick Physics", f"click-on {ONE}", "key 5", "wait 2",
+        "key v", "wait 0.8", "key 5", "wait 1", "key v", "wait 1", "quit",
+    ], ["--style", "traced", "--size", 1280, 800, *start_with(EXAMPLE, folder)])
+    check.ran_clean(run)
+    film = cv2.VideoCapture(str(next((folder / "videos").glob("*.mp4"))))
+    frames = []
+    while (read := film.read())[0]: frames.append(cv2.GaussianBlur(read[1][170:630, :840].astype(float), (0, 0), 3))
+    apart = lambda a, b: float(np.percentile(np.abs(a - b).max(axis=2), 99))
+    nearest = [min(apart(frame, frames[0]), apart(frame, frames[-1])) for frame in frames]
+    check("the film goes from one arm to the other", apart(frames[0], frames[-1]) > 40, apart(frames[0], frames[-1]))
+    check("each of its pictures is of one of them", max(nearest) < 16, max(nearest))
+
+
+def picture_wanted_before_the_lens_is_ready(check, root, port):
+    folder = make_folder(root, "at-once", {})
+    EXAMPLE.write(folder / "cameras")
+    with environment_variables(SO101_SLOW_BENT_METAL="1.5"):
+        run = simulate(folder, port, [
+            "untick Physics", "key 5", WAIT_FOR_CAMERA, "click-on View", "wait 0.2", WAIT_UNTIL_TRACED, *pick_camera(EXAMPLE.name)[:-1],
+            "key p", "wait 4", WAIT_UNTIL_TRACED, "state later", *SAVE_PICTURE, "quit",
+        ], ["--style", "traced", "--size", 1280, 800, "--trace-samples", 16, "--wrist-cameras", folder / "cameras"])
+    check.ran_clean(run)
+    at_once, later = (cv2.GaussianBlur(cv2.imread(str(path)).astype(float), (0, 0), 4) for path in saved_pictures(folder))
+    check.equal("it has the shape of the sensor", at_once.shape, later.shape)
+    apart = np.percentile(np.abs(at_once - later).max(axis=2), 99)
+    check("it is the view through the lens that was picked, not the one before", apart < 12, apart)
+
+
+def other_views_go_on_without_the_lens(check, root, port):
+    folder = make_folder(root, "no-bent-shaders", {})
+    EXAMPLE.write(folder / "cameras")
+    with environment_variables(SO101_NO_BENT_METAL="1"):
+        run = simulate(folder, port, [
+            "untick Physics", "click-on View", "wait 0.2", WAIT_UNTIL_TRACED, "state home", "key 5", WAIT_FOR_CAMERA,
+            "wait-for traced failed 20", "state wrist", *SAVE_PICTURE, "click-on Style: Studio", "wait 0.4", *SAVE_PICTURE,
+            "click-on Style: Traced", "key 1", WAIT_FOR_CAMERA, WAIT_UNTIL_TRACED, "state home_again", *pick_camera(PLAIN), "key 5",
+            WAIT_FOR_CAMERA, WAIT_UNTIL_TRACED, "state plain", "quit",
+        ], ["--style", "traced", "--size", 1280, 800, "--trace-samples", 16, *start_with(EXAMPLE, folder)])
+    check.ran_clean(run)
+    instead, studio = (cv2.imread(str(path)).astype(int) for path in saved_pictures(folder))
+    check.equal("the picture in Studio's look takes its place", np.abs(instead - studio).max(), 0)
+    check.equal("home and the plain view are traced as before", (run["home_again"]["traced"], run["plain"]["traced"]), ("done", "done"))
+
+
 def words_on_screen(state: dict) -> str: return " ".join(" ".join(text.words for text in menu_texts(state)).split())
 
 
@@ -465,6 +515,10 @@ def files_and_what_is_said(check, root, port):
     broken = {
         "no number": good.replace('fx="1170.54"', 'fx="wide"'), "a name that is not known": good.replace("<picture ", '<picture colour="1" '),
         "no lens": good.replace("<lens ", "<glass "), "a middle outside": good.replace('cx="959.5"', 'cx="5000"'),
+        "a comma in a number": good.replace('k1="-0.132518"', 'k1="-0,132518"'), "a unit": good.replace('z="0.01"', 'z="10mm"'),
+        "a misspelled attribute": good.replace('example="yes"', 'example="yes" nmae="x"'),
+        "an element that is not known": good.replace("<picture ", "<blur/><picture "),
+        "two lenses": good.replace("<place ", '<lens model="pinhole" fx="999" fy="999" cx="900" cy="500"/><place '),
         "a picture of no size": re.sub(r'width="[^"]+"', 'width="0"', good), "cut off": good[:200],
         "another model": good.replace('"fisheye"', '"mirror"'), "a lens that folds back": good.replace('k1="-0.132518"', 'k1="-0.9"'),
     }
@@ -486,9 +540,9 @@ def files_and_what_is_said(check, root, port):
 
 TOGETHER = [
     in_any_order, points_of_the_example, points_of_a_lens_off_centre, points_of_a_barrel, points_from_an_arm_that_stands_loose,
-    the_ball_of_the_gripper, files_and_what_is_said,
+    the_ball_of_the_gripper, films_show_no_mix_of_two_arms, files_and_what_is_said, picture_wanted_before_the_lens_is_ready,
 ]
-ALONE_AS_THE_CHIP_FAILS = [points_before_the_picture_is_finished, two_arms_leave_no_trail]
+ALONE_AS_THE_CHIP_FAILS = [points_before_the_picture_is_finished, two_arms_leave_no_trail, other_views_go_on_without_the_lens]
 SCENARIOS = [*TOGETHER, *ALONE_AS_THE_CHIP_FAILS]
 
 

@@ -834,7 +834,7 @@ Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>
     if (last.view.isBent != view.isBent) last = {};
     const double startedMs = nowMs();
     const std::shared_ptr<PreviewMemory> memory = memoryFor(view);
-    const std::string& whyUnavailable = Chip::instance().whyUnavailable();
+    const std::string& whyUnavailable = Chip::instance().whyUnavailable(view.isBent);
     if (!whyUnavailable.empty() || !memory) {
         failure = whyUnavailable.empty() ? "the graphics chip has no room for the picture" : whyUnavailable;
         return Outcome::ChipFailed;

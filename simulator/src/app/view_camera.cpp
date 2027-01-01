@@ -17,6 +17,7 @@ const double kSteepestPitch = 89 * kRadiansPerDegree;
 const double kEyeAboveSurfaceMetres = 0.02;
 const double kNearestProjectedMetres = 0.03;
 const double kLongestMoveStepSeconds = 0.1;
+const int kPiecesOfBentLine = 48;
 
 CameraPose lookAtArmFrom(double azimuthDegrees, double elevationDegrees) {
     const double azimuth = azimuthDegrees * kRadiansPerDegree;
@@ -116,6 +117,18 @@ std::optional<ScreenPoint> ViewCamera::project(Vec3 point, ViewSize view) const 
     const double x = (dot(fromEye, a.right) / (depth * reach * view.width / view.height) + 1) / 2 * view.width;
     const double y = (1 - dot(fromEye, a.up) / (depth * reach)) / 2 * view.height;
     return ScreenPoint{x, y, depth};
+}
+
+std::vector<LineOnScreen> ViewCamera::projectLine(Vec3 from, Vec3 to, ViewSize view) const {
+    const int pieces = viewpoint().lens ? kPiecesOfBentLine : 1;
+    std::vector<LineOnScreen> line;
+    std::optional<ScreenPoint> before = project(from, view);
+    for (int piece = 1; piece <= pieces; ++piece) {
+        const std::optional<ScreenPoint> now = project(piece == pieces ? to : from + (to - from) * (static_cast<double>(piece) / pieces), view);
+        if (before && now) line.push_back({*before, *now});
+        before = now;
+    }
+    return line;
 }
 
 void ViewCamera::glideHomeWhenArmLeaves() {

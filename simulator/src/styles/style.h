@@ -43,6 +43,7 @@ struct Progress {
     double samplesPerPixel = 0;
     double millisecondsUntilShown = 0;
     bool isDrawnWhenPictureCame = false;
+    bool showsLensBefore = false;
     std::string failureReason;
 };
 

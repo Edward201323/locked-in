@@ -649,7 +649,8 @@ void RunningWindow::renderPicture(Frame& frame, const Viewpoint& from, const Sce
     tracedViews_.noteRequest(frame.renderProgress, from, armOnScreen_.pose, hasGridOnFirstTable(layout_),
                              lightRigIndex_, width, height);
     stats_.pictureDrawn(frame.renderProgress);
-    if (captures_.pictureRequest == PictureRequest::ViewOnly) takePictureOfView(frame, scene, place);
+    const bool showsLensBefore = frame.renderProgress && frame.renderProgress->showsLensBefore;
+    if (captures_.pictureRequest == PictureRequest::ViewOnly && !showsLensBefore) takePictureOfView(frame, scene, place);
     captures_.saveDrawnPictures(frame.start, toast_);
     worldPlayer_.addToFilm(renderer_, captures_, view.width, view.height, toast_);
     if (isPictureNew) drawPartToPlace(frame, scene);

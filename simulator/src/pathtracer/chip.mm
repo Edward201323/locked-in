@@ -1,5 +1,7 @@
 #include "chip.h"
 
+#include <chrono>
+#include <thread>
 #include <algorithm>
 #include <cstdlib>
 #include <limits>
@@ -132,7 +134,7 @@ id<MTLLibrary> Chip::newLibrary(bool forBentView) {
     options.preprocessorMacros = @{@"BENT_VIEW" : forBentView ? @"1" : @"0"};
     NSError* error = nil;
     id<MTLLibrary> library = [device_ newLibraryWithSource:@(kShaderSource) options:options error:&error];
-    if (!library) whyUnavailable_ = std::string("the shaders do not compile: ") + error.localizedDescription.UTF8String;
+    if (!library) (forBentView ? whyBentIsUnavailable_ : whyUnavailable_) = std::string("the shaders do not compile: ") + error.localizedDescription.UTF8String;
     return library;
 }
 
@@ -152,15 +154,22 @@ id<MTLTexture> Chip::newPrivateTexture(MTLPixelFormat format, int width, int hei
 }
 
 id<MTLComputePipelineState> Chip::program(NSString* name, bool forBentView) {
-    if (!whyUnavailable_.empty()) return nil;
+    if (forBentView) {
+        std::call_once(bentLibraryIsMade_, [&] {
+            if (std::getenv("SO101_NO_BENT_METAL")) whyBentIsUnavailable_ = "SO101_NO_BENT_METAL is set";
+            if (const char* const seconds = std::getenv("SO101_SLOW_BENT_METAL")) std::this_thread::sleep_for(std::chrono::duration<double>(std::atof(seconds)));
+            if (whyUnavailable(true).empty()) bentLibrary_ = newLibrary(true);
+        });
+    }
+    if (!whyUnavailable(forBentView).empty()) return nil;
     NSError* error = nil;
-    if (forBentView) std::call_once(bentLibraryIsMade_, [&] { bentLibrary_ = newLibrary(true); });
     id<MTLFunction> function = [forBentView ? bentLibrary_ : library_ newFunctionWithName:name];
     id<MTLComputePipelineState> program = nil;
     if (function) program = [device_ newComputePipelineStateWithFunction:function error:&error];
     if (!program) {
-        whyUnavailable_ = std::string("no program ") + name.UTF8String;
-        if (error) whyUnavailable_ += std::string(": ") + error.localizedDescription.UTF8String;
+        std::string& why = forBentView ? whyBentIsUnavailable_ : whyUnavailable_;
+        why = std::string("no program ") + name.UTF8String;
+        if (error) why += std::string(": ") + error.localizedDescription.UTF8String;
     }
     return program;
 }

@@ -115,14 +115,7 @@ void drawLineToTarget(Ui& ui, const GripperTarget& target, Vec3 tip, const ViewC
     const Color orange{1.0f, 0.74f, 0.30f, 1};
     const Color faintWhite{1, 1, 1, 0.7f};
     const bool outOfReach = target.missDistance > kReachTolerance;
-    const int pieces = camera.viewpoint().lens ? 48 : 1;
-    std::optional<ScreenPoint> from = camera.project(tip, view);
-    for (int piece = 1; piece <= pieces; ++piece) {
-        const Vec3 end = piece == pieces ? target.position : tip + (target.position - tip) * (static_cast<double>(piece) / pieces);
-        const std::optional<ScreenPoint> to = camera.project(end, view);
-        if (from && to) ui.line(from->x, from->y, to->x, to->y, 1.5, outOfReach ? orange : faintWhite);
-        from = to;
-    }
+    for (const auto& [from, to] : camera.projectLine(tip, target.position, view)) ui.line(from.x, from.y, to.x, to.y, 1.5, outOfReach ? orange : faintWhite);
 }
 
 double stripWidth(ViewSize view) {

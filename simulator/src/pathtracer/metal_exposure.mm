@@ -175,7 +175,7 @@ MetalExposure::Implementation::~Implementation() {
 
 std::string MetalExposure::Implementation::whyUnusable() const {
     const Chip& chip = Chip::instance();
-    if (!chip.whyUnavailable().empty()) return chip.whyUnavailable();
+    if (!chip.whyUnavailable(view.isBent).empty()) return chip.whyUnavailable(view.isBent);
     if (!things.structure) return "the graphics chip did not take in the arm's shapes";
     if (!memory) return "the graphics chip has no room for the picture";
     return "";

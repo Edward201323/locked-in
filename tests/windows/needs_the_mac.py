@@ -90,6 +90,7 @@ CHECKS = {
             NO_METAL, (r"worstBesideEdge\(plainlyBlurred\(sharp, 6\), sharp\) > 0\.1$", 1),
         ]),
     },
+    "path tracer: camera lens": {"the processor and the chip draw a dot": (CHIP, [NO_METAL, r"chip: nothing is there", r"\| chip: "])},
     "armed recording": {"a whole path that file": ("expects paths that begin with /, as on the Mac", [
         r"file: \['([^']+\\\\streamer\\\\recordings\\\\wave\.txt)', '\1', 'C:\\\\a world\\\\recordings\\\\wave\.txt'\]$",
     ])},

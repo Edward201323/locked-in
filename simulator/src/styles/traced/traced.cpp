@@ -302,7 +302,7 @@ bool TracedStyle::hasPictureFor(const Frame& frame) const {
     const Moment& moment = shown_.moment;
     if (moment.scene.lens || frame.scene.lens) {
         const bool isOfSameView = moment.view.width == frame.view.width && moment.view.height == frame.view.height;
-        return isOfSameView || moment.scene.lens == frame.scene.lens;
+        return moment.scene.lens == frame.scene.lens || (isOfSameView && progress_.failureReason.empty());
     }
     const bool isWideEnough =
         static_cast<double>(frame.width) * moment.height <= static_cast<double>(frame.height) * moment.width;
@@ -324,6 +324,7 @@ void TracedStyle::updateProgress(const Frame& frame) {
     progress_.state = stateOf(frame);
     progress_.shownPictureNumber = showsPicture ? shown_.moment.number : 0;
     progress_.shownWidthPixels = showsPicture ? shownTexture_.width() : 0;
+    progress_.showsLensBefore = showsPicture && !(shown_.moment.scene.lens == frame.scene.lens);
     progress_.samplesPerPixel = shown_.samplesPerPixel;
     progress_.millisecondsUntilShown = shown_.millisecondsUntilShown;
 }
