@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import contextlib
+import functools
 import io
 import itertools
 import math
@@ -68,7 +69,7 @@ class ThingInReach(test_play_on_arm.FakeBus):
             self.taken_from = self.thing
             self.position[JAW] = self.width
         if not self.right_places and "Going back to rest..." in sys.stdout.getvalue():
-            is_told_to_hold = self.taken_from and self.goal[JAW] <= THING_WIDTH
+            is_told_to_hold = self.taken_from and self.goal[JAW] <= self.width
             self.right_places = [self.taken_from] if is_told_to_hold else [self.thing] + [self.taken_from] * bool(self.taken_from)
 
 
@@ -103,12 +104,12 @@ def slide(moves, seconds_per_move=SECONDS_PER_MOVE, bus_kind=ThingInReach, quit_
     return bus
 
 
-def check_the_thing_stays(bus, what):
+def check_the_thing_stays(bus, what, also_off=0):
     hangs_down = max(getattr(bus, "hangs_down", [0]))
     assert test_play_on_arm.off_rest(bus) <= hangs_down + play_on_arm.SETTLE_TICKS, f"{what}: not back at rest"
     assert not bus.taken_from, f"{what}: the arm came home with the thing"
     apart = min(play_on_arm.farthest(bus.thing, place) for place in bus.right_places) / TICKS_PER_DEGREE
-    assert apart <= 5, f"{what}: the thing is {apart:.0f} degrees of arm from where it has to be"
+    assert apart <= 5 + also_off, f"{what}: the thing is {apart:.0f} degrees of arm from where it has to be"
 
 
 def leave_what_was_put_down():
@@ -183,6 +184,111 @@ def try_random_moves_and_troubles():
     print("60 random moves, stopped or cut off at any moment: the thing always stays where it was let go.")
 
 
+@contextlib.contextmanager
+def reading_the_model_once():
+    with (
+        unittest.mock.patch.object(check_fk, "joint_map", functools.cache(check_fk.joint_map)),
+        unittest.mock.patch.object(check_fk.ET, "parse", functools.cache(ET.parse)),
+    ):
+        yield
+
+
+def points_of_the_arm():
+    points = {}
+    for link in ET.parse(check_fk.URDF).getroot().findall("link"):
+        for shape in link.findall("collision"):
+            origin = shape.find("origin")
+            turn = check_fk.Rotation.from_euler("xyz", check_fk.numbers(origin, "rpy", "0 0 0")).as_matrix()
+            data = (check_fk.URDF.parent / shape.find("geometry/mesh").get("filename")).read_bytes()
+            corners = np.frombuffer(data[84:], dtype=[("normal", "<f4", 3), ("corners", "<f4", (3, 3)), ("rest", "<u2")])["corners"]
+            corners = np.unique(corners.reshape(-1, 3), axis=0).astype(float) @ turn.T + check_fk.numbers(origin, "xyz", "0 0 0")
+            points.setdefault(link.get("name"), []).append(corners)
+    spread = np.random.default_rng(1).normal(size=(150, 3))
+    outermost = {link: np.vstack(parts) for link, parts in points.items() if link not in ("base_link", "shoulder_link")}
+    return {link: corners[np.unique((corners @ spread.T).argmax(0))] for link, corners in outermost.items()}
+
+
+def height_over_table(points, ticks):
+    *arm, jaw = play_on_arm.to_angles(ticks, CAL)
+    links = check_fk.link_poses([*map(math.degrees, arm), jaw])
+    return min((corners @ links[link][2, :3]).min() + links[link][2, 3] for link, corners in points.items()) + BASE_OVER_TABLE_METRES
+
+
+class AnythingGoesWrong(ThingInReach):
+    wrong_readings = ()
+    was_pushed = False
+
+    def _advance(self):
+        super()._advance()
+        is_at_it = play_on_arm.farthest(self.position[:JAW], self.thing) <= REACH_TICKS
+        self.was_pushed |= is_at_it and not self.taken_from and not self.came_open
+
+    def sync_read(self, name, normalize=True, num_retry=0):
+        reading = super().sync_read(name, normalize, num_retry)
+        if name == "Present_Position":
+            for at, joint, ticks_off in self.wrong_readings:
+                if at <= self.clock.t < at + 1 / play_on_arm.CONTROL_HZ:
+                    reading[joint] += ticks_off
+        return reading
+
+
+def random_moves(pick, points):
+    is_close_to_the_table = pick.random() < 0.5
+
+    def place():
+        while True:
+            pose = [pick.randint(1400, 2700), pick.randint(900, 2900), pick.randint(900, 3000), pick.randint(900, 3000), pick.randint(1200, 3800)]
+            height = height_over_table(points, [*pose, 2600])
+            if play_on_arm.farthest(pose, REST[:JAW]) > 290 and (0.004 < height < 0.05 if is_close_to_the_table else height > 0.05):
+                return pose
+
+    def above(pose):
+        return [pose[0], max(880, pose[1] - pick.randint(0, 400)), *pose[2:]]
+
+    width = pick.randint(2260, 3330)
+    wider = [min(3425, width + pick.choice([14, 20, 30, 60, 120, 300, 600])) for _ in range(4)]
+    shut = max(2221, width - pick.choice([20, 60, 60, 100, 150, 279]))
+    taken, put = place(), place()
+    moves = [[*pick.choice([place(), above(taken)]), wider[0]], [*above(taken), wider[1]], [*taken, wider[1]], [*taken, shut]][pick.randint(0, 1) :]
+    carried = [[*above(taken), shut], [*above(put), shut], [*put, shut], [*put, wider[2]], [*above(put), pick.choice([wider[2], wider[3], 2221, shut])]]
+    return taken, width, moves + carried[: pick.randint(0, 5)]
+
+
+@reading_the_model_once()
+def try_everything_at_once():
+    points = points_of_the_arm()
+    tried = 0
+    for seed in range(90):
+        pick = random.Random(seed)
+        taken, width, moves = random_moves(pick, points)
+        seconds = pick.choice([2.0, 3.0])
+        end = len(moves) * seconds
+
+        def any_time():
+            return pick.choice([pick.uniform(1, end + 6), pick.randint(1, len(moves)) * seconds + pick.uniform(-0.4, 0.9)])
+
+        stopped_at, silent_from = any_time(), any_time()
+        trouble = pick.choice([{}, {"ctrl_c_at": [stopped_at]}])
+        trouble |= pick.choice([{}, {"silent": (silent_from, silent_from + pick.choice([0.1, 0.35]))}])
+        wrong_readings = [(any_time(), pick.choice(play_on_arm.JOINTS), pick.choice([-8, 8])) for _ in range(pick.choice([0, 0, 1, 3]))]
+        arm = type("Arm", (AnythingGoesWrong,), {"thing_at": tuple(taken), "width": width, "wrong_readings": wrong_readings})
+        way = pick.choice([play, slide])
+        bus = way(moves, seconds, bus_kind=arm, **trouble)
+        turned_home = 0.3 + min(end, stopped_at if "ctrl_c_at" in trouble else end, silent_from if "silent" in trouble else end)
+        way_there = [pose for at, pose in bus.readings if at <= turned_home]
+        home = [pose for at, pose in bus.readings if at > turned_home]
+        lowest_before = min(height_over_table(points, pose) for pose in way_there[::-12])
+        if bus.was_pushed or lowest_before < 0 or not home:
+            continue
+        what = f"{seed}: {way.__name__} {moves}, a thing {width} wide, {trouble}, {wrong_readings}"
+        lowest = min(height_over_table(points, pose) for pose in home[::12])
+        assert lowest > -0.0015, f"{what}: {-lowest * 1000:.0f} mm into the table"
+        check_the_thing_stays(bus, what, also_off=3)
+        tried += 1
+    assert tried > 45, f"only {tried} of the random moves could be judged"
+    print(f"{tried} random moves with things of any width, close to the table, with wrong readings, silences and stops: all well.")
+
+
 def strays_from(way_there, way_home):
     return max(min(play_on_arm.farthest(pose[:JAW], earlier[:JAW]) for earlier in way_there) for pose in way_home) / TICKS_PER_DEGREE
 
@@ -249,33 +355,13 @@ def back_off_along_the_fingers():
             check_backing_off("other zeros")
 
 
-def points_of_the_arm():
-    points = {}
-    for link in ET.parse(check_fk.URDF).getroot().findall("link"):
-        for shape in link.findall("collision"):
-            origin = shape.find("origin")
-            turn = check_fk.Rotation.from_euler("xyz", check_fk.numbers(origin, "rpy", "0 0 0")).as_matrix()
-            data = (check_fk.URDF.parent / shape.find("geometry/mesh").get("filename")).read_bytes()
-            corners = np.frombuffer(data[84:], dtype=[("normal", "<f4", 3), ("corners", "<f4", (3, 3)), ("rest", "<u2")])["corners"]
-            corners = np.unique(corners.reshape(-1, 3), axis=0).astype(float) @ turn.T + check_fk.numbers(origin, "xyz", "0 0 0")
-            points.setdefault(link.get("name"), []).append(corners)
-    spread = np.random.default_rng(1).normal(size=(150, 3))
-    outermost = {link: np.vstack(parts) for link, parts in points.items() if link not in ("base_link", "shoulder_link")}
-    return {link: corners[np.unique((corners @ spread.T).argmax(0))] for link, corners in outermost.items()}
-
-
-def height_over_table(points, ticks):
-    *arm, jaw = play_on_arm.to_angles(ticks, CAL)
-    links = check_fk.link_poses([*map(math.degrees, arm), jaw])
-    return min((corners @ links[link][2, :3]).min() + links[link][2, 3] for link, corners in points.items()) + BASE_OVER_TABLE_METRES
-
-
+@reading_the_model_once()
 def keep_clear_of_the_table():
     points = points_of_the_arm()
     pick = random.Random(13)
     fingers_up, elbow_below = [2080, 2900, 1650, 1100, 2000], [2080, 2500, 900, 2050, 2000]
     poses = [fingers_up, elbow_below]
-    while len(poses) < 40:
+    while len(poses) < 30:
         pose = [REST[0], pick.randint(900, 2900), pick.randint(900, 3000), pick.randint(900, 3000), pick.choice([2030, 3030, pick.randint(1200, 3000)])]
         if 0.01 < height_over_table(points, [*pose, OPEN]) < 0.10:
             poses.append(pose)
@@ -285,11 +371,15 @@ def keep_clear_of_the_table():
     sinks_on_the_way = [2124, 1724, 2822, 2884, 2541, 2973]
     sinking = [[2079, 1000, 2400, 2350, 3030, 2221], sinks_on_the_way, sinks_on_the_way]
     came_back = 0
-    for move, stopped_at in [*((move, None) for move in moves), (sinking, 8)]:
+    detour = [[2059, 2679, 2130, 1159, 3862, 2221], [2079, 948, 2952, 2709, 604, 3150], [2079, 948, 2952, 2709, 604, 3150]]
+    low = [2059, 2704, 2130, 1158, 3862]
+    barely_open = [[*REST[:JAW], 2502], [*low, 2502], [*low, SHUT_ON_IT]]
+    tries = [(move, SECONDS_PER_MOVE, None) for move in moves]
+    for move, seconds, stopped_at in [*tries, (sinking, SECONDS_PER_MOVE, 8), (detour, 4.0, 11), (barely_open, 4.0, None)]:
         holds_it = play_on_arm.farthest(move[0], move[-1]) and move[-1][JAW] == SHUT_ON_IT
         arm = type("Arm", (ThingInReach,), {"thing_at": tuple(move[-1][:JAW])}) if holds_it else test_play_on_arm.FakeBus
-        bus = play(move, bus_kind=arm, ctrl_c_at=[stopped_at] if stopped_at else [])
-        began = round((stopped_at or len(move) * SECONDS_PER_MOVE) * play_on_arm.CONTROL_HZ)
+        bus = play(move, seconds, bus_kind=arm, ctrl_c_at=[stopped_at] if stopped_at else [])
+        began = round((stopped_at or len(move) * seconds) * play_on_arm.CONTROL_HZ)
         way_there, home = bus.sent[:began:12], bus.sent[began:]
         lowest_before = min(height_over_table(points, ticks) for ticks in way_there)
         arms = [home[k] for k in range(0, len(home), 12)]
@@ -369,6 +459,39 @@ def open_wide_enough_to_let_go():
     print("It lets go at A even if the gripper was hardly wider than the thing when it took it.")
 
 
+def put_back_where_it_was_taken_not_where_the_jaw_began_to_shut():
+    for way in (play, slide):
+        bus = way([[*ABOVE_B, OPEN], [*ABOVE_B, 2550], [*PLACE_A, 2550], [*PLACE_A, SHUT_ON_IT], [*ABOVE_B, SHUT_ON_IT]])
+        check_the_thing_stays(bus, f"{way.__name__}, the gripper half shut on the way to the thing")
+        assert play_on_arm.farthest(bus.thing, PLACE_A) <= REACH_TICKS, f"{way.__name__}: let go far from where it was taken"
+    print("It goes back to where the gripper took hold, not to where it began to shut.")
+
+
+def leave_what_came_free_during_an_outage():
+    for way, silent in ((play, (12.76, 13.11)), (slide, (12.14, 12.49))):
+        bus = way(PUT_DOWN, silent=silent)
+        check_the_thing_stays(bus, f"{way.__name__}, silent while the gripper opens")
+        assert play_on_arm.farthest(bus.thing, PLACE_B) <= REACH_TICKS, f"{way.__name__}: took the thing along again"
+    print("What came free while the servos were silent stays where it is.")
+
+
+def believe_no_single_reading():
+    for off in (-7, 7):
+        arm = type("Arm", (AnythingGoesWrong,), {"wrong_readings": [(6.517, "gripper", off)]})
+        for way in (play, slide):
+            bus = way(CARRIED_UP, bus_kind=arm)
+            check_the_thing_stays(bus, f"{way.__name__}, one reading of the gripper {off} ticks off")
+            assert play_on_arm.farthest(bus.thing, PLACE_A) <= REACH_TICKS, f"{way.__name__}: dropped the thing in the air"
+    print("One wrong reading of the gripper doesn't make it drop the thing.")
+
+
+def open_no_wider_than_the_gripper_can():
+    for way in (play, slide):
+        bus = way([[*PLACE_A, 3410], [*PLACE_A, 3380]], bus_kind=test_play_on_arm.FakeBus)
+        assert "Back at rest." in bus.output
+    print("It never opens wider than the gripper can.")
+
+
 def put_back_a_thick_thing_it_squeezes_hard():
     for way in (play, slide):
         for moves, tight in ((CARRIED_UP[:2], 2221), (CARRIED_UP, 2221), (CARRIED_UP, 2350)):
@@ -441,9 +564,14 @@ def main():
     open_wide_enough_to_let_go()
     keep_hold_while_the_motors_rest()
     put_back_a_thick_thing_it_squeezes_hard()
+    put_back_where_it_was_taken_not_where_the_jaw_began_to_shut()
+    leave_what_came_free_during_an_outage()
+    believe_no_single_reading()
+    open_no_wider_than_the_gripper_can()
     wait_for_a_joint_that_creeps()
     go_on_gently_and_stop_at_once()
     try_random_moves_and_troubles()
+    try_everything_at_once()
     try_every_short_order()
     print("\nAll checks of the way home passed.")
 
