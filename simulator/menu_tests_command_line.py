@@ -102,7 +102,7 @@ def played_from_command_line(check, root, port):
     ages = sorted(age for _, age in drawn_samples)
     check(
         "... and its age, a few milliseconds",
-        ages[0] >= 0 and ages[len(ages) // 2] < 20 and ages[len(ages) * 49 // 50] < 60,
+        ages[0] >= 0 and ages[len(ages) // 2] < 20 and ages[len(ages) * 49 // 50] < 60 and ages[-1] < 500,
         (ages[0], ages[len(ages) // 2], ages[len(ages) * 49 // 50], ages[-1]),
     )
     check("the age of samples is summed up on exit", "Sample age when a frame picked it up" in run.out, run.out[-300:])

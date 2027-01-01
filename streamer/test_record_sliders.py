@@ -24,19 +24,19 @@ def start(scratch: pathlib.Path, *arguments: str) -> tuple[subprocess.Popen, str
         env={**os.environ, "SO101_JOINTS": (HERE.parent / "simulator" / "joint_map.txt").read_text()},
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
+    too_long = threading.Timer(40, child.kill)
+    too_long.daemon = True
+    too_long.start()
     return child, child.stdout.readline()
 
 
 def finish(child: subprocess.Popen, said_first: str, last_pose: str = "") -> str:
-    too_long = threading.Timer(30, child.kill)
-    too_long.start()
     with contextlib.suppress(OSError):
         tell(child, f"{last_pose}q\n")
     with contextlib.suppress(OSError):
         child.stdin.close()
     output = said_first + child.stdout.read()
     child.wait()
-    too_long.cancel()
     return output
 
 

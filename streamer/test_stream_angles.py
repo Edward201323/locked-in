@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest.mock
 
@@ -88,7 +89,7 @@ def check_replay(recording, poses):
                     first_at = first_at or time.perf_counter()
                 except TimeoutError:
                     pass
-                if until and first_at and time.perf_counter() - first_at > until:
+                if until and time.perf_counter() - (first_at or began + 30) > until:
                     child.send_signal(signal.SIGINT)
                     until = None
         finally:
@@ -191,10 +192,13 @@ def check_listener():
         second.returncode != 0 and "Cannot listen" in second.stderr,
         second.stderr.strip()[:70],
     )
+    too_long = threading.Timer(30, listener.kill)
+    too_long.start()
     for _ in range(20):
         asked = time.perf_counter()
         listener.stdout.readline()
         if time.perf_counter() - asked > 0.05: break
+    too_long.cancel()
     out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     seq = sent = 0
     began = time.perf_counter()
