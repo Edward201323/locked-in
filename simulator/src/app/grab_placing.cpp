@@ -9,6 +9,7 @@ namespace {
 
 const double kBesideMetres = kFreeOnTheWayMetres + 0.001;
 const double kLeastDownMetres = 0.0003;
+const double kMayOpenHigherMetres = 0.0015;
 const double kUprightShare = 0.7;
 const double kMostTiltDegrees = 60, kMostTiltWithLoadDegrees = 30;
 const double kPressedInMetres = 0.001;
@@ -212,7 +213,7 @@ void Grab::findWay(const GrabScene& scene, const Hanging& held, bool isQuick, Li
     std::optional<std::vector<double>> blocked;
     const physics::Pose down{{0, 0, 0}, physics::quatOf(pointingDown(place.across))};
     const physics::Mat3 leaning = mat3Of((down * held.inHand).turn);
-    const Vec3 thingAt = whereToOpen(held, place.thing, leaning);
+    const Vec3 thingAt = whereToOpen(held, place.thing, leaning) + kUp * kMayOpenHigherMetres;
     const Vec3 to = thingAt - (down * held.inHand).position;
     const Pieces hanging = moved(held.withLoad, physics::Pose{to, down.turn} * inverseOf(held.hand));
     const Pieces standing = moved(held.thing, place.thing * inverseOf(held.at));

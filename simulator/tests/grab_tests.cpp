@@ -1194,6 +1194,62 @@ void testTakingThingsToChosenPlaces() {
     CHECK_MSG(there * 100 >= free * 95, std::to_string(there) + " of " + std::to_string(free) + " are there");
 }
 
+void testPuttingSmallThingsBack() {
+    test("grab: a small thing can be put back where it stood, unless it slid up so far that the fingers hang below it");
+    const double kThereMetres = 0.005, kUprightDegrees = 5;
+    static const Vec3 kFingertipsInGripper{0, 0, -0.1055};
+    struct PutBack {
+        std::string what, said;
+        bool isHeld = false, isFree = false, saysItStayed = false;
+        double tipsAboveItsBottomMetres = 1, awayMetres = 1, leanDegrees = 90;
+    };
+    const std::vector<PutBack> all = inThreads<PutBack>(160, [](size_t i) {
+        std::mt19937 random(900 + static_cast<unsigned>(i));
+        const double wide = between(random, 0.008, 0.02), high = between(random, 0.01, 0.02);
+        Part thing = usualThing(i % 2 ? PartShape::Box : PartShape::Cylinder, {wide, wide, high});
+        const Vec3 shoulder = shoulderInRoom();
+        const double away = between(random, 0.14, 0.25), aside = between(random, -1.2, 1.2);
+        thing.xMetres = shoulder.x + away * std::cos(aside);
+        thing.yMetres = shoulder.y + away * std::sin(aside);
+        thing.turnDegrees.z = between(random, -180, 180);
+        PutBack seen;
+        seen.what = std::string(i % 2 ? "box " : "cylinder ") + millimetres(wide) + " x " + millimetres(high) + " mm at " + millimetres(thing.xMetres) + " " + millimetres(thing.yMetres);
+        HeldByTheArm arm(thing);
+        seen.isHeld = arm.isHeld;
+        if (!arm.isHeld) return seen;
+        const Mat4 held = arm.thingAt();
+        const double upright = std::fabs(held.at(2, 2)), bottom = held.at(2, 3) - (high * upright + wide * std::sqrt(1 - std::min(1.0, upright * upright))) / 2;
+        const Arm& model = startScene().arm;
+        seen.tipsAboveItsBottomMetres = transformPoint(forwardKinematics(model.robot, *arm.physics.armJoints())[model.gripperLink], kFingertipsInGripper).z - bottom;
+        const Vec3 stood{thing.xMetres, thing.yMetres, startScene().layout.floorZ + thing.upMetres};
+        const std::optional<GrabPlace> place = arm.physics.lookAtPlace(kArmId, {stood, std::nullopt}, false);
+        seen.isFree = place && place->why == GrabPlace::Why::Nothing;
+        if (!seen.isFree) return seen;
+        arm.physics.putAt(kArmId, *place);
+        arm.waitForTheArm([] {});
+        seen.said = arm.grab().whatWentWrong();
+        seen.saysItStayed = arm.grab().hasStayed();
+        letTimePass(arm.physics, 1);
+        const Vec3 now = placeOf(arm.thingAt());
+        seen.awayMetres = std::hypot(now.x - stood.x, now.y - stood.y);
+        seen.leanDegrees = degreesFromUpright(arm.thingAt());
+        return seen;
+    });
+    int held = 0, slidUp = 0;
+    for (const PutBack& seen : all) {
+        if (!seen.isHeld) continue;
+        ++held;
+        const bool hasSlidUp = seen.tipsAboveItsBottomMetres < 0;
+        slidUp += hasSlidUp;
+        CHECK_MSG(seen.isFree || hasSlidUp, seen.what + " is held, " + millimetres(seen.tipsAboveItsBottomMetres) + " mm above the fingertips, and its own place is refused");
+        if (!seen.isFree) continue;
+        CHECK_MSG(seen.said.empty() && seen.saysItStayed, seen.what + ": " + seen.said);
+        CHECK_MSG(seen.awayMetres < kThereMetres && seen.leanDegrees < kUprightDegrees, seen.what + " stands " + millimetres(seen.awayMetres) + " mm away and leans " + number(seen.leanDegrees));
+    }
+    std::printf("%d of %zu small things are held, %d of them slid up.\n", held, all.size(), slidUp);
+    CHECK_MSG(held >= 140 && slidUp <= 15, std::to_string(held) + " held, " + std::to_string(slidUp) + " slid up");
+}
+
 std::set<std::string> makersOf(HeldByTheArm& arm, const std::function<void()>& whatIsDone) {
     const std::filesystem::path file = std::filesystem::temp_directory_path() / ("so101-grab-tests-" + std::to_string(getpid()) + ".txt");
     std::string error;
@@ -1433,6 +1489,7 @@ void testGrab() {
     testGrabOfCups();
     testPuttingDownWideThings();
     testTakingThingsToChosenPlaces();
+    testPuttingSmallThingsBack();
     testCarryingWideThingsPastTheArm();
     testClicksBeforeTheCheck();
     testWhoMovedTheArm();
