@@ -155,9 +155,7 @@ inline ReprojectedPlace reprojectedIntoPictureBefore(SeenSurface surface, float3
     const float3 fromEye = pointBefore - viewBefore.eye;
     const float depth = dot(fromEye, viewBefore.forward);
     if (depth <= 1e-6f) return before;
-    before.inPicture.x =
-        0.5f + 0.5f * dot(fromEye, viewBefore.right) / (depth * dot(viewBefore.right, viewBefore.right));
-    before.inPicture.y = 0.5f - 0.5f * dot(fromEye, viewBefore.up) / (depth * dot(viewBefore.up, viewBefore.up));
+    before.inPicture = placeInPicture(viewBefore, fromEye, depth);
     before.inverseDepth = 1.0f / depth;
     const float3 seenBefore = normalize(fromEye);
     const float3 seenBeforeOnThingNow =
@@ -444,8 +442,7 @@ inline float2 placeOfMirrorImageBefore(SeenSurface own, float3 direction, float 
     const float3 fromEye = view.eye + direction / own.inverseDepth * (toImage / toSurface) - viewBefore.eye;
     const float depth = dot(fromEye, viewBefore.forward);
     if (depth <= 1e-6f) return float2(-1.0f);
-    return float2(0.5f + 0.5f * dot(fromEye, viewBefore.right) / (depth * dot(viewBefore.right, viewBefore.right)),
-                  0.5f - 0.5f * dot(fromEye, viewBefore.up) / (depth * dot(viewBefore.up, viewBefore.up)));
+    return placeInPicture(viewBefore, fromEye, depth);
 }
 
 inline float averageImageNearnessAround(uint2 at, SeenSurface own, int2 size, texture2d<float, access::read> shine,

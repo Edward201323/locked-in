@@ -49,7 +49,7 @@ ArmInHand::ArmInHand(const Arm& arm, const MeshFiles& meshes, const ArmOnScreen&
           const double intoSurface = collision_.surfacePenetrationWithMarginMetres(links) - led_.roomAtTableMetres;
           return std::max(intoSurface, collision_.selfPenetrationWithMarginMetres(links));
       }) {
-    led_.sliders.ready = true;
+    led_.sliders = {arm.lowestTold, arm.highestTold, true};
 }
 
 void ArmInHand::beginFrame() {

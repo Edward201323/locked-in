@@ -1,5 +1,6 @@
 #include "arm_session.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <map>
@@ -9,6 +10,7 @@
 #include <GLFW/glfw3.h>
 
 #include "../kinematics.h"
+#include "recorded_samples.h"
 #include "recorded_world.h"
 #include "recording_check.h"
 
@@ -108,7 +110,10 @@ ArmSession::ArmSession(const Options& options, const Arm& arm, ArmCollision& col
           return collision_.penetrationWithMarginMetres(modelJointsFor(arm_, pose));
       }),
       scriptsDir_(options.streamerDir),
-      port_(std::to_string(options.port)) {}
+      port_(std::to_string(options.port)) {
+    sliders.low = arm.lowestTold;
+    sliders.high = arm.highestTold;
+}
 
 bool ArmSession::motorsOn() const {
     return source == Source::DriveArm || source == Source::PlayOnArm;
@@ -214,7 +219,7 @@ bool ArmSession::refusesAsWorldIsChanging() {
 void ArmSession::start(Source kind, const std::string& file) {
     if (refusesWithoutArm() || refusesAsRecordedWorldIsShown()) return;
     if (!file.empty() && refusesAsWorldIsChanging()) return;
-    if (kind == Source::PlayOnArm && !RecordedWorld::mayMoveRealArm(file)) {
+    if (kind == Source::PlayOnArm && !RecordedWorld::mayMoveRealArm(file, arm_)) {
         notice = {nameOf(file) + " was not made on the real arm's own SO-101 by hand or with the sliders, so it stays on the screen.", true};
         return;
     }
@@ -235,8 +240,10 @@ void ArmSession::start(Source kind, const std::string& file) {
     const long long number = newSessionNumber();
     makerOfSession_[number] = makerFor(kind);
     setenv("SO101_SESSION", std::to_string(number).c_str(), 1);
+    setenv("SO101_JOINTS", linesOfJoints(arm_).c_str(), 1);
     const bool hasStarted = armScript.start(commandFor(kind, file), error, onStop);
     unsetenv("SO101_SESSION");
+    unsetenv("SO101_JOINTS");
     if (!hasStarted) {
         source = Source::None;
         notice = {error, true};
@@ -374,6 +381,12 @@ bool ArmSession::readDataLine(const std::string& line, double frameStart) {
     in >> kind;
     if (kind == "RANGES") {
         for (int k = 0; k < kJointCount; ++k) in >> sliders.low[k] >> sliders.high[k];
+        for (int k = 0; k < kIkJointCount && !motorsOn(); ++k) {
+            const double low = std::max(sliders.low[k], arm_.lowestTold[k]), high = std::min(sliders.high[k], arm_.highestTold[k]);
+            if (low >= high) continue;
+            sliders.low[k] = low;
+            sliders.high[k] = high;
+        }
         return true;
     }
     if (kind == "POSE") {

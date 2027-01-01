@@ -272,7 +272,7 @@ def an_arm_that_tips(check, root, port):
     )
     check.near(
         "the folded one presses the table with its weight",
-        -sum(touch.push[2] for touch in stands),
+        -sum(touch.push[2] for touch in stands if "table" in touch.parts),
         weighs,
         0.01 * weighs,
     )

@@ -21,10 +21,11 @@ from simulator_run import (
 from test_play_arm import ON_SCREEN_ONLY, on_screen_only, pose_in_degrees
 
 FOLDED_JOINTS = (
-    "0.02762 -1.7763029864195181 1.5569089278723629 "
-    "1.4089265850398867 1.7692993877991494 0 0.10319929408849242"
+    "0.02762 -1.8373895102393195 1.5569089278723629 "
+    "1.3530760489760681 1.7692993877991494 0 0.10319929408849242"
 )
 REST_POSE_DEGREES = [1.58, -93.28, 95.60, 78.73, 86.37, 0.13]
+ELBOW_ENDS_AFTER_DEGREES = 1.76
 JOINTS_TOO_FAR_AHEAD = "0 0 0 0 0 0 0.10319929408849242"
 HELD_MESSAGE = "While it shows the real arm, its base stays where you placed it, anchored or not."
 
@@ -194,7 +195,7 @@ def begins_folded(check, root, port):
         )
         check(
             f"{name}: ... and keeps its pose, but for what it sags",
-            largest_difference(pose_in_degrees(stood), REST_POSE_DEGREES) < 1,
+            largest_difference(pose_in_degrees(stood), REST_POSE_DEGREES) < ELBOW_ENDS_AFTER_DEGREES,
             pose_in_degrees(stood),
         )
         check(

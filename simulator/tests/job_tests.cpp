@@ -391,6 +391,23 @@ void testMovingCamera() {
     });
 }
 
+void testMovingCameraWithLens() {
+    test("job: through a lens that bends, things that move are nearly as sharp as in the finished picture", [] {
+        const auto world = smallStudio();
+        const auto sceneAt = [&](int i) {
+            const double radians = 0.004 * i;
+            SceneView scene{{0.9 * std::sin(radians), -0.9 * std::cos(radians), 0.45}, {0, 0, 0.09}};
+            scene.lens = CameraLens{2560, 1600, CameraLens::Model::Fisheye, 1900, 1900, 1180, 860, {-0.13, 0, 0, 0}};
+            return Scene{world, viewOf(scene, 2560, 1600)};
+        };
+        MetalPreview preview;
+        renderWhileMoving(preview, sceneAt, 5);
+        const FinishedPicture finished(sceneAt(kMovingPictures));
+        const double wrong = wrongShareOfDetail(pictureOf(preview), finished.picture());
+        CHECK_MSG(wrong < 0.72, number(wrong) + " of the fine detail is wrong");
+    });
+}
+
 void testHundredsOfMovingThings() {
     test("job: among hundreds of things, as many as four arms have are as sharp as a few while they move", [] {
         const int kWidth = 2560, kHeight = 1600, kAcross = 16, kThingsOfFourArms = 148;
@@ -892,6 +909,7 @@ void testWindowsOfAnySize() {
 
 void testSharpness() {
     testMovingCamera();
+    testMovingCameraWithLens();
     testHundredsOfMovingThings();
     testMovingShadow();
     testThinPrintedCup();

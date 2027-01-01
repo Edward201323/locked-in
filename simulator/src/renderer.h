@@ -22,12 +22,13 @@ public:
     MeshList& meshes() { return meshes_; }
     const MeshList& meshes() const { return meshes_; }
 
-    void render(int width, int height, double seconds, const SceneView& scene, const std::vector<DrawItem>& items);
+    void render(const PixelRect& place, PixelSize view, double seconds, const SceneView& scene, const std::vector<DrawItem>& items);
     void prepareOtherStyles(int width, int height, const SceneView& scene, const std::vector<DrawItem>& items);
     void pauseWhileHidden() { startedStyles_.at(name_)->pauseWhileHidden(); }
     const Progress* progress() const { return startedStyles_.at(name_)->progress(); }
 
-    std::vector<unsigned char> readTopDownRgb(int width, int height);
+    std::vector<unsigned char> readTopDownRgb(const PixelRect& place);
+    std::vector<unsigned char> readTopDownRgb(int width, int height) { return readTopDownRgb({0, 0, width, height}); }
 
     void readBottomUpBgra(int width, int height, std::vector<unsigned char>& pixels);
 

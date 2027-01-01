@@ -204,7 +204,7 @@ def turns_on_from_the_checked_turn(check, root, port):
     long_block = part_xml("a", "box", (0.03, 0.08, 0.03), (0.18, 0.0, TABLE_TOP_METRES))
     folder, opened = begin_world(root, "checked", [long_block], usual=(robot_xml(ONE, 0.0, 0.0, anchored=True), LARGE_TABLE_XML))
     run = simulate(folder, port, [
-        *opened, *LOOK_FROM_ABOVE, *PLAY, *grab("a"), "click-on Let go", *point_at((11.4, 25.6, TABLE_TOP_CM), "checked"), "key r", *WAIT_UNTIL_CHECKED, "state turned", "quit",
+        *opened, *LOOK_FROM_ABOVE, *PLAY, *grab("a"), "click-on Let go", *point_at((12.4, 25.6, TABLE_TOP_CM), "checked"), "key r", *WAIT_UNTIL_CHECKED, "state turned", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
     checked, turned = ChosenPlace(run["checked"]), ChosenPlace(run["turned"])
@@ -216,10 +216,10 @@ def slips_and_does_not_stay(check, root, port):
     folder, opened = begin_world(root, "slips", [block_xml("a", 0.18, 0.0), ball])
     onto_the_ball = (20, 10, TABLE_TOP_CM + 3)
     run = simulate(folder, port, [
-        *opened, *PLAY, *grab("a"), "click-on SO-101", "wait 0.1", "slide Shoulder lift 0.515", *WAIT_UNTIL_ARM_ARRIVES, "wait 1",
+        *opened, *PLAY, *grab("a"), "click-on SO-101", "wait 0.1", "slide Wrist roll 0.747", *WAIT_UNTIL_ARM_ARRIVES, "slide Shoulder lift 0.535", *WAIT_UNTIL_ARM_ARRIVES, "wait 1",
         "click-on a", "wait 0.1", "click-on Let go", *point_at(onto_the_ball, "before"),
-        "click-on SO-101", "wait 0.1", "slide Shoulder lift 0.57", *WAIT_UNTIL_ARM_ARRIVES, "wait 1", "state pressed down",
-        "slide Shoulder lift 0.4", *WAIT_UNTIL_ARM_ARRIVES, "wait 0.5", "click-on a", "wait 0.1",
+        "click-on SO-101", "wait 0.1", "slide Shoulder lift 0.605", *WAIT_UNTIL_ARM_ARRIVES, "wait 1", "state pressed down",
+        "slide Shoulder lift 0.411", *WAIT_UNTIL_ARM_ARRIVES, "wait 0.5", "click-on a", "wait 0.1",
         "click-on Let go", *point_at(onto_the_ball, "on the ball"), "press-there", "wait-for grab carrying 5",
         WAIT_UNTIL_LET_GO, "wait 0.3", "state rolled off",
         "quit",

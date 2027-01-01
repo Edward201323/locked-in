@@ -41,10 +41,9 @@ void drawTouches(Ui& ui, const std::vector<PartTouch>& touches, int pickedPart, 
         const double metres = 0.016 * std::sqrt(newtons), radius = 2 + 1.2 * size, width = 1.6 + 0.5 * size;
         const double alpha = (touch.isBehind ? 0.4 : 1) * (isMeant(touch) ? 1 : 0.25);
         const Color color = faded(colorOfTouch(touch.hold, touch.nearSliding), alpha), edge = faded(kDark, touch.isBehind ? 0 : 0.8 * alpha);
-        if (const std::optional<ScreenPoint> tail = camera.project(touch.at - touch.pushNewtons * (metres / newtons), view)) {
-            ui.line(tail->x, tail->y, at->x, at->y, width + 2, edge);
-            ui.line(tail->x, tail->y, at->x, at->y, width, color);
-        }
+        const std::vector<LineOnScreen> push = camera.projectLine(touch.at - touch.pushNewtons * (metres / newtons), touch.at, view);
+        for (const auto& [from, to] : push) ui.line(from.x, from.y, to.x, to.y, width + 2, edge);
+        for (const auto& [from, to] : push) ui.line(from.x, from.y, to.x, to.y, width, color);
         ui.dot(at->x, at->y, radius + 1, edge);
         ui.dot(at->x, at->y, radius, color);
     }

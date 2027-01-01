@@ -82,7 +82,7 @@ class SliderDriver(PatientDriver):
 
 
 def update_track(track: list[list[int]], pose: list[int]) -> None:
-    if farthest(pose, track[-1]) < TRACK_SPACING_TICKS:
+    if farthest(pose, track[-1]) < TRACK_SPACING_TICKS and abs(pose[JAW] - track[-1][JAW]) <= SETTLE_TICKS:
         return
     shortcut = None
     for index in range(len(track) - 2, -1, -1):
@@ -131,6 +131,7 @@ def drive(bus, calibration: dict, goals: Goals, udp_port: int = PORT, log=None) 
         if not in_position_mode(bus):
             return 1
         driver = SliderDriver(bus, calibration, udp_port, log)
+        driver.stop = stop
         home = driver.read()
         driver.volts_before_start = driver.read_volts()
         if not at_rest(home, calibration):
