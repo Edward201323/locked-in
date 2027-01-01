@@ -130,16 +130,19 @@ kernel void previewBlur(uint2 at [[thread_position_in_grid]],
     around.smear = lens.slopesPerPixel * around.smear;
     const Spread own = {max(discRadius(view, ownLight.w), leastRadius), lens.slopesPerPixel * smears.read(at).xy};
 
-    const uint kLooksPerSpread = 12u;
-    const float noise = fract(52.9829189f * fract(dot(float2(at), float2(0.06711056f, 0.00583715f))));
-    const float otherNoise = fract(52.9829189f * fract(dot(float2(at.yx) + 47.0f, float2(0.06711056f, 0.00583715f))));
+    const float widestPixels = 2.0f * around.radius / lens.slopesAcrossPixel + sqrt(longest);
+    const uint looks = 2u * uint(clamp(0.75f * widestPixels, 12.0f, 28.0f));
+    const float shuffled = saturate(widestPixels / float(looks) - 1.0f);
+    const float noise = 0.5f + shuffled * (fract(52.9829189f * fract(dot(float2(at), float2(0.06711056f, 0.00583715f)))) - 0.5f);
+    const float turned = shuffled * fract(52.9829189f * fract(dot(float2(at.yx) + 47.0f, float2(0.06711056f, 0.00583715f))));
     float4 before = float4(0.0f), beside = float4(0.0f), behind = float4(0.0f);
     float behindShare = 0.0f;
-    for (uint i = 0; i < 2u * kLooksPerSpread; ++i) {
+    for (uint i = 0; i < looks; ++i) {
         const Spread lookedOver = i % 2u == 0u ? own : around;
-        const float evenly = (float(i) + noise) / float(2u * kLooksPerSpread), scattered = fract(float(i) * 0.61803399f + otherNoise);
+        const float number = float(i), evenly = (number + noise) / float(looks);
         const bool isLong = length(lookedOver.smear) > lookedOver.radius;
-        const float3 random = float3(isLong ? scattered : evenly, fract(float(i) * 0.75487767f + otherNoise), isLong ? evenly : scattered);
+        const float3 random = isLong ? float3(fract(number * 0.75487767f + turned), fract(number * 0.56984029f + turned), evenly)
+                                     : float3(evenly, fract(number * 0.61803399f + turned), fract(number * 0.75487767f + turned));
         const float2 offset = placeInSpread(lookedOver, random);
         const int2 pixel = clamp(int2(floor(float2(at) + 0.5f + lens.pixelsPerSlope * offset)), int2(0), int2(preview.printSize) - 1);
         const float4 light = lightAndInverseDepth.read(uint2(pixel));
@@ -159,6 +162,6 @@ kernel void previewBlur(uint2 at [[thread_position_in_grid]],
     const float3 behindLight = behind.w > 0.0f ? behind.xyz / behind.w : ownLight.xyz;
     const float restShare = beside.w + behindShare;
     const float3 rest = restShare > 0.0f ? (beside.xyz + behindShare * behindLight) / restShare : ownLight.xyz;
-    const float covered = saturate(before.w / float(2u * kLooksPerSpread));
+    const float covered = saturate(before.w / float(looks));
     lightOut.write(float4(before.w > 0.0f ? mix(rest, before.xyz / before.w, covered) : rest, 1.0f), at);
 }
