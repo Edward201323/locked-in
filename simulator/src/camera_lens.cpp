@@ -44,11 +44,15 @@ Slopes unbentSlopes(const CameraLens& lens, PicturePoint share) {
     return {(share.x * lens.width - lens.middleX) / lens.focalX, (lens.middleY - share.y * lens.height) / lens.focalY};
 }
 
+bool isSame(const CameraBlur& a, const CameraBlur& b) {
+    return a.apertureRadiusMetres == b.apertureRadiusMetres && a.sharpAtMetres == b.sharpAtMetres && a.shutterSeconds == b.shutterSeconds;
+}
+
 }
 
 bool operator==(const CameraLens& a, const CameraLens& b) {
     return a.width == b.width && a.height == b.height && a.model == b.model && a.focalX == b.focalX && a.focalY == b.focalY &&
-           a.middleX == b.middleX && a.middleY == b.middleY && a.bending == b.bending;
+           a.middleX == b.middleX && a.middleY == b.middleY && a.bending == b.bending && isSame(a.blur, b.blur);
 }
 
 double cornerRadius(const CameraLens& lens) {

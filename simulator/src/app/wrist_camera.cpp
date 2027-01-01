@@ -34,7 +34,7 @@ std::string whatIsNotKnown(const tinyxml2::XMLElement& root) {
     std::set<std::string> seen;
     for (const tinyxml2::XMLElement* given = root.FirstChildElement(); given; given = given->NextSiblingElement()) {
         const std::string name = given->Name();
-        if (name != "note" && name != "picture" && name != "lens" && name != "place") return "<" + name + "> is not known here";
+        if (name != "note" && name != "picture" && name != "lens" && name != "place" && name != "aperture" && name != "shutter") return "<" + name + "> is not known here";
         if (!seen.insert(name).second) return "<" + name + "> is there twice";
         if (given->FirstChildElement()) return std::string("<") + given->FirstChildElement()->Name() + "> in <" + name + "> is not known here";
         if (name == "note" && given->FirstAttribute()) return std::string(given->FirstAttribute()->Name()) + " in <note> is not known here";
@@ -103,6 +103,35 @@ bool readLens(const tinyxml2::XMLElement& root, CameraLens& lens, std::string& e
     return error.empty();
 }
 
+bool readBlur(const tinyxml2::XMLElement& root, CameraBlur& blur, std::string& error) {
+    if (const tinyxml2::XMLElement* const aperture = root.FirstChildElement("aperture")) {
+        double fNumber = 0, focalMillimetres = 0;
+        if (!readNumbers(aperture, "aperture",
+                         {{"f_number", &fNumber}, {"focal_length_mm", &focalMillimetres}, {"sharp_at_metres", &blur.sharpAtMetres}}, {}, error)) {
+            return false;
+        }
+        const double kWidestMillimetres = 50, kNearestFocusMetres = 0.01, kFarthestFocusMetres = 1000;
+        const double acrossMillimetres = focalMillimetres / fNumber;
+        if (!(fNumber > 0 && focalMillimetres > 0 && acrossMillimetres <= kWidestMillimetres)) {
+            error = "f_number and focal_length_mm must be above 0, for an opening of at most 50 mm";
+            return false;
+        }
+        if (!(blur.sharpAtMetres >= kNearestFocusMetres && blur.sharpAtMetres <= kFarthestFocusMetres)) {
+            error = "sharp_at_metres must be from 0.01 to 1000";
+            return false;
+        }
+        blur.apertureRadiusMetres = acrossMillimetres / 2 / 1000;
+    }
+    if (const tinyxml2::XMLElement* const shutter = root.FirstChildElement("shutter")) {
+        if (!readNumbers(shutter, "shutter", {{"open_seconds", &blur.shutterSeconds}}, {}, error)) return false;
+        const double kShortestSeconds = 1e-6, kLongestSeconds = 1;
+        if (blur.shutterSeconds >= kShortestSeconds && blur.shutterSeconds <= kLongestSeconds) return true;
+        error = "open_seconds must be from 0.000001 to 1";
+        return false;
+    }
+    return true;
+}
+
 bool readPlace(const tinyxml2::XMLElement& root, WristCamera& camera, std::string& error) {
     Vec3 &eye = camera.eyeMetres, &lookAt = camera.lookAtMetres, &up = camera.upInPicture;
     if (!readNumbers(root.FirstChildElement("place"), "place",
@@ -145,7 +174,7 @@ bool readWristCamera(const std::filesystem::path& path, WristCamera& camera, std
     const tinyxml2::XMLElement* const note = root->FirstChildElement("note");
     read.note = note && note->GetText() ? note->GetText() : "";
     CameraLens lens;
-    if (!readLens(*root, lens, error) || !readPlace(*root, read, error)) return false;
+    if (!readLens(*root, lens, error) || !readBlur(*root, lens.blur, error) || !readPlace(*root, read, error)) return false;
     read.lens = lens;
     read.verticalFovDegrees = verticalFovInMiddle(lens) / kRadiansPerDegree;
     camera = read;

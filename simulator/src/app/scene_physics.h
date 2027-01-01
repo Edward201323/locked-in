@@ -27,6 +27,7 @@ struct SceneRobot {
     LedArm arm;
     std::optional<ArmLead> leadAsPlaced;
     MadeBy madeBy = MadeBy::Unknown;
+    std::vector<double> toldBefore;
 };
 struct SceneMovingPiece {
     int base = -1, body = -1, hinge = -1;
@@ -64,6 +65,7 @@ public:
     bool playsArmsOnly() const { return !isOn() && !isWaiting() && jobs.areOn(); }
     bool isGoing() const { return isPlaying() || (playsArmsOnly() && !armsArePaused_ && jobs.playSomething()); }
     void goOnWithArmsOnly() { armsArePaused_ = false; }
+    double worldSeconds() const { return worldSeconds_; }
     double seconds() const { return replay_ ? replay_->seconds : run_ ? run_->seconds : 0; }
     const PartPlaces& moved() const { return moved_; }
     const OpenedPlaces& opened() const { return opened_; }
@@ -160,6 +162,7 @@ private:
     const LedArm* follower() const;
 
     double clock_ = 0;
+    double worldSeconds_ = 0;
     bool armsArePaused_ = false;
     PieceWork pieceWork_;
     WaitingFor waitingFor_ = WaitingFor::Nothing;

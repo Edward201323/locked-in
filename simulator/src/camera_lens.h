@@ -14,6 +14,12 @@ struct PicturePoint {
     double x, y;
 };
 
+struct CameraBlur {
+    double apertureRadiusMetres = 0;
+    double sharpAtMetres = 1;
+    double shutterSeconds = 0;
+};
+
 struct CameraLens {
     enum class Model { Pinhole, Fisheye };
 
@@ -22,6 +28,7 @@ struct CameraLens {
     double focalX = 0, focalY = 0;
     double middleX = 0, middleY = 0;
     std::array<double, 4> bending{};
+    CameraBlur blur{};
 };
 
 bool operator==(const CameraLens& a, const CameraLens& b);
