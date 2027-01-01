@@ -11,10 +11,12 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 
 import numpy as np
 
 from play_on_arm import (
+    CONTACT_SECONDS,
     CONTROL_HZ,
     MAX_DROPOUTS,
     RETURN_TRIES,
@@ -128,9 +130,27 @@ class CarefulDriver(PatientDriver):
     def return_speed(self) -> float:
         return TRAVEL_DEGREES_PER_SECOND
 
-    def send_once(self, pose: list[int]) -> None:
+    def let_go_if_asked_twice(self) -> None:
         if self.stop.presses >= 2:
             raise KeyboardInterrupt
+
+    def wait_for_contact(self) -> None:
+        deadline = time.perf_counter() + CONTACT_SECONDS
+        while True:
+            self.let_go_if_asked_twice()
+            try:
+                torque = self.bus.sync_read("Torque_Enable", normalize=False)
+                break
+            except ConnectionError:
+                if time.perf_counter() >= deadline:
+                    raise
+                time.sleep(0.1)
+        if not all(torque.values()):
+            raise ServosRestarted
+        self.next_step = time.perf_counter()
+
+    def send_once(self, pose: list[int]) -> None:
+        self.let_go_if_asked_twice()
         super().send_once(pose)
         self.trace.append((round(time.perf_counter(), 4), list(pose), list(self.measured), self.volts))
         if self.most_degrees_behind is None:
@@ -213,9 +233,10 @@ def plan_tap(zeros: Zeros, spot: Spot) -> Tap:
 
 
 class Walker:
-    def __init__(self, driver: CarefulDriver, home: list[int], stop: StopRequests) -> None:
-        self.driver, self.stop = driver, stop
+    def __init__(self, driver: CarefulDriver, heights: Callable[..., np.ndarray], home: list[int], stop: StopRequests) -> None:
+        self.driver, self.heights, self.stop = driver, heights, stop
         self.track = [home]
+        self.tap_begins = math.inf
 
     def stop_if_asked(self) -> None:
         if self.stop.presses:
@@ -240,21 +261,25 @@ class Walker:
     def rest_then_go_on_from_here(self) -> None:
         self.driver.rest_motors()
         here = self.driver.measured
-        nearest = min(range(len(self.track)), key=lambda place: math.dist(self.track[place], here))
+        height, *heights = self.heights(here, *self.track)
+        not_into_the_table = [place for place, other in enumerate(heights) if place <= self.tap_begins or other >= height]
+        nearest = min(not_into_the_table, key=lambda place: math.dist(self.track[place], here))
         self.track[nearest + 1 :] = glide_path(self.track[nearest], here, TRAVEL_DEGREES_PER_SECOND)
+        self.tap_begins = min(self.tap_begins, nearest)
 
     def back_to_rest(self, lost_contact: bool) -> None:
         driver = self.driver
         driver.most_degrees_behind, driver.patient, driver.steps_behind = None, True, 0
         dropouts, times_stuck = int(lost_contact), 0
-        is_stuck = farthest(driver.measured, self.track[-1]) > WAITING_LAG_TICKS
+        is_sure_of_contact = False
         while True:
             try:
-                if lost_contact:
+                if not is_sure_of_contact:
                     driver.wait_for_contact()
                     is_stuck = farthest(driver.read(), self.track[-1]) > WAITING_LAG_TICKS
-                    lost_contact = False
-                    print("The servos are answering again and still holding the arm.")
+                    is_sure_of_contact = True
+                    if lost_contact:
+                        print("The servos are answering again and still holding the arm.")
                 if is_stuck:
                     self.rest_then_go_on_from_here()
                     is_stuck = False
@@ -267,7 +292,7 @@ class Walker:
                 dropouts += 1
                 if dropouts > MAX_DROPOUTS:
                     raise
-                lost_contact = True
+                lost_contact, is_sure_of_contact = True, False
             except Blocked:
                 times_stuck += 1
                 if times_stuck >= RETURN_TRIES:
@@ -312,7 +337,7 @@ def tap_at(walker: Walker, zeros: Zeros, spot: Spot) -> Touch:
     ready = len(walker.track) - 1
     driver.most_degrees_behind = MOST_DEGREES_BEHIND_ON_THE_WAY
     walker.glide(tap.hover)
-    hover = len(walker.track) - 1
+    hover = walker.tap_begins = len(walker.track) - 1
     driver.most_degrees_behind = MOST_DEGREES_BEHIND_IN_TAP
     touch = feel(walker, zeros, tap)
     driver.most_degrees_behind = MOST_DEGREES_BEHIND_ON_THE_WAY
@@ -320,6 +345,7 @@ def tap_at(walker: Walker, zeros: Zeros, spot: Spot) -> Touch:
     walker.back_to(max(top_of_tap, len(walker.track) - 1 - SLOW_RISE_STEPS))
     walker.back_to(top_of_tap, every=RISE_TIMES_FASTER)
     walker.back_to(hover)
+    walker.tap_begins = math.inf
     walker.back_to(ready)
     return touch
 
@@ -484,7 +510,7 @@ def run(
             raise TapsFailed("The arm was moved while the simulator checked the way.")
         motors_on = True
         switch_motors_on(bus, home, stop)
-        walker = Walker(driver, home, stop)
+        walker = Walker(driver, zeros.heights, home, stop)
         lost_contact = False
         try:
             finished = tap_everywhere(walker, zeros, only_one, touches)

@@ -244,18 +244,23 @@ def stop_when_a_joint_or_the_supply_fails():
     stopped("Servos silent for good", "unplug its power supply", silent=(9, 1e9), stays_stiff=True)
 
 
-def go_back_up_when_pushed_aside():
+def go_back_up_from_wherever_it_is():
     zeros = tap_table.Zeros(CAL, JOINT_MAP, WIDE)
-    way_down = [zeros.ticks_of(pose) for pose in zeros.way_down(SPOTS[0], np.arange(60, -8, -1.0))]
-    touching = 40
-    pushed_aside = [way_down[touching][0] + 120, *way_down[touching][1:]]
-    driver = unittest.mock.Mock(measured=pushed_aside)
-    walker = tap_table.Walker(driver, REST, play_on_arm.StopRequests())
-    walker.track += way_down
-    walker.rest_then_go_on_from_here()
-    lowest = zeros.heights(*walker.track[len(walker.track) // 2 :]).min()
-    assert lowest >= zeros.heights(way_down[touching])[0] - 1, "on its way home it must not press farther into the table"
-    assert walker.track[-1] == pushed_aside
+    draw = np.random.default_rng(3)
+    most_off = round(tap_table.MOST_DEGREES_BEHIND_IN_TAP * play_on_arm.TICKS_PER_DEGREE) + 1
+    for spot in SPOTS:
+        way_down = [zeros.ticks_of(pose) for pose in zeros.way_down(spot, np.arange(tap_table.TRAVEL_MM, -40, -1.0))]
+        for _ in range(8):
+            goal = draw.integers(50, len(way_down))
+            here = [int(ticks + off) for ticks, off in zip(way_down[goal], draw.integers(-most_off, most_off + 1, len(JOINTS)))]
+            walker = tap_table.Walker(unittest.mock.Mock(measured=here), zeros.heights, REST, play_on_arm.StopRequests())
+            walker.track += way_down[: goal + 1]
+            walker.tap_begins = 1
+            walker.rest_then_go_on_from_here()
+            joins = max(place for place, pose in enumerate(walker.track) if pose in way_down)
+            lowest = zeros.heights(*walker.track[joins:]).min()
+            assert lowest > zeros.heights(here)[0] - 1.5, f"{spot}: on its way home it must not press farther into the table"
+            assert walker.track[-1] == here
 
 
 def notice_servos_that_let_go_while_it_thinks():
@@ -267,15 +272,20 @@ def notice_servos_that_let_go_while_it_thinks():
             super().__init__(*args, **more)
             buses.append(self)
 
-    def servos_restart(shape, touches, unsure):
-        if len(touches) == 2:
-            buses[-1].reboot_at = 0
-            buses[-1].clock.sleep(0.2)
-        return whole(shape, touches, unsure)
+    for name, how, restarts_after in (
+        ("a fit", {}, lambda touches, off: len(touches) == 2),
+        ("a fit that says the zeros are far off", {"secret": (9, 0, 0), "unsure": (1.7, 0.6, 0.9)}, lambda touches, off: abs(off[0]) > 2.5 * 1.7),
+    ):
+        def servos_restart(shape, touches, unsure):
+            found = whole(shape, touches, unsure)
+            if restarts_after(touches, found.off):
+                buses[-1].reboot_at = 0
+                buses[-1].clock.sleep(0.2)
+            return found
 
-    with unittest.mock.patch.object(tap_table, "fit", servos_restart), unittest.mock.patch.dict(globals(), TableBus=RememberedBus):
-        bus = stopped("Servos that restart during the fit", "servos restarted")
-    assert bus.rebooted and bus.goals_after_reboot == 0
+        with unittest.mock.patch.object(tap_table, "fit", servos_restart), unittest.mock.patch.dict(globals(), TableBus=RememberedBus):
+            bus = stopped(f"Servos that restart during {name}", "servos restarted", **how)
+        assert bus.rebooted and bus.goals_after_reboot == 0
 
 
 def stay_away_from_the_base_while_unsure():
@@ -315,6 +325,8 @@ def stop_when_told():
         assert all(tuple(pose) in way_out for pose in bus.sent[sent_by_then:]), "it must go back the way it came"
     bus = stopped("Ctrl-C twice", "Letting go of the arm now", ctrl_c_at=(8, 8.2))
     assert bus.clock.t < 9
+    bus = stopped("Ctrl-C twice while the servos are silent", "unplug its power supply", silent=(9, 1e9), ctrl_c_at=(9.5, 9.6), stays_stiff=True)
+    assert bus.clock.t < 9.6 + play_on_arm.RELEASE_SECONDS + 1
 
 
 def move_only_when_all_is_well():
@@ -379,7 +391,7 @@ SCENARIOS = (
     tap_only_once,
     stop_at_a_wrong_table,
     stop_when_a_joint_or_the_supply_fails,
-    go_back_up_when_pushed_aside,
+    go_back_up_from_wherever_it_is,
     notice_servos_that_let_go_while_it_thinks,
     stay_away_from_the_base_while_unsure,
     go_home_after_a_fault_in_the_program,
