@@ -7,6 +7,7 @@
 
 #include "../styles/studio/light_rig.h"
 #include "home_page.h"
+#include "lens_pictures.h"
 #include "playing.h"
 
 namespace {
@@ -255,7 +256,7 @@ const char* const kServoNames[kJointCount] = {"Shoulder pan", "Shoulder lift", "
 
 ServoReading servoReading(const Sliders& sliders, int joint, double value) {
     const bool isGripper = joint == kGripper;
-    const double number = withoutMinusZero(std::round(isGripper ? value * 100 : value / kRadiansPerDegree));
+    const double number = withoutMinusZero(std::round(isGripper ? std::max(0.0, value) * 100 : value / kRadiansPerDegree));
     char words[32];
     std::snprintf(words, sizeof words, isGripper ? "%.0f%%" : "%.0f°", number);
     const double range = sliders.high[joint] - sliders.low[joint];
@@ -382,6 +383,52 @@ void drawPictureAndVideoButtons(Column& column, Captures& captures) {
     column.y += kTallButtonHeight + kSectionGap;
 }
 
+void drawLensChoice(Column& column, SceneControls& controls) {
+    Captures& captures = controls.captures;
+    const int picked = column.choice({"Sharp", "f/8", "f/4"}, static_cast<int>(captures.lens));
+    if (picked >= 0) captures.lens = static_cast<Lens>(picked);
+    const std::string whySharp = whyPictureStaysSharp(controls);
+    if (captures.lens == Lens::Sharp) {
+        column.note("f/8 and f/4 blur saved pictures, but only in Traced and not from the wrist.");
+    } else if (!whySharp.empty()) {
+        column.note(whySharp);
+    } else {
+        column.note("Blurred, so not quite what the window shows. The gripper is in focus, or else the middle.");
+    }
+    column.y += kGap;
+}
+
+std::string wordsOf(const WristCamera& camera) {
+    return camera.name + (camera.isExample ? " (example)" : "");
+}
+
+void drawWristCameraChoice(Column& column, MenuState& menu, SceneControls& controls) {
+    const WristCameras& cameras = controls.wristCameras;
+    if (cameras.all.size() < 2 && cameras.trouble.empty()) return;
+    column.y += kSectionGap;
+    column.caption("Wrist camera");
+    const WristCamera& chosen = controls.camera.wristCamera;
+    if (column.ui.dropDown(column.left, column.y, column.width, "Wrist camera", wordsOf(chosen), menu.openList == OpenList::WristCamera)) {
+        openOrClose(menu, OpenList::WristCamera);
+    }
+    column.y += kFieldHeight + kGap;
+    if (menu.openList == OpenList::WristCamera) {
+        drawOpenList(column, column.left, column.width, cameras.all.size(), [&](size_t i, double left, double top, double width) {
+            const WristCamera& camera = cameras.all[i];
+            if (!column.ui.row(left, top, width, kRowHeight, wordsOf(camera), camera.name == chosen.name)) return;
+            controls.camera.wristCamera = camera;
+            menu.openList = OpenList::None;
+        });
+    }
+    const bool blurs = chosen.lens && (chosen.lens->blur.apertureRadiusMetres > 0 || chosen.lens->blur.shutterSeconds > 0);
+    const bool isInStudio = !controls.renderer.progress();
+    const bool hasSensor = chosen.lens && (chosen.lens->exposure.isAutomatic() || chosen.lens->exposure.leastTimes != 1 || chosen.lens->noise.electronsAtWhite > 0);
+    if (blurs && isInStudio) column.note("Its blur shows only in Traced.");
+    if (hasSensor && isInStudio) column.note("Its exposure and noise show only in Traced.");
+    if (!chosen.note.empty()) column.note(chosen.note);
+    if (!cameras.trouble.empty()) column.note(cameras.trouble);
+}
+
 void drawWristChoice(Column& column, MenuState& menu, SceneControls& controls) {
     std::vector<const Part*> robots;
     for (const Part& part : controls.editor.layout().parts) {
@@ -428,10 +475,12 @@ void drawViewPage(Column& column, PageContext& context) {
 
     column.caption("Save");
     drawPictureAndVideoButtons(column, sceneControls.captures);
+    drawLensChoice(column, sceneControls);
 
     column.ui.toggle(column.left, column.y, column.width, "Show touches", sceneControls.touches.wanted);
     column.y += kToggleHeight;
     if (sceneControls.touches.wanted) drawTouchKey(column, sceneControls.physics.isOn());
+    drawWristCameraChoice(column, context.menu, sceneControls);
 }
 
 void drawKeysPage(Column& column, PageContext& context) {

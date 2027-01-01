@@ -70,7 +70,7 @@ inline float3 randomVisibleFacetNormal(float3 toEyeInTangentAxes, float alpha, f
 }
 
 struct Reflection {
-    float3 normal, toEye;
+    float3 normal, facetNormal, toEye;
     TangentAxes axes;
     float3 mirror;
     float3 multipleHitsTowardEye;
@@ -80,6 +80,7 @@ struct Reflection {
     float roughness, alpha, nv;
     float mirrorProbability;
     float coat;
+    float hasPrintLines;
     bool isTranslucent;
 };
 
@@ -87,6 +88,8 @@ inline Reflection reflectionOf(METAL_THREAD const Surface& surface, float3 toEye
                                METAL_DEVICE const float2* coatReflectance) {
     Reflection r;
     r.normal = surface.normal;
+    r.facetNormal = surface.facetNormal;
+    r.hasPrintLines = surface.hasPrintLines;
     r.axes = tangentAxesByDuffsMethod(surface.normal);
     r.toEye = toEye;
     r.mirror = surface.mirror;
@@ -145,20 +148,12 @@ struct ReflectedLight {
     float probabilityDensity;
 };
 
-inline ReflectedLight reflectedTowardEye(METAL_THREAD const Reflection& r, float3 toLight,
-                                         METAL_DEVICE const float2* coatReflectance) {
-    ReflectedLight reflected;
-    reflected.all = vec3(0.0f);
-    reflected.matte = vec3(0.0f);
-    reflected.probabilityDensity = 0.0f;
-    const float nl = dot(r.normal, toLight);
-    if (nl <= 0.0f) return reflected;
-    reflected.probabilityDensity = r.isTranslucent ? 0.0f : (1.0f - r.mirrorProbability) * nl / kPi;
-    if (r.coat == 0.0f) {
-        reflected.matte = r.matteThroughCoat * nl;
-        reflected.all = reflected.matte;
-        return reflected;
-    }
+struct SingleHit {
+    float3 light;
+    float probabilityDensity;
+};
+
+inline SingleHit singleHitTowardEye(METAL_THREAD const Reflection& r, float3 toLight, float nl) {
     const float3 halfway = normalize(toLight + r.toEye);
     const float nh = saturate(dot(r.normal, halfway));
     const float vh = saturate(dot(r.toEye, halfway));
@@ -167,25 +162,65 @@ inline ReflectedLight reflectedTowardEye(METAL_THREAD const Reflection& r, float
     const float grazing = 1.0f - vh;
     const float grazing2 = grazing * grazing;
     const float3 fresnel = r.mirror + (vec3(1.0f) - r.mirror) * (grazing2 * grazing2 * grazing);
-    reflected.probabilityDensity += r.mirrorProbability * facets * smithMasking(r.nv, alpha2) / (4.0f * r.nv);
+    SingleHit hit;
+    hit.light = fresnel * (facets * smithMaskingShadowingOver4NlNv(nl, r.nv, alpha2));
+    hit.probabilityDensity = r.mirrorProbability * facets * smithMasking(r.nv, alpha2) / (4.0f * r.nv);
+    return hit;
+}
+
+inline float3 mirroredAcrossFacet(METAL_THREAD const Reflection& r, float3 direction) {
+    return direction - r.facetNormal * (2.0f * dot(direction, r.facetNormal));
+}
+
+inline void addShineOffNextPrintLine(METAL_THREAD const Reflection& r, float3 toLight,
+                                     METAL_THREAD ReflectedLight& reflected) {
+    const float3 beforeNextLine = mirroredAcrossFacet(r, toLight);
+    const float nl = dot(r.normal, beforeNextLine);
+    if (nl <= 0.0f || dot(toLight, r.facetNormal) <= 0.0f) return;
+    const SingleHit hit = singleHitTowardEye(r, beforeNextLine, nl);
+    reflected.all += hit.light * nl;
+    reflected.probabilityDensity += hit.probabilityDensity;
+}
+
+inline ReflectedLight reflectedTowardEye(METAL_THREAD const Reflection& r, float3 toLight,
+                                         METAL_DEVICE const float2* coatReflectance) {
+    ReflectedLight reflected;
+    reflected.all = vec3(0.0f);
+    reflected.matte = vec3(0.0f);
+    reflected.probabilityDensity = 0.0f;
+    if (r.hasPrintLines > 0.0f) addShineOffNextPrintLine(r, toLight, reflected);
+    const float nl = dot(r.normal, toLight);
+    if (nl <= 0.0f) return reflected;
+    reflected.probabilityDensity += r.isTranslucent ? 0.0f : (1.0f - r.mirrorProbability) * nl / kPi;
+    if (r.coat == 0.0f) {
+        reflected.matte = r.matteThroughCoat * nl;
+        reflected.all = reflected.matte;
+        return reflected;
+    }
+    const SingleHit hit = singleHitTowardEye(r, toLight, nl);
+    reflected.probabilityDensity += hit.probabilityDensity;
     const CoatPassage passage = passageThroughCoat(r, nl, coatReflectance);
     reflected.matte = r.matteThroughCoat * passage.transmission * nl;
-    reflected.all = (fresnel * (facets * smithMaskingShadowingOver4NlNv(nl, r.nv, alpha2)) +
-                     r.multipleHitsTowardEye * (1.0f - passage.perfectMirrorReflection)) * nl + reflected.matte;
+    reflected.all += (hit.light + r.multipleHitsTowardEye * (1.0f - passage.perfectMirrorReflection)) * nl + reflected.matte;
     return reflected;
 }
 
 inline float3 randomReflectedDirection(METAL_THREAD const Reflection& r, METAL_THREAD Random& random) {
     float2 pair = nextRandomPair(random);
     float3 inTangentAxes;
-    if (r.isTranslucent || chooseAndReuse(pair, r.mirrorProbability)) {
+    const bool isShine = r.isTranslucent || chooseAndReuse(pair, r.mirrorProbability);
+    if (isShine) {
         const float3 eye = vec3(dot(r.toEye, r.axes.side), dot(r.toEye, r.axes.over), r.nv);
         const float3 h = randomVisibleFacetNormal(normalize(eye), r.alpha, pair);
         inTangentAxes = h * (2.0f * dot(eye, h)) - eye;
     } else {
         inTangentAxes = cosineWeightedDirection(pair);
     }
-    return normalize(r.axes.side * inTangentAxes.x + r.axes.over * inTangentAxes.y + r.normal * inTangentAxes.z);
+    const float3 direction =
+        normalize(r.axes.side * inTangentAxes.x + r.axes.over * inTangentAxes.y + r.normal * inTangentAxes.z);
+    if (r.hasPrintLines == 0.0f || !isShine) return direction;
+    if (inTangentAxes.z <= 0.0f) return -r.facetNormal;
+    return dot(direction, r.facetNormal) < 0.0f ? mirroredAcrossFacet(r, direction) : direction;
 }
 
 }

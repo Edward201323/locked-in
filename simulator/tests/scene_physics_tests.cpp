@@ -1,6 +1,9 @@
 #include "scene_physics_tests.h"
 
 #include <cstring>
+#include <future>
+
+#include <pthread/qos.h>
 
 #include "app/scene_physics.h"
 #include "part_file.h"
@@ -219,12 +222,13 @@ void testComingToRest(const SceneLayout& layout) {
 }
 
 void testTimeSpeedPauseStepAndReset(const SceneLayout& layout) {
-    test("scene physics: half the time speed is half as far, and pausing holds everything and the clock");
+    test("scene physics: half the time speed is half as far, and pausing holds everything and the clock, while the one for what a hand moves goes on");
     ScenePhysics slow;
     slow.timeSpeed = 0.5;
     slow.play(layout);
     for (int i = 0; i < 30; ++i) slow.letTimePass(kPictureSeconds);
     CHECK_NEAR(slow.seconds(), 0.25, 1e-9);
+    CHECK_NEAR(slow.worldSeconds(), 0.25, 1e-9);
     const Fallen quarter = letFall(layout, 0.25);
     for (const auto& [id, place] : slow.moved()) {
         CHECK_VEC(middleOf(place), middleOf(quarter.physics.moved().at(id)), 1e-9);
@@ -234,6 +238,9 @@ void testTimeSpeedPauseStepAndReset(const SceneLayout& layout) {
     const double clock = slow.seconds();
     slow.letTimePass(1);
     CHECK(slow.isOn() && !slow.isPlaying() && slow.seconds() == clock);
+    const double worldClock = slow.worldSeconds();
+    slow.letTimePass(0.05);
+    CHECK_NEAR(slow.worldSeconds() - worldClock, 0.05, 1e-9);
     for (const auto& [id, place] : slow.moved()) CHECK(isSamePlace(place, paused.at(id)));
 
     test("scene physics: a step goes on by 1/60 s and stays there, also from standstill");
@@ -252,6 +259,31 @@ void testTimeSpeedPauseStepAndReset(const SceneLayout& layout) {
     stepped.reset();
     CHECK(!stepped.isOn() && !stepped.isPlaying() && stepped.seconds() == 0 && stepped.moved().empty());
     CHECK(layout == heap());
+}
+
+void testClockOfCamera(const SceneLayout& layout) {
+    test("scene physics: in every order of play, pause, step and reset, the clock of the wrist camera's exposure stands still in a pause and only there");
+    const double kPassed = 0.05;
+    const std::vector<std::function<void(ScenePhysics&)>> actions = {
+        [&](ScenePhysics& physics) { physics.play(layout); }, [](ScenePhysics& physics) { physics.pause(); },
+        [&](ScenePhysics& physics) { physics.step(layout); }, [](ScenePhysics& physics) { physics.reset(); },
+    };
+    const size_t count = actions.size(), kStep = 2;
+    for (size_t order = 0; order < count * count * count; ++order) {
+        ScenePhysics physics;
+        physics.timeSpeed = order % 2 ? 0.5 : 2;
+        for (const size_t action : {order / count / count, order / count % count, order % count}) {
+            const double beforeAction = physics.secondsNotPaused();
+            actions[action](physics);
+            const double before = physics.secondsNotPaused(), worldBefore = physics.worldSeconds();
+            CHECK_MSG(std::fabs(before - beforeAction - (action == kStep ? kPictureSeconds : 0)) < 1e-9, "order " + number(order));
+            const bool isPaused = physics.isOn() && !physics.isPlaying();
+            const double passes = kPassed * (physics.isPlaying() ? physics.timeSpeed : 1);
+            physics.letTimePass(kPassed);
+            CHECK_MSG(std::fabs(physics.secondsNotPaused() - before - (isPaused ? 0 : passes)) < 1e-9, "order " + number(order));
+            CHECK_MSG(std::fabs(physics.worldSeconds() - worldBefore - passes) < 1e-9, "order " + number(order));
+        }
+    }
 }
 
 void testHitch(const SceneLayout& layout) {
@@ -490,6 +522,15 @@ void testWaitingForPieces(const std::string& folder) {
             physics.prepare(layout);
             return physics.isOn();
         };
+        const Part sameCup = partOfFile(1, cupTrianglesInMillimetres(), folder);
+        const std::future<void> sameWork = std::async(std::launch::async, [&sameCup] {
+            pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+            sameCup.stl->pieces.wait();
+        });
+        const auto isOnOrShouldBeSoon = [&] {
+            return isOnOncePrepared() || sameWork.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+        };
+        while (!isOnOrShouldBeSoon()) std::this_thread::sleep_for(std::chrono::milliseconds(3));
         CHECK(waitUntil(isOnOncePrepared, 20));
         CHECK(!physics.isWaiting() && physics.isPlaying() == !isStep && physics.moved().size() == 2);
         CHECK_NEAR(physics.seconds(), isStep ? kPictureSeconds : 0, 1e-12);
@@ -511,7 +552,7 @@ const SceneWithArm& anchoredArmScene() {
     return scene;
 }
 
-const Pose kAhead{0, 20, 10, 60, 0, 0.3};
+const Pose kAhead{0, 23.5, 10, 63.2, 0, 0.3};
 const int kBoxId = 77;
 const double kFastestSweepDegreesPerSecond = 47;
 
@@ -635,14 +676,14 @@ void testPickingUp() {
     const auto poseOf = [](double pan, double lift, double elbow, double flex, double gripper) {
         return Pose{pan, lift, elbow, flex, -13, gripper};
     };
-    const auto overBall = [&](double gripper) { return poseOf(32.27, -5.29, 21.67, 81.52, gripper); };
-    const auto atBall = [&](double gripper) { return poseOf(32.27, 8.63, 34.8, 59.46, gripper); };
-    const auto overCup = [&](double gripper) { return poseOf(-14.25, -0.31, -0.28, 93.5, gripper); };
-    const auto overWall = [&](double gripper) { return poseOf(-14.55, -15.61, 25.65, 80.86, gripper); };
-    const auto atWall = [&](double gripper) { return poseOf(-14.55, 1.33, 25.4, 76.17, gripper); };
-    const auto cupLifted = [&](double gripper) { return poseOf(-14.55, -10.11, 20.18, 84.84, gripper); };
-    const auto cupCarried = [&](double gripper) { return poseOf(-54.01, -6.29, 16.51, 84.68, gripper); };
-    const auto cupPutDown = [&](double gripper) { return poseOf(-54.01, 0.88, 24.95, 74.07, gripper); };
+    const auto overBall = [&](double gripper) { return poseOf(32.27, -1.79, 21.67, 84.72, gripper); };
+    const auto atBall = [&](double gripper) { return poseOf(32.27, 12.13, 34.8, 62.66, gripper); };
+    const auto overCup = [&](double gripper) { return poseOf(-14.25, 3.19, -0.28, 96.70, gripper); };
+    const auto overWall = [&](double gripper) { return poseOf(-14.55, -12.11, 25.65, 84.06, gripper); };
+    const auto atWall = [&](double gripper) { return poseOf(-14.55, 4.83, 25.4, 79.37, gripper); };
+    const auto cupLifted = [&](double gripper) { return poseOf(-14.55, -6.61, 20.18, 88.04, gripper); };
+    const auto cupCarried = [&](double gripper) { return poseOf(-54.01, -2.79, 16.51, 87.88, gripper); };
+    const auto cupPutDown = [&](double gripper) { return poseOf(-54.01, 4.38, 24.95, 77.27, gripper); };
     const std::vector<TimedPose> keys = {
         {0, overBall(kOpen)},
         {1.2, atBall(kOpen)},
@@ -760,6 +801,7 @@ void testScenePhysics(const std::string& folder) {
     const SceneLayout layout = heap();
     testComingToRest(layout);
     testTimeSpeedPauseStepAndReset(layout);
+    testClockOfCamera(layout);
     testHitch(layout);
     testPartsInsideEachOther();
     testBoxFromFile(folder);

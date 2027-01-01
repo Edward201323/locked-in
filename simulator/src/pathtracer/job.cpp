@@ -401,7 +401,7 @@ bool Job::Worker::refine(const Request& request, const std::shared_ptr<const Wor
     const int width = request.view.width;
     const int height = request.view.height;
     const std::atomic<bool>& stop = shared_.stopRefining;
-    MetalExposure engine(world, request.view, settings_);
+    MetalExposure engine(world, preview_->asLastExposed(request.view), settings_);
     engine.setMaxExposeMilliseconds(kLongestExposeMs);
     std::vector<unsigned char> enlargedPreview;
     const auto fullSizePreview = [&]() -> const unsigned char* {
@@ -447,6 +447,7 @@ bool Job::Worker::refine(const Request& request, const std::shared_ptr<const Wor
 
 bool Job::Worker::publish(const Request& request) {
     print_.requestNumber = request.requestNumber;
+    print_.exposureStillChanges = preview_->exposureStillChanges();
     print_.secondsSinceRequest = std::chrono::duration<double>(Clock::now() - request.requestedAt).count();
     const std::lock_guard<std::mutex> lock(shared_.mutex);
     GuardedByMutex& guarded = shared_.guarded;

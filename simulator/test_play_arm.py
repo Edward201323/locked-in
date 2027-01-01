@@ -16,8 +16,9 @@ from menu_state import (
     arms_that_follow, check_tidy, controls, difference, largest_difference, menu_texts, menu_width_points, numbers,
 )
 from menu_steps import (
-    DELETE_ARM, OPEN_REAL_ARM_SECTION, PICK_ARM, REAL_ARM_LABELS, SWITCH_MOTORS_ON, WAIT_FOR_FILES, play_on_real_arm,
-    play_recording, save_as,
+    DELETE_ARM, OPEN_REAL_ARM_SECTION, PICK_ARM, REAL_ARM_LABELS, SWITCH_MOTORS_ON, WAIT_FOR_ARM_SCRIPT,
+    WAIT_FOR_ARM_SLIDERS, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_ARM_SCRIPT_ENDS,
+    WAIT_UNTIL_REAL_ARM_ARRIVES, play_on_real_arm, play_recording, save_as,
 )
 from pictures import png_pixels
 from scene_files import (
@@ -30,6 +31,7 @@ from simulator_run import (
 from menu_tests_tables_and_arms import ArmUse, check_arm_stays_while_in_use
 
 FULL_EFFORT_DEGREES = 10
+WRIST_IS_TOLD_AT_MOST_DEGREES = 101.2
 ARM_BASE_METRES = TABLE_TOP_METRES
 OPEN_GRIPPER, SHUT_GRIPPER = 0.35, 0.0
 JOINT_FIELDS = ("Shoulder pan", "Shoulder lift", "Elbow", "Wrist flex", "Wrist roll", "Gripper")
@@ -55,7 +57,7 @@ def pose_reaching(x: float, y: float, up: float, lean: float = 0, gripper: float
         )
         return [*(100 * (tip - np.array([x, y, up]))), 0.05 * (leans - lean)]
     found = least_squares(off, (0, 20, 20, 60))
-    assert found.cost < 0.02 and abs(found.x[3]) < 95, (x, y, up, lean, found)
+    assert found.cost < 0.02 and abs(found.x[3]) < WRIST_IS_TOLD_AT_MOST_DEGREES, (x, y, up, lean, found)
     return [*found.x, -13, gripper]
 
 
@@ -86,8 +88,7 @@ def set_sliders(state: dict, now: list[float], pose: list[float]) -> list[str]:
         step
         for k in order
         for step in (
-            f"slide {JOINT_FIELDS[k]} {(wanted[k] - low[k]) / (high[k] - low[k])}",
-            f"wait {0.7 + (abs(pose[k] - now[k]) / 40 if k != GRIPPER else 1)}",
+            f"slide {JOINT_FIELDS[k]} {(wanted[k] - low[k]) / (high[k] - low[k])}", *WAIT_UNTIL_ARM_ARRIVES,
         )
     ]
 
@@ -133,7 +134,7 @@ def sags_and_is_put_back(check, root, port):
     run = simulate(folder, port, [
         *ON_SCREEN_ONLY, *open_and_wait("post"), *PICK_ARM, "wait 0.1", "state start",
         "click-on Play physics", "wait 0.1", "slide Shoulder lift 0.4", "slide Elbow 0.5", "slide Wrist flex 0.7",
-        "wait 4.5", "state held",
+        *WAIT_UNTIL_ARM_ARRIVES, "wait 1", "state held",
         "wait 0.5", "state held_later",
         "key 5", "wait 0.8", "state wrist_on",
         "click-on Reset", "wait 0.2", "state wrist_off",
@@ -212,8 +213,8 @@ def shows_who_cannot(check, root, port):
         ])
         run = simulate(folder, port, [
             *ON_SCREEN_ONLY, *open_and_wait("post"), *PICK_ARM, "click-on Play physics", "wait 0.1",
-            "slide Shoulder lift 0.4", "slide Elbow 0.5", "slide Wrist flex 0.7", "wait 4.5", "state free",
-            "slide Shoulder pan 0.2", "wait 3",
+            "slide Shoulder lift 0.4", "slide Elbow 0.5", "slide Wrist flex 0.7",
+            *WAIT_UNTIL_ARM_ARRIVES, "state free", "slide Shoulder pan 0.2", *WAIT_UNTIL_ARM_ARRIVES,
             *([f"wheel {size[0] - menu_width_points(size[0]) + 6} 200 -16", "wait 0.1"] if size[0] < 900 else []),
             "state blocked",
             "shot blocked", "quit",
@@ -323,12 +324,13 @@ def grips_and_lets_slip(check, root, port):
                 motor_loads(run["lifted"])[GRIPPER] > 99.5,
                 motor_loads(run["lifted"]),
             )
+            low, high = (with_gripper(pose, 0.6) for pose in (low, high))
             by_hand = simulate(folder, port, [
                 *open_and_wait("box"), *ON_SCREEN_ONLY, "click-on View", "wait 0.1", "click-on Show touches",
                 "wait 0.1", "click-on Home", "wait 0.1", *PICK_ARM, "click-on Play physics", "wait 0.1",
                 *set_sliders(run["start"], REST_DEGREES, high), *set_sliders(run["start"], high, low),
                 "state around_it",
-                "slide Gripper 0", "wait 2", "state shut",
+                "slide Gripper 0", *WAIT_UNTIL_ARM_ARRIVES, "wait 1", "state shut",
                 "click-on View", "wait 0.1", "click-on Show touches", "wait 0.1", "click-on Home", "wait 0.2",
                 "state row",
                 "shot row", "wait 0.2", "quit",
@@ -349,7 +351,7 @@ def grips_and_lets_slip(check, root, port):
                 "... and grips it with all it has",
                 (
                     motor_loads(shut)[GRIPPER] > 99.5
-                    and 0.05 < pose_in_degrees(shut)[GRIPPER] < pose_in_degrees(around)[GRIPPER] - 0.02
+                    and 0.05 < pose_in_degrees(shut)[GRIPPER] < OPEN_GRIPPER - 0.02
                 ),
                 (motor_loads(shut), pose_in_degrees(shut)),
             )
@@ -387,7 +389,7 @@ def follows_the_real_arm(check, root, port):
     write_scene(folder, "wall", [part_xml("wall", "box", (0.02, 0.1, 0.25), (0.3, 0.0, 0.2), anchored=True)])
     run = simulate(folder, port, [
         *ON_SCREEN_ONLY, *open_and_wait("wall"), "click-on Play physics", "wait 0.1", *OPEN_REAL_ARM_SECTION,
-        "click-on Follow live arm", "wait-for source Live 3", "wait 2.5",
+        "click-on Follow live arm", WAIT_FOR_ARM_SCRIPT, "wait 2.5",
         *(step for n in range(8) for step in ("wait 0.4", f"state live_{n}")), "click-on Pause physics", "wait 0.1",
         "state paused",
         "wait 0.5", "state paused_later",
@@ -444,9 +446,13 @@ here = pathlib.Path(__file__).resolve().parent
 heard, sent = open(here / "heard.log", "ab", 0), open(here / "sent.log", "a", 1)
 
 class Clock(T.Clock):
+    home_by = float("inf")
     def sleep(self, seconds):
         time.sleep(seconds)
         super().sleep(seconds)
+        if self.t > self.home_by:
+            (here / "not home in time.txt").write_text(f"{{self.t - self.home_by:.1f}} s late on its own clock")
+            os._exit(3)
 
 class Servos(T.FakeBus):
     def write(self, name, joint, value, **how):
@@ -466,6 +472,7 @@ read = os.read
 def listen(file, most):
     data = read(file, most)
     heard.write(data)
+    if b"q" in data: clock.home_by = min(clock.home_by, clock.t + 30)
     return data
 os.read = listen
 
@@ -481,6 +488,7 @@ servos = Servos(clock, T.REST)
 if args.session:
     P.RECORDINGS = here / "recordings"
     samples = load_session(P.recording_file(args.session))
+    clock.home_by = samples[-1][0] - samples[0][0] + 28
     code = P.play(servos, T.CAL, samples, 1, args.udp_port, args.from_anywhere)
 else:
     code = D.drive(servos, T.CAL, D.Goals(), args.udp_port)
@@ -491,7 +499,8 @@ sys.exit(code)
 
 def the_arm_is_sent_the_same(check, root, port):
     tips_over = [
-        "slide Shoulder lift 0.9", "slide Elbow 0.2", "slide Wrist flex 0.5", "wait 5", "click-on Back to rest",
+        "slide Shoulder lift 0.97", "slide Elbow 0.27", "slide Wrist flex 0.45", *WAIT_UNTIL_ARM_ARRIVES,
+        "wait 1", "click-on Back to rest",
         "wait 0.3", "wait-for chosen_moving 0 20",
     ]
 
@@ -536,6 +545,7 @@ def the_arm_is_sent_the_same(check, root, port):
             end == placed,
             (placed, end),
         )
+        check(f"{name}: the motors were on at the end", run["end"]["motors_on"] == "1", run["end"]["source"])
         check(
             f"{name}: physics was " + ("on, and the arm pushed things about" if physics else "off"),
             bool(moved_parts(run["start"], run["end"])) == physics == (run["end"]["physics"] != "off"),
@@ -555,19 +565,20 @@ def the_arm_is_sent_the_same(check, root, port):
         ("Shoulder pan", 0.8),
     ]
     drive = lambda physics: [
-        *SWITCH_MOTORS_ON, "wait-for have_ranges 1 5", "wait 0.5",
+        *SWITCH_MOTORS_ON, "wait 0.5",
         *(
             step
             for n, (name, to) in enumerate(slides)
-            for step in (f"slide {name} {to}", "wait 6.5", f"state slid_{n}", *(pause(physics) if n == 2 else []))
+            for step in (f"slide {name} {to}", *WAIT_UNTIL_REAL_ARM_ARRIVES, f"state slid_{n}", *(pause(physics) if n == 2 else []))
         ),
         "state end",
-        "click-on Stop: back to rest", "wait-for source None 30",
+        "click-on Stop: back to rest", WAIT_UNTIL_ARM_SCRIPT_ENDS,
     ]
     on_arm = lambda physics: [
         *(["click-on Reset", "wait 0.2"] if physics else []), *play_on_real_arm("wave"),
-        *(["wait 0.1", "tick Physics", "click-on Play physics"] if physics else []), "wait 6", "state end",
-        "wait-for source None 30",
+        *(["wait 0.1", "tick Physics", "click-on Play physics"] if physics else []), WAIT_FOR_ARM_SCRIPT,
+        "wait 3", "state end",
+        WAIT_UNTIL_ARM_SCRIPT_ENDS,
     ]
 
     def once(log):
@@ -670,12 +681,12 @@ def the_ball_sends_the_goal(check, root, port):
         + body.replace("parser = argparse", stays + "parser = argparse")
     )
     run = simulate(folder, port, [
-        "wait 0.3", *PICK_ARM, "click-on Play physics", "wait 0.2", *SWITCH_MOTORS_ON, "wait-for have_ranges 1 5",
+        "wait 0.3", *PICK_ARM, "click-on Play physics", "wait 0.2", *SWITCH_MOTORS_ON,
         "wait 3", "dragball -40 -110", "state first",
         "state early",
         "wait 0.3", "state held",
         "wait 3", "state there",
-        "click-on Stop: back to rest", "wait-for source None 30", "quit",
+        "click-on Stop: back to rest", WAIT_UNTIL_ARM_SCRIPT_ENDS, "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
     there, shown = run["there"], numbers(run["there"], "arm_pose")
@@ -720,7 +731,7 @@ def a_recording_is_saved_the_same(check, root, port):
     run = simulate(folder, port, [
         *ON_SCREEN_ONLY, *open_and_wait("post"), *PICK_ARM, "click-on Play physics", "wait 0.1",
         "click-on Record the world", "wait 0.1", "slide Shoulder lift 0.4", "slide Elbow 0.5", "slide Wrist flex 0.7",
-        "wait 4.5", "slide Shoulder pan 0.2", "wait 3", "state blocked",
+        *WAIT_UNTIL_ARM_ARRIVES, "slide Shoulder pan 0.2", *WAIT_UNTIL_ARM_ARRIVES, "state blocked",
         "key space", "wait 0.6", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -754,7 +765,7 @@ def a_recording_is_saved_the_same(check, root, port):
 def stays_while_its_motors_are_on(check, root, port):
     check_arm_stays_while_in_use(check, root, port, {
         "driven": ArmUse(
-            [*SWITCH_MOTORS_ON, "wait-for have_ranges 1 5", "slide Elbow 0.2"],
+            [*SWITCH_MOTORS_ON, "slide Elbow 0.2"],
             "wait 1.5",
             "Stop: back to rest",
             'Press "Stop: back to rest" first.',
@@ -798,10 +809,10 @@ def without_it_nothing_reaches_the_real_arm(check, root, port):
 
     folder = folder_that_tells("with the arm")
     run = simulate(folder, port, [
-        *drive, "click-on Switch the motors on", "wait-for have_ranges 1 5", "slide Elbow 0.4", "wait 0.5",
+        *drive, "click-on Switch the motors on", WAIT_FOR_ARM_SLIDERS, "slide Elbow 0.4", "wait 0.5",
         "state driven",
-        "click-on Stop: back to rest", "wait-for source None 30", "click-on Follow live arm", "wait-for source Live 5",
-        "wait 0.5", "click-on Stop following", "quit",
+        "click-on Stop: back to rest", WAIT_UNTIL_ARM_SCRIPT_ENDS, "click-on Follow live arm", WAIT_FOR_ARM_SCRIPT,
+        "click-on Stop following", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
     check(

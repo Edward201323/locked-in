@@ -341,8 +341,8 @@ float smoothNoise(float x) {
     return mix(hash(whole), hash(whole + 1.0), fraction * fraction * (3.0 - 2.0 * fraction)) * 2.0 - 1.0;
 }
 
-vec2 slopeAndShadeOfPrintedRows(vec3 across, float rowHeightMetres) {
-    float rows = dot(vLocal, across) / rowHeightMetres;
+vec2 slopeAndShadeOfPrintedRows(vec3 place, vec3 across, float rowHeightMetres) {
+    float rows = dot(place, across) / rowHeightMetres;
     float width = fwidth(rows);
     float slope = sin(2.0 * PI * rows) * (1.0 - smoothstep(0.25, 0.7, width));
     float shade = 0.0;
@@ -359,17 +359,18 @@ struct PrintedRows {
     float extraRoughness;
 };
 
-PrintedRows printedRowsHere(vec3 smoothNormal) {
+PrintedRows printedRowsHere(vec3 smoothNormal, vec3 along, float lean, float flatTopCosine) {
     const float kNozzleStrokeMetres = 0.00042;
     const float kLayerHeightMetres = 0.0002;
     vec3 facet = normalize(cross(dFdx(vLocal), dFdy(vLocal)));
-    bool isFlatTop = abs(dot(facet, uPrintedAlong)) > 0.95;
-    vec3 diagonalOfFlatTop = normalize(uPrintedAlong.yzx + uPrintedAlong.zxy);
-    vec3 acrossRows = isFlatTop ? diagonalOfFlatTop : uPrintedAlong;
-    vec2 slopeAndShade = slopeAndShadeOfPrintedRows(acrossRows, isFlatTop ? kNozzleStrokeMetres : kLayerHeightMetres);
-    vec3 slopeDirection = mat3(uModel) * acrossRows;
+    vec3 stretch = vec3(length(uModel[0].xyz), length(uModel[1].xyz), length(uModel[2].xyz));
+    bool isFlatTop = abs(dot(facet, along)) > flatTopCosine;
+    vec3 diagonalOfFlatTop = normalize(along.yzx + along.zxy);
+    vec3 acrossRows = isFlatTop ? diagonalOfFlatTop : along;
+    vec2 slopeAndShade = slopeAndShadeOfPrintedRows(vLocal * stretch, acrossRows, isFlatTop ? kNozzleStrokeMetres : kLayerHeightMetres);
+    vec3 slopeDirection = mat3(uModel) * (acrossRows / stretch);
     slopeDirection -= smoothNormal * dot(slopeDirection, smoothNormal);
-    vec3 normal = normalize(smoothNormal + slopeDirection * slopeAndShade.x * 0.16);
+    vec3 normal = normalize(smoothNormal + slopeDirection * slopeAndShade.x * lean);
     float grazing = 1.0 - abs(dot(smoothNormal, uTowardMainLight));
     float brightness =
         1.0 + (0.008 + 0.030 * grazing) * slopeAndShade.y + 1.1 * dot(normal - smoothNormal, uTowardMainLight);
@@ -389,6 +390,7 @@ vec3 colorOfPatternAndLeanNormal(inout vec3 normal) {
     float pixelMetres = length(fwidth(place.xy));
     if (uPattern == kWoodGrain) return woodColor(uColor, place, pixelMetres);
     if (uPattern == kOak) return oakColor(uColor, place, pixelMetres);
+    if (uPattern == kCable) return cableColor(vLocal.x);
     if (uPattern != kBrushed) return uColor;
     vec3 along = normalize(mat3(uModel) * uPatternAlong);
     float lean = leanOfScratches(place, pixelMetres);
@@ -461,16 +463,20 @@ void main() {
     vec3 light = lightAndUnblockedHighlight.rgb;
     float unblockedHighlight = lightAndUnblockedHighlight.a;
     float extraRoughness = 0.0;
+    vec3 smoothNormal = normal;
+    bool isPrintedThing = uIsObject && uPattern == kPrintLines;
     bool isPrinted = uPrintedAlong != vec3(0.0);
-    if (isPrinted) {
-        PrintedRows rows = printedRowsHere(normal);
+    bool isScrew = vHeadPositionAndIsScrew.z > 0.5;
+    if (isPrinted || isPrintedThing) {
+        const float kLeanOnScrews = 0.16;
+        float leanOnArm = isScrew ? kLeanOnScrews : leanOfArmsPrintLines();
+        PrintedRows rows = isPrintedThing ? printedRowsHere(normal, uPatternAlong, leanOfThingsPrintLines(), 0.9995)
+                                          : printedRowsHere(normal, uPrintedAlong, leanOnArm, 0.95);
         normal = rows.normal;
         light *= rows.brightness;
         extraRoughness = rows.extraRoughness;
     }
-    bool isScrew = vHeadPositionAndIsScrew.z > 0.5;
     if (isScrew) unblockedHighlight = 1.0;
-    vec3 smoothNormal = normal;
     vec3 colorOfObject = colorOfPatternAndLeanNormal(normal);
     Surface surface = surfaceHere(isScrew, extraRoughness, colorOfObject);
     if (uIsObject && uGridOn != kNoGrid) surface = withGrid(surface, smoothNormal);

@@ -1,6 +1,8 @@
 #pragma once
 
+#include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -24,6 +26,8 @@ using OpenedPlaces = std::map<int, Opened>;
 struct SceneRobot {
     LedArm arm;
     std::optional<ArmLead> leadAsPlaced;
+    MadeBy madeBy = MadeBy::Unknown;
+    std::vector<double> toldBefore;
 };
 struct SceneMovingPiece {
     int base = -1, body = -1, hinge = -1;
@@ -43,7 +47,11 @@ SceneBodies bodiesOf(const SceneLayout& placed, const std::vector<double>& armJo
 struct Grabbing {
     Grab grab;
     int thing = 0;
+    std::shared_ptr<const RobotModel> robot;
 };
+
+Part standingAt(const physics::Pose& place, const Part& part, double floorZ);
+std::string whyNotRightHere(const GrabPlace& place);
 
 class ScenePhysics {
 public:
@@ -57,6 +65,9 @@ public:
     bool playsArmsOnly() const { return !isOn() && !isWaiting() && jobs.areOn(); }
     bool isGoing() const { return isPlaying() || (playsArmsOnly() && !armsArePaused_ && jobs.playSomething()); }
     void goOnWithArmsOnly() { armsArePaused_ = false; }
+    double worldSeconds() const { return worldSeconds_; }
+    double secondsNotPaused() const { return secondsNotPaused_; }
+    unsigned timesJumped() const { return timesJumped_; }
     double seconds() const { return replay_ ? replay_->seconds : run_ ? run_->seconds : 0; }
     const PartPlaces& moved() const { return moved_; }
     const OpenedPlaces& opened() const { return opened_; }
@@ -67,6 +78,8 @@ public:
     // Goes one way only: a real arm that got the pose from the physics would be moved by the simulation.
     void leadArm(ArmLead lead);
     const std::vector<double>& armJointsWithoutPhysics() const { return armLead_.joints; }
+    MadeBy makerWithoutPhysics() const { return armLead_.madeBy; }
+    MadeBy makerOfPose(const Part& robot) const;
     std::optional<std::vector<double>> armJoints() const;
     std::vector<double> motorLoadsOf(int robot) const;
     std::optional<std::vector<double>> jointsLedTo(int robot) const;
@@ -76,6 +89,12 @@ public:
 
     std::string grab(const Part& robot, int thing, const Arm& arm, Grab::SelfDepth selfDepth);
     std::string letGo(int robot);
+    std::optional<GrabPlace> lookAtPlace(int robot, const PlaceWish& wish, bool isQuick) const;
+    std::function<GrabPlace()> checkOfPlace(int robot, const PlaceWish& wish, Grab::SelfDepth selfDepth) const;
+    std::function<GrabPlace()> checkRightBelow(int robot, Grab::SelfDepth selfDepth) const;
+    void putAt(int robot, const GrabPlace& place, Grab::Doing onTheWay = Grab::Doing::Carrying);
+    std::optional<physics::Pose> thingInGripper(int robot) const;
+    std::optional<int> partOfBody(int body) const;
     void stopGrabbing(int robot);
     const Grabbing* grabbingOf(int robot) const;
 
@@ -99,6 +118,9 @@ public:
     void followClock(double now);
 
 private:
+    using Look = std::function<GrabPlace(const Grab&, const GrabScene&, const std::vector<double>& joints)>;
+    std::function<GrabPlace()> checkWith(int robot, Grab::SelfDepth selfDepth, Look look) const;
+
     struct Run {
         physics::Playback playback;
         std::map<int, int> bodyOfPart;
@@ -107,6 +129,7 @@ private:
         std::vector<BodyOwner> ownerOfBody;
         double seconds = 0;
         bool isPlaying = false;
+        double shareOfStepShown = 1;
     };
     struct Replay {
         std::shared_ptr<const RecordedWorld> recorded;
@@ -121,11 +144,15 @@ private:
     enum class WaitingFor { Nothing, Play, Step };
     void beginUnlessOn(const SceneLayout& placed);
     void goOn(double seconds);
+    int stepsIn(double seconds);
     void noteWhereAllIs();
     void showReplay();
     void recordStep(const physics::World& world);
     void recordWithoutPhysics(double seconds);
-    MadeBy makerOfLead(int part, const SceneRobot& robot) const;
+    MadeBy makerOfMoves(int part, const ArmLead& lead, bool isFollower) const;
+    MadeBy makerToRecord(int part, const ArmLead& lead, bool isFollower) const;
+    void noteWhatIsLed(int part, const ArmLead& lead);
+    void noteWhatIsLedWithoutPhysics();
     std::vector<double> jointsAtStart(int part, const std::vector<double>& usual) const;
     Mat4 placeOfBody(int body) const;
     void noteWhoTippedOver();
@@ -133,9 +160,13 @@ private:
     void stepGrabs();
     ArmLead leadOf(int part, const SceneRobot& robot) const;
     ArmLead askedOf(int part, const SceneRobot& robot) const;
+    bool isLedEachStep(int part) const;
     const LedArm* follower() const;
 
     double clock_ = 0;
+    double worldSeconds_ = 0;
+    double secondsNotPaused_ = 0;
+    unsigned timesJumped_ = 0;
     bool armsArePaused_ = false;
     PieceWork pieceWork_;
     WaitingFor waitingFor_ = WaitingFor::Nothing;
@@ -145,14 +176,21 @@ private:
     RobotJoints robotJoints_;
     std::vector<int> tippedOver_;
     std::map<int, Grabbing> grabs_;
+    struct LeftByGrab {
+        std::vector<double> lead, stands;
+        bool isFollower = false;
+    };
+    std::map<int, LeftByGrab> leftByGrab_;
     struct HeldAtStart {
         std::vector<double> joints, motorGoals;
+        MadeBy madeBy = MadeBy::Unknown;
     };
     std::map<int, HeldAtStart> heldAtStart_;
     ArmLead armLead_;
     std::optional<WorldRecorder> recorder_;
     std::string recordingTrouble_;
     double notRecordedYet_ = 0;
+    int stepsOfPicture_ = 1;
     std::optional<Replay> replay_;
     std::optional<Again> again_;
 };

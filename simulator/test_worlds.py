@@ -10,8 +10,8 @@ import time
 from menu_state import added_parts, arms_that_follow, check_tidy, controls, menu_says, menu_texts, number
 from menu_steps import (
     ADD_BOX, DELETE_ARM, FOCUS_SCENE_NAME, GO_TO_WORLD_PAGE, NEW_WORLD, OPEN_REAL_ARM_SECTION, PICK_ARM,
-    RECORDING_LABELS, SWITCH_MOTORS_ON, WAIT_FOR_CAMERA, WAIT_FOR_FILES, open_world, play_on_real_arm, play_recording,
-    save_as, type_in,
+    RECORDING_LABELS, SWITCH_MOTORS_ON, WAIT_FOR_ARM_SCRIPT, WAIT_FOR_CAMERA, WAIT_FOR_FILES, WAIT_UNTIL_ARM_SCRIPT_ENDS,
+    open_world, play_on_real_arm, play_recording, save_as, type_in,
 )
 from simulator_run import (
     LIFT, STREAMER, STUDIO_STYLE, TemporaryDisk, chosen_scenarios, make_folder, run_in_turns, simulate, wave_samples,
@@ -1042,9 +1042,9 @@ def without_the_arm(check, root, port):
         ]
         run = simulate(folder, port, [
             "wait 0.3", *ON_SCREEN_ONLY, *save_as("bench"), *OPEN_REAL_ARM_SECTION, "click-on Follow live arm",
-            "wait-for source Live 5", *try_it, "state live",
+            WAIT_FOR_ARM_SCRIPT, *try_it, "state live",
             "click-on Stop following", "wait-for source None 10", *PICK_ARM,
-            *SWITCH_MOTORS_ON[len(OPEN_REAL_ARM_SECTION):], "wait-for have_ranges 1 10", "wait 1", *try_it,
+            *SWITCH_MOTORS_ON[len(OPEN_REAL_ARM_SECTION):], "wait 1", *try_it,
             "state sliders",
             "click-on Stop: back to rest", "wait-for source None 20", *try_it[1:], "state free",
             "quit",
@@ -1137,9 +1137,9 @@ def the_one_that_is_checked_is_played(check, root, port):
         run = simulate(folder, port, [
             "wait 0.3", *open_world(other), *OPEN_REAL_ARM_SECTION, *give(other), "click-on Cancel",
             *open_world(world)[:-2], "click-on Do not save", "wait 0.1", WAIT_FOR_FILES, *PICK_ARM, *give(world),
-            "click-on Switch the motors on and play", "wait-for source ArmPlayback 5", "wait 3", "click-on World",
+            "click-on Switch the motors on and play", WAIT_FOR_ARM_SCRIPT, "wait 3", "click-on World",
             f"click-on {other}", "click-on Open", "click-on New", "wait 0.1", "state plays",
-            "wait-for source None 40", "wait 0.1", "state end",
+            WAIT_UNTIL_ARM_SCRIPT_ENDS, "wait 0.1", "state end",
             "quit",
         ], STUDIO_STYLE)
         check.ran_clean(run)
@@ -1184,14 +1184,16 @@ def not_left_while_recording(check, root, port):
     ]
     run = simulate(folder, port, [
         "wait 0.3", *open_world("one"), *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("wave"),
-        *ADD_BOX, "click-on Play physics", "click-on Switch the motors on and play", "wait-for source ArmPlayback 10",
-        "click-on Home", *try_all, "state playing",
+        *ADD_BOX, "click-on Play physics", "click-on Switch the motors on and play",
+        "wait-for status Playing 20.0 s of recording. 20", "click-on Home", *try_all, "state playing",
         *save_on_page("three"), "state another_name",
         *save_on_page("one"), "state saved",
         "click-on Home", "click-on Undo", "click-on Undo", "click-on Undo", "wait 0.1", "state undone",
         "click-on Stop: back to rest", "wait-for source None 30", *PICK_ARM, "untick Move the real arm",
-        "click-on Record by hand", "wait 0.3", *try_all, "state counting",
-        "wait-for rec_live 1 10", "click-on Home", *try_all, "state by_hand",
+        "click-on Record by hand", "click-on World", "click-on two", "click-on Open", "click-on New", "state counting",
+        "click-on Cancel", "wait-for source None 20", *PICK_ARM,
+        "click-on Record by hand", "click-on World", "click-on one", "click-on Copy", "click-on Rename", "click-on Delete",
+        "state counting_again", "wait-for rec_live 1 10", "click-on Home", *try_all, "state by_hand",
         "key space", "wait-for source None 20", "wait 0.3", "click-on Home", "click-on Record the world", "wait 0.3",
         *try_all, "state recording",
         "key space", "wait 0.6", "click-on Reset", *PICK_ARM, *play_recording("wave"), "untick Physics",
@@ -1201,21 +1203,27 @@ def not_left_while_recording(check, root, port):
         "quit",
     ], STUDIO_STYLE, timeout=150)
     check.ran_clean(run)
+    moments = ["playing", "counting", "counting_again", "by_hand", "recording"]
     check(
         "the scenario looked while each was going on",
         [
             run["playing"]["source"],
             number(run["counting"], "countdown_left") > 0,
+            number(run["counting_again"], "countdown_left") > 0,
             run["by_hand"]["source"],
             run["recording"]["world_is_recorded"],
-        ] == ["ArmPlayback", True, "Record", "take-02"],
-        [run[name]["source"] for name in ("playing", "counting", "by_hand", "recording")],
+        ] == ["ArmPlayback", True, True, "Record", "take-02"],
+        [(run[name]["source"], run[name]["countdown_left"]) for name in moments],
     )
-    for name in ("playing", "counting", "by_hand", "recording"):
+    for name in moments:
         check(
             f"{name}: the world stays open",
-            run[name]["scene"] == "one" and "?" not in run[name]["status"] and "Do not save" not in controls(run[name]),
-            (run[name]["scene"], run[name]["status"]),
+            (
+                run[name]["scene"] == "one"
+                and "?" not in run[name]["status"]
+                and not {"Do not save", "Save name"} & {*controls(run[name])}
+            ),
+            (run[name]["scene"], run[name]["status"], run[name]["controls"]),
         )
     check.equal(
         "it is not saved as another world",

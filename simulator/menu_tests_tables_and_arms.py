@@ -11,8 +11,8 @@ from menu_state import (
 from menu_steps import (
     ADD_BOX, DELETE_ARM, FOCUS_PART_NAME, FOCUS_SEARCH, FOCUS_TOOLBOX_SEARCH, GO_TO_WORLD_PAGE, JOINT_LABELS,
     LOW_LEGLESS_TABLE, NEW_WORLD, NO_ARM_MESSAGE, OPEN_REAL_ARM_SECTION, PICK_ARM, REAL_ARM_LABELS, SMALL_TABLE,
-    WAIT_FOR_CAMERA, WAIT_FOR_FILES, add_from_toolbox, open_world, play_on_real_arm, play_recording, save_as, set_table,
-    type_in,
+    WAIT_FOR_ARM_SCRIPT, WAIT_FOR_CAMERA, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO,
+    add_from_toolbox, open_world, play_on_real_arm, play_recording, save_as, set_table, type_in,
 )
 from pictures import png_pixels
 from simulator_run import PAN, STUDIO_STYLE, TemporaryDisk, make_folder, simulate, wave_samples
@@ -63,7 +63,10 @@ def build_table(check, root, port):
     check("New brings back today's table", all_close(table("new"), table("start")), table("new"))
     check("... and undo the other", all_close(table("undone"), table("typed")), table("undone"))
 
-    lower_it = [*PICK_ARM, "wait 0.2", "slide Elbow 0.5", "wait 2.5", "slide Shoulder lift 0.9", "wait 3.5"]
+    lower_it = [
+        *PICK_ARM, "wait 0.2", "slide Elbow 0.5", *WAIT_UNTIL_ARM_ARRIVES, "slide Shoulder lift 0.9",
+        *WAIT_UNTIL_ARM_ARRIVES,
+    ]
     small = set_table(**SMALL_TABLE)
     run = simulate(folder, port, [
         *small, "state small",
@@ -72,11 +75,11 @@ def build_table(check, root, port):
         "click-on Part width", "type ^90", "state in_the_way",
         "key enter", "state still_small",
         *type_in("Part height", "25"), "state lower_table",
-        *PICK_ARM, "slide Shoulder lift 0.3", "wait 3.5", "click-on table", *type_in("Part width", "90"),
+        *PICK_ARM, "slide Shoulder lift 0.3", *WAIT_UNTIL_ARM_ARRIVES, "click-on table", *type_in("Part width", "90"),
         "state now_bigger",
-        *PICK_ARM, "slide Shoulder lift 0.9", "wait 3.5", "state stopped_by_bigger",
+        *PICK_ARM, "slide Shoulder lift 0.9", *WAIT_UNTIL_ARM_ARRIVES, "state stopped_by_bigger",
         "click-on Back to rest", "wait 0.3", "click-on table", "click-on Part width", "type ^70", "state going_to_rest",
-        "key esc", "wait 12", "state at_rest",
+        "key esc", *WAIT_UNTIL_ARM_ARRIVES, "state at_rest",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -131,13 +134,14 @@ def build_while_moving(check, root, port):
     folder = make_folder(root, "build-moving", {})
     small = set_table(**SMALL_TABLE)
     moments = {"early": 0.7, "midway": 1.0, "late": 1.3}
-    steps = [*small, *PICK_ARM, "wait 0.2", "slide Elbow 0.5", "wait 2.5"]
+    steps = [*small, *PICK_ARM, "wait 0.2", "slide Elbow 0.5", *WAIT_UNTIL_ARM_ARRIVES]
     for name, seconds in moments.items():
         steps += [
             "slide Shoulder lift 0.9", f"wait {seconds}", "click-on table", *type_in("Part width", "60"),
             f"state {name}",
-            "wait 2.5", f"state {name}_settled",
-            *type_in("Part width", "14"), *PICK_ARM, "slide Shoulder lift 0.3", "wait 2.5",
+            *WAIT_UNTIL_ARM_ARRIVES, f"state {name}_settled",
+            *type_in("Part width", "14"), *PICK_ARM, "slide Shoulder lift 0.3",
+            *WAIT_UNTIL_ARM_ARRIVES,
         ]
     run = simulate(folder, port, [*steps, "quit"], STUDIO_STYLE)
     check.ran_clean(run)
@@ -152,7 +156,7 @@ def build_while_moving(check, root, port):
 
 def build_stop_keys(check, root, port):
     folder = make_folder(root, "build-stop", {"wave": wave_samples(8)})
-    begun = ["click-on Switch the motors on and play", "wait 2"]
+    begun = ["click-on Switch the motors on and play", WAIT_FOR_ARM_SCRIPT, "wait 2"]
     first, again = [*play_on_real_arm(), "wait 2"], ["click-on View", "click-on Home", "click-on Play physics", *begun]
     run = simulate(folder, port, [
         *first, *ADD_BOX, "click-on Part width", "state typing",
@@ -208,13 +212,14 @@ def build_stop_keys(check, root, port):
     fails = folder / "streamer" / "play_on_arm.py"
     fails.write_text(
         f"#!{sys.executable}\n"
-        "import sys, time\n"
-        "time.sleep(4)\n"
+        "import pathlib, sys, time\n"
+        "began = time.monotonic()\n"
+        f"while not pathlib.Path({str(folder / 'states' / 'running.txt')!r}).exists() and time.monotonic() < began + 60: time.sleep(0.05)\n"
         "print('Joint elbow_flex did not answer.', file=sys.stderr)\n"
         "sys.exit(1)\n"
     )
     run = simulate(folder, port, [
-        *first, *ADD_BOX, "state running",
+        *play_on_real_arm()[:-1], *ADD_BOX, "state running",
         "wait-for motors_on 0 20", "wait 0.2", "state failed",
         *add_from_toolbox("Ball"), "state went_on",
         "quit",
@@ -309,7 +314,10 @@ def build_tables(check, root, port):
 
 def build_tables_stop_arm(check, root, port):
     folder = make_folder(root, "build-tables-stop-arm", {})
-    lower_it = [*PICK_ARM, "wait 0.2", "slide Elbow 0.5", "wait 2.5", "slide Shoulder lift 0.9", "wait 6"]
+    lower_it = [
+        *PICK_ARM, "wait 0.2", "slide Elbow 0.5", *WAIT_UNTIL_ARM_ARRIVES, "slide Shoulder lift 0.9",
+        *WAIT_UNTIL_ARM_ARRIVES,
+    ]
     for how, change in {
         "beside the first": [],
         "turned": type_in("Turn about Z", "15"),
@@ -422,13 +430,14 @@ def build_robots(check, root, port):
         run["arm_copied"]["parts"],
     )
 
-    sliders = ["slide Shoulder pan 0.4", "wait 2", "slide Elbow 0.4", "wait 2.5"]
+    sliders = ["slide Shoulder pan 0.4", *WAIT_UNTIL_ARM_ARRIVES, "slide Elbow 0.4", *WAIT_UNTIL_ARM_ARRIVES]
     plain = simulate(folder, port, [*PICK_ARM, *sliders, "state posed", "quit"], STUDIO_STYLE)
     run = simulate(folder, port, [
         *set_table(width=120, depth=80), "click-on SO-101", *type_in("Turn about Z", "90"), *type_in("Part X", "15"),
         *add_from_toolbox("SO-101"), *type_in("Part X", "-35"), *type_in("Part Y", "0"), "click-on SO-101", "key 3",
         WAIT_FOR_CAMERA, "key 2", WAIT_FOR_CAMERA, "wait 0.5", "shot before", "wait 0.2", *sliders, "state posed",
-        "shot after", "wait 0.2", "dragball 0 -60", "wait 3", "state ball_dragged",
+        "shot after", "wait 0.2", "dragball 0 -60", "wait 0.3", WAIT_UNTIL_BALL_LET_GO, *WAIT_UNTIL_ARM_ARRIVES,
+        "state ball_dragged",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(plain)
@@ -468,7 +477,7 @@ def build_without_arm(check, root, port):
         *DELETE_ARM, "state one_still",
         "click-on SO-101-2", "click-on Copy", "state copied",
         *add_from_toolbox("SO-101"), "state follows_again",
-        *PICK_ARM, "slide Shoulder pan 0.4", "wait 2", "state moved",
+        *PICK_ARM, "slide Shoulder pan 0.4", *WAIT_UNTIL_ARM_ARRIVES, "state moved",
         *DELETE_ARM, "state taken",
         *add_from_toolbox("SO-101"), "wait 0.2", "state elsewhere",
         "quit",

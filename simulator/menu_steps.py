@@ -1,5 +1,5 @@
 STYLE_LABELS = "Traced|Studio"
-LIGHT_LABELS = "Studio|Daylight|Desk lamp"
+LIGHT_LABELS = "Studio|Daylight|Desk lamp|Room"
 GRID_LABEL = "10 cm grid (G)"
 JOINT_LABELS = "Shoulder pan|Shoulder lift|Elbow|Wrist flex|Wrist roll|Gripper"
 ARM_LABELS = "Hold still|Sliders|Recording|" + JOINT_LABELS + "|Grab a thing|Back to rest|Wrist view (5)"
@@ -15,7 +15,7 @@ VIEW_PAGE_LABELS = (
     + STYLE_LABELS
     + "|Light|"
     + LIGHT_LABELS
-    + "|Save|Picture (P)|Video (V)|Show touches"
+    + "|Save|Picture (P)|Video (V)|Sharp|f/8|f/4|Show touches|Wrist camera|Wrist camera"
 )
 PHYSICS_BAR_LABELS = "Reset|Play physics|Physics|Speed|Gravity like on|Record the world"
 RAIL_LABELS = "Home|Toolbox|World|View|Keys|Hide menu"
@@ -24,7 +24,12 @@ HOME_PAGE_LABELS = (
     + "|Select|Move|Scale|Rotate|+ Box|Undo|Save|Explorer|Workspace|SO-101|table|Properties|"
     + RECORDINGS_SECTION_LABELS
 )
-WAIT_FOR_FILES = "wait-for scene_busy 0 20"
+WAIT_FOR_FILES = "wait-for scene_busy 0 60"
+WAIT_FOR_ARM_SCRIPT = "wait-for arm_script_sends 1 20"
+WAIT_FOR_ARM_SLIDERS = "wait-for have_ranges 1 20"
+WAIT_UNTIL_REAL_ARM_ARRIVES = ["wait 0.3", "wait-for real_arm_at_goal 1 30", "wait 0.2"]
+WAIT_UNTIL_ARM_SCRIPT_ENDS = "wait-for source None 100"
+WAIT_UNTIL_REAL_ARM_RESTS = ["wait-for source None 40", "wait 0.1"]
 FOCUS_SCENE_NAME = "focus 200"
 FOCUS_PART_NAME = "focus 201"
 FOCUS_SEARCH = "focus 202"
@@ -33,10 +38,13 @@ PICK_ARM = ["click-on View", "click-on Home", "click-on Workspace", "click-on SO
 OPEN_REAL_ARM_SECTION = [*PICK_ARM, "click-on Real arm", "wait 0.1"]
 SWITCH_MOTORS_ON = [
     *OPEN_REAL_ARM_SECTION, "tick Move the real arm", "slide Elbow 0.45", "wait 0.1", "click-on Switch the motors on",
-    "wait 0.2",
+    WAIT_FOR_ARM_SLIDERS,
 ]
 ADD_BOX = ["click-on + Box", "key enter"]
 WAIT_FOR_CAMERA = "wait-for gliding 0 3"
+WAIT_UNTIL_ARM_ARRIVES = ["wait 0.3", "wait-for chosen_moving 0 20", "wait 0.2"]
+WAIT_UNTIL_BALL_LET_GO = "wait-for ik_grabbed 0 10"
+WAIT_UNTIL_RECORDING_ENDS = ["wait-for chosen_usable 0 20", "wait-for chosen_usable 1 60", "wait 0.2"]
 
 
 def labels_with_rail(page: str = "") -> str:
@@ -50,7 +58,7 @@ def play_recording(name: str) -> list[str]:
 def play_on_real_arm(name: str = "wave", again: bool = False) -> list[str]:
     return [
         *(PICK_ARM if again else OPEN_REAL_ARM_SECTION), "tick Move the real arm", *play_recording(name),
-        "click-on Play physics", "click-on Switch the motors on and play",
+        "click-on Play physics", "click-on Switch the motors on and play", WAIT_FOR_ARM_SCRIPT,
     ]
 
 

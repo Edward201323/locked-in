@@ -14,6 +14,35 @@ namespace {
 const double kStillSpeed = 0.003;
 const double kStillSecondsUntilAsleep = 0.5;
 
+void updateOverload(Hinge& hinge) {
+    Overload& overload = hinge.overload;
+    if (!hinge.motor || !hinge.motor->protection) {
+        overload = {};
+        return;
+    }
+    const OverloadProtection& plan = *hinge.motor->protection;
+    const double goalStep = hinge.goal.angle - overload.goalAngleBefore;
+    const bool newGoalMovesOn = goalStep * overload.newGoalStep > 0;
+    if (newGoalMovesOn || std::fabs(hinge.goal.angle - overload.goalAngle) > plan.newGoalRadians) {
+        overload = {};
+        overload.goalAngle = overload.goalAngleBefore = hinge.goal.angle;
+        overload.newGoalStep = goalStep;
+        return;
+    }
+    overload.goalAngleBefore = hinge.goal.angle;
+    overload.newGoalStep = 0;
+    if (!overload.protection) {
+        overload.seconds = std::fabs(hinge.drive) > plan.aboveDrive ? overload.seconds + World::kStepSeconds : 0;
+        if (overload.seconds < plan.afterSeconds - World::kStepSeconds / 2) return;
+        overload.protection = {std::fabs(hinge.drive), 0};
+    }
+    Overload::Protection& protection = *overload.protection;
+    protection.seconds += World::kStepSeconds;
+    const double fallenShare = protection.seconds < plan.fallSeconds ? protection.seconds / plan.fallSeconds : 1;
+    const double falling = protection.driveBefore + (plan.driveLeft - protection.driveBefore) * fallenShare;
+    overload.maxDrive = std::max(plan.driveLeft, std::min(overload.maxDrive, falling));
+}
+
 }
 
 Mass massOf(const std::vector<Piece>& pieces) {
@@ -96,6 +125,14 @@ void World::updateSupplyVolts() {
     }
     for (Hinge& hinge : hinges_) {
         if (hinge.supply >= 0 && hinge.motor) hinge.motor->volts = supplies_[hinge.supply].volts;
+    }
+}
+
+void World::protectMotors() {
+    for (Hinge& hinge : hinges_) {
+        const double before = hinge.overload.maxDrive;
+        updateOverload(hinge);
+        if (hinge.overload.maxDrive != before) wake(hinge.body);
     }
 }
 
@@ -268,10 +305,19 @@ void World::putAt(int hinge, double angle) {
     Hinge& own = hinges_[hinge];
     own.angle = own.angleBefore = own.goal.angle = angle;
     own.speed = own.goal.speed = own.endStopImpulse = own.dryFrictionImpulse = 0;
+    own.overload = {};
     std::vector<int> all(hinges_.size());
     std::iota(all.begin(), all.end(), 0);
     placeOnHinges(all);
     wake(own.body);
+}
+
+double World::torqueAtStandstill(int hinge, double drive) const {
+    const Hinge& stored = hinges_[hinge];
+    if (!stored.motor) return 0;
+    const double supplyOhms = stored.supply >= 0 ? supplies_[stored.supply].plan.ohms : 0;
+    const double shareOfVolts = 1 / (1 + supplyOhms * stored.motor->ampsPerVolt());
+    return std::max(0.0, stored.motor->stallTorque() * drive * shareOfVolts * (1 - stored.friction.perLoad) - stored.friction.dry);
 }
 
 Pose World::pose(int body) const {
@@ -325,6 +371,7 @@ std::vector<PressedPoint> World::pressedPoints() const {
 }
 
 void World::step() {
+    protectMotors();
     setVelocitiesAlongPaths();
     endPassingOnceApart();
     pushPassingThingsApart();

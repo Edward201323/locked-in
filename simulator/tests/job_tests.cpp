@@ -1,5 +1,8 @@
 #include <mach/mach.h>
 
+#include <algorithm>
+#include <numeric>
+
 #include "job_tests.h"
 #include "pathtracer_testing.h"
 #include "pathtracer/metal_exposure.h"
@@ -244,6 +247,22 @@ double meanLevelsOffInMiddle(const BgraPicture& a, const BgraPicture& b) {
     return sum / (kMiddlePixels * kMiddlePixels);
 }
 
+double worstPatchOff(const BgraPicture& moving, const BgraPicture& finished) {
+    const int kPatchPixels = 32;
+    double worst = 0;
+    for (int top = 0; top + kPatchPixels <= finished.height; top += kPatchPixels) {
+        for (int left = 0; left + kPatchPixels <= finished.width; left += kPatchPixels) {
+            double sum = 0;
+            for (int i = 0; i < kPatchPixels * kPatchPixels; ++i) {
+                const int x = left + i % kPatchPixels, y = top + i / kPatchPixels;
+                sum += moving.pixelAtSamePlaceAs(finished, x, y)[1] - finished.greenAt(x, y);
+            }
+            worst = std::max(worst, std::fabs(sum) / (kPatchPixels * kPatchPixels));
+        }
+    }
+    return worst;
+}
+
 double meanBlotchOutOf255(const BgraPicture& moving, const BgraPicture& finished) {
     const int kPatchPixels = 8;
     const auto levelsOffOfPatch = [&](int patchColumn, int patchRow) {
@@ -372,6 +391,23 @@ void testMovingCamera() {
     });
 }
 
+void testMovingCameraWithLens() {
+    test("job: through a lens that bends, things that move are nearly as sharp as in the finished picture", [] {
+        const auto world = smallStudio();
+        const auto sceneAt = [&](int i) {
+            const double radians = 0.004 * i;
+            SceneView scene{{0.9 * std::sin(radians), -0.9 * std::cos(radians), 0.45}, {0, 0, 0.09}};
+            scene.lens = CameraLens{2560, 1600, CameraLens::Model::Fisheye, 1900, 1900, 1180, 860, {-0.13, 0, 0, 0}};
+            return Scene{world, viewOf(scene, 2560, 1600)};
+        };
+        MetalPreview preview;
+        renderWhileMoving(preview, sceneAt, 5);
+        const FinishedPicture finished(sceneAt(kMovingPictures));
+        const double wrong = wrongShareOfDetail(pictureOf(preview), finished.picture());
+        CHECK_MSG(wrong < 0.72, number(wrong) + " of the fine detail is wrong");
+    });
+}
+
 void testHundredsOfMovingThings() {
     test("job: among hundreds of things, as many as four arms have are as sharp as a few while they move", [] {
         const int kWidth = 2560, kHeight = 1600, kAcross = 16, kThingsOfFourArms = 148;
@@ -424,6 +460,100 @@ void testMovingShadow() {
     });
 }
 
+struct LevelsOff {
+    double mean = 0, meanInBrightHalf = 0, meanInDarkHalf = 0, rootMeanSquare = 0;
+};
+
+bool isPaintedGreen(const unsigned char* bgr) { return bgr[1] > 1.6 * std::max(bgr[0], bgr[2]) && bgr[1] > 20; }
+
+LevelsOff levelsOffWherePaintedGreen(const BgraPicture& moving, const BgraPicture& finished, const BgraPicture& painted) {
+    struct Pixel {
+        int finished, off;
+    };
+    std::vector<Pixel> pixels;
+    for (int y = 0; y < finished.height; ++y) {
+        for (int x = 0; x < finished.width; ++x) {
+            if (!isPaintedGreen(painted.pixelAt(x, y))) continue;
+            const int green = finished.greenAt(x, y);
+            pixels.push_back({green, moving.pixelAtSamePlaceAs(finished, x, y)[1] - green});
+        }
+    }
+    CHECK_MSG(pixels.size() > 20000, "only " + number(pixels.size()) + " pixels show the thing");
+    if (pixels.size() < 2) return {};
+    const auto half = pixels.begin() + static_cast<std::ptrdiff_t>(pixels.size() / 2);
+    std::nth_element(pixels.begin(), half, pixels.end(), [](const Pixel& a, const Pixel& b) { return a.finished < b.finished; });
+    const auto meanOf = [](auto from, auto to) {
+        return std::accumulate(from, to, 0.0, [](double sum, const Pixel& pixel) { return sum + pixel.off; }) / (to - from);
+    };
+    const double squares = std::accumulate(pixels.begin(), pixels.end(), 0.0, [](double sum, const Pixel& pixel) {
+        return sum + static_cast<double>(pixel.off) * pixel.off;
+    });
+    return {meanOf(pixels.begin(), pixels.end()), meanOf(half, pixels.end()), meanOf(pixels.begin(), half),
+            std::sqrt(squares / pixels.size())};
+}
+
+void testThinPrintedCup() {
+    test("job: a printed cup with thin walls keeps its brightness when it stops moving", [] {
+        const double kEnoughMsForFullSize = 80;
+        const View view = viewOf({0.03, -0.22, 0.13}, {0, 0, 0.02}, 0.36, 1280, 800);
+        DrawItem table, cup, stick;
+        MeshList meshes;
+        table.meshIndex = meshes.add(makeSlab({0.52, 0.40, 0.03, kTableCornerRadiusMetres, 0.003}));
+        table.role = Role::Platform;
+        cup.meshIndex = meshes.add(makeCup({0.06, 0.06, 0.05}, 0.0015));
+        cup.role = Role::Printed;
+        stick.meshIndex = meshes.add(makeSlab({0.004, 0.004, 0.09, 0.001, 0.0005}));
+        stick.role = Role::Object;
+        StudioSet set;
+        const auto sceneAt = [&](int i) {
+            cup.model = translation({0.0004 * (i - kMovingPictures), 0, 0.03});
+            stick.model = translation({0.03, -0.045, 0.03});
+            return Scene{set.arrange({table, stick, cup}, meshes, 0), view};
+        };
+        MetalPreview preview;
+        renderWhileMoving(preview, sceneAt, kEnoughMsForFullSize);
+        const FinishedPicture finished(sceneAt(kMovingPictures));
+        cup.paint = Vec3{0.1, 0.9, 0.1};
+        const FinishedPicture painted(sceneAt(kMovingPictures));
+        const LevelsOff off = levelsOffWherePaintedGreen(pictureOf(preview), finished.picture(), painted.picture());
+        const std::string found = number(off.mean) + " levels off, " + number(off.meanInBrightHalf) + " where it is bright, " +
+                                  number(off.meanInDarkHalf) + " where it is dark, root mean square " + number(off.rootMeanSquare);
+        CHECK_MSG(std::fabs(off.mean) < 1, found);
+        CHECK_MSG(std::fabs(off.meanInBrightHalf) < 1.5 && std::fabs(off.meanInDarkHalf) < 1.5, found);
+        CHECK_MSG(off.rootMeanSquare < 4, found);
+    });
+}
+
+void checkPhotoRoomWhileMoving(Vec3 eye, Vec3 target) {
+    const int kWidth = 1280, kHeight = 800;
+    const double kEnoughMsForFullSize = 80;
+    MeshList meshes;
+    DrawItem board;
+    board.meshIndex = meshes.add(makeSlab({0.6, 0.4, 0.03, kTableCornerRadiusMetres, 0.003}));
+    board.model = translation({0.09, 0, -0.35});
+    board.role = Role::Object;
+    board.material = {{0.5, 0.5, 0.5}, 0.6, 0, Pattern::None};
+    const auto world = photoRoomWith({board}, meshes);
+    const auto sceneAt = [&](int i) {
+        return Scene{world, viewOf(eye, target + Vec3{0, 0.004 * (i - kMovingPictures), 0}, 1.0, kWidth, kHeight)};
+    };
+    MetalPreview preview;
+    renderWhileMoving(preview, sceneAt, kEnoughMsForFullSize);
+    const FinishedPicture finished(sceneAt(kMovingPictures));
+    const double off = meanLevelsOff(pictureOf(preview), finished.picture());
+    CHECK_MSG(off < 2, number(off) + " levels off");
+    const double worst = worstPatchOff(pictureOf(preview), finished.picture());
+    CHECK_MSG(worst < 4, number(worst) + " levels off in the worst patch");
+}
+
+void testPhotoRoomWhileMoving() {
+    test("job: the photo of the room and a shadow on its floor look as in the finished picture while the camera moves",
+         [] { checkPhotoRoomWhileMoving({1.5, -1.1, 0.5}, {0.1, 0, -0.45}); });
+    test("job: from outside, the photo of the room and what is around it look as in the finished picture while the "
+         "camera moves",
+         [] { checkPhotoRoomWhileMoving({-5.5, 1.2, 1.2}, {0.1, 0, 0.35}); });
+}
+
 void testMirroringTableEdge() {
     test("job: the table's edge that mirrors a lamp is a whole bright line while the camera moves", [] {
         const double kEnoughMsForFullSize = 80;
@@ -474,6 +604,61 @@ void testOakStrokesFromNear() {
         const FinishedPicture finished(sceneAt(kMovingPictures));
         const double wrong = wrongShareOfDetail(pictureOf(preview), finished.picture());
         CHECK_MSG(wrong < 0.6, number(wrong) + " of the fine detail is wrong");
+    });
+}
+
+struct Difference {
+    double mean, spread;
+};
+
+Difference differenceOnPrint(const BgraPicture& one, const BgraPicture& other) {
+    const int kHalf = 60;
+    const double count = square(2.0 * kHalf);
+    double sum = 0, squares = 0;
+    for (int y = other.height / 2 - kHalf; y < other.height / 2 + kHalf; ++y) {
+        for (int x = other.width / 2 - kHalf; x < other.width / 2 + kHalf; ++x) {
+            const double brighter = one.pixelAtSamePlaceAs(other, x, y)[1] - other.greenAt(x, y);
+            sum += brighter;
+            squares += brighter * brighter;
+        }
+    }
+    return {sum / count, std::sqrt(std::max(squares / count - square(sum / count), 0.0))};
+}
+
+void testPrintLinesWhileMoving() {
+    test("job: patterns: while the camera moves, print lines pass by from near, do not flicker from further away, and keep their brightness", [] {
+        const auto world = emptyStudio(0.25f);
+        Look plastic{vec3(0.7f), vec3(0, 0, 1), 0.5f, 0, kPrinted};
+        plastic.scatterDistanceMetres = 0.0002f;
+        plastic.scatterAlbedo = scatterAlbedoFor(plastic.color);
+        world->place(world->add(ball(0.03f, 48).shape()), translation({0, 0, 0.03}), plastic);
+        addSoftbox(*world, studioSoftbox());
+        world->finish();
+        const struct {
+            const char* name;
+            double distance, leastChange, mostChange;
+        } cases[] = {{"from 6 cm: ", 0.06, 0.75, 1.5}, {"from 20 cm: ", 0.20, 0, 0.9}};
+        for (const auto& [name, distance, leastChange, mostChange] : cases) {
+            const auto sceneAt = [&world, distance = distance](int i) {
+                const Vec3 target{0.0003 * (i - kMovingPictures), 0, 0.035};
+                const Vec3 back = normalize(Vec3{0.3, -1, 0.35}) * (0.03 + distance);
+                return Scene{world, viewOf(target + back, target, 0.5, 1280, 800)};
+            };
+            MetalPreview preview;
+            renderWhileMoving(preview, sceneAt, 5);
+            const FinishedPicture finished(sceneAt(kMovingPictures));
+            const double brighter = differenceOnPrint(pictureOf(preview), finished.picture()).mean;
+            CHECK_MSG(std::fabs(brighter) < 0.6, name + number(brighter) + " levels brighter while moving");
+            const int kCompared = 10;
+            double change = 0;
+            for (int i = kMovingPictures + 1; i <= kMovingPictures + kCompared; ++i) {
+                const std::vector<unsigned char> before = copyOf(pictureOf(preview));
+                const int width = preview.width(), height = preview.height();
+                CHECK(render(preview, sceneAt(i), 5, PreviewKind::WhileMoving));
+                change += differenceOnPrint(pictureOf(preview), {before.data(), width, height}).spread / kCompared;
+            }
+            CHECK_MSG(change > leastChange && change < mostChange, name + number(change) + " levels of change from one picture to the next");
+        }
     });
 }
 
@@ -724,11 +909,15 @@ void testWindowsOfAnySize() {
 
 void testSharpness() {
     testMovingCamera();
+    testMovingCameraWithLens();
     testHundredsOfMovingThings();
     testMovingShadow();
+    testThinPrintedCup();
+    testPhotoRoomWhileMoving();
     testMirroringTableEdge();
     testOakStrokesFromNear();
     testGrainOfDraggedThing();
+    testPrintLinesWhileMoving();
     testMetalWithoutBlotches();
     testScrewFromNear();
     testOtherColorOrShape();

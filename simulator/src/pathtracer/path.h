@@ -2,6 +2,7 @@
 
 #include "lamps.h"
 #include "paper.h"
+#include "photo_room.h"
 #include "plastic.h"
 #include "reflection.h"
 #include "surfaces.h"
@@ -12,6 +13,7 @@ SHARED_CONSTANT uint kRandomPairsPerBounce = 64u;
 SHARED_CONSTANT uint kFirstPairAtSurface = 4u;
 SHARED_CONSTANT uint kFirstPairInsidePlastic = 24u;
 SHARED_CONSTANT uint kFirstPairAtPlasticExit = 48u;
+SHARED_CONSTANT float kAddedByPreviewWithinMetres = 0.0015f;
 
 struct FirstSurface {
     float3 matte, normal;
@@ -35,6 +37,8 @@ struct Path {
     FirstReflection firstReflection;
     bool skipsLampGlint;
     float2 lampLightFromAfar;
+    float shareLeavingNearby;
+    float pixelWidthOverDistance;
 };
 
 inline bool hasSatinShine(METAL_THREAD const Surface& surface) {
@@ -65,6 +69,8 @@ inline Path startPath(Ray ray, Random random) {
     path.firstReflection = FirstReflection::Both;
     path.skipsLampGlint = false;
     path.lampLightFromAfar = vec2(0.0f, 0.0f);
+    path.shareLeavingNearby = 0.0f;
+    path.pixelWidthOverDistance = 0.0f;
     return path;
 }
 
@@ -90,7 +96,9 @@ inline void addLampsHit(METAL_CONSTANT const Room& room, float distanceToSurface
         if (lamp.probabilityDensity <= 0.0f || lamp.distance >= distanceToSurface) continue;
         const float share =
             powerHeuristic(path.directionProbabilityDensity, lamp.probabilityDensity * path.lamps.probability[i]);
-        addLight(path, path.throughput, path.throughputViaFirstSurfaceMatte, lamp.radiance * share);
+        const float3 radiance =
+            room.hasPhoto ? photoWindowLightAt(room, path.ray.origin + path.ray.direction * lamp.distance) : lamp.radiance;
+        addLight(path, path.throughput, path.throughputViaFirstSurfaceMatte, radiance * share);
     }
 }
 
@@ -132,10 +140,10 @@ inline void addLampLightAtPlasticExit(METAL_THREAD const Tracer& tracer, METAL_C
                                       METAL_THREAD const Found& exit,
                                       float3 rayStart, METAL_THREAD const Reflection& reflection,
                                       METAL_THREAD Path& path) {
-    const float kAddedByPreviewWithinMetres = 0.0015f;
     const bool onlyFromAfar = path.surfacesMet == 1 && path.firstReflection == FirstReflection::Matte;
     if (onlyFromAfar && length(entry.position - exit.position) < kAddedByPreviewWithinMetres &&
-        dot(entry.facetNormal, exit.facetNormal) > -0.2f) {
+        dot(exit.facetNormal, reflection.toEye) > 0.0f) {
+        path.shareLeavingNearby = luminance(path.throughput) / luminance(reflection.coatTransmissionToEye);
         return;
     }
     for (int i = path.lamps.first; i < path.lamps.end; ++i) {
@@ -238,19 +246,26 @@ inline bool continuePathFrom(METAL_THREAD const Tracer& tracer, METAL_CONSTANT c
 
     const float3 toEye = -path.ray.direction;
     Surface surface;
+    bool onlyGlows = false;
     if (hitsThing) {
         const bool isPreviewsMirrorImage = bounce > 0 && path.firstReflection != FirstReflection::Both;
-        surface = surfaceOf(found, *placement, room, toEye, isSeenSharply(path, bounce) && !isPreviewsMirrorImage);
+        surface = surfaceOf(found, *placement, room, toEye, isSeenSharply(path, bounce) && !isPreviewsMirrorImage, 0.0f,
+                            bounce == 0 ? path.pixelWidthOverDistance * found.distance : 0.0f);
     } else {
-        if (room.hasPaper) distance = distanceToPaper(room, path.ray);
+        if (room.hasPaper) distance = distanceToBackground(room, path.ray);
         const float3 position = path.ray.origin + path.ray.direction * min(distance, 1e6f);
         if (distance >= kNoHitDistanceMetres ||
-            (bounce > 0 && position.z - room.paperFloorZMetres > room.paperWallHeightMetres)) {
-            addLight(path, path.throughput, path.throughputViaFirstSurfaceMatte,
-                     skyRadianceToward(room, path.ray.direction));
+            (!room.hasPhoto && bounce > 0 && position.z - room.paperFloorZMetres > room.paperWallHeightMetres)) {
+            const bool isAddedByPreview =
+                room.hasPhoto && bounce == 0 && path.firstReflection != FirstReflection::Both;
+            if (!isAddedByPreview) {
+                addLight(path, path.throughput, path.throughputViaFirstSurfaceMatte,
+                         lightBesideBackground(room, path.ray.direction));
+            }
             return false;
         }
-        surface = paperSurfaceAt(room, position);
+        surface = backgroundAt(room, position, bounce > 0);
+        onlyGlows = isPictureOnWall(room, surface);
     }
     if (bounce == 0) {
         path.skipsLampGlint = path.firstReflection == FirstReflection::Shine && hasSatinShine(surface);
@@ -265,7 +280,7 @@ inline bool continuePathFrom(METAL_THREAD const Tracer& tracer, METAL_CONSTANT c
     if (bounce > 0 || path.firstReflection == FirstReflection::Both) {
         addLight(path, path.throughput, path.throughputViaFirstSurfaceMatte, surface.glow);
     }
-    if (bounce >= mostBounces) return false;
+    if (bounce >= mostBounces || onlyGlows) return false;
 
     Reflection reflection = reflectionOf(surface, toEye, coatReflectance);
     if (bounce == 0 && path.firstReflection != FirstReflection::Both) {

@@ -24,6 +24,7 @@
 #include "pathtracer/world.h"
 #include "shapes.h"
 #include "stl.h"
+#include "styles/studio/light_rig.h"
 
 using namespace pathtracer;
 
@@ -381,6 +382,35 @@ inline World floorUnderSoftbox(double heightMetres, double radiance = 1) {
     return world;
 }
 
+inline const double kRoundLampRadius = 0.5;
+
+inline World floorUnderLampOfPowerFour(double heightMetres, bool isRound) {
+    World world;
+    addPaperFloor(world, kFloorColor);
+    addSoftbox(world, makeSoftbox({0, 0, heightMetres}, {kRoundLampRadius, 0, 0}, {0, kRoundLampRadius, 0},
+                                  {4, 4, 4}, 0, 0.3, isRound));
+    return world;
+}
+
+inline double lambertDiscLight(double x, double lampHeight, double sheetHeight) {
+    const int kRings = 1000, kSpokes = 1000;
+    const double kDiscRadiance = 4 / (kTwoPi / 2 * kRoundLampRadius * kRoundLampRadius);
+    double light = 0;
+    for (int ring = 0; ring < kRings; ++ring) {
+        const double radius = (ring + 0.5) / kRings * kRoundLampRadius;
+        const double area = radius * (kRoundLampRadius / kRings) * (kTwoPi / kSpokes);
+        for (int spoke = 0; spoke < kSpokes; ++spoke) {
+            const double turn = kTwoPi * (spoke + 0.5) / kSpokes;
+            const double lampX = radius * std::cos(turn), lampY = radius * std::sin(turn);
+            const bool isBehindSheet = sheetHeight > 0 && x + (lampX - x) * sheetHeight / lampHeight < 0;
+            if (isBehindSheet) continue;
+            const double distance2 = (lampX - x) * (lampX - x) + lampY * lampY + lampHeight * lampHeight;
+            light += kDiscRadiance * area * lampHeight * lampHeight / (distance2 * distance2);
+        }
+    }
+    return light;
+}
+
 inline void coverLeftHalfOfFloor(World& world, float sheetHeightMetres) {
     const float z = sheetHeightMetres;
     TriangleSoup sheet;
@@ -415,6 +445,24 @@ inline std::shared_ptr<World> emptyStudio(float skyBrightness) {
     addPaperFloor(*world, 0.385f);
     lightRoomEvenly(*world, skyBrightness);
     return world;
+}
+
+inline const double kFloorOfPhotoRoom = -0.7324;
+
+inline std::shared_ptr<const World> photoRoomWith(std::vector<DrawItem> things, MeshList& meshes) {
+    Mesh around;
+    around.low = {-0.4, -0.5, kFloorOfPhotoRoom};
+    around.high = {0.58, 0.5, 0};
+    DrawItem room;
+    room.meshIndex = meshes.add(around);
+    room.role = Role::Platform;
+    things.push_back(room);
+    return StudioSet().arrange(things, meshes, studio::lightRigNamed("Room"));
+}
+
+inline std::shared_ptr<const World> photoRoom() {
+    MeshList meshes;
+    return photoRoomWith({}, meshes);
 }
 
 inline Softbox studioSoftbox() { return softboxAt({0.8, -0.3, 1.0}, 0.25, 0.2, {30, 30, 30}, 0.8, 0.2); }

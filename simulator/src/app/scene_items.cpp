@@ -229,6 +229,9 @@ void showLayout(const SceneLayout& layout, const ScenePhysics& physics, MeshList
         items.groundTableTop = {makeGroundTable(*table, layout.floorZ, meshes, before)};
     }
     items.shown = layout;
+    const bool someHaveCables = std::any_of(layout.parts.begin(), layout.parts.end(), [](const Part& part) { return part.hasCables; });
+    if (!someHaveCables) items.cablePiece = nullptr;
+    if (someHaveCables && !items.cablePiece) items.cablePiece = meshes.addWhileUsed(makeCablePiece());
     movePartsToWherePhysicsHasThem(physics, meshes, items);
 }
 
@@ -236,6 +239,31 @@ template <typename OfPart>
 bool haveSameParts(const std::map<int, OfPart>& a, const std::map<int, OfPart>& b) {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(),
                       [](const auto& one, const auto& other) { return one.first == other.first; });
+}
+
+ServoPlaces servosOf(const Part& robot, const SceneItems& items, const std::vector<Mat4>& linkPosesInRoom) {
+    ServoPlaces places;
+    size_t found = 0;
+    const auto add = [&](Role role, const Mat4& place) {
+        if (role == Role::Servo && found < places.size()) places[found++] = place;
+    };
+    if (robot.followsArm) {
+        for (const ArmPart& part : items.armParts) add(part.role, linkPosesInRoom[part.link] * part.linkFromMesh);
+        return places;
+    }
+    for (const ItemOfPart& thing : items.parts) {
+        if (thing.partId == robot.id) add(thing.item.role, thing.item.model);
+    }
+    return places;
+}
+
+// With an id of their own, or switching cables on makes the moving view forget the light on all it follows under the same id.
+int idOfCablesOf(const Part& robot) { return -1 - robot.id; }
+
+void addCablesOf(const Part& robot, const SceneItems& items, const std::vector<Mat4>& linkPosesInRoom, std::vector<DrawItem>& drawItems) {
+    for (const Mat4& piece : items.cables->roomFromPieces(servosOf(robot, items, linkPosesInRoom))) {
+        drawItems.push_back({*items.cablePiece, piece, materialOfCable(), Role::Object, items.cablePiece, idOfCablesOf(robot)});
+    }
 }
 
 bool rayMeetsBox(Vec3 from, Vec3 direction, Vec3 low, Vec3 high) {
@@ -313,6 +341,7 @@ SceneItems makeSceneItems(const Arm& arm, const MeshFiles& meshFiles, const Scen
                                       : makeBall(object.xMetres, object.yMetres, surfaceHeight, renderer));
     }
 
+    items.cables = arm.cables;
     items.targetMarker.meshIndex = renderer.addMesh(makeSphere(kTargetMarkerRadius));
     items.targetMarker.material.roughness = 0.35;
     items.targetMarker.role = Role::Marker;
@@ -359,14 +388,19 @@ void listDrawItems(const SceneItems& sceneItems, bool showTargetMarker, const st
             drawItems.push_back({part.meshIndex, linkPosesInRoom[part.link] * part.linkFromMesh, {}, part.role, nullptr, 0, paint});
         }
     }
+    for (const Part& part : sceneItems.shown.parts) {
+        if (part.hasCables && sceneItems.cables) addCablesOf(part, sceneItems, linkPosesInRoom, drawItems);
+    }
     drawItems.push_back(sceneItems.room);  // Stays last: the tracer and SeeThrough take the last item for the room.
 }
 
 std::optional<PartUnderRay> partUnderRay(const Ray& ray, const SceneItems& sceneItems,
-                                         const std::vector<Mat4>& linkPosesInRoom, const MeshList& meshes) {
+                                         const std::vector<Mat4>& linkPosesInRoom, const MeshList& meshes,
+                                         const std::vector<int>& seenThrough) {
     double nearest = kNothingMet;
     int found = 0;
     const auto look = [&](int partId, const Mat4& model, int meshIndex) {
+        if (std::find(seenThrough.begin(), seenThrough.end(), partId) != seenThrough.end()) return;
         const double distance = distanceInRayLengths(model, meshes[meshIndex], ray);
         if (distance >= nearest) return;
         nearest = distance;

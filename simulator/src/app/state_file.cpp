@@ -1,5 +1,6 @@
 #include "state_file.h"
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <utility>
@@ -185,10 +186,16 @@ void writeView(std::ostream& out, const StateSources& from) {
     out << "grids=";
     for (const Part& part : parts) out << (part.hasGrid ? part.name + "|" : "");
     out << "\n";
+    out << "cables=";
+    for (const Part& part : parts) out << (part.hasCables ? part.name + "|" : "");
+    out << "\n";
     out << "light=" << studio::lightRigs()[from.controls.lightRigIndex].name << "\n";
     writeViewpoint(out, "", from.controls.camera.viewpoint());
     out << "gliding=" << from.controls.camera.gliding() << "\n";
     out << "from_wrist=" << from.controls.camera.looksFromWrist() << "\n";
+    out << "wrist_camera=" << from.controls.camera.wristCamera.name << "\n";
+    const ViewRect picture = from.controls.camera.pictureIn(from.currentView());
+    out << "picture=" << picture.left << " " << picture.top << " " << picture.width << " " << picture.height << "\n";
 }
 
 const char* const kTestToolNames[] = {"select", "move", "scale", "rotate"};
@@ -408,7 +415,30 @@ void writeGrab(std::ostream& out, const StateSources& from) {
     out << "grab=" << wordsFor(grabbing ? grabbing->grab.doing() : Grab::Doing::Nothing) << "\n";
     out << "grab_thing=" << (thing ? thing->name : "") << "\n";
     out << "grab_at_work=" << from.controls.grabber.isAtWork() << "\n";
-    out << "grab_why_not=" << from.controls.grabber.whyNot(from.menu.moveRealArm) << "\n";
+    const PlaceChooser& choosing = from.controls.grabber.choosing();
+    out << "letting_go=";
+    if (choosing.isOn() && !choosing.place()) out << "hidden";
+    if (choosing.place()) {
+        const ChosenPlace& place = *choosing.place();
+        out << (place.isChecked ? "" : "looks_") << (place.isFree ? "free" : "red") << ":" << Centimetres{{place.thing.xMetres, place.thing.yMetres, place.thing.upMetres}}
+            << ":" << place.thing.turnDegrees.z << ":" << place.whyNot;
+    }
+    out << "\nplace_is_checked=" << (choosing.isOn() && (!choosing.place() || choosing.place()->isChecked)) << "\nmarked_place=";
+    const char* between = "";
+    for (const Part& marked : from.controls.grabber.marked()) out << std::exchange(between, ";") << Centimetres{{marked.xMetres, marked.yMetres, marked.upMetres}};
+    out << "\n";
+    out << "grab_why_not=" << from.controls.grabber.whyNot(from.menu.moveRealArm, from.menu.physicsWanted) << "\n";
+}
+
+bool realArmIsWhereTheSlidersAre(const ArmSession& session, const Sample& lastSample) {
+    const double kNearEnough = 0.003;
+    const bool isMeasuredNow = session.source == Source::DriveArm && session.isSentByRunningScript(lastSample);
+    if (!isMeasuredNow || !session.slidersUsable()) return false;
+    const Sliders& sliders = session.sliders;
+    for (int k = 0; k < kJointCount; ++k) {
+        if (std::abs(std::clamp(sliders.goal[k], sliders.low[k], sliders.high[k]) - lastSample.measured[k]) > kNearEnough) return false;
+    }
+    return true;
 }
 
 void writeStats(std::ostream& out, const StateSources& from) {
@@ -421,9 +451,14 @@ void writeStats(std::ostream& out, const StateSources& from) {
     out << "branch=" << builtFromBranch() << "\n";
     out << "latency_ms=" << from.stats.readings.latencyMs << "\n";
     writePose(out, "last_sample", from.armWithoutPhysics.pose);
+    out << "last_sample_made_by=" << wordFor(from.armWithoutPhysics.madeBy) << "\n";
+    out << "arm_script_sends=" << from.session.isSentByRunningScript(from.lastSample) << "\n";
+    out << "real_arm_at_goal=" << realArmIsWhereTheSlidersAre(from.session, from.lastSample) << "\n";
     out << "frames=" << from.stats.frames << "\n";
     out << "window=" << window.width << " " << window.height << "\n";
     out << "filming=" << from.controls.captures.video.filming() << "\n";
+    out << "lens=" << static_cast<int>(from.controls.captures.lens) << "\n";
+    out << "pictures_being_drawn=" << from.controls.captures.picturesBeingDrawn() << "\n";
     out << "video_pictures=" << from.controls.captures.video.frames() << "\n";
 }
 

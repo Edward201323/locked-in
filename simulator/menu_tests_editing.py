@@ -1128,12 +1128,14 @@ def build_colors(check, root, port):
     names = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "White", "Black"]
     on_the_top = (575, 528)
     steps = [
-        "wait 0.5", *ADD_BOX, *type_in("Part X", "20"), *type_in("Part Y", "0"), *type_in("Part width", "9"),
+        "wait 0.5", *ADD_BOX, *type_in("Part X", "21"), *type_in("Part Y", "0"), *type_in("Part width", "9"),
         *type_in("Part depth", "9"),
     ]
     for name in names: steps += [f"click-on {name}", "wait 0.2", f"state {name}", f"shot {name}", "wait 0.1"]
     run = simulate(folder, port, [*steps, "quit"], STUDIO_STYLE)
     check.ran_clean(run)
+    size = added_parts(run["Red"])["box-1"].size
+    check("the box has the size that was typed in", all_close(size, [9, 9, 4]), size)
     for name in names:
         width, _, rows = png_pixels(folder / f"{name}.png")
         x, y = (at * width // 1280 for at in on_the_top)

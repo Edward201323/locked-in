@@ -6,6 +6,7 @@
 
 #include "../kinematics.h"
 #include "../normalstore.h"
+#include "../penetration.h"
 
 namespace {
 
@@ -202,7 +203,13 @@ double ArmCollision::deepestInto(const Surfaces::DepthAt& depthAt, const std::ve
 }
 
 double ArmCollision::selfPenetrationWithMarginMetres(const std::vector<Mat4>& linkPosesInArm) const {
-    return kSelfMarginMetres - self_.nearest(linkPosesInArm, kSelfMarginMetres).distanceMetres;
+    return kSelfMarginMetres - self_.nearest(linkPosesInArm, kSelfMarginMetres + kKeptFreeForTheWayOutMetres).distanceMetres;
+}
+
+std::function<double(const std::vector<Mat4>&)> ArmCollision::selfPenetrationAsItIsNow() const {
+    return [self = self_](const std::vector<Mat4>& linkPosesInArm) {
+        return kSelfMarginMetres - self.nearest(linkPosesInArm, kSelfMarginMetres).distanceMetres;
+    };
 }
 
 std::vector<Vec3> ArmCollision::outlinePointsInWorld(const std::vector<double>& modelJoints) const {

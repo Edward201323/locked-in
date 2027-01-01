@@ -6,6 +6,7 @@
 
 #include "../../table_form.h"
 #include "../gl_tools.h"
+#include "../lens_pass.h"
 #include "../style.h"
 #include "geometry.h"
 #include "light_rig.h"
@@ -193,6 +194,7 @@ private:
     void drawPaper(const Camera& camera, const ViewPoint& from);
     std::vector<int> setReflectionBoxes(const Frame& frame);
     void setReflectionBox(const Frame& frame, const DrawItem& item, const Box& box, Vec3 towardLight, int index);
+    void renderWithoutLens(const Frame& frame);
     void developPicture(const Frame& frame);
 
     bool patchHoldsAllShadows() const { return rig_->softboxes[0].spot.shareOfPower == 1; }
@@ -236,6 +238,8 @@ private:
     unsigned int pictureColorBuffer_ = 0;
     unsigned int pictureDepthBuffer_ = 0;
     TextureTarget resolvedPicture_, glow_;
+    LensPass lensPass_;
+    unsigned int drawnInto_ = kWindowFramebuffer;
 };
 
 void setDefaultsOfMissingAttributes() {
@@ -336,7 +340,9 @@ std::string constantsSharedWithShaders() {
            glslConstant("kMostStandBlocks", kMostStandBlocks) +
            glslConstant("kWoodGrain", static_cast<int>(Pattern::WoodGrain)) +
            glslConstant("kOak", static_cast<int>(Pattern::Oak)) +
+           glslConstant("kPrintLines", static_cast<int>(Pattern::PrintLines)) +
            glslConstant("kLinoleum", static_cast<int>(Pattern::Linoleum)) +
+           glslConstant("kCable", static_cast<int>(Pattern::Cable)) +
            glslConstant("kNoGrid", static_cast<int>(GridLines::On::Nothing)) +
            glslConstant("kGridOnTop", static_cast<int>(GridLines::On::Top)) +
            glslConstant("kBrushed", static_cast<int>(Pattern::Brushed)) +
@@ -481,6 +487,7 @@ void StudioStyle::drawEnvironment() {
         setVector(programs_.environment, ("uBoxHalfUp" + index).c_str(), boxes[i].halfUp);
         setVector(programs_.environment, ("uBoxRadiance" + index).c_str(), boxes[i].radiance);
         setInteger(programs_.environment, ("uBoxIsAllSpot" + index).c_str(), boxes[i].spot.shareOfPower == 1);
+        setInteger(programs_.environment, ("uBoxIsRound" + index).c_str(), boxes[i].isRound);
         setNumber(programs_.environment, ("uSpotSigma" + index).c_str(), boxes[i].spot.sigmaOverHalfSize);
     }
     unsigned int framebuffer;
@@ -1023,8 +1030,8 @@ void StudioStyle::developPicture(const Frame& frame) {
     copyPicture(multisampledPicture_, resolvedPicture_.target, GL_NEAREST);
     copyPicture(resolvedPicture_.target, glow_.target, GL_LINEAR);
 
-    glBindFramebuffer(GL_FRAMEBUFFER, kWindowFramebuffer);
-    glViewport(0, 0, frame.width, frame.height);
+    glBindFramebuffer(GL_FRAMEBUFFER, drawnInto_);
+    glViewport(frame.left, frame.bottom, frame.width, frame.height);
     glDisable(GL_DEPTH_TEST);
     generateMipmaps(glow_.texture);
     glUseProgram(program);
@@ -1035,6 +1042,22 @@ void StudioStyle::developPicture(const Frame& frame) {
 }
 
 void StudioStyle::render(const Frame& frame) {
+    if (!frame.scene.lens) {
+        drawnInto_ = kWindowFramebuffer;
+        renderWithoutLens(frame);
+        return;
+    }
+    const WidePicture wide = lensPass_.begin(frame.scene, frame.width, frame.height);
+    resetState();
+    drawnInto_ = wide.framebuffer;
+    renderWithoutLens({wide.width, wide.height, frame.seconds, frame.number, wide.scene, frame.items, frame.meshes, frame.tracing});
+    resetState();
+    glClear(GL_COLOR_BUFFER_BIT);
+    std::string error;
+    if (!lensPass_.bendInto(frame.place(), frame.scene, error)) std::fprintf(stderr, "%s\n", error.c_str());
+}
+
+void StudioStyle::renderWithoutLens(const Frame& frame) {
     forgetUnusedMeshes(frame);
     prepareNewMeshes(frame);
     goOnWithOpenness();

@@ -37,6 +37,14 @@ Softbox movedTo(Vec3 centre, const Softbox& box) {
     return moved;
 }
 
+Softbox realSun(Direction direction) {
+    const double kRadiusMetres = 0.03723;
+    const Vec3 kRadiance = Vec3{1.00, 0.91, 0.75} * 65451.0;
+    Softbox sun = aimedSoftbox(direction, 8, kRadiusMetres, kRadiusMetres, kRadiance, {0, 0.30}, {48, 1});
+    sun.isRound = true;
+    return sun;
+}
+
 double fraction(double x) {
     return x - std::floor(x);
 }
@@ -53,8 +61,9 @@ void addPointsSpreadByR2Sequence(std::vector<LightPoint>& points, const Softbox&
     for (int i = 0; i < box.points.count; ++i) {
         const double u = 0.5 + i * 0.7548776662466927;
         const double v = 0.5 + i * 0.5698402909980532;
-        const double x = box.points.shareOfSize * (2 * fraction(u) - 1);
-        const double y = box.points.shareOfSize * (2 * fraction(v) - 1);
+        const double radius = std::sqrt(fraction(u)), turn = 2 * M_PI * fraction(v);
+        const double x = box.points.shareOfSize * (box.isRound ? radius * std::cos(turn) : 2 * fraction(u) - 1);
+        const double y = box.points.shareOfSize * (box.isRound ? radius * std::sin(turn) : 2 * fraction(v) - 1);
         const Vec3 position = box.centre + box.halfAcross * x + box.halfUp * y;
         const double cosine = std::fabs(dot(normal, normalize(kSoftboxAim - position)));
         points.push_back({position, box.radiance * (areaPerPoint * cosine), kNoLightOffBlockers,
@@ -101,13 +110,17 @@ const std::vector<LightRig>& lightRigs() {
          {0.98, 0.99, 1.00}, 0.17, 0.17,
          {1, 1, 1}},
         {"Daylight",
-         {aimedSoftbox({-125, 36}, 8, 0.12, 0.12, Vec3{1.00, 0.91, 0.75} * 6300.0, {1, 0.30}, {48, 0.5})},
+         {realSun({-125, 36})},
          {0.66, 0.83, 1.00}, 0.38, 0.17,
          {1.7, 2.1, 2.5}},
         {"Desk lamp",
          {aimedSoftbox({8, 50}, 0.75, 0.07, 0.07, Vec3{1.00, 0.80, 0.57} * 205.0, {1, 0.30}, {48, 0.5})},
          {0.88, 0.94, 1.00}, 0.12, 0.06,
          {0.19, 0.20, 0.22}, true},
+        {"Room",
+         {aimedSoftbox({0, 38}, 1.9, 0.535, 0.965, Vec3{1.00, 0.99, 0.995} * 9.4, {0, 0.30}, {48, 1})},
+         {1.00, 0.97, 0.95}, 0.75, 0,
+         {3.0, 3.2, 3.4}, false, true},
     };
     return kRigs;
 }

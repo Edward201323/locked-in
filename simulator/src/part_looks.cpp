@@ -42,6 +42,11 @@ Vec3 alongLongestSide(Vec3 size) {
     return size.y >= size.z ? Vec3{0, 1, 0} : Vec3{0, 0, 1};
 }
 
+Vec3 alongPattern(Pattern pattern, Vec3 size) {
+    const Vec3 kUp{0, 0, 1};
+    return pattern == Pattern::PrintLines ? kUp : alongLongestSide(size);
+}
+
 const double kBrightestPaintOnScreen = 0.93;
 
 Material drawn(const Part& part, const PartColor& ownColor, Vec3 size) {
@@ -49,7 +54,7 @@ Material drawn(const Part& part, const PartColor& ownColor, Vec3 size) {
     const Vec3 paleBlue{0.80, 0.93, 1};
     const Vec3 bright = part.isPainted ? screenRgbOf(ownColor) : look.bareColor;
     const Vec3 color = bright * (1 - look.paleness) + paleBlue * look.paleness;
-    return {color * kBrightestPaintOnScreen, look.roughness, look.metallic, look.pattern, alongLongestSide(size), gridOf(part)};
+    return {color * kBrightestPaintOnScreen, look.roughness, look.metallic, look.pattern, alongPattern(look.pattern, size), gridOf(part)};
 }
 
 const Vec3 kLitColor{0.16, 0.93, 0.36}, kUnlitColor{0.17, 0.20, 0.19};

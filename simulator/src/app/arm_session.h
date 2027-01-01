@@ -1,12 +1,14 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "../process.h"
 #include "../simulated_arm.h"
+#include "../udp.h"
 #include "arm_collision.h"
 #include "arm_model.h"
 #include "captures.h"
@@ -14,6 +16,8 @@
 #include "recording_list.h"
 
 enum class Source { None, LiveArm, PlayOnScreen, RecordByHand, RecordWithSliders, PoseOnScreen, DriveArm, PlayOnArm };
+MadeBy makerFor(Source source);
+
 enum class ReturnToRest { NotAsked, RealArmReturning, ScreenArmReturning, ScriptToldToQuit };
 enum class RecordingPhase { NotRecording, CountingDown, WaitingForFirstSample, Recording };
 
@@ -22,13 +26,9 @@ struct Notice {
     bool isWarning = false;
 };
 
-constexpr Pose kLowestOfAnyArm{-1.92, -1.75, -1.69, -1.66, -2.74, 0};
-constexpr Pose kHighestOfAnyArm{1.92, 1.75, 1.69, 1.66, 2.84, 1};
-
 struct Sliders {
+    Pose low, high;
     bool ready = false;
-    Pose low = kLowestOfAnyArm;
-    Pose high = kHighestOfAnyArm;
     Pose goal{};
 };
 
@@ -92,6 +92,8 @@ public:
     double recordingIntoTableMetres(const std::string& file) const;
 
     void start(Source kind, const std::string& recordingPath = "");
+    MadeBy makerOf(const Sample& sample) const;
+    bool isSentByRunningScript(const Sample& sample) const { return source != Source::None && sample.session == sessionNumber_; }
     void stop();
 
     bool mayQuitNow() const;
@@ -122,7 +124,7 @@ public:
     ReturnToRest returnToRest = ReturnToRest::NotAsked;
     bool closeRequested = false;
     MotorRun motors;
-    Sliders sliders;
+    Sliders sliders{};
     ScreenArm screenArm;
     RecordingProgress recording;
     Playback playback;
@@ -153,6 +155,8 @@ private:
 
     const Arm& arm_;
     ArmCollision& collision_;
+    std::map<long long, MadeBy> makerOfSession_;
+    long long sessionNumber_ = 0;
     const PosePenetrationMetres posePenetration_;
     const std::string scriptsDir_;
     const std::string port_;

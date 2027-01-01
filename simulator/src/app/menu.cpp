@@ -154,6 +154,8 @@ void letGoOfSelection(MenuState& menu, SceneControls& controls) {
     const bool onScenePage = scenePageIsShown(menu), canHold = onScenePage || lampCanBeMovedFrom(menu);
     if (editor.partToPlace()) {
         editor.letGoOfPartToPlace();
+    } else if (controls.grabber.choosing().isOn()) {
+        controls.grabber.giveUpChoosing();
     } else if (canHold && menu.inHand.holdsSomething()) {
         editor.giveUpEdit();
         menu.inHand.grip = GivenUp{};
@@ -249,6 +251,7 @@ void SceneControls::lookFromWristOf(int robot) {
 void SceneControls::goToOpenedScene() {
     const std::optional<SavedView> opened = editor.takeOpenedView();
     if (!opened) return;
+    captures.lens = Lens::Sharp;
     camera.goTo(opened->camera, collision.outlinePointsInWorld(armOnScreen.modelJoints));
     const int light = opened->light ? studio::lightRigNamed(*opened->light) : -1;
     if (light >= 0) lightRigIndex = light;
@@ -354,7 +357,7 @@ bool ballIsWanted(const MenuState& menu, const SceneControls& controls) {
     if (controls.hand.movedBy() == ArmInHand::MovedBy::Session) return true;
     const Part* const picked = controls.editor.selected();
     const bool isInUse = (picked && picked->robot) || controls.grabber.thingHeld() || controls.grabber.isAtWork();
-    return isInUse && scenePageIsShown(menu);
+    return isInUse && !controls.grabber.choosing().isOn() && scenePageIsShown(menu);
 }
 
 bool mustAskBeforeMoving(const MenuState& menu, const ArmSession& session, const ArmInHand& hand) {
@@ -435,7 +438,10 @@ void followLeaving(MenuState& menu, const ArmSession& session, SceneControls& sc
     if (leaving.step != LeavingScene::Step::Agreed) return;
     editor.cancelWaitingSave();
     if (leaving.to == LeavingScene::To::Quit) return;
-    if (leaving.to == LeavingScene::To::NewScene) editor.startNewScene();
+    if (leaving.to == LeavingScene::To::NewScene) {
+        editor.startNewScene();
+        sceneControls.captures.lens = Lens::Sharp;
+    }
     if (leaving.to == LeavingScene::To::SavedScene) editor.open(leaving.sceneToOpen);
     if (leaving.to == LeavingScene::To::DefaultWorld) editor.openCopyOfDefault(leaving.sceneToOpen);
     leaving = {};
@@ -460,7 +466,10 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
         menu.page = Page::ConfirmDelete;
     }
 
-    if (keys.turn) editor.turnPartToPlace();
+    if (keys.turn) {
+        editor.turnPartToPlace();
+        controls.grabber.turnThing();
+    }
 
     if (keys.space && session.motorsOn()) {
         session.sendRealArmToRest();

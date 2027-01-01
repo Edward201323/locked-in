@@ -12,7 +12,9 @@ from camera import all_close
 from menu_state import (
     added_parts, check_tidy, controls, materials, menu_says, menu_texts, menu_width_points, number, things,
 )
-from menu_steps import NEW_WORLD, OPEN_REAL_ARM_SECTION, WAIT_FOR_CAMERA, WAIT_FOR_FILES, open_world, save_as
+from menu_steps import (
+    NEW_WORLD, OPEN_REAL_ARM_SECTION, WAIT_FOR_CAMERA, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, open_world, save_as,
+)
 from scene_files import moved_parts, places
 from simulator_run import STREAMER, STUDIO_STYLE, chosen_scenarios, make_folder, run_in_turns, simulate
 from test_arms import largest_joint_difference, poses_in_degrees
@@ -745,7 +747,7 @@ def hand_over(check, root, port):
     )
     slides = lambda which: [
         f"click-on {which}", "wait 0.1", "click-on Sliders", "wait 0.1", f"state before_{which}",
-        "slide Shoulder pan 0.7", "wait 2", f"state after_{which}",
+        "slide Shoulder pan 0.7", *WAIT_UNTIL_ARM_ARRIVES, f"state after_{which}",
     ]
     run = simulate(folder, port, [
         "wait 0.3", *open_default("Two arms"), "click-on Workspace", "wait 0.1", "state list",

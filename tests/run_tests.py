@@ -18,10 +18,13 @@ SUITES = [
     ("forward kinematics", [[PYTHON, str(SIM / "check_fk.py")]]),
     ("inverse kinematics", [[str(BUILD / "simulator"), "--check-ik", "1000"]]),
     ("stream_angles", [[PYTHON, str(ROOT / "streamer" / "test_stream_angles.py")]]),
+    ("joint zeros", [[PYTHON, str(ROOT / "streamer" / "test_joint_zeros.py")]]),
+    ("finding the zeros", [[PYTHON, str(SIM / "test_find_zeros.py")]]),
     ("replay controls", [[PYTHON, str(ROOT / "streamer" / "test_replay_controls.py")]]),
     ("armed recording", [[PYTHON, str(ROOT / "streamer" / "test_record_armed.py")]]),
     ("slider recording", [[PYTHON, str(ROOT / "streamer" / "test_record_sliders.py")]]),
     ("play on the arm", [[PYTHON, str(ROOT / "streamer" / "test_play_on_arm.py")]]),
+    ("tap the table", [[PYTHON, str(ROOT / "streamer" / "test_tap_table.py")]]),
     ("drive the arm", [[PYTHON, str(ROOT / "streamer" / "test_drive_arm.py")]]),
     ("calibration", [[PYTHON, str(ROOT / "streamer" / "test_calibrate.py")]]),
     ("demonstration", [[PYTHON, str(ROOT / "streamer" / "test_demo.py")]]),
@@ -30,6 +33,8 @@ SUITES = [
     ("worlds", [[PYTHON, str(SIM / "test_worlds.py")]]),
     ("default worlds", [[PYTHON, str(SIM / "test_default_worlds.py")]]),
     ("traced view", [[PYTHON, str(SIM / "test_traced.py")]]),
+    ("lens blur", [[PYTHON, str(SIM / "test_lens.py")]]),
+    ("wrist camera", [[PYTHON, str(SIM / "test_wrist_camera.py")]]),
     ("play physics", [[PYTHON, str(SIM / "test_play.py"), "--shared"]]),
     ("arm physics", [[PYTHON, str(SIM / "test_play_arm.py")]]),
     ("loose arms", [[PYTHON, str(SIM / "test_play_loose.py")]]),
@@ -41,17 +46,23 @@ SUITES = [
     ("placing", [[PYTHON, str(SIM / "test_placing.py")]]),
     ("desk lamp", [[PYTHON, str(SIM / "test_lamp.py")]]),
     ("grid", [[PYTHON, str(SIM / "test_grid.py")]]),
+    ("cables", [[PYTHON, str(SIM / "test_cables.py")]]),
     ("several arms", [[PYTHON, str(SIM / "test_arms.py")]]),
     ("grab", [[PYTHON, str(SIM / "test_grab.py")]]),
+    ("letting go", [[PYTHON, str(SIM / "test_letting_go.py")]]),
     ("recordings", [[PYTHON, str(SIM / "test_recordings.py")]]),
+    ("map", [[PYTHON, str(ROOT / "tests" / "test_map.py")]]),
+    ("waits", [[PYTHON, str(ROOT / "tests" / "test_waits.py")]]),
     ("turns", [[PYTHON, str(ROOT / "tests" / "test_turn.py")]]),
+    ("speed of touching", [[str(BUILD / "simulator_tests"), "--speed"]]),
     ("alone", [[PYTHON, str(SIM / "test_menu.py"), "--alone"], [PYTHON, str(SIM / "test_play.py"), "--alone"]]),
 ]
 SKIPPED_WITH_NO_MENU = (
-    "menu", "layout", "worlds", "default worlds", "traced view", "play physics", "arm physics", "loose arms",
-    "things that open", "controls", "touches", "color and mass", "several arms", "grab", "recordings", "alone",
+    "menu", "layout", "worlds", "default worlds", "traced view", "lens blur", "wrist camera", "play physics", "arm physics",
+    "loose arms", "things that open", "controls", "touches", "color and mass", "several arms", "grab", "letting go",
+    "recordings", "alone",
 )
-NEED_THE_GRAPHICS_CHIP_ALONE = ("path tracer", "alone")
+NEED_THE_MAC_ALONE = ("path tracer", "speed of touching", "alone")
 
 
 def run_until_one_fails(commands: list[list[str]]) -> tuple[int, str, str]:
@@ -91,7 +102,7 @@ def main() -> int:
     if "--no-menu" in sys.argv:
         suites = [suite for suite in suites if suite[0] not in SKIPPED_WITH_NO_MENU]
     has_a_shared_place = os.environ.get("SO101_HAS_TURN") == "shared"
-    for_later = [name for name, _ in suites if name in NEED_THE_GRAPHICS_CHIP_ALONE] if has_a_shared_place else []
+    for_later = [name for name, _ in suites if name in NEED_THE_MAC_ALONE] if has_a_shared_place else []
     suites = [suite for suite in suites if suite[0] not in for_later]
 
     failed = []

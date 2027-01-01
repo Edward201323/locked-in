@@ -15,6 +15,7 @@ from menu_state import ShownPart, check_tidy, controls, materials, menu_texts, n
 from menu_steps import GO_TO_WORLD_PAGE, WAIT_FOR_FILES, add_from_toolbox, save_as, set_material, set_table, type_in
 from scene_files import ARM_XML, TABLE_TOP_METRES, open_and_wait, places, write_scene
 from simulator_run import STUDIO_STYLE, chosen_scenarios, make_folder, run_in_turns, simulate
+from test_play import MOVES_NOTHING_WORDS
 from test_play_arm import REST_DEGREES, duration, on_screen_only, pose_in_degrees
 
 LID, DOOR, DRAWER = "box-with-lid-1", "door-cabinet-1", "drawer-cabinet-1"
@@ -631,7 +632,8 @@ def changes_while_playing(check, root, port):
             steps += [
                 *([] if mode == "off" else ["click-on Play physics", "wait 0.3"]), *tried, "wait 0.1",
                 f"state {name} {mode}",
-                "click-on Undo", "wait 0.1", f"state {name} {mode} undone",
+                "click-on Reset" if (name, mode) == ("how far", "on") else "click-on Undo", "wait 0.1",
+                f"state {name} {mode} undone",
                 f"click-on {DOOR}", "wait 0.1",
             ]
     run = simulate(folder, port, [*steps, "quit"], STUDIO_STYLE, timeout=150)
@@ -643,6 +645,14 @@ def changes_while_playing(check, root, port):
             scene_without_physics(plain) != scene_without_physics(run["start"]),
             plain["openings"],
         )
+        if name == "how far":
+            check(
+                f"{name}: ... but not while physics is on, which goes on",
+                state["physics"] == "playing" and scene_without_physics(state) == scene_without_physics(run["start"]),
+                (state["physics"], state["openings"], run["start"]["openings"]),
+            )
+            check.equal(f"{name}: ... and it says so", state["status"], MOVES_NOTHING_WORDS)
+            continue
         check(
             f"{name}: ... while physics is on too, which that resets",
             state["physics"] == "off" and scene_without_physics(state) == scene_without_physics(plain),
@@ -673,8 +683,8 @@ def changes_while_playing(check, root, port):
     )
     check(
         "the slider had shut it by some",
-        openings_by_name(run["how far on"])[DOOR].set < 0.55,
-        openings_by_name(run["how far on"])[DOOR],
+        openings_by_name(run["how far off"])[DOOR].set < 0.55,
+        openings_by_name(run["how far off"])[DOOR],
     )
 
 

@@ -3,6 +3,7 @@
 #include <memory>
 #include <optional>
 
+#include "camera_lens.h"
 #include "math3d.h"
 
 enum class Role {
@@ -17,7 +18,7 @@ enum class Role {
 constexpr double kTableCornerRadiusMetres = 0.03;
 constexpr double kTableEdgeRadiusMetres = 0.004;
 
-enum class Pattern { None, WoodGrain, Brushed, Oak, Linoleum };
+enum class Pattern { None, WoodGrain, Brushed, Oak, Linoleum, PrintLines, Cable };
 
 struct GridLines {
     enum class On { Nothing, Top, AllFaces };
@@ -53,4 +54,9 @@ struct SceneView {
     int lightRigIndex = 0;
     Vec3 up{0, 0, 1};
     std::optional<Vec3> lampAt = std::nullopt;
+    std::optional<CameraLens> lens = std::nullopt;
+    double worldSeconds = 0;
+    double cameraSeconds = 0;
+    unsigned cameraNumber = 0;
+    bool timeShows = false;
 };

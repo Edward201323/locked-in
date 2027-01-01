@@ -54,8 +54,8 @@ endforeach()
 
 file(GLOB PATHTRACER_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/*.mm")
 set(SHADER_SOURCE "")
-foreach(name metal_compat.h random.h scene_types.h reflection.h lamps.h paper.h patterns.h surfaces.h plastic.h path.h camera_ray.h
-    film_curve.h shader_types.h trace.metal denoise.metal sample_plan.metal develop.metal preview.metal)
+foreach(name metal_compat.h random.h scene_types.h reflection.h lamps.h paper.h photo_room.h patterns.h surfaces.h plastic.h path.h camera_ray.h
+    film_curve.h shader_types.h trace.metal denoise.metal sample_plan.metal develop.metal preview.metal blur.metal)
   set(path "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/${name}")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
   file(READ "${path}" text)
@@ -74,7 +74,7 @@ set(SHARED_WITH_STUDIO
   "${CMAKE_CURRENT_SOURCE_DIR}/src/styles/studio/screws.cpp"
 )
 list(REMOVE_ITEM STYLE_SOURCES ${SHARED_WITH_STUDIO})
-add_library(pathtracer STATIC ${PATHTRACER_SOURCES} ${SHARED_WITH_STUDIO})
+add_library(pathtracer STATIC ${PATHTRACER_SOURCES} ${SHARED_WITH_STUDIO} src/camera_lens.cpp)
 target_include_directories(pathtracer PUBLIC src PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/made")
 target_link_libraries(pathtracer PUBLIC "-framework Metal" "-framework MetalFX" "-framework Foundation")
 set_source_files_properties(src/pathtracer/chip.mm src/pathtracer/picture_memory.mm src/pathtracer/metal_exposure.mm src/pathtracer/metal_preview.mm
@@ -91,7 +91,10 @@ add_executable(simulator
   src/app/recorded_world.cpp
   src/app/world_player.cpp
   src/app/grab.cpp
+  src/app/grab_placing.cpp
+  src/app/grab_shapes.cpp
   src/app/grabber.cpp
+  src/app/place_chooser.cpp
   src/app/arm_model.cpp
   src/app/arm_sections.cpp
   src/app/arm_session.cpp
@@ -105,6 +108,7 @@ add_executable(simulator
   src/app/frame_stats.cpp
   src/app/gripper_target.cpp
   src/app/led_arm.cpp
+  src/app/lens_pictures.cpp
   src/app/home_page.cpp
   src/app/menu.cpp
   src/app/menu_pages.cpp
@@ -117,6 +121,7 @@ add_executable(simulator
   src/app/piece_work.cpp
   src/app/playing.cpp
   src/app/properties.cpp
+  src/app/recorded_samples.cpp
   src/app/recording_check.cpp
   src/app/recordings_section.cpp
   src/app/recording_list.cpp
@@ -143,7 +148,9 @@ add_executable(simulator
   src/app/window.cpp
   src/app/world_list.cpp
   src/app/world_page.cpp
+  src/app/wrist_camera.cpp
   src/arm_body.cpp
+  src/arm_cables.cpp
   src/camera.cpp
   src/icons.cpp
   src/ik.cpp
@@ -180,6 +187,7 @@ add_executable(simulator
   src/stl.cpp
   src/stl_body.cpp
   src/styles/gl_tools.cpp
+  src/styles/lens_pass.cpp
   src/styles/style.cpp
   src/textedit.cpp
   src/trash.mm
@@ -202,9 +210,12 @@ target_compile_definitions(simulator PRIVATE
   GLFW_INCLUDE_NONE
   DEFAULT_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
   DEFAULT_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
+  DEFAULT_CALIBRATION="${STREAMER_DIR}/reference_calibration.txt"
   DEFAULT_FONT="${CMAKE_CURRENT_SOURCE_DIR}/assets/font.pgm"
   DEFAULT_NORMALS="${NORMALS_FILE}"
+  DEFAULT_ROOM_PHOTO="${CMAKE_CURRENT_SOURCE_DIR}/assets/small_empty_room_1_white_2k.hdr"
   DEFAULT_WORLDS="${CMAKE_CURRENT_SOURCE_DIR}/default_worlds"
+  DEFAULT_WRIST_CAMERAS="${CMAKE_CURRENT_SOURCE_DIR}/wrist_cameras"
   DEFAULT_STREAMER_DIR="${STREAMER_DIR}"
   DEFAULT_PYTHON_DIR="${PYTHON_DIR}"
 )
@@ -219,11 +230,14 @@ add_executable(simulator_tests
   tests/scene_physics_tests.cpp
   tests/loose_scene_tests.cpp
   tests/arm_jobs_tests.cpp
+  tests/cable_tests.cpp
+  tests/view_camera_tests.cpp
   tests/grab_tests.cpp
   tests/control_part_tests.cpp
   tests/openable_part_tests.cpp
   tests/part_touches_tests.cpp
   tests/placement_tests.cpp
+  tests/arm_model_tests.cpp
   tests/recorded_tests.cpp
   tests/session_tests.cpp
   tests/touching_tests.cpp
@@ -234,17 +248,23 @@ add_executable(simulator_tests
   src/app/arm_jobs.cpp
   src/app/recorded_world.cpp
   src/app/grab.cpp
+  src/app/grab_placing.cpp
+  src/app/grab_shapes.cpp
   src/app/arm_model.cpp
   src/app/arm_session.cpp
   src/app/arm_session_motion.cpp
   src/app/led_arm.cpp
   src/app/part_touches.cpp
   src/app/piece_work.cpp
+  src/app/place_chooser.cpp
+  src/app/recorded_samples.cpp
   src/app/recording_check.cpp
   src/app/recording_list.cpp
   src/app/scene_list.cpp
   src/app/scene_physics.cpp
+  src/app/view_camera.cpp
   src/arm_body.cpp
+  src/arm_cables.cpp
   src/camera.cpp
   src/ik.cpp
   src/jointmap.cpp
@@ -291,14 +311,18 @@ target_compile_definitions(simulator_tests PRIVATE
   GLFW_INCLUDE_NONE
   TEST_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
   TEST_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
+  TEST_CALIBRATION="${STREAMER_DIR}/reference_calibration.txt"
   TEST_NORMALS="${NORMALS_FILE}"
   TEST_DEFAULT_WORLDS="${CMAKE_CURRENT_SOURCE_DIR}/default_worlds"
   TEST_DEMO="${STREAMER_DIR}/recordings/demo.txt"
   DEFAULT_URDF=""
   DEFAULT_JOINT_MAP=""
+  DEFAULT_CALIBRATION=""
   DEFAULT_FONT=""
   DEFAULT_NORMALS=""
+  DEFAULT_ROOM_PHOTO=""
   DEFAULT_WORLDS=""
+  DEFAULT_WRIST_CAMERAS=""
   DEFAULT_STREAMER_DIR="/nowhere"
 )
 
@@ -306,6 +330,11 @@ add_executable(pathtracer_tests
   tests/pathtracer_tests.cpp
   tests/engine_tests.cpp
   tests/job_tests.cpp
+  tests/lens_tests.cpp
+  tests/camera_lens_tests.cpp
+  tests/wrist_blur_tests.cpp
+  tests/wrist_sensor_tests.cpp
+  tests/photo_room_tests.cpp
   src/mesh_list.cpp
   src/normals.cpp
   ${NORMALS_PARTS}
@@ -315,7 +344,10 @@ add_executable(pathtracer_tests
 )
 target_link_libraries(pathtracer_tests PRIVATE pathtracer)
 target_compile_options(pathtracer_tests PRIVATE -Wall -Wextra)
-target_compile_definitions(pathtracer_tests PRIVATE TEST_MESHES="${CMAKE_CURRENT_SOURCE_DIR}/model/assets")
+target_compile_definitions(pathtracer_tests PRIVATE
+  TEST_MESHES="${CMAKE_CURRENT_SOURCE_DIR}/model/assets"
+  TEST_ROOM_PHOTO="${CMAKE_CURRENT_SOURCE_DIR}/assets/small_empty_room_1_white_2k.hdr"
+)
 
 file(GLOB PHYSICS_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/physics/*.cpp")
 add_library(physics STATIC ${PHYSICS_SOURCES})
@@ -354,6 +386,7 @@ target_compile_options(physics_tests PRIVATE -Wall -Wextra)
 target_compile_definitions(physics_tests PRIVATE
   TEST_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
   TEST_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
+  TEST_CALIBRATION="${STREAMER_DIR}/reference_calibration.txt"
   TEST_DEMO="${STREAMER_DIR}/recordings/demo.txt"
   TEST_REAL_SAG="${CMAKE_CURRENT_SOURCE_DIR}/tests/real_sag.txt"
   TEST_REAL_RUNS="${CMAKE_CURRENT_SOURCE_DIR}/tests/real_runs.txt"
@@ -387,6 +420,7 @@ target_include_directories(physics_film PRIVATE tests)
 target_compile_definitions(physics_film PRIVATE
   TEST_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
   TEST_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
+  TEST_CALIBRATION="${STREAMER_DIR}/reference_calibration.txt"
 )
 target_link_libraries(physics_film PRIVATE physics pathtracer tinyxml2::tinyxml2
   "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation")
@@ -395,6 +429,7 @@ target_compile_options(physics_film PRIVATE -Wall -Wextra)
 add_executable(moving_pictures EXCLUDE_FROM_ALL
   tools/moving_pictures.cpp
   src/app/arm_model.cpp
+  src/arm_cables.cpp
   src/jointmap.cpp
   src/kinematics.cpp
   src/mesh_list.cpp
@@ -423,6 +458,7 @@ target_include_directories(moving_pictures PRIVATE src)
 target_compile_definitions(moving_pictures PRIVATE
   TEST_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
   TEST_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
+  TEST_CALIBRATION="${STREAMER_DIR}/reference_calibration.txt"
   NORMALS="${NORMALS_FILE}"
   DEMO_RECORDING="${STREAMER_DIR}/recordings/demo.txt"
 )

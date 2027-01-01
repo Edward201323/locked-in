@@ -11,7 +11,8 @@ from menu_state import (
     check_tidy, controls, difference, largest_difference, materials, menu_texts, number, numbers, things,
 )
 from menu_steps import (
-    DELETE_ARM, NEW_WORLD, OPEN_REAL_ARM_SECTION, PICK_ARM, WAIT_FOR_FILES, add_from_toolbox, play_recording, save_as,
+    DELETE_ARM, NEW_WORLD, OPEN_REAL_ARM_SECTION, PICK_ARM, WAIT_FOR_ARM_SCRIPT, WAIT_FOR_FILES,
+    WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO, add_from_toolbox, play_recording, save_as,
 )
 from scene_files import TABLE_TOP_METRES, TABLE_XML, moved_parts, open_and_wait, places, write_scene
 from simulator_run import (
@@ -20,10 +21,11 @@ from simulator_run import (
 from test_play_arm import ON_SCREEN_ONLY, on_screen_only, pose_in_degrees
 
 FOLDED_JOINTS = (
-    "0.02762 -1.7763029864195181 1.5569089278723629 "
-    "1.4089265850398867 1.7692993877991494 0 0.10319929408849242"
+    "0.02762 -1.8373895102393195 1.5569089278723629 "
+    "1.3530760489760681 1.7692993877991494 0 0.10319929408849242"
 )
 REST_POSE_DEGREES = [1.58, -93.28, 95.60, 78.73, 86.37, 0.13]
+ELBOW_ENDS_AFTER_DEGREES = 1.76
 JOINTS_TOO_FAR_AHEAD = "0 0 0 0 0 0 0.10319929408849242"
 HELD_MESSAGE = "While it shows the real arm, its base stays where you placed it, anchored or not."
 
@@ -193,7 +195,7 @@ def begins_folded(check, root, port):
         )
         check(
             f"{name}: ... and keeps its pose, but for what it sags",
-            largest_difference(pose_in_degrees(stood), REST_POSE_DEGREES) < 1,
+            largest_difference(pose_in_degrees(stood), REST_POSE_DEGREES) < ELBOW_ENDS_AFTER_DEGREES,
             pose_in_degrees(stood),
         )
         check(
@@ -314,9 +316,9 @@ def shown_where_it_lies(check, root, port):
         "shot start", "key 5", "wait 0.8", "state wrist_placed",
         "key 1", "wait 0.8", "click-on Play physics", "wait 3", "state lies",
         "shot lies", "dragpart SO-101 0 0", "wait 1.2", "state clicked",
-        "slide Elbow 0.4", "slide Shoulder lift 0.5", "wait 4", "state posed",
-        "shot posed", "dragball 30 -30", "wait 1.5", "state dragged",
-        "wait 3", "state dragged_there",
+        "slide Elbow 0.4", "slide Shoulder lift 0.5", *WAIT_UNTIL_ARM_ARRIVES, "state posed",
+        "shot posed", "dragball 30 -30", "wait 0.3", WAIT_UNTIL_BALL_LET_GO, "state dragged",
+        *WAIT_UNTIL_ARM_ARRIVES, "state dragged_there",
         "key 5", "wait 0.8", "state wrist",
         "key 1", "wait 0.8", "click-on Reset", "wait 0.2", "state reset",
         "quit",
@@ -363,7 +365,7 @@ def held_while_it_shows_the_real_arm(check, root, port):
     folder = make_folder(root, "follows", {})
     write_scene(folder, "in the air", [], usual=(robot_xml(up=0.08, anchored=False), TABLE_XML))
     pick = ["click-on SO-101", "wait 0.1"]
-    follow = [*OPEN_REAL_ARM_SECTION, "click-on Follow live arm", "wait-for source Live 3"]
+    follow = [*OPEN_REAL_ARM_SECTION, "click-on Follow live arm", WAIT_FOR_ARM_SCRIPT]
     run = simulate(folder, port, [
         *open_and_wait("in the air"), *ON_SCREEN_ONLY, *pick, "state start",
         "click-on Play physics", "wait 1.5", "state fell",

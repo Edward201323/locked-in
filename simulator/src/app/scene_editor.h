@@ -77,6 +77,8 @@ public:
     bool physicsIsInUse() const { return physics_.isOn() || physics_.isWaiting() || physics_.jobs.areOn(); }
     bool recordingIsGoingOn() const { return session_.recordingIsGoingOn() || physics_.isRecording(); }
     bool refusesToChange();
+    bool physicsMovesThings() const { return physics_.isOn() || physics_.isWaiting(); }
+    void sayNothingIsMovedByHand();
     bool isNameOfAnotherArm(const Part& arm, const std::string& name) const;
     bool refusesAsRecordedArmHasToStay(const SceneLayout& after);
     bool isLocked(const Part& part) const;
@@ -146,6 +148,7 @@ public:
     bool isChangingWorld() const { return waitingToSave() || (work_.isBusy() && workChangesWorld_); }
 
     std::optional<SavedView> takeOpenedView();
+    unsigned worldsShown() const { return worldsShown_; }
 
     Notice notice;
     SceneList scenes;
@@ -199,6 +202,7 @@ private:
     bool isBusyWithSomethingElse();
     bool refusesAsRecordingIsGoingOn();
     bool refusesAsWorldIsLocked();
+    bool refusesToMove();
     bool refusesTakenName(const std::string& name);
     void renameRememberedWorld(const std::string& from, const std::string& to);
     void clearScene();
@@ -255,6 +259,7 @@ private:
     std::string copyOf_;
     std::map<std::string, SceneLayout> savedLayouts_;
     std::optional<SavedView> openedView_;
+    unsigned worldsShown_ = 0;
     std::optional<PendingSave> pendingSave_;
     bool workChangesWorld_ = false;
     BackgroundWork work_;

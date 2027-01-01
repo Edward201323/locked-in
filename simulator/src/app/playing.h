@@ -5,6 +5,7 @@
 enum class PlayState { Idle, Waiting, Going, Paused, Recording };
 
 PlayState playStateOf(const ArmSession& session, const SceneControls& controls);
+bool somethingPlays(const ArmSession& session, const ScenePhysics& physics);
 
 void beginJobs(SceneControls& controls, const RecordingList& recordings);
 void pressPlay(MenuState& menu, ArmSession& session, const RecordingList& recordings, SceneControls& controls);
@@ -13,7 +14,7 @@ void pressStep(SceneControls& controls);
 void pressReset(ArmSession& session, SceneControls& controls);
 void recordTheWorld(const MenuState& menu, const RecordingList& recordings, SceneControls& controls);
 void stopRecordingTheWorld(ArmSession& session, SceneControls& controls);
-void beginGrab(MenuState& menu, SceneControls& controls, const RecordingList& recordings, const Part& thing);
+void beginGrab(MenuState& menu, SceneControls& controls, const Part& thing);
 void switchPhysics(MenuState& menu, SceneControls& controls);
 
 struct PlayedPart {

@@ -63,6 +63,8 @@ private:
         SceneView scene;
         int width, height;
         double requestedSeconds;
+        PixelRect place;
+        PixelSize view;
     };
     struct ShownPicture {
         std::optional<Quality> quality;
@@ -75,6 +77,7 @@ private:
     pathtracer::Job::Setup setupOf(const Frame& frame);
     bool differsFromLastRequest(const Frame& frame) const;
     bool itemsDifferFromLastRequest(const Frame& frame) const;
+    bool timeChangesPicture(const Frame& frame) const;
     bool hasNewerRequestThanShown() const { return requestedMoments_.back().number > shown_.moment.number; }
     void requestIfChanged(const Frame& frame);
     void waitForMovingPicture();
@@ -105,6 +108,7 @@ private:
     Progress progress_;
 
     bool uploading_ = false;
+    bool exposureStillChanges_ = false;
     EqualDelayAfterRequest delayWhileMoving_;
     int requestsInARow_ = 0;
     bool hasWaitedForPicture_ = false;
@@ -138,7 +142,7 @@ bool isSame(const std::optional<Vec3>& a, const std::optional<Vec3>& b) {
 bool isSameView(const SceneView& a, const SceneView& b) {
     return isSame(a.eye, b.eye) && isSame(a.target, b.target) && isSame(a.up, b.up) &&
            a.verticalFovRadians == b.verticalFovRadians && a.lightRigIndex == b.lightRigIndex &&
-           isSame(a.lampAt, b.lampAt);
+           isSame(a.lampAt, b.lampAt) && a.lens == b.lens && (!a.lens || a.cameraNumber == b.cameraNumber);
 }
 
 bool hasMoved(const DrawItem& item, const DrawItem& before, const Mesh& mesh) {
@@ -211,16 +215,21 @@ bool TracedStyle::itemsDifferFromLastRequest(const Frame& frame) const {
     return compared != lastRequestedItems_.size();
 }
 
+bool TracedStyle::timeChangesPicture(const Frame& frame) const {
+    const SceneView& scene = frame.scene;
+    if (!scene.lens || scene.cameraSeconds == requestedMoments_.back().scene.cameraSeconds) return false;
+    return exposureStillChanges_ || (scene.timeShows && scene.lens->noise.electronsAtWhite > 0);
+}
+
 void TracedStyle::request(const Frame& frame) {
     const SceneView& scene = frame.scene;
-    const pathtracer::View view =
-        pathtracer::viewOf(scene.eye, scene.target, scene.verticalFovRadians, frame.width, frame.height, scene.up);
-    progress_.requestedPictureNumber = job(frame).requestPicture(setupOf(frame), view);
+    progress_.requestedPictureNumber =
+        job(frame).requestPicture(setupOf(frame), pathtracer::viewOf(scene, frame.width, frame.height));
     copyTracedItems(frame, lastRequestedItems_);
     if (frame.seconds - lastRequestSeconds_ > kStandstillAfterSeconds) delayWhileMoving_.startOver();
     lastRequestSeconds_ = frame.seconds;
     requestedMoments_.push_back(
-        {progress_.requestedPictureNumber, scene, frame.width, frame.height, frame.seconds});
+        {progress_.requestedPictureNumber, scene, frame.width, frame.height, frame.seconds, frame.place(), frame.view});
     if (requestedMoments_.size() > kMaxMoments) {
         const auto oldestNotShown = requestedMoments_.begin() + 1;
         requestedMoments_.erase(oldestNotShown);
@@ -236,6 +245,7 @@ bool TracedStyle::isWorseThanShown(const Moment& moment) const {
 
 void TracedStyle::takeNewestPicture() {
     if (!job_->takeNewestPicture(uploadedPrint_)) return;
+    exposureStillChanges_ = uploadedPrint_.exposureStillChanges;
     const auto isOfPrint = [&](const Moment& moment) { return moment.number == uploadedPrint_.requestNumber; };
     const auto moment = std::find_if(requestedMoments_.begin(), requestedMoments_.end(), isOfPrint);
     if (moment == requestedMoments_.end() || isWorseThanShown(*moment)) return;
@@ -299,6 +309,10 @@ void TracedStyle::showAgainAfterPause(const Frame& frame, bool changed) {
 bool TracedStyle::hasPictureFor(const Frame& frame) const {
     if (!shown_.quality) return false;
     const Moment& moment = shown_.moment;
+    if (moment.scene.lens || frame.scene.lens) {
+        const bool isOfSameView = moment.view.width == frame.view.width && moment.view.height == frame.view.height;
+        return isOfSameView || moment.scene.lens == frame.scene.lens;
+    }
     const bool isWideEnough =
         static_cast<double>(frame.width) * moment.height <= static_cast<double>(frame.height) * moment.width;
     return isWideEnough;
@@ -319,12 +333,14 @@ void TracedStyle::updateProgress(const Frame& frame) {
     progress_.state = stateOf(frame);
     progress_.shownPictureNumber = showsPicture ? shown_.moment.number : 0;
     progress_.shownWidthPixels = showsPicture ? shownTexture_.width() : 0;
+    const bool isThroughLensBefore = showsPicture && !(shown_.moment.scene.lens == frame.scene.lens);
+    progress_.placeOfPictureBefore = isThroughLensBefore ? std::optional(shown_.moment.place) : std::nullopt;
     progress_.samplesPerPixel = shown_.samplesPerPixel;
     progress_.millisecondsUntilShown = shown_.millisecondsUntilShown;
 }
 
 void TracedStyle::requestIfChanged(const Frame& frame) {
-    const bool changed = differsFromLastRequest(frame);
+    const bool changed = differsFromLastRequest(frame) || timeChangesPicture(frame);
     if (wasPaused_) showAgainAfterPause(frame, changed);
     if (!changed) return;
     dropUploadDelayingFirstPreview(frame);
@@ -353,10 +369,14 @@ void TracedStyle::updatePicture(const Frame& frame) {
 
 void TracedStyle::render(const Frame& frame) {
     glBindFramebuffer(GL_FRAMEBUFFER, kWindowFramebuffer);
-    glViewport(0, 0, frame.width, frame.height);
+    const std::optional<CameraLens>& lens = shown_.moment.scene.lens;
+    const PixelRect place = lens == frame.scene.lens ? frame.place() : shown_.moment.place;
+    if (lens) glClear(GL_COLOR_BUFFER_BIT);
+    glViewport(place.left, place.bottom, place.width, place.height);
     glDisable(GL_DEPTH_TEST);
     glBindVertexArray(emptyVertexArray_);
     drawPicture(frame);
+    if (lens) return;
     for (const DrawItem& item : frame.items) {
         if (!isInTracedPicture(item)) drawBall(frame, item);
     }
@@ -370,7 +390,8 @@ void TracedStyle::drawPicture(const Frame& frame) const {
     glBindTexture(GL_TEXTURE_2D, shownTexture_.name());
     setInteger(pictureProgram_, "uTextureWithTopRowFirst", 0);
     setPair(pictureProgram_, "uPictureSizePixels", shownTexture_.width(), shownTexture_.height());
-    setNumber(pictureProgram_, "uVisibleShareOfWidth", windowAspect / pictureAspect);
+    const bool fillsItsPlace = moment.scene.lens || frame.scene.lens;
+    setNumber(pictureProgram_, "uVisibleShareOfWidth", fillsItsPlace ? 1 : windowAspect / pictureAspect);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 

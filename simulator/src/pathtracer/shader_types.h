@@ -46,6 +46,8 @@ enum BufferIndex {
     kViewBeforeBuffer,
     kPlacementsBeforeBuffer,
     kThingsBeforeBuffer,
+    kBlurBuffer = kSpacingBuffer,
+    kSensorBuffer = kSpacingBuffer,
 };
 
 enum RayTestBufferIndex { kRaysBuffer = 0, kRayAnswersBuffer = 1 };
@@ -91,6 +93,10 @@ enum TextureIndex {
     kReachTexture,
     kReachOutTexture,
     kReachBeforeTexture,
+    kBlurLightTexture,
+    kBlurSmearTexture,
+    kBlurTilesTexture,
+    kBlurTilesOutTexture,
 };
 
 struct Shot {
@@ -101,6 +107,7 @@ struct Shot {
     uint tilesAcross;
     int usesBlueNoise;
     uint log2OfRandomSequenceLength;
+    float exposure;
 };
 
 struct PixelSums {
@@ -122,6 +129,7 @@ struct SamplePlan {
     uint areasAcross, areasDown;
     float allowedNoiseOutOf255;
     uint maxSamplesPerPixel;
+    float exposure;
 };
 
 struct Area {
@@ -155,6 +163,12 @@ struct Preview {
     float2 jitter, jitterBefore;
     uint2 printSize;
     uint enlargedPixelsAcrossPrintPixel;
+};
+
+struct Blur {
+    uint2 tiles;
+    uint tilePixels;
+    float smearPerMotion;
 };
 
 #if defined(__METAL_VERSION__)

@@ -2,6 +2,9 @@ import math
 import re
 import shutil
 import subprocess
+from itertools import combinations
+
+import cv2
 
 from camera import Eye, all_close, camera_in_gripper_axes, check_looks_from, degrees, link_poses, place_around_arm
 from menu_state import (
@@ -9,9 +12,10 @@ from menu_state import (
     table_top_cm,
 )
 from menu_steps import (
-    ADD_BOX, ARM_LABELS, FOCUS_SCENE_NAME, GRID_LABEL, HOME_PAGE_LABELS, LIGHT_LABELS, NEW_WORLD, OPEN_REAL_ARM_SECTION,
-    PHYSICS_BAR_LABELS, PICK_ARM, REAL_ARM_LABELS, RECORDINGS_SECTION_LABELS, RECORDING_LABELS, STYLE_LABELS,
-    VIEW_PAGE_LABELS, WAIT_FOR_CAMERA, labels_with_rail, open_world, play_recording, save_as, type_in,
+    ADD_BOX, ARM_LABELS, FOCUS_SCENE_NAME, GRID_LABEL, HOME_PAGE_LABELS, LIGHT_LABELS, NEW_WORLD,
+    OPEN_REAL_ARM_SECTION, PHYSICS_BAR_LABELS, PICK_ARM, REAL_ARM_LABELS, RECORDINGS_SECTION_LABELS, RECORDING_LABELS,
+    STYLE_LABELS, VIEW_PAGE_LABELS, WAIT_FOR_ARM_SCRIPT, WAIT_FOR_CAMERA, WAIT_UNTIL_ARM_ARRIVES,
+    WAIT_UNTIL_BALL_LET_GO, labels_with_rail, open_world, play_recording, save_as, type_in,
 )
 from pictures import below_frame_rate, highlighted_labels, png_pixels, png_size
 from simulator_run import HERE, SIMULATOR, STUDIO_STYLE, make_folder, simulate, wave_samples
@@ -414,8 +418,8 @@ def wrist_view(check, root, port):
 
     folder = make_folder(root, "wrist", {"wave": wave_samples(8)})
     shapes = {
-        "reaching": "0 0 0 70 0 0.35",
-        "rolled": "0 0 0 70 45 0.35",
+        "reaching": "0 3.5 0 73.2 0 0.35",
+        "rolled": "0 3.5 0 73.2 45 0.35",
         "folded": "10 -60 70 60 90 0.1",
         "aside": "-60 20 -30 20 -120 0.2",
     }
@@ -510,14 +514,14 @@ def wrist_view(check, root, port):
         "",
     )
     check.equal(
-        "the ball that the mouse drags is not in the wrist's way, and comes back with the free view",
+        "the ball shows from the wrist as from the free view",
         (run["slid"]["ik_shown"], run["ball_again"]["ik_shown"]),
-        ("0", "1"),
+        ("1", "1"),
     )
 
     run = simulate(folder, port, [
         "wait 0.4", *open_world("from the wrist"), WAIT_FOR_CAMERA, "state opened",
-        *OPEN_REAL_ARM_SECTION, "key 5", "click-on Follow live arm", "wait 2.4", "state live",
+        *OPEN_REAL_ARM_SECTION, "key 5", "click-on Follow live arm", WAIT_FOR_ARM_SCRIPT, "wait 0.3", "state live",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -601,10 +605,83 @@ def wrist_view(check, root, port):
             )
 
 
+def is_orange(red: int, green: int, blue: int) -> bool: return red > 1.25 * green and green > 1.25 * blue
+
+
+def ball_in_view(picture, state: dict) -> bool:
+    (x, y), (_, height, rows) = numbers(state, "ik_ball_at"), png_pixels(picture)
+    scale = height / numbers(state, "window")[1]
+    return is_orange(*rows[int(y * scale)][3 * int(x * scale):][:3])
+
+
+def frames_with_ball(video, state: dict) -> tuple:
+    (x, y), film, seen = numbers(state, "ik_ball_at"), cv2.VideoCapture(str(video)), []
+    while (frame := film.read())[0]:
+        scale = frame[1].shape[0] / numbers(state, "window")[1]
+        blue, green, red = (int(part) for part in frame[1][int(y * scale), int(x * scale)])
+        seen.append(is_orange(red, green, blue))
+    return sum(seen), len(seen)
+
+
+def ball_from_the_wrist(check, root, port):
+    ways = {
+        "nothing picked": ["click-on Workspace"],
+        "the arm picked": PICK_ARM,
+        "the page View": ["click-on View"],
+        "physics on": [*PICK_ARM, "click-on Play physics", "wait-for physics playing 20", "wait 1"],
+        "the arm on its way": ["slide Elbow 0.7", "wait 0.4"],
+    }
+    folder = make_folder(root, "wrist-ball", {})
+    steps = ["wait 0.4"]
+    for name, way in ways.items():
+        steps += [*way, "wait 0.1", "key 1", WAIT_FOR_CAMERA, f"state {name}, free", "key 5", "wait 0.2", f"state {name}, wrist"]
+    run = simulate(folder, port, [
+        *steps, "click-on Reset", "wait 0.1", "pose 0 0 0 70 0 0.9", "wait 0.3", "state open", "shot open",
+        "key p", "wait 0.5", "key P", "wait 0.5", "state after_pictures",
+        "key v", "wait 0.5", "state filming", "key v", "wait 0.6", "state filmed",
+        "dragball 60 -40", "wait 0.3", WAIT_UNTIL_BALL_LET_GO, *WAIT_UNTIL_ARM_ARRIVES, "state pulled",
+        "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    for name in ways:
+        free, wrist = run[f"{name}, free"], run[f"{name}, wrist"]
+        check(
+            f"{name}: the ball shows from the wrist if it shows from the free view",
+            (free["from_wrist"], wrist["from_wrist"]) == ("0", "1") and free["ik_shown"] == wrist["ik_shown"],
+            (free["ik_shown"], wrist["ik_shown"]),
+        )
+    check.equal(
+        "... which is so while the arm is in use",
+        [run[f"{name}, wrist"]["ik_shown"] for name in ways],
+        ["0", "1", "0", "1", "1"],
+    )
+    state = run["open"]
+    check("the ball can be seen between the fingers", ball_in_view(folder / "open.png", state), state["ik_ball_at"])
+    x, y = numbers(state, "ik_ball_at")
+    check("... inside the picture", 0 < x < number(state, "view_width") and 0 < y < numbers(state, "window")[1], (x, y))
+    pictures = sorted((folder / "shots").glob("*.png"))
+    check("P and Shift-P saved two pictures", len(pictures) == 2, pictures)
+    for picture in pictures:
+        check(f"... without the ball, {png_size(picture)}", not ball_in_view(picture, state), picture)
+    check.equal(
+        "it is back in the view after that, and away while a video is made",
+        [run[name]["ik_shown"] for name in ("after_pictures", "filming", "filmed")],
+        ["1", "0", "1"],
+    )
+    videos = sorted((folder / "videos").glob("*.mp4"))
+    with_ball, frames = frames_with_ball(videos[0], state) if videos else (0, 0)
+    check("no picture of the saved video has the ball", len(videos) == 1 and frames > 10 and with_ball == 0, (with_ball, frames))
+    check(
+        "the mouse can't drag it from there, as the camera would go along",
+        run["pulled"]["ik_grabbed"] == "0" and run["pulled"]["slider_goal"] == state["slider_goal"],
+        (state["slider_goal"], run["pulled"]["slider_goal"]),
+    )
+
+
 def rendering(check, root, port):
     folder = make_folder(root, "rendering", {"wave": wave_samples(4)})
 
-    def picture(name, *pose, view=(-55, 17)):
+    def picture(name, *pose, view=(-55, 17), camera=None):
         path = folder / f"{name}.png"
         done = subprocess.run([
             str(SIMULATOR),
@@ -614,9 +691,7 @@ def rendering(check, root, port):
             "400",
             "--pose",
             *[str(v) for v in pose],
-            "--view",
-            str(view[0]),
-            str(view[1]),
+            *(["--camera", *map(str, camera)] if camera else ["--view", str(view[0]), str(view[1])]),
             "--after",
             "0.3",
             "--screenshot",
@@ -645,6 +720,20 @@ def rendering(check, root, port):
         "the same pose from the same place is drawn exactly the same, every pixel",
         differing(first, second)[0] == 0,
         differing(first, second),
+    )
+
+    screw = picture("screw", *up, camera=(0.05, -0.35, 0.12, 0.0645, 0, 0.121, 1.5))
+
+    def change_to_next_pixel(across, down):
+        green = [row[3 * across[0] + 1:3 * across[1] + 1:3] for row in screw[2][down[0]:down[1]]]
+        steps = [abs(a - b) for row in green for a, b in zip(row, row[1:])]
+        return sum(steps) / len(steps)
+
+    on_plastic, on_screw = change_to_next_pixel((32, 160), (50, 300)), change_to_next_pixel((275, 400), (115, 150))
+    check(
+        "from close up, the plastic of the arm shows its print lines, and the metal head of a screw does not get them",
+        on_plastic > 4 and on_screw < 14,
+        (on_plastic, on_screw),
     )
 
     def pixel(x, y):
@@ -829,6 +918,31 @@ def styles(check, root, port):
     )
 
 
+def grid_on_plastic(check, root, port):
+    folder = make_folder(root, "grid_on_plastic", {})
+    (folder / "scenes" / "cube").mkdir(parents=True)
+    (folder / "scenes" / "cube" / "scene.xml").write_text(
+        '''<scene version="3" floor="-0.03" gravity="9.8">
+<view x="0.23" y="-0.36" z="0.07" heading="90" pitch="0" table_grid="false"/>
+<part name="box-1" shape="box" x="0.2" y="-0.2" up="0" turn_x="0" turn_y="0" turn_z="0" width="0.2" depth="0.2"
+ height="0.2" keep_proportions="false" painted="true" hue="0.1" strength="0.03" brightness="0.95" anchored="true"
+ density="620" friction="0.4" bounce="0.3" look="Plastic" grid="true"/>
+</scene>
+''')
+    run = simulate(folder, port, [
+        "wait 0.4", "click-on World", "wait 0.1", "click-on cube", "click-on Open", "wait 0.6",
+        "wait-for scene_busy 0 20", "wait 0.8", "shot cube", "wait 0.3", "quit",
+    ], [*STUDIO_STYLE, "--size", 1208, 800])
+    check.ran_clean(run)
+    rows = [row[3 * 60 + 1:3 * 740 + 1:3] for row in png_pixels(folder / "cube.png")[2][150:600]]
+    inked = sum(level < 115 for row in rows for level in row) / sum(len(row) for row in rows)
+    check(
+        "the grid on a plastic cube is thin lines of ink, also on a side that lies on one of its planes",
+        0.01 < inked < 0.1,
+        inked,
+    )
+
+
 def table_grid(check, root, port):
     folder = make_folder(root, "table_grid", {"wave": wave_samples(4)})
     on = lambda state: state["table_grid"] == "1"
@@ -986,11 +1100,8 @@ def light(check, root, port):
             ),
             "",
         )
-    check(
-        "Daylight and Desk lamp are not the same",
-        apart(*presets[1:]) > 5,
-        f"{apart(*presets[1:]):.1f} levels apart on average",
-    )
+    for one, two in combinations(presets[1:], 2):
+        check(f"{one} and {two} are not the same", apart(one, two) > 5, f"{apart(one, two):.1f} levels apart on average")
     differing = sum(one != two for one, two in zip(view["start"], view["back"]))
     check(
         "back in the Studio light every pixel is as it was",
@@ -998,34 +1109,35 @@ def light(check, root, port):
         f"{differing} rows differ",
     )
 
-    run = simulate(folder, port, [
-        "wait 0.3", "click-on View", pick("Desk lamp"), "state picked",
-        "click-on Home", *ADD_BOX, *save_as("dim"), "state saved",
-        "click-on View", pick("Daylight"), "wait 0.1", "state changed",
-        *open_world("dim"), "state opened",
-        *NEW_WORLD, "state new",
-        "quit",
-    ], STUDIO_STYLE)
-    check.ran_clean(run)
-    check(
-        "another light is nothing to save or to undo",
-        (
-            (run["picked"]["scene_unsaved"], run["picked"]["undo_steps"]) == ("0", "0")
-            and (run["changed"]["scene_unsaved"], run["changed"]["undo_steps"]) == ("0", run["saved"]["undo_steps"])
-        ),
-        (run["picked"]["scene_unsaved"], run["changed"]["scene_unsaved"]),
-    )
-    check(
-        "a world says in which light it was saved",
-        'light="Desk lamp"' in (folder / "scenes" / "dim" / "scene.xml").read_text(),
-        "",
-    )
-    check(
-        "... so opened it is seen in that",
-        (run["changed"]["light"], run["opened"]["scene"], run["opened"]["light"]) == ("Daylight", "dim", "Desk lamp"),
-        (run["opened"]["scene"], run["opened"]["light"]),
-    )
-    check.equal("... and a new one in the light that is on", run["new"]["light"], "Desk lamp")
+    for saved, world in (("Desk lamp", "dim"), ("Room", "in_room")):
+        run = simulate(folder, port, [
+            "wait 0.3", "click-on View", pick(saved), "state picked",
+            "click-on Home", *ADD_BOX, *save_as(world), "state saved",
+            "click-on View", pick("Daylight"), "wait 0.1", "state changed",
+            *open_world(world), "state opened",
+            *NEW_WORLD, "state new",
+            "quit",
+        ], STUDIO_STYLE)
+        check.ran_clean(run)
+        check(
+            "another light is nothing to save or to undo",
+            (
+                (run["picked"]["scene_unsaved"], run["picked"]["undo_steps"]) == ("0", "0")
+                and (run["changed"]["scene_unsaved"], run["changed"]["undo_steps"]) == ("0", run["saved"]["undo_steps"])
+            ),
+            (run["picked"]["scene_unsaved"], run["changed"]["scene_unsaved"]),
+        )
+        check(
+            "a world says in which light it was saved",
+            f'light="{saved}"' in (folder / "scenes" / world / "scene.xml").read_text(),
+            "",
+        )
+        check(
+            "... so opened it is seen in that",
+            (run["changed"]["light"], run["opened"]["scene"], run["opened"]["light"]) == ("Daylight", world, saved),
+            (run["opened"]["scene"], run["opened"]["light"]),
+        )
+        check.equal("... and a new one in the light that is on", run["new"]["light"], saved)
 
     for name in presets:
         run = simulate(folder, port, ["wait 0.3", "state s", "quit"], STUDIO_STYLE + ["--light", name])

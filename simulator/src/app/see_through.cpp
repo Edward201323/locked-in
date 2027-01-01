@@ -9,7 +9,10 @@
 namespace {
 
 const Color kFits{0.16f, 0.80f, 0.33f, 0.62f};
+const Color kMayFit{0.16f, 0.80f, 0.33f, 0.30f};
 const Color kDoesNotFit{0.95f, 0.22f, 0.17f, 0.62f};
+const double kBallSize = 0.6;
+const float kBallCovers = 0.75f;
 
 const char* const kVertex = R"(#version 410 core
 layout(location = 0) in vec3 aPosition;
@@ -41,19 +44,28 @@ void main() {
 
 }
 
-void SeeThrough::show(const PartToPlace& held, const SceneItems& scene, const std::vector<double>& followerJoints, MeshList& meshes) {
+void SeeThrough::show(std::vector<Part> parts, Looks looks, const SceneItems& scene, const std::vector<double>& followerJoints, MeshList& meshes) {
     static const ScenePhysics kNoPhysics;
-    Part part = held.part;
-    if (part.followsArm) part.joints = followerJoints;
-    part.followsArm = false;
+    for (Part& part : parts) {
+        if (part.followsArm) part.joints = followerJoints;
+        part.followsArm = false;
+    }
     SceneLayout alone;
-    alone.parts = {part};
+    alone.parts = std::move(parts);
     alone.floorZ = scene.shown.floorZ;
     if (shown_.armParts.empty()) shown_.armParts = scene.armParts;
+    shown_.cables = scene.cables;
     followLayout(alone, kNoPhysics, meshes, shown_);
     listDrawItems(shown_, false, {}, items_);
     items_.pop_back();
-    color_ = held.fits() ? kFits : kDoesNotFit;
+    color_ = looks == Looks::Fits ? kFits : looks == Looks::MayFit ? kMayFit : kDoesNotFit;
+}
+
+void SeeThrough::showBall(const DrawItem& marker) {
+    items_ = {marker};
+    items_[0].model = marker.model * scaling({kBallSize, kBallSize, kBallSize});
+    const Vec3 color = marker.material.color;
+    color_ = {static_cast<float>(color.x), static_cast<float>(color.y), static_cast<float>(color.z), kBallCovers};
 }
 
 const SeeThrough::Uploaded& SeeThrough::uploaded(int meshIndex, const MeshList& meshes) {
@@ -98,7 +110,7 @@ void SeeThrough::drawAll(const std::vector<DrawItem>& items, const MeshList& mes
     }
 }
 
-void SeeThrough::draw(int width, int height, const SceneView& from, const std::vector<DrawItem>& scene, const MeshList& meshes) {
+void SeeThrough::draw(const PixelRect& place, const SceneView& from, const std::vector<DrawItem>& scene, const MeshList& meshes) {
     if (items_.empty()) {
         forgetUnused();
         return;
@@ -109,10 +121,27 @@ void SeeThrough::draw(int width, int height, const SceneView& from, const std::v
         std::fprintf(stderr, "%s\n", error.c_str());
         return;
     }
-    const double kNear = 0.01, kFar = 30;
-    const Camera camera = cameraOf(from, width, height, kNear, kFar);
+    if (!from.lens) {
+        drawSharp(place, kWindowFramebuffer, from, scene, meshes);
+    } else {
+        const WidePicture wide = lensPass_.begin(from, place.width, place.height);
+        glBindFramebuffer(GL_FRAMEBUFFER, wide.framebuffer);
+        glClear(GL_COLOR_BUFFER_BIT);
+        drawSharp({0, 0, wide.width, wide.height}, wide.framebuffer, wide.scene, scene, meshes);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        if (!lensPass_.bendInto(place, from, error)) std::fprintf(stderr, "%s\n", error.c_str());
+    }
     resetState();
-    glViewport(0, 0, width, height);
+    forgetUnused();
+}
+
+void SeeThrough::drawSharp(const PixelRect& place, unsigned int framebuffer, const SceneView& from, const std::vector<DrawItem>& scene, const MeshList& meshes) {
+    const double kNear = 0.01, kFar = 30;
+    const Camera camera = cameraOf(from, place.width, place.height, kNear, kFar);
+    resetState();
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    glViewport(place.left, place.bottom, place.width, place.height);
     glClear(GL_DEPTH_BUFFER_BIT);
     glUseProgram(program_);
     setMatrix(program_, "uView", camera.view);
@@ -131,8 +160,7 @@ void SeeThrough::draw(int width, int height, const SceneView& from, const std::v
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glDepthFunc(GL_LEQUAL);
     glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     drawAll(items_, meshes);
     resetState();
-    forgetUnused();
 }

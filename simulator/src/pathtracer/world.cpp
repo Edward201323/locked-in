@@ -375,7 +375,7 @@ const std::vector<float2>& coatReflectanceTable() {
 }
 
 Softbox makeSoftbox(Vec3 centre, Vec3 halfAcross, Vec3 halfUp, Vec3 radiance, double spotShareOfPower,
-                    double spotSigmaOverHalfSize) {
+                    double spotSigmaOverHalfSize, bool isRound) {
     const double spotPartInsideOneAxis = std::erf(1 / (spotSigmaOverHalfSize * std::sqrt(2.0)));
     Softbox softbox;
     softbox.centre = toFloat(centre);
@@ -386,6 +386,7 @@ Softbox makeSoftbox(Vec3 centre, Vec3 halfAcross, Vec3 halfUp, Vec3 radiance, do
     softbox.spotShareOfPower = static_cast<float>(spotShareOfPower);
     softbox.spotSigmaOverHalfSize = static_cast<float>(spotSigmaOverHalfSize);
     softbox.shareOfSpotOnCloth = static_cast<float>(spotPartInsideOneAxis * spotPartInsideOneAxis);
+    softbox.isRound = isRound ? 1.0f : 0.0f;
     return softbox;
 }
 

@@ -39,6 +39,10 @@ class Place:
     def distance_to(self, other) -> float:
         return math.dist((self.x, self.y, self.z), (other.x, other.y, other.z))
 
+    def is_the_same_but_for_rounding(self, other) -> bool:
+        turned = max(abs(a - b) for one, two in zip(self.rows, other.rows) for a, b in zip(one, two))
+        return self.distance_to(other) < 1e-9 and turned < 1e-9
+
 
 def places(state: dict) -> dict:
     return {name: Place(rest) for name, _, rest in (text.partition(":") for text in state["places"].split("|"))}

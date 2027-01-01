@@ -30,6 +30,7 @@ struct Softbox {
     Vec3 radiance;
     Spot spot;
     PointsOnLamp points;
+    bool isRound = false;
 };
 
 struct LightRig {
@@ -39,6 +40,7 @@ struct LightRig {
     double skyAtHorizon, skyAddedOverhead;
     Vec3 wallLight;
     bool lampCanBeMoved = false;
+    bool isPhotoOfRoom = false;
 };
 
 const std::vector<LightRig>& lightRigs();

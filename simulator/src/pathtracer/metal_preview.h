@@ -25,6 +25,8 @@ public:
     int width() const;
     int height() const;
     double tracedSamples() const;
+    View asLastExposed(View view) const;
+    bool exposureStillChanges() const;
     const unsigned char* bgra() const;
 
 private:

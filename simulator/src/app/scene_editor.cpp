@@ -52,6 +52,13 @@ std::string baseNameOf(const std::filesystem::path& path) {
     return name.empty() ? "part" : name;
 }
 
+bool isMoved(const Part& before, const Part& after) {
+    const auto differ = [](Vec3 a, Vec3 b) { return a.x != b.x || a.y != b.y || a.z != b.z; };
+    return before.xMetres != after.xMetres || before.yMetres != after.yMetres || before.upMetres != after.upMetres ||
+           differ(before.turnDegrees, after.turnDegrees) || differ(before.sizeMetres, after.sizeMetres) ||
+           before.opening.share != after.opening.share;
+}
+
 std::string withoutNumber(const std::string& name) {
     const size_t dash = name.find_last_not_of("0123456789");
     const bool endsInNumber = dash != std::string::npos && dash > 0 && dash + 1 < name.size() && name[dash] == '-';
@@ -163,6 +170,7 @@ bool SceneEditor::isLocked(const Part& part) const {
 void SceneEditor::borrow(const SceneLayout& shown) {
     if (!own_) own_ = Own{layout_, selectedId_};
     layout_ = shown;
+    ++worldsShown_;
     selectNothing();
 }
 
@@ -171,6 +179,7 @@ void SceneEditor::giveBack() {
     layout_ = own_->layout;
     selectedId_ = own_->selectedId;
     own_.reset();
+    ++worldsShown_;
 }
 
 int SceneEditor::takeIdsForWorld() {
@@ -183,6 +192,16 @@ bool SceneEditor::refusesToChange() {
     if (refusesAsWorldIsLocked()) return true;
     if (physicsIsInUse()) physics_.reset();
     return false;
+}
+
+void SceneEditor::sayNothingIsMovedByHand() {
+    notice = {"While physics is on, nothing is moved by hand. Press Reset to move things, or Keep to go on from here.", true};
+}
+
+bool SceneEditor::refusesToMove() {
+    if (!physicsMovesThings()) return refusesToChange();
+    if (!refusesAsWorldIsLocked()) sayNothingIsMovedByHand();
+    return true;
 }
 
 bool SceneEditor::refusesAsWorldIsLocked() {
@@ -386,7 +405,7 @@ SceneLayout SceneEditor::layoutAsFarAsItFits(const SceneLayout& before, const Pa
 
 void SceneEditor::changeSelected(const Part& changed, EditId edit, HowFar howFar) {
     const Part* const part = selected();
-    if (!part || *part == changed || refusesToChange()) return;
+    if (!part || *part == changed || (isMoved(*part, changed) ? refusesToMove() : refusesToChange())) return;
     const Vec3 way{changed.xMetres - part->xMetres, changed.yMetres - part->yMetres, changed.upMetres - part->upMetres};
     if (howFar == HowFar::AsFarAsItFits && length(way) > 0) {
         const std::optional<int> stoppedBy = moveSelectedUntilBlocked(way, edit);
@@ -434,7 +453,7 @@ void SceneEditor::dragSelectedTo(double xMetres, double yMetres, EditId edit) {
     const Part* const part = selected();
     if (!part) return;
     const Vec3 way{kPartXMetres.nearestTo(xMetres) - part->xMetres, kPartYMetres.nearestTo(yMetres) - part->yMetres, 0};
-    if (length(way) < kSmallestMoveMetres || refusesToChange()) return;
+    if (length(way) < kSmallestMoveMetres || refusesToMove()) return;
     if (isLocked(*part)) {
         notice = {kLockedWords, true};
         return;
@@ -468,7 +487,7 @@ void SceneEditor::slideSelected(Vec3 from, Vec3 along, double metres, EditId edi
         wayThere.high = std::min(wayThere.high, std::max(toLow, toHigh));
     }
     const double wanted = std::clamp(metres - dot(now - from, along), std::min(wayThere.low, 0.0), std::max(wayThere.high, 0.0));
-    if (std::fabs(wanted) < kSmallestMoveMetres || refusesToChange()) return;
+    if (std::fabs(wanted) < kSmallestMoveMetres || refusesToMove()) return;
     if (isLocked(*part)) {
         notice = {kLockedWords, true};
         return;
@@ -477,7 +496,7 @@ void SceneEditor::slideSelected(Vec3 from, Vec3 along, double metres, EditId edi
 }
 
 void SceneEditor::putSelectedDown() {
-    if (selected() && !refusesToChange()) moveSelectedUntilBlocked({0, 0, -selected()->upMetres}, kWholeEdit);
+    if (selected() && !refusesToMove()) moveSelectedUntilBlocked({0, 0, -selected()->upMetres}, kWholeEdit);
 }
 
 bool SceneEditor::poseArm(int id, const std::vector<double>& modelJoints, EditId edit) {
@@ -485,13 +504,18 @@ bool SceneEditor::poseArm(int id, const std::vector<double>& modelJoints, EditId
     Part& placed = *layout_.find(id);
     const auto begun = armsUnderWay_.count(id) ? stepOfPosing(id) : undoSteps_.end();
     const bool isUnderWay = begun != undoSteps_.end();
-    if (placed.followsArm && !isUnderWay && whereItStands(placed) != followerJoints()) placed.joints = followerJoints();
+    if (placed.followsArm && !isUnderWay && whereItStands(placed) != followerJoints()) {
+        placed.joints = followerJoints();
+        placed.motorGoals.clear();
+        placed.jointsMadeBy = physics_.makerOfPose(placed);
+    }
     SceneLayout after = layout_;
     std::vector<double>& joints = after.find(id)->joints;
     joints = modelJoints;
     if (placed.followsArm && joints == robot_->foldedJoints) joints.clear();
     if (after == layout_) return true;
     after.find(id)->motorGoals.clear();
+    after.find(id)->jointsMadeBy = MadeBy::Sliders;
     const auto ledByNothing = [&](SceneLayout layout) {
         for (Part& part : layout.parts) {
             if (part.followsArm) part.joints = part.id == id ? whereItStands(part) : followerJoints();
@@ -505,7 +529,10 @@ bool SceneEditor::poseArm(int id, const std::vector<double>& modelJoints, EditId
     }
     if (isUnderWay) {
         for (auto later = std::next(begun); later != undoSteps_.end(); ++later) {
-            if (Part* const sameArm = later->layout.find(id)) sameArm->joints = joints;
+            Part* const sameArm = later->layout.find(id);
+            if (!sameArm) continue;
+            sameArm->joints = joints;
+            sameArm->jointsMadeBy = MadeBy::Sliders;
         }
     } else {
         editsEnded();
@@ -543,6 +570,7 @@ void SceneEditor::placeArmAsShown() {
     if (jointsAreNear(shown, whereItStands(arm), kSameRadians)) return;
     arm.joints = shown;
     arm.motorGoals.clear();
+    arm.jointsMadeBy = physics_.makerOfPose(arm);
 }
 
 void SceneEditor::keepAsItIsNow() {
@@ -752,8 +780,12 @@ void SceneEditor::copySelected() {
     }
     Part copy = *original;
     if (copy.followsArm) {
-        copy.followsArm = false;
+        if (followerJoints() != whereItStands(copy)) {
+            copy.motorGoals.clear();
+            copy.jointsMadeBy = physics_.makerOfPose(copy);
+        }
         copy.joints = followerJoints();
+        copy.followsArm = false;
     }
     const std::string base = original->robot && original->name == startOf(PartShape::Robot).name
                                  ? original->name
@@ -977,6 +1009,7 @@ void SceneEditor::openFrom(const std::filesystem::path& folder, const WhichWorld
             copyOf_ = then.copyOf;
             savedLayouts_[then.name] = scene.layout;
             openedView_ = scene.view;
+            ++worldsShown_;
             selectNothing();
             notice = {news + hint, false};
         };

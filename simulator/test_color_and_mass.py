@@ -13,19 +13,21 @@ from simulator_run import (
 )
 from test_openables import DOOR, DRAWER, LID, SCROLL_MENU_TO_TOP, WIDE_TABLE_XML, opening_xml
 from test_play import L_BOXES, L_SIZE, write_stl
-from test_play_loose import FOLDED_JOINTS, menu_notes, robot_xml
+from test_play_loose import menu_notes, robot_xml
 from test_touches import SHOW_TOUCHES, touches_of
 
+BLACK_PLASTIC_REFLECTS, WHITE_PLASTIC_REFLECTS = 0.05, 0.70
 RED, BLUE = [0.01, 0.75, 0.85], [0.58, 0.65, 0.80]
 ONE, OTHER = "SO-101", "SO-101-2"
 MASS_FIELD = "Mass in grams"
 BARE_TABLE = WIDE_TABLE_XML.replace('painted="true"', 'painted="false"')
+SECOND_ARM_JOINTS = "0.02762 -1.776303 1.556909 1.408927 1.769299 0 0.103199"
 TWO_ARMS = (
     robot_xml(anchored=True),
-    robot_xml(OTHER, 0.50, 0.0, turn=(0, 0, 180.0), joints=FOLDED_JOINTS, anchored=True),
+    robot_xml(OTHER, 0.50, 0.0, turn=(0, 0, 180.0), joints=SECOND_ARM_JOINTS, anchored=True),
     BARE_TABLE,
 )
-REACH_POSE = "pose 0 0 0 70 0 0.35"
+REACH_POSE = "pose 0 3.5 0 73.2 0 0.35"
 LOOK_KEYS = {"home": ["key 1", WAIT_FOR_CAMERA], "wrist": ["key 5", "wait 0.6"]}
 
 
@@ -37,20 +39,54 @@ def colors_by_part(state: dict) -> dict:
     }
 
 
-def count_red_blue_dark(state: dict, picture: pathlib.Path) -> dict:
+def pixels_of_view(state: dict, picture: pathlib.Path) -> dict:
     wide, _, rows = png_pixels(picture)
     window, view = numbers(state, "window"), int(number(state, "view_width"))
     each = wide / window[0]
-    seen = [
-        rows[int(y * each)][3 * int(x * each):3 * int(x * each) + 3]
+    return {
+        (x, y): rows[int(y * each)][3 * int(x * each):3 * int(x * each) + 3]
         for y in range(60, int(window[1]) - 60)
         for x in range(view)
         if x > 110 or y < window[1] - 120
-    ]
+    }
+
+
+def is_red(pixel: bytes) -> bool:
+    r, g, b = pixel
+    return r > 60 and r > 2.2 * max(g, b)
+
+
+def is_blue(pixel: bytes) -> bool:
+    r, g, b = pixel
+    return b > 60 and b > 1.6 * r and b > 1.15 * g
+
+
+def is_dark(pixel: bytes) -> bool: return max(pixel) < 50
+
+
+def count_red_blue_dark(seen: dict) -> dict:
     return {
-        "red": sum(r > 60 and r > 2.2 * max(g, b) for r, g, b in seen),
-        "blue": sum(b > 60 and b > 1.6 * r and b > 1.15 * g for r, g, b in seen),
-        "dark": sum(max(p) < 50 for p in seen),
+        name: sum(map(is_so, seen.values())) for name, is_so in (("red", is_red), ("blue", is_blue), ("dark", is_dark))
+    }
+
+
+def light_of(pixel: bytes) -> float: return (max(pixel) / 255) ** 2.2
+
+
+def without_edges(places: set) -> set:
+    around = [(across, down) for across in (-1, 0, 1) for down in (-1, 0, 1)]
+    return {(x, y) for x, y in places if all((x + across, y + down) in places for across, down in around)}
+
+
+def motors_as_dark_as_black_plastic(seen: dict, studio_plain: dict, studio_painted: dict) -> dict:
+    motors = without_edges({at for at in seen if is_dark(studio_plain[at]) and is_dark(studio_painted[at])})
+    plastic = sorted(light_of(seen[at]) for at, pixel in studio_painted.items() if is_red(pixel) or is_blue(pixel))
+    of_black = plastic[len(plastic) // 2] * BLACK_PLASTIC_REFLECTS / WHITE_PLASTIC_REFLECTS
+    share_below = lambda light: sum(light_of(seen[at]) < light for at in motors) / len(motors)
+    return {
+        "pixels": len(motors),
+        "as dark": share_below(of_black),
+        "at most twice as light": share_below(2 * of_black),
     }
 
 
@@ -135,6 +171,7 @@ def arms_keep_their_colors(check, root, port):
     check_tidy(check, "Properties of an arm", run["both"])
 
     size = ["--size", 900, 560]
+    pixels = {}
     for style in ("studio", "traced"):
         finished = ["wait 0.3", "wait-for traced done 60"] if style == "traced" else ["wait 0.4"]
         steps = lambda world: [
@@ -149,18 +186,29 @@ def arms_keep_their_colors(check, root, port):
         seen = simulate(folder, port, [*steps("two"), *steps("colored"), "quit"], ["--style", style, *size])
         check.ran_clean(seen)
         for look in LOOK_KEYS:
-            plain, painted = (
-                count_red_blue_dark(seen[f"{world}-{look}"], folder / f"{style}-{world}-{look}.png")
-                for world in ("two", "colored")
-            )
+            for world in ("two", "colored"):
+                picture = folder / f"{style}-{world}-{look}.png"
+                pixels[style, world, look] = pixels_of_view(seen[f"{world}-{look}"], picture)
+            plain, painted = (count_red_blue_dark(pixels[style, world, look]) for world in ("two", "colored"))
             what = f"{style}, {look}"
             check(f"{what}: without a color neither red nor blue is seen", max(plain["red"], plain["blue"]) < 60, plain)
             check(f"{what}: both arms are seen in their colors", min(painted["red"], painted["blue"]) > 500, painted)
-            check(
-                f"{what}: the motors stay dark",
-                plain["dark"] > 950 and 0.75 < painted["dark"] / plain["dark"] < 1.6,
-                (plain, painted),
-            )
+            if style == "studio":
+                check(
+                    f"{what}: the motors stay dark",
+                    plain["dark"] > 950 and 0.75 < painted["dark"] / plain["dark"] < 1.6,
+                    (plain, painted),
+                )
+                continue
+            for world, arms in (("two", "plain"), ("colored", "painted")):
+                motors = motors_as_dark_as_black_plastic(
+                    pixels[style, world, look], pixels["studio", "two", look], pixels["studio", "colored", look]
+                )
+                check(
+                    f"{what}: the motors of {arms} arms are as dark as black plastic beside the lit plastic",
+                    motors["pixels"] > 500 and motors["as dark"] > 0.95 and motors["at most twice as light"] > 0.99,
+                    motors,
+                )
 
 
 def supporting_newtons(state: dict, name: str) -> float:

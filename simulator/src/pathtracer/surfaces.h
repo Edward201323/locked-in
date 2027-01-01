@@ -101,23 +101,67 @@ inline void applyLinoleumOnPlywood(METAL_CONSTANT const Room& room, METAL_THREAD
 
 inline float3 diagonalAcrossFlatTop(float3 up) { return normalize(vec3(up.y + up.z, up.z + up.x, up.x + up.y)); }
 
-inline void applyPrintLines(METAL_THREAD const Found& found, METAL_DEVICE const Placement& placement,
-                            METAL_THREAD Surface& surface) {
+inline float pixelAcrossLines(float3 tilt, float3 normal, float3 toEye, float pixelMetres) {
+    const float kFlattestCosine = 0.05f;
+    const float towardEye = dot(tilt, toEye) / max(abs(dot(normal, toEye)), kFlattestCosine);
+    return pixelMetres * sqrt(dot(tilt, tilt) + towardEye * towardEye);
+}
+
+inline float varianceOfHiddenLines(float lean, float visibleShare) {
+    return 0.5f * lean * lean * (1.0f - visibleShare * visibleShare);
+}
+
+inline float roughnessWithHiddenLines(float roughness, float hiddenVariance) {
+    return min(sqrt(sqrt(square(square(roughness)) + hiddenVariance)), 1.0f);
+}
+
+inline float lightThroughCoatWithHiddenLines(float hiddenVariance, float cosineToEye) {
+    return 1.0f + hiddenVariance * (0.06f - 0.84f * square(min(1.0f - cosineToEye, 0.7f)));
+}
+
+inline float shineLostInHiddenLines(float hiddenVariance, float cosineToEye, float tiltTowardEye) {
+    const float grazing = 1.0f - cosineToEye;
+    return hiddenVariance * (0.06f + 2.1f * grazing * square(grazing) + 2.15f * square(grazing * tiltTowardEye));
+}
+
+inline float matteLightWithoutLossIntoSurface(float squaredLean) { return 2.0f / (1.0f + 1.0f / sqrt(1.0f + squaredLean)); }
+
+inline float visibleNoise(float x, float visibleShare) { return visibleShare > 0.0f ? smoothNoise(x) * visibleShare : 0.0f; }
+
+inline void applyPrintLines(METAL_THREAD const Found& found, METAL_DEVICE const Placement& placement, float3 toEye,
+                            float pixelMetres, METAL_THREAD Surface& surface) {
     const float kLayerHeightMetres = 0.0002f;
     const float kNozzleStrokeWidthMetres = 0.00042f;
+    const bool isOfArm = placement.look.kind == kPrinted;
+    const float deepestLean = isOfArm ? leanOfArmsPrintLines() : leanOfThingsPrintLines();
+    const float flatTopCosine = isOfArm ? 0.95f : 0.9995f;
+    const float leastRoughness = isOfArm ? 0.3f : 0.41f;
     const float3 up = placement.look.patternAlong;
-    const bool onFlatTop = abs(dot(found.localFacetNormal, up)) > 0.95f;
+    const float3 stretch = stretchOf(placement.toWorld);
+    const bool onFlatTop = abs(dot(found.localFacetNormal, up)) > flatTopCosine;
     const float3 acrossLines = onFlatTop ? diagonalAcrossFlatTop(up) : up;
-    const float lines =
-        dot(found.localPosition, acrossLines) / (onFlatTop ? kNozzleStrokeWidthMetres : kLayerHeightMetres);
-    const float unevenness =
-        smoothNoise(lines) + smoothNoise(lines / 5.0f + 7.0f) + smoothNoise(lines / 23.0f + 14.0f);
-    float3 tilt = transformDirection(placement.toWorld, acrossLines);
+    const float lineMetres = onFlatTop ? kNozzleStrokeWidthMetres : kLayerHeightMetres;
+    const float lines = dot(found.localPosition * stretch, acrossLines) / lineMetres;
+    float3 tilt = transformDirection(placement.toWorld, acrossLines / stretch);
     tilt -= surface.normal * dot(tilt, surface.normal);
-    surface.normal =
-        normalize(surface.normal + tilt * (0.16f * sin(2.0f * kPi * fract(lines)) + 0.03f * unevenness));
-    surface.matte *= 1.0f + 0.008f * unevenness;
-    surface.roughness = clamp(surface.roughness + (onFlatTop ? -0.08f : 0.06f * unevenness), 0.3f, 0.7f);
+    const float cosineToEye = saturate(dot(surface.normal, toEye));
+    const float pixel = pixelAcrossLines(tilt, surface.normal, toEye, pixelMetres);
+    const float visibleLines = visibleShareOfDetail(pixel, lineMetres);
+    const float unevenness = visibleNoise(lines, visibleLines) +
+                             visibleNoise(lines / 5.0f + 7.0f, visibleShareOfDetail(pixel, 5.0f * lineMetres)) +
+                             visibleNoise(lines / 23.0f + 14.0f, visibleShareOfDetail(pixel, 23.0f * lineMetres));
+    const float lean = deepestLean * visibleLines * sin(2.0f * kPi * fract(lines)) + 0.03f * unevenness;
+    surface.normal = normalize(surface.normal + tilt * lean);
+    const float hiddenVariance = varianceOfHiddenLines(deepestLean * length(tilt), visibleLines);
+    surface.matte *= (1.0f + 0.008f * unevenness) *
+                     (isOfArm ? lightThroughCoatWithHiddenLines(hiddenVariance, cosineToEye)
+                              : matteLightWithoutLossIntoSurface(lean * lean * dot(tilt, tilt) +
+                                                                1.5f * hiddenVariance * square(cosineToEye)));
+    surface.roughness = clamp(surface.roughness + (onFlatTop ? -0.08f : 0.06f * unevenness), leastRoughness, 0.7f);
+    surface.roughness = roughnessWithHiddenLines(surface.roughness, hiddenVariance);
+    if (!isOfArm && hiddenVariance > 0.0f) {
+        surface.mirror += vec3(shineLostInHiddenLines(hiddenVariance, cosineToEye, dot(normalize(tilt), toEye)));
+    }
 }
 
 inline float3 placeInPattern(METAL_THREAD const Found& found, METAL_DEVICE const Placement& placement) {
@@ -277,7 +321,8 @@ inline void applyGrid(METAL_THREAD const Found& found, METAL_DEVICE const Placem
 }
 
 inline Surface surfaceOf(METAL_THREAD const Found& found, METAL_DEVICE const Placement& placement,
-                         METAL_CONSTANT const Room& room, float3 toEye, bool isSeenSharply, float patternBlurMetres = 0.0f) {
+                         METAL_CONSTANT const Room& room, float3 toEye, bool isSeenSharply, float patternBlurMetres = 0.0f,
+                         float pixelOnPrintMetres = 0.0f) {
     METAL_DEVICE const Look& look = placement.look;
     const bool seenFromBehind = dot(found.facetNormal, toEye) < 0.0f;
     Surface surface;
@@ -290,8 +335,9 @@ inline Surface surfaceOf(METAL_THREAD const Found& found, METAL_DEVICE const Pla
     surface.matte = look.color * (1.0f - look.metallic);
     surface.mirror = mix(vec3(0.04f), look.color, look.metallic);
     surface.roughness = clamp(look.roughness, 0.03f, 1.0f);
-    if (look.kind == kPrinted && isSeenSharply) {
-        applyPrintLines(found, placement, surface);
+    if ((look.kind == kPrinted || look.kind == kPrintedThing) && isSeenSharply) {
+        surface.hasPrintLines = 1.0f;
+        applyPrintLines(found, placement, toEye, pixelOnPrintMetres, surface);
     } else if (look.kind == kServo) {
         applyFeetechSt3215Servo(found, seenFromBehind, placement, surface);
     } else if (look.kind == kLinoleumOnPlywood) {
@@ -302,6 +348,8 @@ inline Surface surfaceOf(METAL_THREAD const Found& found, METAL_DEVICE const Pla
         applyScratches(found, placement, surface);
     } else if (look.kind == kOakBoard && isSeenSharply) {
         surface.matte = oakColor(look.color, placeInPattern(found, placement), patternBlurMetres);
+    } else if (look.kind == kCable) {
+        surface.matte = cableColor(found.localPosition.x);
     }
     if (look.gridOn != kNoGrid && isSeenSharply) applyGrid(found, placement, surface);
 

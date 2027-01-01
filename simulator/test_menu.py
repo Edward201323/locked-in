@@ -17,14 +17,16 @@ from menu_tests_real_arm import (
     play_on_the_arm_to_the_end, pose_on_screen, real_arm_is_off_at_first,
 )
 from menu_tests_recordings import (
-    build_and_recordings, long_list, playback_on_screen, record_by_hand, record_with_sliders, rename_and_delete,
+    build_and_recordings, call_off_before_the_recorder_has_loaded, long_list, playback_on_screen, record_by_hand,
+    record_with_sliders, rename_and_delete,
 )
 from menu_tests_tables_and_arms import (
     arm_on_screen_may_go, build_arm_in_use, build_robots, build_saved_without_arm, build_stop_keys, build_table,
     build_tables, build_tables_stop_arm, build_while_moving, build_without_arm, pages_without_arm, view_without_arm,
 )
 from menu_tests_view import (
-    camera_faster_with_shift, gliding, idle_views_pictures, light, rendering, styles, table_grid, video, wrist_view,
+    ball_from_the_wrist, camera_faster_with_shift, gliding, grid_on_plastic, idle_views_pictures, light, rendering, styles,
+    table_grid, video, wrist_view,
 )
 from menu_tests_worlds import build_files, build_leaving, build_limits, build_quit, build_scenes, world
 from simulator_run import chosen_scenarios, only_alone_or_only_shared, run_in_turns
@@ -78,10 +80,12 @@ SCENARIOS = [
     idle_views_pictures,
     gliding,
     wrist_view,
+    ball_from_the_wrist,
     real_arm_is_off_at_first,
     playback_on_screen,
     rename_and_delete,
     long_list,
+    call_off_before_the_recorder_has_loaded,
     record_by_hand,
     record_with_sliders,
     pose_on_screen,
@@ -94,6 +98,7 @@ SCENARIOS = [
     rendering,
     styles,
     table_grid,
+    grid_on_plastic,
     light,
     video,
     tools,

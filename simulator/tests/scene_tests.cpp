@@ -37,7 +37,7 @@ Part partOf(const std::shared_ptr<const ReadyMesh>& stl) {
 struct Loaded {
     Loaded() {
         std::string error;
-        CHECK_MSG(loadArm(TEST_URDF, TEST_JOINT_MAP, arm, error), error);
+        CHECK_MSG(loadArm(TEST_URDF, TEST_JOINT_MAP, TEST_CALIBRATION, arm, error), error);
         meshes = loadMeshesOf(arm.robot);
         robot = makeRobotModel(arm.robot, meshes, modelJointsFor(arm, kFoldedPose));
     }
@@ -870,7 +870,7 @@ void testSceneFromBeforeLooks(const std::string& path, SavedScene& opened) {
     ofAll.layout.parts.push_back(robot);
     CHECK_MSG(saveScene(path, ofAll, error), error);
     const std::string text = readFile(path + "/scene.xml");
-    const std::string withoutLooks = std::regex_replace(text, std::regex(" look=\"[^\"]*\""), "");
+    const std::string withoutLooks = std::regex_replace(text, std::regex(" (look|print_lines)=\"[^\"]*\""), "");
     CHECK(withoutLooks != text);
     writeFile(path + "/scene.xml", withoutLooks);
     CHECK_MSG(open(path, opened, error), error);
@@ -879,7 +879,49 @@ void testSceneFromBeforeLooks(const std::string& path, SavedScene& opened) {
     for (size_t i = 0; i < std::size(kPartMaterials); ++i) {
         CHECK_MSG(materialOf(opened.layout.parts[i]) == &kPartMaterials[i], kPartMaterials[i].name);
     }
-    CHECK(opened.layout.parts[std::size(kPartMaterials)].look == kPlastic.look);
+    CHECK(opened.layout.parts[std::size(kPartMaterials)].look == kTableTop.look);
+    for (const Part& part : opened.layout.parts) {
+        if (part.shape == PartShape::Table) CHECK(looksOf(part)[0].material.pattern != Pattern::PrintLines);
+    }
+}
+
+void testTablesFromBeforePrintLines(const std::string& path, SavedScene& opened) {
+    test("scene file: a table that was saved as plastic before plastic had print lines keeps its surface, a box gets lines");
+    std::string error;
+    SavedScene fresh;
+    Part table = tableOf({0.6, 0.4, 0.03}, 0, 0, 0), box = partOf(PartShape::Box, {0.04, 0.04, 0.04});
+    makeOf(table, kTableTop);
+    table.isPainted = false;
+    Part ownDensity = table, printed = table;
+    ownDensity.densityKgPerM3 = 650;
+    makeOf(printed, kPlastic);
+    makeOf(box, kPlastic);
+    fresh.layout.parts = {table, ownDensity, printed, box};
+    CHECK_MSG(saveScene(path, fresh, error) && open(path, opened, error), error);
+    CHECK(wouldBeSavedAlike(fresh.layout, opened.layout));
+    CHECK(opened.layout.parts.at(2).look == kPlastic.look);
+
+    std::string old = std::regex_replace(readFile(path + "/scene.xml"), std::regex(" print_lines=\"[^\"]*\""), "");
+    old = std::regex_replace(old, std::regex("look=\"Table top\""), "look=\"Plastic\"");
+    for (const char* when : {"opened", "saved and opened again"}) {
+        if (std::string(when) == "opened") writeFile(path + "/scene.xml", old);
+        else CHECK_MSG(saveScene(path, opened, error), error);
+        CHECK_MSG(open(path, opened, error), error);
+        const std::vector<Part>& parts = opened.layout.parts;
+        for (int i = 0; i < 3; ++i) CHECK_MSG(hasTableTopsOwnLook(parts.at(i)), std::string(when) + ": table " + std::to_string(i));
+        CHECK_MSG(std::string(materialOf(parts.at(0))->name) == "Table top", when);
+        CHECK_MSG(materialOf(parts.at(2)) == &kPartMaterials[0] && physicsOf(parts.at(2)).rollingResistance == 0.01, when);
+        CHECK_MSG(physicsOf(parts.at(0)).rollingResistance == 0 && physicsOf(parts.at(1)).rollingResistance == 0, when);
+        CHECK_MSG(looksOf(parts.at(3))[0].material.pattern == Pattern::PrintLines, when);
+    }
+
+    CHECK_MSG(saveScene(path, fresh, error), error);
+    const std::string now = readFile(path + "/scene.xml");
+    writeFile(path + "/scene.xml", std::regex_replace(now, std::regex("print_lines=\"true\""), "print_lines=\"false\""));
+    CHECK_MSG(open(path, opened, error), error);
+    CHECK(hasTableTopsOwnLook(opened.layout.parts.at(2)));
+    writeFile(path + "/scene.xml", std::regex_replace(now, std::regex("print_lines=\"true\""), "print_lines=\"maybe\""));
+    CHECK(!open(path, opened, error) && error.find("print_lines") != std::string::npos);
 }
 
 void testOlderSceneFiles(const std::string& folder) {
@@ -891,6 +933,7 @@ void testOlderSceneFiles(const std::string& folder) {
     testRobotsThatDoNotSayTheyAreAnchored(folder, path, alwaysOverwritten);
     testSceneFromBeforeMaterials(folder, path, alwaysOverwritten);
     testSceneFromBeforeLooks(path, alwaysOverwritten);
+    testTablesFromBeforePrintLines(path, alwaysOverwritten);
 }
 
 void testColorsOfRobots(const std::string& folder) {
@@ -964,22 +1007,31 @@ void testWeightOfFileParts(const std::string& folder) {
 }
 
 void testLookOfPlastic() {
-    test("scene: plastic looks as parts did before materials had a look, and no other material looks like it");
-    CHECK(kPlastic.look == (MaterialLook{0.45, 0, Pattern::None, 0}) && kTableTop.look == kPlastic.look);
-    CHECK(Part{}.look == kPlastic.look);
+    test("scene: plastic is printed, so it has print lines, and no two materials look the same");
     for (const PartMaterial& one : kPartMaterials) {
+        const bool isPlastic = std::string(one.name) == "Plastic";
+        CHECK_MSG((one.look.pattern == Pattern::PrintLines) == isPlastic, one.name);
         for (const PartMaterial& other : kPartMaterials) {
-            const auto isPlasticOrTableTop = [](const PartMaterial& material) {
-                return std::string(material.name) == "Plastic" || std::string(material.name) == "Table top";
-            };
-            const bool looksTheSame = &one == &other || (isPlasticOrTableTop(one) && isPlasticOrTableTop(other));
-            CHECK_MSG((one.look == other.look) == looksTheSame, std::string(one.name) + " and " + other.name);
+            CHECK_MSG((one.look == other.look) == (&one == &other), std::string(one.name) + " and " + other.name);
         }
     }
+    CHECK(Part{}.look == kPlastic.look);
 }
 
-std::vector<Part> testPlasticPartsLookAsBefore(const std::string& folder) {
-    test("scene: a part of plastic is drawn as parts were before materials had a look, whatever its shape and color");
+void testLinesComeFromTheMaterial() {
+    test("scene: print lines come from the material and not from how rough it is, and run across a part's own up");
+    Part box = partOf(PartShape::Box, {0.3, 0.05, 0.06});
+    CHECK(looksOf(box)[0].material.pattern == Pattern::PrintLines);
+    CHECK(length(looksOf(box)[0].material.patternAlong - Vec3{0, 0, 1}) == 0);
+    box.look.roughness = 0.7;
+    CHECK(looksOf(box)[0].material.pattern == Pattern::PrintLines);
+    makeOf(box, kRubber);
+    box.look.roughness = kPlastic.look.roughness;
+    CHECK(looksOf(box)[0].material.pattern == Pattern::None);
+}
+
+std::vector<Part> testPlasticPartsHaveLines(const std::string& folder) {
+    test("scene: a part of plastic has its own color and print lines, whatever its shape");
     std::vector<Part> plastic = {partOf(PartShape::Box, {0.04, 0.05, 0.06}),
                                  partOf(PartShape::Ball, {0.04, 0.05, 0.06}),
                                  partOf(PartShape::Cylinder, {0.04, 0.05, 0.06}), partOf(makeReady(wedge(folder))),
@@ -991,7 +1043,7 @@ std::vector<Part> testPlasticPartsLookAsBefore(const std::string& folder) {
         CHECK(looks.size() == 1);
         const Material& drawn = looks[0].material;
         CHECK(length(drawn.color - screenRgbOf(plastic[i].color) * 0.93) == 0);
-        CHECK(drawn.roughness == 0.45 && drawn.metallic == 0 && drawn.pattern == Pattern::None);
+        CHECK(drawn.roughness == 0.45 && drawn.metallic == 0 && drawn.pattern == Pattern::PrintLines);
     }
     return plastic;
 }
@@ -1059,7 +1111,8 @@ void testMaterials(const std::string& folder) {
     testWeightOfShapes();
     testWeightOfFileParts(folder);
     testLookOfPlastic();
-    const std::vector<Part> plastic = testPlasticPartsLookAsBefore(folder);
+    testLinesComeFromTheMaterial();
+    const std::vector<Part> plastic = testPlasticPartsHaveLines(folder);
     testLooksOfMaterials(plastic);
     testWhichMaterialPartHas();
     testMaterialIsChangeToSave();

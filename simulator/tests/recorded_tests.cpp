@@ -1,10 +1,14 @@
 #include "recorded_tests.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <filesystem>
 #include <limits>
+#include <random>
+#include <sstream>
 
+#include "app/recorded_samples.h"
 #include "app/recorded_world.h"
 #include "app/scene_physics.h"
 #include "part_file.h"
@@ -254,6 +258,32 @@ size_t howManySame(const std::vector<Moment>& a, const std::vector<Moment>& b) {
     return same;
 }
 
+int targetsHeldAsLongAsTold(const RecordedWorld& world, size_t part) {
+    int targets = 0, wrong = 0;
+    const long firstWhole = 10, last = world.steps - 20;
+    long step = firstWhole;
+    const auto isSameTarget = [&](long a, long b) { return world.leadAt(part, a)->joints == world.leadAt(part, b)->joints; };
+    while (isSameTarget(step, step - 1)) ++step;
+    while (step < last) {
+        const long next = step + world.leadAt(part, step)->stepsUntilNext.value_or(1);
+        wrong += !isSameTarget(step, next - 1) || isSameTarget(step, next);
+        ++targets;
+        for (++step; step < last && isSameTarget(step, step - 1);) ++step;
+    }
+    CHECK_MSG(wrong == 0, std::to_string(wrong) + " of " + std::to_string(targets));
+    return targets;
+}
+
+std::string asMadeBefore(const std::string& file, const std::string& older) {
+    std::istringstream lines(readFile(file));
+    std::string kept;
+    for (std::string line; std::getline(lines, line);) {
+        if (line.rfind("#w steps_until_next ", 0) != 0) kept += line + "\n";
+    }
+    writeFile(older, kept);
+    return older;
+}
+
 void testFromPlay(const std::string& folder) {
     const double kSeconds = 6;
     const Recorded recorded = recordRun(busyWorld(folder), folder + "/busy.txt", 0, kSeconds);
@@ -271,6 +301,28 @@ void testFromPlay(const std::string& folder) {
     const std::vector<Moment> again = runAgain(world, recorded.moments.size() - 3);
     CHECK_MSG(howManySame(again, recorded.moments) == again.size(),
               std::to_string(howManySame(again, recorded.moments)) + " of " + std::to_string(again.size()));
+
+    test("recorded: an arm knows with each target how many steps go by until the next one, however unevenly pictures come");
+    CHECK(targetsHeldAsLongAsTold(*world, world->indexOf(kFollower)) > 300);
+    const int kSecondOnceOpened = 3;
+    CHECK(targetsHeldAsLongAsTold(*world, world->indexOf(kSecondOnceOpened)) > 300);
+
+    test("recorded: one from before arms went straight runs again as it was made, on the spring that trails behind");
+    const auto older = opened(asMadeBefore(recorded.file, folder + "/older.txt"));
+    if (!older) return;
+    const size_t follower = world->indexOf(kFollower);
+    CHECK(world->leadAt(follower, 300)->stepsUntilNext && !older->leadAt(follower, 300)->stepsUntilNext);
+    const std::vector<Moment> trailing = runAgain(older, again.size()), once = runAgain(older, again.size());
+    CHECK_MSG(howManySame(trailing, once) == once.size(), std::to_string(howManySame(trailing, once)));
+    const int pan = start().arm.jointMaps[0].modelJoint;
+    double farthestBehind = 0;
+    for (size_t i = 0; i < again.size(); ++i) {
+        const double behind = std::fabs(again[i].joints.at(kFollower)[pan] - trailing[i].joints.at(kFollower)[pan]);
+        farthestBehind = std::max(farthestBehind, behind / kRadiansPerDegree);
+    }
+    const double kSpringSeconds = 2.0 / 60, kFastestDegreesPerSecond = 0.7 * 1.7 / kRadiansPerDegree;
+    const double trails = farthestBehind / (kSpringSeconds * kFastestDegreesPerSecond);
+    CHECK_MSG(trails > 0.4 && trails < 1.2, number(trails) + " of how far the spring trails");
 
     test("recorded: a recording that was cut off in the middle replays up to there");
     const std::string whole = readFile(recorded.file);
@@ -351,6 +403,7 @@ void testWithoutPhysics(const std::string& folder) {
     const auto world = opened(file);
     if (!world) return;
     CHECK(!world->beganWithPlay && std::fabs(world->seconds() - 3) < 0.02);
+    CHECK(world->leadAt(world->indexOf(kFollower), 300)->stepsUntilNext.value_or(0) == 4);
     ScenePhysics replay;
     replay.replay(world);
     replay.pause();
@@ -360,6 +413,70 @@ void testWithoutPhysics(const std::string& folder) {
     if (replay.armJoints()) CHECK(std::fabs((*replay.armJoints())[pan] - swinging(2, 0.7)[pan]) < 0.03);
     const std::vector<Moment> again = runAgain(world, 100);
     CHECK(between(again.front(), again.back()).metres > 0.02);
+
+    test("recorded: the wrist camera's clocks show the moment of the replay, however it got there, and only a jump makes it a new start");
+    const auto clocksAreRight = [](const ScenePhysics& physics) {
+        return std::fabs(physics.worldSeconds() - physics.seconds()) < 1e-9 && std::fabs(physics.secondsNotPaused() - physics.seconds()) < 1e-9;
+    };
+    ScenePhysics shown;
+    shown.letTimePass(0.07);
+    for (const double timeSpeed : {1.0, 0.25, 2.0}) {
+        shown.timeSpeed = timeSpeed;
+        const unsigned before = shown.timesJumped();
+        shown.replay(world);
+        const unsigned began = shown.timesJumped();
+        CHECK(began != before && clocksAreRight(shown));
+        for (const double passed : {1.0 / 60, 0.0301, 0.0137, 5.0, 1.0 / 120}) {
+            shown.letTimePass(passed);
+            CHECK(clocksAreRight(shown));
+        }
+        shown.pause();
+        const double at = shown.seconds();
+        for (int picture = 0; picture < 20; ++picture) shown.letTimePass(1.0 / 60);
+        CHECK(shown.seconds() == at && clocksAreRight(shown));
+        for (int picture = 1; picture <= 60; ++picture) {
+            shown.goTo(at + picture / 60.0);
+            CHECK(clocksAreRight(shown));
+        }
+        CHECK_MSG(shown.timesJumped() == began, std::to_string(shown.timesJumped() - began));
+        shown.goTo(2.5);
+        CHECK(shown.timesJumped() == began + 1 && clocksAreRight(shown));
+        shown.goTo(0.5);
+        CHECK(shown.timesJumped() == began + 2 && shown.seconds() == 0.5 && clocksAreRight(shown));
+        shown.goTo(1e6);
+        const unsigned atEnd = shown.timesJumped();
+        shown.play({});
+        CHECK(shown.timesJumped() == atEnd + 1 && shown.seconds() == 0 && clocksAreRight(shown));
+    }
+}
+
+Arm withZeros(double liftDegrees, double flexDegrees) {
+    Arm arm = start().arm;
+    arm.jointMaps[1].offsetRadians = liftDegrees * kRadiansPerDegree;
+    arm.jointMaps[3].offsetRadians = flexDegrees * kRadiansPerDegree;
+    return arm;
+}
+
+std::string contentOf(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+std::vector<std::pair<std::string, std::string>> recordingsIn(const char* fileOfCases) {
+    std::string text = contentOf(fs::path(TEST_DEMO).parent_path().parent_path() / fileOfCases);
+    text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+    const std::string kBetween = "===\n";
+    std::vector<std::pair<std::string, std::string>> cases;
+    for (size_t from = 0; from < text.size();) {
+        const size_t end = std::min(text.find(kBetween, from), text.size());
+        const std::string whole = text.substr(from, end - from), name = whole.substr(0, whole.find('\n'));
+        std::string recording = whole.substr(name.size() + 1);
+        from = end + kBetween.size();
+        cases.push_back({name, recording});
+        for (size_t at = 0; (at = recording.find('\n', at)) != std::string::npos; at += 2) recording.insert(at, "\r");
+        cases.push_back({name + ", with returns", recording});
+    }
+    return cases;
 }
 
 void testWhatMayMoveTheRealArm(const std::string& folder) {
@@ -369,7 +486,7 @@ void testWhatMayMoveTheRealArm(const std::string& folder) {
     const std::string tied = "#w tied 0 0\n";
     const auto may = [&](const std::string& text) {
         writeFile(folder + "/marked.txt", text);
-        return RecordedWorld::mayMoveRealArm(folder + "/marked.txt");
+        return RecordedWorld::mayMoveRealArm(folder + "/marked.txt", start().arm);
     };
     CHECK(may(samples));
     CHECK(may(samples + tied + "#w made_by 0 0 hand\n"));
@@ -404,9 +521,9 @@ void testMovesForTheRealArm(const std::string& folder) {
         }
         physics.finishRecording();
         CHECK(physics.recordingTrouble().empty());
-        CHECK(!RecordedWorld::mayMoveRealArm(file));
+        CHECK(!RecordedWorld::mayMoveRealArm(file, from.arm));
         CHECK(addSamplesOfTiedArm(file, from.arm, error) && error.empty());
-        return RecordedWorld::mayMoveRealArm(file);
+        return RecordedWorld::mayMoveRealArm(file, from.arm);
     };
     CHECK(record(MadeBy::Nothing, MadeBy::Sliders));
     const auto moves = RecordedMoves::from(file, from.arm);
@@ -422,6 +539,479 @@ void testMovesForTheRealArm(const std::string& folder) {
     CHECK(!record(MadeBy::Sliders, MadeBy::Recording));
     CHECK(!record(MadeBy::Sliders, MadeBy::Nothing));
     CHECK(!record(MadeBy::Nothing, MadeBy::Nothing));
+}
+
+void testRecordingsFromBefore(const std::string& folder) {
+    test("recorded: a recording from before the worlds noted who made a pose may go to the real arm only if its arm can't have stood where Grab left it");
+    const SceneWithArm& from = start();
+    const std::string file = folder + "/before.txt";
+    const auto mayMove = [&](bool isPosed, bool isPlayingBefore, MadeBy maker, const std::string& without) {
+        SceneLayout layout = from.layout;
+        Part& arm = *layout.find(layout.arm()->id);
+        if (isPosed) arm.joints = swinging(0.5, 0.7);
+        arm.jointsMadeBy = maker;
+        ScenePhysics physics;
+        std::string error;
+        physics.followerIsLedBy = MadeBy::Sliders;
+        physics.leadArm({isPosed ? arm.joints : folded(), false, isPosed ? maker : MadeBy::Sliders});
+        if (!isPlayingBefore) CHECK(physics.record(file, layout, {}, error));
+        physics.play(layout);
+        while (!physics.isOn()) physics.prepare(layout);
+        if (isPlayingBefore) CHECK(physics.record(file, layout, {}, error));
+        for (int picture = 0; picture < 30; ++picture) physics.letTimePass(1.0 / 60);
+        physics.finishRecording();
+        CHECK(addSamplesOfTiedArm(file, from.arm, error) && error.empty());
+        std::ifstream in(file);
+        std::string text{std::istreambuf_iterator<char>(in), {}};
+        in.close();
+        const size_t note = text.find(without);
+        CHECK_MSG(note != std::string::npos, without + " is not in the recording");
+        if (note != std::string::npos) text.erase(note, without.size());
+        writeFile(file, text);
+        return RecordedWorld::mayMoveRealArm(file, from.arm);
+    };
+    const std::string kNote = " joints_by=\"sliders\"";
+    CHECK(mayMove(false, false, MadeBy::Sliders, kNote));
+    CHECK(!mayMove(true, false, MadeBy::Sliders, kNote));
+    CHECK(!mayMove(false, true, MadeBy::Sliders, kNote));
+    CHECK(mayMove(true, false, MadeBy::Sliders, ""));
+    CHECK(mayMove(false, true, MadeBy::Sliders, ""));
+    for (const MadeBy other : {MadeBy::Grab, MadeBy::Recording, MadeBy::Unknown}) {
+        CHECK_MSG(!mayMove(true, false, other, "") && !mayMove(true, true, other, ""), wordFor(other));
+    }
+}
+
+void testOddRecordings(const std::string& folder) {
+    test("recorded: the simulator lets the same odd recordings through to the real arm as play_on_arm.py does");
+    const Arm arm = withZeros(-12, -1.2);
+    const std::string file = folder + "/odd.txt";
+    int cases = 0;
+    for (const auto& [name, recording] : recordingsIn("recordings_for_the_gates.txt")) {
+        writeFile(file, recording);
+        CHECK_MSG(RecordedWorld::mayMoveRealArm(file, arm) == (name.rfind("allowed", 0) == 0), name);
+        ++cases;
+    }
+    CHECK_MSG(cases > 20, std::to_string(cases));
+}
+
+void testRecordingsWithOtherZeros(const std::string& folder) {
+    test("recorded: what the sliders made with other joint zeros keeps its poses, and what the real arm measured keeps its angles");
+    const double kLiftTurn = 3.5 * kRadiansPerDegree, kFlexTurn = 3.2 * kRadiansPerDegree;
+    const int kTravelTicks[] = {3333 - 789, 3023 - 861, 3041 - 826, 3133 - 790};
+    const Arm arm = withZeros(-12, -1.2);
+    const std::string file = folder + "/zeros.txt";
+    int cases = 0;
+    for (const auto& [name, recording] : recordingsIn("recordings_with_zeros.txt")) {
+        writeFile(file, recording);
+        const std::vector<RecordedSample> samples = samplesWithZerosOfNow(file, arm);
+        ++cases;
+        if (name.rfind("unreadable", 0) == 0) {
+            CHECK_MSG(samples.empty() && !RecordedMoves::from(file, arm) && !RecordedWorld::mayMoveRealArm(file, arm), name);
+            continue;
+        }
+        std::istringstream flags(name.substr(std::string("turned").size())), lines(recording);
+        size_t at = 0;
+        for (std::string line; std::getline(lines, line);) {
+            const std::optional<RecordedSample> inFile = parseRecordedSample(line);
+            int isTurned = 0;
+            if (!inFile) continue;
+            CHECK_MSG(flags >> isTurned && at < samples.size(), name);
+            if (at >= samples.size()) break;
+            Pose expected = inFile->pose;
+            expected[1] += isTurned * kLiftTurn;
+            expected[3] += isTurned * kFlexTurn;
+            for (int k = 0; k < 4 && isTurned; ++k) {
+                const double most = (kTravelTicks[k] / 2.0 - 20) * 2 * M_PI / 4095;
+                expected[k] = std::clamp(expected[k], -most, most);
+            }
+            for (int k = 0; k < kJointCount; ++k) CHECK_MSG(std::fabs(samples[at].pose[k] - expected[k]) < (isTurned ? 1e-9 : 1e-300), name);
+            ++at;
+        }
+        CHECK_MSG(at == samples.size(), name);
+        CHECK_MSG(contentOf(file) == recording, name);
+    }
+    CHECK_MSG(cases > 20, std::to_string(cases));
+}
+
+void testZerosAreNoted(const std::string& folder) {
+    test("recorded: a recording made on the screen shows the same poses after the joint zeros have changed, however often, or the nearest that the arm reaches then");
+    const SceneWithArm& from = start();
+    const std::string file = folder + "/noted.txt";
+    ScenePhysics physics;
+    std::string error;
+    physics.followerIsLedBy = MadeBy::Sliders;
+    physics.leadArm({swinging(0, 0.7), false});
+    CHECK(physics.record(file, from.layout, {}, error));
+    for (int picture = 0; picture < 60; ++picture) {
+        physics.leadArm({swinging(picture / 60.0, 0.7), false});
+        physics.letTimePass(1.0 / 60);
+    }
+    physics.finishRecording();
+    CHECK(addSamplesOfTiedArm(file, from.arm, error) && error.empty());
+    const std::string written = contentOf(file);
+    const auto now = RecordedMoves::from(file, from.arm);
+    CHECK(now != nullptr);
+    for (const auto& [lift, flex] : {std::pair{-8.5, 2.0}, {-20.0, 7.0}, {-12.0, -1.2}, {-20.0, 7.0}}) {
+        const Arm changed = withZeros(lift, flex);
+        const auto later = RecordedMoves::from(file, changed);
+        const std::vector<double> lowest = modelJointsFor(changed, changed.lowestTold), highest = modelJointsFor(changed, changed.highestTold);
+        CHECK(now && later && later->seconds() == now->seconds());
+        for (double at = 0; now && later && at < now->seconds(); at += 0.05) {
+            const std::vector<double> joints = now->jointsAt(at), then = later->jointsAt(at);
+            for (size_t i = 0; i < joints.size(); ++i) CHECK_NEAR(std::clamp(joints[i], lowest[i], highest[i]), then[i], 1e-7);
+        }
+    }
+    CHECK(contentOf(file) == written);
+}
+
+void testWhoseLeadIsRecorded(const std::string& folder) {
+    test("recorded: a hand that holds the arm where Grab left it makes a recording for the real arm, and the motor goals of Grab never do");
+    const SceneWithArm& from = start();
+    const std::string file = folder + "/lead.txt";
+    SceneLayout layout = from.layout;
+    Part& arm = *layout.find(layout.arm()->id);
+    arm.joints = swinging(0.5, 0.7);
+    arm.motorGoals = arm.joints;
+    for (double& goal : arm.motorGoals) goal -= 0.015;
+    arm.jointsMadeBy = MadeBy::Grab;
+    const auto record = [&](const ArmLead& lead, bool hasSession, bool withPhysics) {
+        ScenePhysics physics;
+        std::string error;
+        physics.leadArm({arm.joints, false, MadeBy::Grab});
+        physics.letTimePass(0.1);
+        physics.followerIsLedBy = hasSession ? lead.madeBy : MadeBy::Nothing;
+        physics.leadArm(lead);
+        CHECK(physics.record(file, layout, {}, error));
+        if (withPhysics) physics.play(layout);
+        while (withPhysics && !physics.isOn()) physics.prepare(layout);
+        for (int picture = 0; picture < 30; ++picture) physics.letTimePass(1.0 / 60);
+        physics.followerIsLedBy = MadeBy::Sliders;
+        physics.leadArm({folded(), false, MadeBy::Sliders});
+        for (int picture = 0; picture < 30; ++picture) physics.letTimePass(1.0 / 60);
+        physics.finishRecording();
+        CHECK(addSamplesOfTiedArm(file, from.arm, error) && error.empty());
+        return RecordedWorld::mayMoveRealArm(file, from.arm);
+    };
+    std::vector<double> turned = arm.joints;
+    turned[from.arm.jointMaps[0].modelJoint] += 0.3;
+    for (const bool withPhysics : {false, true}) {
+        CHECK(record({arm.joints, true, MadeBy::Hand}, true, withPhysics));
+        CHECK(!record({arm.joints, false, MadeBy::Grab}, false, withPhysics));
+        CHECK(record({turned, false, MadeBy::Hand}, false, withPhysics));
+        const auto moves = RecordedMoves::from(file, from.arm);
+        CHECK(moves != nullptr);
+        for (size_t i = 0; moves && i < turned.size(); ++i) CHECK_MSG(std::fabs(moves->jointsAt(0)[i] - turned[i]) < 0.002, std::to_string(i));
+    }
+}
+
+void testWhoseFirstPoseIsRecorded(const std::string& folder) {
+    test("recorded: a take that begins where a recording or Grab aims the motors has nothing for the real arm, also if a slider moves the arm next");
+    const SceneWithArm& from = start();
+    const std::string file = folder + "/first-pose.txt";
+    const int turning = from.arm.jointMaps[0].modelJoint;
+    for (const MadeBy maker : {MadeBy::Recording, MadeBy::Grab, MadeBy::Sliders}) {
+        SceneLayout layout = from.layout;
+        Part& arm = *layout.find(layout.arm()->id);
+        arm.joints = swinging(0.5, 0.7);
+        arm.motorGoals = arm.joints;
+        for (double& goal : arm.motorGoals) goal -= 0.015;
+        arm.jointsMadeBy = maker;
+        const auto mayMoveRealArm = [&](const std::vector<double>& turnsBefore, const std::vector<double>& turnsMeanwhile, double turnWithoutPhysics = 0) {
+            ScenePhysics physics;
+            std::string error;
+            physics.leadArm({arm.joints, false, maker});
+            const auto slide = [&](double turn) {
+                std::vector<double> joints = arm.joints;
+                joints[turning] += turn;
+                physics.jobs.leadFrom(arm, joints);
+                physics.letTimePass(1.0 / 60);
+            };
+            if (turnWithoutPhysics != 0) slide(turnWithoutPhysics);
+            physics.play(layout);
+            while (!physics.isOn()) physics.prepare(layout);
+            for (const double turn : turnsBefore) slide(turn);
+            CHECK(physics.record(file, layout, {}, error));
+            for (const double turn : turnsMeanwhile) slide(turn);
+            physics.finishRecording();
+            CHECK(addSamplesOfTiedArm(file, from.arm, error) && error.empty());
+            return RecordedWorld::mayMoveRealArm(file, from.arm);
+        };
+        const bool isBySliders = maker == MadeBy::Sliders;
+        for (const double first : {0.0, 0.00002, 0.00007}) {
+            CHECK_MSG(mayMoveRealArm({}, {first, 0.01, 0.1, 0.2}) == isBySliders, std::to_string(first));
+            CHECK_MSG(mayMoveRealArm({first}, {first, 0.01, 0.1, 0.2}) == isBySliders, std::to_string(first));
+        }
+        CHECK(mayMoveRealArm({}, {0.00005, 0.1}, 0.00005) == isBySliders);
+        CHECK(mayMoveRealArm({}, {0.1, 0.2}, 0.1));
+        CHECK(mayMoveRealArm({0.01, 0.1}, {0.2, 0.3}));
+        CHECK(mayMoveRealArm({0.01, 0.1, 0.01}, {0.0, 0.1}));
+        CHECK(mayMoveRealArm({0.01, 0.1, 0.00005}, {0.0, 0.1}));
+        arm.motorGoals[turning] = arm.joints[turning] - 0.00028;
+        CHECK(mayMoveRealArm({-0.0002}, {-0.0002}));
+    }
+}
+
+std::string movesFromTo(const std::vector<double>& begin, const std::vector<double>& end) {
+    std::string samples = "# so101-angles v1\n";
+    for (int i = 0; i <= 20; ++i) {
+        samples += std::to_string(i) + " " + std::to_string(1000 + i * 0.05);
+        for (int k = 0; k < kJointCount; ++k) {
+            const double from = poseValueFor(start().arm, k, begin), to = poseValueFor(start().arm, k, end);
+            samples += " " + std::to_string(from + (to - from) * std::min(i / 10.0, 1.0));
+        }
+        samples += "\n";
+    }
+    return samples;
+}
+
+struct Turn {
+    int joint;
+    double radians;
+};
+
+struct AfterPlaying {
+    std::vector<double> joints, motorGoals, end;
+    std::vector<Turn> before, waiting;
+};
+
+struct TakeAfterPlaying {
+    bool isForTheRealArm, hasSliderToldTheMotorsAnew;
+};
+
+TakeAfterPlaying takeAfterPlaying(const AfterPlaying& of, const std::string& folder) {
+    const SceneWithArm& from = start();
+    const std::string file = folder + "/after-played.txt", moves = folder + "/played.txt";
+    std::ofstream(moves) << movesFromTo(of.joints, of.end);
+    SceneLayout layout = from.layout;
+    Part& arm = *layout.find(layout.arm()->id);
+    arm.joints = of.joints;
+    arm.motorGoals = of.motorGoals;
+    arm.jointsMadeBy = MadeBy::Grab;
+    arm.job = {ArmJob::Kind::Recording, "played"};
+
+    ScenePhysics physics;
+    std::string error;
+    physics.leadArm({arm.joints, false, MadeBy::Grab});
+    CHECK(physics.jobs.beginUnlessOn(layout, arm.joints, from.arm, [&](const std::string&) { return moves; }).empty());
+    physics.play(layout);
+    while (!physics.isOn()) physics.prepare(layout);
+    for (int picture = 0; picture < 600 && physics.jobs.followerIsPlaying(); ++picture) physics.letTimePass(1.0 / 60);
+    CHECK(!physics.jobs.followerIsPlaying());
+
+    std::vector<double> joints = *physics.jobs.jointsOfFollower();
+    const auto slide = [&](const Turn& turn) {
+        joints[turn.joint] += turn.radians;
+        physics.jobs.leadFrom(arm, joints);
+    };
+    const auto motorsAreTold = [&] {
+        const SceneLayout now = physics.asItIsNow(layout);
+        return now.arm()->motorGoals.empty() ? now.arm()->joints : now.arm()->motorGoals;
+    };
+    const std::vector<double> toldByTheRecording = motorsAreTold();
+    bool isToldAnew = false;
+    for (const Turn& turn : of.before) {
+        slide(turn);
+        isToldAnew = isToldAnew || motorsAreTold() != toldByTheRecording;
+        physics.letTimePass(1.0 / 60);
+    }
+    physics.pause();
+    for (const Turn& turn : of.waiting) slide(turn);
+    CHECK(physics.record(file, layout, {}, error));
+    physics.play(layout);
+    for (int picture = 0; picture < 20; ++picture) physics.letTimePass(1.0 / 60);
+    for (int picture = 0; picture < 20; ++picture) {
+        slide({0, 0.005});
+        physics.letTimePass(1.0 / 60);
+    }
+    physics.finishRecording();
+    CHECK(addSamplesOfTiedArm(file, from.arm, error) && error.empty());
+    return {RecordedWorld::mayMoveRealArm(file, from.arm), isToldAnew};
+}
+
+void testWhatIsPlayedBeforeATake(const std::string& folder) {
+    test("recorded: where a recording that was played leaves the arm, a take has something for the real arm only once the sliders have told its motors something new, whatever slider waits");
+    const int pan = start().arm.jointMaps[0].modelJoint, roll = start().arm.jointMaps[4].modelJoint;
+    const std::vector<double> stands = swinging(0.5, 0.7);
+    const auto turned = [&](std::vector<double> joints, int joint, double radians) {
+        joints[joint] += radians;
+        return joints;
+    };
+    std::vector<double> sags = stands;
+    for (double& goal : sags) goal -= 0.015;
+    const auto isForTheRealArm = [&](const AfterPlaying& of) { return takeAfterPlaying(of, folder).isForTheRealArm; };
+    for (const double away : {0.0, 0.3}) {
+        const std::vector<double> end = turned(stands, pan, away);
+        CHECK(!isForTheRealArm({stands, sags, end, {}, {}}));
+        CHECK(!isForTheRealArm({stands, sags, end, {}, {{pan, 0.00007}}}));
+        CHECK(!isForTheRealArm({stands, sags, end, {}, {{pan, 0.1}}}));
+        CHECK(isForTheRealArm({stands, sags, end, {{pan, 0.1}}, {{pan, 0.1}}}));
+        CHECK(isForTheRealArm({stands, sags, end, {{pan, 0.1}, {pan, -0.1}}, {}}));
+    }
+    CHECK(!isForTheRealArm({stands, sags, stands, {{pan, 0.00005}}, {}}));
+    CHECK(!isForTheRealArm({stands, sags, turned(turned(stands, pan, -0.3), roll, 0.00005), {{roll, -0.00005}}, {}}));
+    CHECK(isForTheRealArm({stands, turned(stands, pan, 0.00012), turned(stands, pan, 0.0002), {{pan, -0.0002}}, {}}));
+
+    std::mt19937 random(20270101);
+    const auto oneOf = [&](const std::vector<double>& all) { return all[random() % all.size()]; };
+    int allowed = 0, refused = 0;
+    for (int n = 0; n < 60; ++n) {
+        AfterPlaying of{stands, stands, stands, {}, {}};
+        for (int k = 0; k < kAngleCount; ++k) {
+            const int joint = start().arm.jointMaps[k].modelJoint;
+            of.motorGoals[joint] += oneOf({0, 0.00005, 0.00012, -0.00008, -0.015});
+            of.end[joint] += oneOf({0, 0, 0.00005, -0.00005, 0.0002, 0.03});
+        }
+        for (int turns = random() % 3; turns > 0; --turns) {
+            of.before.push_back({start().arm.jointMaps[random() % kAngleCount].modelJoint, oneOf({0.00002, -0.00005, 0.00008, 0.0002, 0.02})});
+        }
+        for (int turns = random() % 2; turns > 0; --turns) of.waiting.push_back({pan, oneOf({0.00005, 0.0002, 0.05})});
+        const TakeAfterPlaying take = takeAfterPlaying(of, folder);
+        ++(take.hasSliderToldTheMotorsAnew ? allowed : refused);
+        CHECK_MSG(take.isForTheRealArm == take.hasSliderToldTheMotorsAnew, "case " + std::to_string(n));
+    }
+    CHECK_MSG(allowed > 10 && refused > 10, std::to_string(allowed) + " allowed, " + std::to_string(refused) + " refused");
+}
+
+void testWhoMadeWhatIsKept() {
+    test("recorded: what a recording led the arm to stays the recording's in Keep, also if a hand or the sliders led it while physics stood still");
+    const SceneLayout& layout = start().layout;
+    for (const MadeBy next : {MadeBy::Hand, MadeBy::Sliders}) {
+        const bool isMeasured = next == MadeBy::Hand;
+        ScenePhysics physics;
+        const auto keptAfter = [&](double seconds) {
+            for (double passed = 0; passed < seconds; passed += 1.0 / 60) physics.letTimePass(1.0 / 60);
+            return physics.asItIsNow(layout).arm()->jointsMadeBy;
+        };
+        physics.leadArm({swinging(0.8, 0.7), false, MadeBy::Recording});
+        physics.play(layout);
+        while (!physics.isOn()) physics.prepare(layout);
+        CHECK(keptAfter(1) == MadeBy::Recording);
+        physics.pause();
+        physics.leadArm({folded(), isMeasured, next});
+        physics.letTimePass(0.1);
+        physics.leadArm({folded(), false, next});
+        CHECK(keptAfter(0.5) == MadeBy::Recording);
+        physics.play(layout);
+        CHECK(keptAfter(0.5) == next);
+    }
+}
+
+void testKeepInEveryOrder() {
+    test("recorded: in every order of five of follow, stop following, samples from elsewhere, play or pause, and Keep, a pose counts as a hand's only if a hand led the arm and its motors there");
+    enum Action { Follow, StopFollowing, SamplesFromElsewhere, PlayOrPause, Keep, kActions };
+    const char* const words[] = {"follow", "stop following", "samples from elsewhere", "play or pause", "keep"};
+    const int kLongest = 5;
+    const double kSagsAtMostRadians = 0.1;
+    const std::vector<double> byHand = start().joints({0, 5, 25, 50, 0, 0.6}), elsewhere = start().joints({45, 5, 25, 50, 0, 0.6});
+    const auto isNear = [&](const std::vector<double>& one, const std::vector<double>& other) {
+        bool isIt = one.size() == other.size();
+        for (size_t i = 0; isIt && i < one.size(); ++i) isIt = std::fabs(one[i] - other[i]) < kSagsAtMostRadians;
+        return isIt;
+    };
+    int byHandSeen = 0, orders = 1;
+    for (int i = 0; i < kLongest; ++i) orders *= kActions;
+    for (int order = 0; order < orders; ++order) {
+        SceneLayout layout = start().layout;
+        layout.parts.erase(std::remove_if(layout.parts.begin(), layout.parts.end(), [](const Part& part) { return !part.followsArm; }), layout.parts.end());
+        Part& arm = *layout.find(layout.arm()->id);
+        arm.joints = arm.motorGoals = elsewhere;
+        for (double& joint : arm.joints) joint += 0.015;
+        arm.jointsMadeBy = MadeBy::Recording;
+        ArmLead shown{arm.joints, false, MadeBy::Recording};
+        ScenePhysics physics;
+        physics.leadArm(shown);
+        std::string told;
+        for (int rest = order, i = 0; i < kLongest; ++i, rest /= kActions) {
+            const Action action = static_cast<Action>(rest % kActions);
+            told += std::string(i ? ", " : "") + words[action];
+            if (action == Follow) shown = {byHand, true, MadeBy::Hand};
+            if (action == StopFollowing) shown.isMeasured = false;
+            if (action == SamplesFromElsewhere) shown = {elsewhere, false, MadeBy::Unknown};
+            if (action == PlayOrPause && physics.isPlaying()) {
+                physics.pause();
+            } else if (action == PlayOrPause) {
+                physics.play(layout);
+                while (!physics.isOn()) physics.prepare(layout);
+            }
+            if (action == Keep && physics.isOn()) {
+                layout = physics.asItIsNow(layout);
+                physics.reset();
+                if (!shown.isMeasured) shown = {layout.arm()->joints, false, layout.arm()->jointsMadeBy};
+            }
+            physics.leadArm(shown);
+            for (int picture = 0; picture < 3; ++picture) physics.letTimePass(1.0 / 60);
+            const Part now = *physics.asItIsNow(layout).arm();
+            if (!isHandOrSliders(now.jointsMadeBy)) continue;
+            ++byHandSeen;
+            const bool isByHand = isNear(now.joints, byHand) && (now.motorGoals.empty() || isNear(now.motorGoals, byHand));
+            if (isByHand) continue;
+            CHECK_MSG(false, told);
+            break;
+        }
+    }
+    CHECK(byHandSeen > orders / 10);
+}
+
+void testJawForTheRealArm(const std::string& folder) {
+    test("recorded: a jaw that presses a thin wall is told to go beyond closed, and the real arm only to close");
+    const SceneWithArm& from = start();
+    const std::string file = folder + "/pressing.txt";
+    Pose pressing = kFoldedPose;
+    pressing[kJointCount - 1] = -0.08;
+    ScenePhysics physics;
+    std::string error;
+    physics.followerIsLedBy = MadeBy::Sliders;
+    physics.leadArm({modelJointsFor(from.arm, pressing), false});
+    CHECK(physics.record(file, from.layout, {}, error));
+    for (int picture = 0; picture < 60; ++picture) physics.letTimePass(1.0 / 60);
+    physics.finishRecording();
+    CHECK(addSamplesOfTiedArm(file, from.arm, error) && error.empty());
+    std::ifstream in(file);
+    int samples = 0;
+    for (std::string line; std::getline(in, line);) {
+        if (line.empty() || line[0] == '#') continue;
+        std::istringstream words(line);
+        double number = 0, when = 0;
+        Pose pose{};
+        words >> number >> when;
+        for (double& value : pose) words >> value;
+        CHECK_MSG(words && pose[kJointCount - 1] == 0, line);
+        for (int k = 0; k + 1 < kJointCount; ++k) CHECK_MSG(std::fabs(pose[k] - pressing[k]) < 0.0001, line);
+        ++samples;
+    }
+    CHECK_MSG(samples > 50, std::to_string(samples));
+}
+
+void testRangeForTheRealArm(const std::string& folder) {
+    test("recorded: an arm that is told to go beyond its range sends the real arm to the end of it");
+    const SceneWithArm& from = start();
+    const std::string file = folder + "/beyond.txt";
+    for (const double beyond : {-0.08, 0.08}) {
+        const Pose end = beyond < 0 ? from.arm.lowestTold : from.arm.highestTold;
+        Pose told = end;
+        for (double& value : told) value += beyond;
+        ScenePhysics physics;
+        std::string error;
+        physics.followerIsLedBy = MadeBy::Sliders;
+        physics.leadArm({modelJointsFor(from.arm, told), false});
+        CHECK(physics.record(file, from.layout, {}, error));
+        for (int picture = 0; picture < 60; ++picture) physics.letTimePass(1.0 / 60);
+        physics.finishRecording();
+        CHECK(addSamplesOfTiedArm(file, from.arm, error) && error.empty());
+        std::ifstream in(file);
+        int samples = 0;
+        for (std::string line; std::getline(in, line);) {
+            if (line.empty() || line[0] == '#') continue;
+            std::istringstream words(line);
+            double number = 0, when = 0;
+            Pose pose{};
+            words >> number >> when;
+            for (double& value : pose) words >> value;
+            for (int k = 0; k < kJointCount; ++k) CHECK_MSG(words && std::fabs(pose[k] - end[k]) < 0.0001, line);
+            ++samples;
+        }
+        CHECK_MSG(samples > 50, std::to_string(samples));
+    }
 }
 
 void testEvenMovesForTheRealArm(const std::string& folder) {
@@ -462,10 +1052,21 @@ void testRecordedWorlds(const std::string& scratch) {
     const std::string folder = scratch + "/recorded";
     fs::create_directories(folder);
     testFromPlay(folder);
+    testJawForTheRealArm(folder);
+    testRangeForTheRealArm(folder);
     testFromTheMiddle(folder);
     testWithoutPhysics(folder);
     testSize(folder);
     testWhatMayMoveTheRealArm(folder);
     testMovesForTheRealArm(folder);
+    testRecordingsFromBefore(folder);
+    testOddRecordings(folder);
+    testRecordingsWithOtherZeros(folder);
+    testZerosAreNoted(folder);
+    testWhoseLeadIsRecorded(folder);
+    testWhoseFirstPoseIsRecorded(folder);
+    testWhatIsPlayedBeforeATake(folder);
+    testWhoMadeWhatIsKept();
+    testKeepInEveryOrder();
     testEvenMovesForTheRealArm(folder);
 }

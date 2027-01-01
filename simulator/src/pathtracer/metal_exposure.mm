@@ -7,6 +7,8 @@
 #include <numeric>
 #include <thread>
 
+#include "automatic_exposure.h"
+#include "film_curve.h"
 #include "picture_memory.h"
 
 namespace pathtracer {
@@ -27,35 +29,40 @@ struct Programs {
     id<MTLComputePipelineState> estimateNoiseOfAreas, rememberLight, measureNoiseOfOneSample;
     id<MTLComputePipelineState> planSamplesOfAreas, countBatchesWanted, listBatchesWanted;
     id<MTLComputePipelineState> splitLight, smoothLightATrous, joinLight, averageLight;
-    id<MTLComputePipelineState> averageNearCells, averageFarCells, developPrint;
+    id<MTLComputePipelineState> averageNearCells, averageFarCells, developPrint, developPrintOfSensor;
     id<MTLComputePipelineState> intersectAll;
 };
 
-const Programs& programs() {
-    static const Programs programs = [] {
-        Chip& chip = Chip::instance();
-        Programs loaded;
-        loaded.exposeTiles = chip.program(@"exposeTiles");
-        loaded.measureTileNoise = chip.program(@"measureTileNoise");
-        loaded.exposeBatches = chip.program(@"exposeBatches");
-        loaded.addBatchSums = chip.program(@"addBatchSums");
-        loaded.estimateNoiseOfAreas = chip.program(@"estimateNoiseOfAreas");
-        loaded.rememberLight = chip.program(@"rememberLight");
-        loaded.measureNoiseOfOneSample = chip.program(@"measureNoiseOfOneSample");
-        loaded.planSamplesOfAreas = chip.program(@"planSamplesOfAreas");
-        loaded.countBatchesWanted = chip.program(@"countBatchesWanted");
-        loaded.listBatchesWanted = chip.program(@"listBatchesWanted");
-        loaded.splitLight = chip.program(@"splitLight");
-        loaded.smoothLightATrous = chip.program(@"smoothLightATrous");
-        loaded.joinLight = chip.program(@"joinLight");
-        loaded.averageLight = chip.program(@"averageLight");
-        loaded.averageNearCells = chip.program(@"averageNearCells");
-        loaded.averageFarCells = chip.program(@"averageFarCells");
-        loaded.developPrint = chip.program(@"developPrint");
-        loaded.intersectAll = chip.program(@"intersectAll");
-        return loaded;
-    }();
-    return programs;
+Programs loadPrograms(bool forBentView) {
+    Chip& chip = Chip::instance();
+    Programs loaded;
+    loaded.exposeTiles = chip.program(@"exposeTiles", forBentView);
+    loaded.measureTileNoise = chip.program(@"measureTileNoise", forBentView);
+    loaded.exposeBatches = chip.program(@"exposeBatches", forBentView);
+    loaded.addBatchSums = chip.program(@"addBatchSums", forBentView);
+    loaded.estimateNoiseOfAreas = chip.program(@"estimateNoiseOfAreas", forBentView);
+    loaded.rememberLight = chip.program(@"rememberLight", forBentView);
+    loaded.measureNoiseOfOneSample = chip.program(@"measureNoiseOfOneSample", forBentView);
+    loaded.planSamplesOfAreas = chip.program(@"planSamplesOfAreas", forBentView);
+    loaded.countBatchesWanted = chip.program(@"countBatchesWanted", forBentView);
+    loaded.listBatchesWanted = chip.program(@"listBatchesWanted", forBentView);
+    loaded.splitLight = chip.program(@"splitLight", forBentView);
+    loaded.smoothLightATrous = chip.program(@"smoothLightATrous", forBentView);
+    loaded.joinLight = chip.program(@"joinLight", forBentView);
+    loaded.averageLight = chip.program(@"averageLight", forBentView);
+    loaded.averageNearCells = chip.program(@"averageNearCells", forBentView);
+    loaded.averageFarCells = chip.program(@"averageFarCells", forBentView);
+    loaded.developPrint = chip.program(@"developPrint", forBentView);
+    loaded.developPrintOfSensor = chip.program(@"developPrintOfSensor", forBentView);
+    loaded.intersectAll = chip.program(@"intersectAll", forBentView);
+    return loaded;
+}
+
+const Programs& programs(bool forBentView = false) {
+    static const Programs straight = loadPrograms(false);
+    if (!forBentView) return straight;
+    static const Programs bent = loadPrograms(true);
+    return bent;
 }
 
 void loadProgramsOnce() { programs(); }
@@ -136,7 +143,7 @@ private:
     void addSmoothing(FilterRound round, std::vector<Chip::Work>& works) const;
     Chip::Work smoothing(FilterRound round, int spacing, const SplitLight& from, const SplitLight& to) const;
     Chip::Work joiningLight() const;
-    Chip::Work developing() const;
+    Chip::Work developing(const Sensor& sensor) const;
 
     bool tracePiece(double samples, const Chip::Work& work);
     Shot shotOf(uint firstSample, uint samples) const;
@@ -171,7 +178,7 @@ MetalExposure::Implementation::~Implementation() {
 
 std::string MetalExposure::Implementation::whyUnusable() const {
     const Chip& chip = Chip::instance();
-    if (!chip.whyUnavailable().empty()) return chip.whyUnavailable();
+    if (!chip.whyUnavailable(view.isBent).empty()) return chip.whyUnavailable(view.isBent);
     if (!things.structure) return "the graphics chip did not take in the arm's shapes";
     if (!memory) return "the graphics chip has no room for the picture";
     return "";
@@ -221,6 +228,7 @@ Shot MetalExposure::Implementation::shotOf(uint firstSample, uint samples) const
     shot.tilesAcross = tilesAcross;
     shot.usesBlueNoise = settings.usesBlueNoise;
     shot.log2OfRandomSequenceLength = log2OfRandomSequenceLength(settings);
+    shot.exposure = view.sensor.exposure;
     return shot;
 }
 
@@ -232,6 +240,7 @@ SamplePlan MetalExposure::Implementation::samplePlan() const {
     plan.areasDown = cellsToCover(view.height, kAreaPixels);
     plan.allowedNoiseOutOf255 = settings.allowedNoiseOutOf255 * kSafetyMarginOfAllowedNoise;
     plan.maxSamplesPerPixel = kMaxSamplesPlannedPerPixel;
+    plan.exposure = view.sensor.exposure;
     return plan;
 }
 
@@ -249,7 +258,7 @@ void MetalExposure::Implementation::bindSampleSums(id<MTLComputeCommandEncoder> 
 void MetalExposure::Implementation::bindScene(id<MTLComputeCommandEncoder> encoder, const Shot& shot) const {
     bindSampleSums(encoder, shot);
     [encoder setBytes:&view length:sizeof view atIndex:kViewBuffer];
-    [encoder setBytes:&world->room length:sizeof(Room) atIndex:kRoomBuffer];
+    Chip::instance().bindRoom(encoder, world->room);
     [encoder setBuffer:Chip::instance().coatReflectance() offset:0 atIndex:kCoatReflectanceBuffer];
     [encoder setAccelerationStructure:things.structure atBufferIndex:kThingsBuffer];
     [encoder setBuffer:things.placements offset:0 atIndex:kPlacementsBuffer];
@@ -321,7 +330,7 @@ MetalExposure::Implementation::Outcome MetalExposure::Implementation::traceUncle
         const bool traced = tracePiece(tiles * samplesPerTile, [&](id<MTLComputeCommandEncoder> encoder) {
             bindScene(encoder, shotOf(samplesPerPixelDone, samples));
             [encoder setBuffer:memory->tiles offset:tilesTracedInPass * sizeof(uint32_t) atIndex:kTilesBuffer];
-            [encoder setComputePipelineState:programs().exposeTiles];
+            [encoder setComputePipelineState:programs(view.isBent).exposeTiles];
             [encoder dispatchThreadgroups:MTLSizeMake(tiles, 1, 1)
                     threadsPerThreadgroup:MTLSizeMake(kTilePixels, kTilePixels, 1)];
         });
@@ -350,7 +359,7 @@ bool MetalExposure::Implementation::updateUncleanTiles() {
         [encoder setBuffer:memory->tiles offset:0 atIndex:kTilesBuffer];
         [encoder setBuffer:memory->tileNoise offset:0 atIndex:kTileNoiseBuffer];
         [encoder setThreadgroupMemoryLength:kMostSimdGroups * sizeof(float2) atIndex:0];
-        [encoder setComputePipelineState:programs().measureTileNoise];
+        [encoder setComputePipelineState:programs(view.isBent).measureTileNoise];
         [encoder dispatchThreadgroups:MTLSizeMake(uncleanTiles.size(), 1, 1)
                 threadsPerThreadgroup:MTLSizeMake(kTilePixels, kTilePixels, 1)];
     };
@@ -399,12 +408,12 @@ bool MetalExposure::Implementation::filterAndEstimateNoise(Planning planning) {
         const MTLSize areas = MTLSizeMake(plan.areasAcross, plan.areasDown, 1);
         const MTLSize areasPerGroup = MTLSizeMake(8, 4, 1);
         bindPlan(encoder);
-        dispatch(encoder, programs().estimateNoiseOfAreas, areas, areasPerGroup);
-        dispatchPerPixel(encoder, programs().rememberLight);
+        dispatch(encoder, programs(view.isBent).estimateNoiseOfAreas, areas, areasPerGroup);
+        dispatchPerPixel(encoder, programs(view.isBent).rememberLight);
         if (planning == Planning::None) return;
-        dispatchPerPixel(encoder, programs().measureNoiseOfOneSample);
-        dispatch(encoder, programs().planSamplesOfAreas, areas, areasPerGroup);
-        dispatchPerPixel(encoder, programs().countBatchesWanted);
+        dispatchPerPixel(encoder, programs(view.isBent).measureNoiseOfOneSample);
+        dispatch(encoder, programs(view.isBent).planSamplesOfAreas, areas, areasPerGroup);
+        dispatchPerPixel(encoder, programs(view.isBent).countBatchesWanted);
     };
     return run({estimating}, times.samples);
 }
@@ -426,7 +435,7 @@ bool MetalExposure::Implementation::listNextRows() {
         [encoder setBuffer:memory->batchList offset:0 atIndex:kBatchListBuffer];
         [encoder setBuffer:memory->batchListLength offset:0 atIndex:kBatchListLengthBuffer];
         [encoder setBytes:&firstRow length:sizeof firstRow atIndex:kFirstRowBuffer];
-        dispatch(encoder, programs().listBatchesWanted, MTLSizeMake(view.width, rowsListed - firstRow, 1),
+        dispatch(encoder, programs(view.isBent).listBatchesWanted, MTLSizeMake(view.width, rowsListed - firstRow, 1),
                  MTLSizeMake(16, 16, 1));
     };
     return run({listing}, times.samples);
@@ -441,8 +450,8 @@ bool MetalExposure::Implementation::traceNextBatches() {
         bindScene(encoder, shotOf(0, 0));
         [encoder setBuffer:memory->batchList offset:batchesTraced * sizeof(uint32_t) atIndex:kBatchListBuffer];
         [encoder setBuffer:memory->batchSums offset:0 atIndex:kBatchSumsBuffer];
-        dispatch(encoder, programs().exposeBatches, MTLSizeMake(batches, 1, 1), MTLSizeMake(64, 1, 1));
-        dispatch(encoder, programs().addBatchSums, MTLSizeMake(batches, 1, 1), MTLSizeMake(64, 1, 1));
+        dispatch(encoder, programs(view.isBent).exposeBatches, MTLSizeMake(batches, 1, 1), MTLSizeMake(64, 1, 1));
+        dispatch(encoder, programs(view.isBent).addBatchSums, MTLSizeMake(batches, 1, 1), MTLSizeMake(64, 1, 1));
     });
     if (!traced) return false;
     batchesTraced += batches;
@@ -475,7 +484,7 @@ std::vector<Chip::Work> MetalExposure::Implementation::filteringSamples() const 
         return {[this](id<MTLComputeCommandEncoder> encoder) {
             bindSampleSums(encoder, shotOf(0, 0));
             [encoder setTexture:memory->light atIndex:kLightTexture];
-            dispatchPerPixel(encoder, programs().averageLight);
+            dispatchPerPixel(encoder, programs(view.isBent).averageLight);
         }};
     }
     std::vector<Chip::Work> works;
@@ -507,7 +516,7 @@ Chip::Work MetalExposure::Implementation::splittingLight() const {
         [encoder setTexture:memory->unfiltered.matteAndNoise atIndex:kMatteLightOutTexture];
         [encoder setTexture:memory->unfiltered.restAndNoise atIndex:kRestOutTexture];
         [encoder setTexture:memory->shapeThenNoiseOfOneSample atIndex:kShapeTexture];
-        dispatchPerPixel(encoder, programs().splitLight);
+        dispatchPerPixel(encoder, programs(view.isBent).splitLight);
     };
 }
 
@@ -531,7 +540,7 @@ Chip::Work MetalExposure::Implementation::smoothing(FilterRound round, int spaci
         [encoder setTexture:to.restAndNoise atIndex:kRestOutTexture];
         [encoder setTexture:guide.matteAndNoise atIndex:kMatteGuideTexture];
         [encoder setTexture:guide.restAndNoise atIndex:kRestGuideTexture];
-        dispatchPerPixel(encoder, programs().smoothLightATrous);
+        dispatchPerPixel(encoder, programs(view.isBent).smoothLightATrous);
     };
 }
 
@@ -541,12 +550,12 @@ Chip::Work MetalExposure::Implementation::joiningLight() const {
         [encoder setTexture:memory->light atIndex:kLightTexture];
         [encoder setTexture:memory->filteredTwice.matteAndNoise atIndex:kMatteLightTexture];
         [encoder setTexture:memory->filteredTwice.restAndNoise atIndex:kRestTexture];
-        dispatchPerPixel(encoder, programs().joinLight);
+        dispatchPerPixel(encoder, programs(view.isBent).joinLight);
     };
 }
 
-Chip::Work MetalExposure::Implementation::developing() const {
-    return [this](id<MTLComputeCommandEncoder> encoder) {
+Chip::Work MetalExposure::Implementation::developing(const Sensor& sensor) const {
+    return [this, sensor](id<MTLComputeCommandEncoder> encoder) {
         const int nearCellPixels = nearBloomCellPixels(view.width, view.height);
         const BloomGrid nearGrid = bloomGridOver(view.width, view.height, nearCellPixels);
         const BloomGrid farGrid = bloomGridOver(view.width, view.height, nearCellPixels * kNearCellsPerFarCell);
@@ -557,10 +566,11 @@ Chip::Work MetalExposure::Implementation::developing() const {
         [encoder setBytes:&farGrid length:sizeof farGrid atIndex:kFarGridBuffer];
         [encoder setBuffer:memory->farBloom offset:0 atIndex:kFarBloomBuffer];
         [encoder setBuffer:memory->print offset:0 atIndex:kPrintBuffer];
-        dispatch(encoder, programs().averageNearCells, MTLSizeMake(nearGrid.cells.x, nearGrid.cells.y, 1),
+        [encoder setBytes:&sensor length:sizeof sensor atIndex:kSensorBuffer];
+        dispatch(encoder, programs(view.isBent).averageNearCells, MTLSizeMake(nearGrid.cells.x, nearGrid.cells.y, 1),
                  cellsPerGroup);
-        dispatch(encoder, programs().averageFarCells, MTLSizeMake(farGrid.cells.x, farGrid.cells.y, 1), cellsPerGroup);
-        dispatchPerPixel(encoder, programs().developPrint);
+        dispatch(encoder, programs(view.isBent).averageFarCells, MTLSizeMake(farGrid.cells.x, farGrid.cells.y, 1), cellsPerGroup);
+        dispatchPerPixel(encoder, changesPicture(sensor) ? programs(view.isBent).developPrintOfSensor : programs(view.isBent).developPrint);
     };
 }
 
@@ -569,7 +579,16 @@ bool MetalExposure::Implementation::makePrint() {
     for (int attempt = 0; attempt < kMaxAttempts; ++attempt) {
         times.filter = 0;
         times.develop = 0;
-        if (filterNewSamples(times.filter) && run({developing()}, times.develop)) return true;
+        Sensor sensor = view.sensor;
+        bool isPrinted = filterNewSamples(times.filter) && run({developing(sensor)}, times.develop);
+        if (isPrinted && isAutomatic(view.automatic)) {
+            const auto* coarseLight = static_cast<const float4*>(memory->farBloom.contents);
+            sensor.exposure = exposureFor({coarseLight, view.width, view.height, farBloomCellPixels(view.width, view.height)}, view.automatic);
+            double again = 0;
+            isPrinted = run({developing(sensor)}, again);
+            times.develop += again;
+        }
+        if (isPrinted) return true;
     }
     failure = kGaveUpOnAllAttempts;
     done = true;
