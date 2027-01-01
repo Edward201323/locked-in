@@ -483,7 +483,7 @@ def keeps_off_it_where_screen_playback_stopped(check, root, port):
     moves = [(1000 + i / 60, [0.6 * min(1, i / 60) + REST_POSE[0], *REST_POSE[1:]]) for i in range(600)]
     folder = make_folder(root, "played", {"moves": moves})
     run = simulate(folder, port, [
-        "wait-for source Recording 10", "wait 2", "click-on Reset", "wait-for source None 5", *ON_SCREEN_ONLY,
+        "wait-for last_sample_made_by recording 20", "click-on Reset", "wait-for source None 5", *ON_SCREEN_ONLY,
         *PICK_ARM, "click-on Sliders", "wait 0.1", "state stopped", *SHORT_RECORDING, "quit",
     ], [*STUDIO_STYLE, "--play", "moves"])
     check.ran_clean(run)
