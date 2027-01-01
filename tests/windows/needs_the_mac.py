@@ -32,6 +32,7 @@ SCENARIOS = {
     "menu: dock_says_branch": MADE_FOR_THE_MAC,
     "menu: build_colors": PICTURE,
     "menu: build_materials": TRACED,
+    "menu: grid_on_plastic": PICTURE,
     "alone: build_scenes": TRACED,
     "alone: rendering": PICTURE,
     "alone: styles": TRACED,
