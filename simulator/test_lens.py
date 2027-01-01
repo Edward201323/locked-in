@@ -24,7 +24,7 @@ WAIT_UNTIL_TRACED = "wait-for traced done 60"
 WAIT_UNTIL_SAVED = "wait-for pictures_being_drawn 0 90"
 OPEN_VIEW_PAGE = ["click-on View", "wait 0.1"]
 FEW_SAMPLES, MANY_SAMPLES = ["--trace-samples", 24], ["--trace-samples", 1500]
-POSES = {"low": "pose 0 20 10 60 0 0.5", "aside": "pose 45 -20 30 40 30 0.2", "back": "pose -40 -60 60 50 -40 0.8"}
+POSES = {"low": "pose 0 23.5 10 63.2 0 0.5", "aside": "pose 45 -20 30 40 30 0.2", "back": "pose -40 -60 60 50 -40 0.8"}
 TIP, GRIPPER = "gripper_frame_link", "gripper_link"
 SAVED = re.compile(r"^Saved (\S+?\.png)(?: with f/(\d), in focus at ([\d.]+) m, drawn in ([\d.]+) s)?$", re.MULTILINE)
 
@@ -209,7 +209,7 @@ def other_arm_or_the_middle(check, root, port):
 def without_the_ball(check, root, port):
     folder = make_folder(root, "ball", {})
     run = simulate(folder, port, [
-        *OPEN_VIEW_PAGE, "click-on f/8", *PICK_ARM, "pose 0 0 0 70 0 0.9", "wait 0.4", "state shown", "shot shown", "key p",
+        *OPEN_VIEW_PAGE, "click-on f/8", *PICK_ARM, "pose 0 3.5 0 73.2 0 0.9", "wait 0.4", "state shown", "shot shown", "key p",
         "wait 0.1", WAIT_UNTIL_SAVED, "quit",
     ], [*SMALL, *FEW_SAMPLES])
     check.ran_clean(run)

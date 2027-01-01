@@ -26,9 +26,19 @@ PLUG_MM = np.array([-1.6, 5.2, -19.3])
 HALF_RIBBON_MM = 1.95
 BEYOND_ENDS = np.radians(1)
 FIELD_STEP_MM, FIELD_MARGIN_MM = 0.5, 12.0
-SLIDERS_LOW, SLIDERS_HIGH = np.array([-1.92, -1.75, -1.69, -1.66, -2.74]), np.array([1.92, 1.75, 1.69, 1.66, 2.84])
-FROM_ARM_TO_MODEL = np.radians([0, -8.5, -6.4, 2, 15])
-FOLDED = np.radians([1.58, -93.28 - 8.5, 95.60 - 6.4, 78.73 + 2, 86.37 + 15, 0.13 * 122.2 - 10])
+
+
+def rows_by_joint(file: pathlib.Path) -> dict[str, list[float]]:
+    rows = [line.split() for line in file.read_text().splitlines() if line.strip() and not line.startswith("#")]
+    return {joint: [float(number) for number in numbers] for joint, *numbers in rows}
+
+
+JOINT_MAP = rows_by_joint(HERE.parent / "joint_map.txt")
+CALIBRATION = rows_by_joint(HERE.parent.parent / "streamer" / "reference_calibration.txt")
+SCALE, OFFSET = np.array([JOINT_MAP[joint] for joint in JOINTS]).T
+HALF_TRAVEL = np.array([(CALIBRATION[joint][3] - CALIBRATION[joint][2]) * 180 / 4095 for joint in CABLES[:4]])
+ENDS_LOW, ENDS_HIGH = (np.radians([*(OFFSET[:4] + side * HALF_TRAVEL), OFFSET[4] + np.degrees(roll)]) for side, roll in ((-1, -2.74), (1, 2.84)))
+FOLDED = np.radians(np.array([1.58, -93.28, 95.60, 78.73, 86.37, 0.13]) * SCALE + OFFSET)
 
 
 def frame(element) -> np.ndarray:
@@ -474,8 +484,7 @@ SIDES = [np.array(v, float) / np.linalg.norm(v) for v in np.ndindex(3, 3, 3) for
 
 def own_angles(cable: int, count: int) -> np.ndarray:
     joint = JOINT[CABLES[cable]]
-    low, high = SLIDERS_LOW[cable] + FROM_ARM_TO_MODEL[cable], SLIDERS_HIGH[cable] + FROM_ARM_TO_MODEL[cable]
-    return np.linspace(min(joint.low, low) - BEYOND_ENDS, max(joint.high, high) + BEYOND_ENDS, count)
+    return np.linspace(min(joint.low, ENDS_LOW[cable]) - BEYOND_ENDS, max(joint.high, ENDS_HIGH[cable]) + BEYOND_ENDS, count)
 
 
 def try_one(job):

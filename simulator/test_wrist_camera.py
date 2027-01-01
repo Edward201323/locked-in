@@ -27,7 +27,7 @@ EXAMPLE_FILE = OWN_CAMERAS / "innomaker-u20cam-1080p-s1.xml"
 CLEAR_OF_THE_ARM = {
     "x": 0.03, "y": -0.16, "z": 0.02, "look_x": 0.05, "look_y": -1.0, "look_z": -0.1, "up_x": 0.1, "up_y": 0, "up_z": -1,
 }
-POSE = "pose 0 -40 30 40 20 0.5"
+POSE = "pose 0 -36.5 30 43.2 20 0.5"
 
 
 class Camera:
@@ -311,7 +311,7 @@ def turned_to_see(camera: Camera, point: np.ndarray, share) -> Camera:
 
 
 def the_ball_of_the_gripper(check, root, port):
-    pose = "pose 0 0 0 70 0 0.9"
+    pose = "pose 0 3.5 0 73.2 0 0.9"
     for n, share in enumerate(((0.5, 0.4), (0.9, 0.2), (0.12, 0.8))):
         folder = make_folder(root, f"ball{n}", {})
         EXAMPLE.write(folder / "cameras")
@@ -359,7 +359,7 @@ def pick_camera(name: str) -> list: return ["click-on Wrist camera", "wait 0.1",
 def in_any_order(check, root, port):
     folder, cameras = make_folder(root, "orders", {}), (PLAIN, EXAMPLE.name, TWIN.name)
     for camera in (EXAMPLE, TWIN): camera.write(folder / "cameras")
-    begin = ["untick Physics", "pose 10 -20 40 60 10 0.6", "click-on View", "wait 0.2"]
+    begin = ["untick Physics", "pose 10 -16.5 40 63.2 10 0.6", "click-on View", "wait 0.2"]
     save = ["wait-for gliding 0 5", "wait 0.25"]
     args = ["--grid", "--object", "box", 0.25, 0.03, "--trace-samples", 2, "--wrist-cameras", folder / "cameras"]
 

@@ -78,7 +78,7 @@ Part flatRingPart(int id, const std::string& folder, double x, double y, double 
 struct TestArm {
     TestArm() {
         std::string error;
-        CHECK_MSG(loadArm(TEST_URDF, TEST_JOINT_MAP, arm, error), error);
+        CHECK_MSG(loadArm(TEST_URDF, TEST_JOINT_MAP, TEST_CALIBRATION, arm, error), error);
         meshes = loadMeshesOf(arm.robot);
         folded = modelJointsFor(arm, kFoldedPose);
         robot = makeRobotModel(arm.robot, meshes, folded);

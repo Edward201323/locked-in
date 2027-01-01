@@ -72,14 +72,14 @@ void testLinkPlaces() {
     CHECK_MSG(largestError < 1e-9, number(largestError));
 }
 
-const std::vector<std::vector<double>> kFivePoses = {{0, 90, -90, 0, 0, 0},
+const std::vector<std::vector<double>> kFivePoses = {{0, 78, -90, 0, 0, 0},
                                                      {40, 60, -30, 20, 0, 30},
                                                      {-70, 20, 30, 40, 90, 0},
                                                      {0, -40, 60, -50, 45, 60},
                                                      {110, 75, -75, 60, -120, 10}};
 
 constexpr int kLiftingJoints[] = {1, 2, 3};
-const std::vector<double> kStretched = {0, 75, -75, -5, 0, 0};
+const std::vector<double> kStretched = {0, 55, -55, -5, 0, 0};
 
 ArmScene armWithoutFloor(const std::vector<double>& angles) {
     return ArmScene(angles, kArmMotors, false, armFiles().arm.robot, false);
@@ -748,6 +748,35 @@ void testFollowing() {
     CHECK_MSG(firstTouch.empty(), firstTouch);
 }
 
+struct EndOfJoint {
+    int joint;
+    std::vector<double> towardsDegrees;
+    double reportedDegrees;
+};
+const EndOfJoint kMeasuredEnds[] = {
+    {0, {-120, -40, 40, 0, 0, 30}, -111.82}, {0, {120, -40, 40, 0, 0, 30}, 111.82},
+    {1, {0, -120, 40, 0, 0, 30}, -95.03},    {1, {0, 120, -40, 0, 0, 30}, 95.03},
+    {2, {0, 0, -120, 0, 0, 30}, -97.36},     {2, {0, -90, 120, 0, 0, 30}, 97.36},
+    {3, {0, 0, 0, -120, 0, 30}, -102.99},    {3, {0, 0, 0, 120, 0, 30}, 102.99},
+};
+
+void testMeasuredEnds() {
+    test("arm: pan, lift, elbow and flex stop where the real arm's calibration says that they end");
+    const Arm& arm = armFiles().arm;
+    for (const EndOfJoint& end : kMeasuredEnds) {
+        const double side = end.reportedDegrees > 0 ? 1 : -1;
+        std::vector<double> start = end.towardsDegrees;
+        start[end.joint] = end.reportedDegrees - side * 10;
+        ArmScene scene(modelAngles(start), kArmMotors, false, arm.robot, false);
+        for (int k = 0; k < kJointCount; ++k) scene.world.setGoal(scene.hinge(k), {end.towardsDegrees[k] * kRadiansPerDegree, 0});
+        scene.run(2);
+        const ArmToModelJoint& map = arm.jointMaps[end.joint];
+        const double reported = (scene.world.angle(scene.hinge(end.joint)) - map.offsetRadians) / map.scale / kRadiansPerDegree;
+        CHECK_MSG(std::fabs(reported - end.reportedDegrees) < 0.3, std::string(kStreamedJointNames[end.joint]) + " stops at " + number(reported) +
+                  " degrees and not at " + number(end.reportedDegrees));
+    }
+}
+
 const std::vector<double> kRaisedDegrees = {0, -30, -10, 60, 0, 30}, kLoweredDegrees = {0, 30, 0.8, 72.1, 0, 30};
 constexpr int kTimedBoxes = 20;
 
@@ -837,6 +866,7 @@ void testArm() {
     testHits();
     testSameness();
     testFollowing();
+    testMeasuredEnds();
 }
 
 int timeArm() {

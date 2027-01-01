@@ -37,7 +37,7 @@ public:
     };
 
     static bool isIn(const std::filesystem::path& file);
-    static bool mayMoveRealArm(const std::filesystem::path& file);
+    static bool mayMoveRealArm(const std::filesystem::path& file, const Arm& arm);
     static std::shared_ptr<const RecordedWorld> from(const std::filesystem::path& file, const std::shared_ptr<const RobotModel>& robot,
                                                      int firstId, std::string& error);
     static std::shared_ptr<const RecordedWorld> ofMoves(const RecordedMoves& moves, const SceneLayout& around);
@@ -68,6 +68,7 @@ public:
     void startsAt(int partId, const std::vector<double>& joints);
     int follower() const { return follower_; }
     void followerIsMadeBy(MadeBy maker);
+    void followerBeginsAtPoseOf(MadeBy maker) { firstPoseMadeBy_ = maker; }
     void told(int partId, const ArmLead& lead, MadeBy maker);
     void isAt(int partId, const physics::Pose& pose);
     void isOpen(int partId, const physics::Pose& pose, double share);
@@ -114,6 +115,7 @@ private:
     std::map<int, int> indexOfPart_;
     std::map<std::pair<int, int>, StraightLines> lines_;
     std::map<int, ArmLead> toldBefore_;
+    std::optional<MadeBy> firstPoseMadeBy_;
     std::map<int, int> stepsUntilNextBefore_;
     std::map<int, MadeBy> makerBefore_;
     std::map<int, physics::Quat> turnBefore_;
