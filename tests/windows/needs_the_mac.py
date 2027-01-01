@@ -16,7 +16,7 @@ GROUPS = {
 CHIP = "runs on the graphics chip"
 NO_METAL = r"\| there is no Metal on Windows$"
 PARTS = {
-    "path tracer": [("metal", [CHIP]), ("job", [CHIP]), ("wrist blur", [CHIP])],
+    "path tracer": [("metal", [CHIP]), ("job", [CHIP]), ("wrist blur", [CHIP]), ("wrist sensor", [CHIP])],
 }
 
 PICTURE = "looks at a picture"
