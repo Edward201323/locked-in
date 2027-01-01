@@ -16,7 +16,7 @@ struct SceneWithArm {
 
     explicit SceneWithArm(bool isAnchored) {
         std::string error;
-        CHECK_MSG(loadArm(TEST_URDF, TEST_JOINT_MAP, arm, error), error);
+        CHECK_MSG(loadArm(TEST_URDF, TEST_JOINT_MAP, TEST_CALIBRATION, arm, error), error);
         CHECK_MSG(loadArmMeshes(arm, TEST_NORMALS, meshes, error), error);
         layout = startingLayout(makeRobotModel(arm.robot, meshes, modelJointsFor(arm, kFoldedPose)));
         layout.parts[0].isAnchored = isAnchored;

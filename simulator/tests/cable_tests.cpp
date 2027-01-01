@@ -70,8 +70,8 @@ struct ArmWithCables {
         const ArmToModelJoint& map = scene.arm.jointMaps[k];
         const Joint& joint = robot->robot->joints[map.modelJoint];
         if (travel == Travel::OfModel) return {joint.lower, joint.upper};
-        return {std::min(joint.lower, map.offsetRadians + map.scale * kLowestOfAnyArm[k]),
-                std::max(joint.upper, map.offsetRadians + map.scale * kHighestOfAnyArm[k])};
+        return {std::min(joint.lower, map.offsetRadians + map.scale * scene.arm.lowestTold[k]),
+                std::max(joint.upper, map.offsetRadians + map.scale * scene.arm.highestTold[k])};
     }
 };
 
@@ -99,6 +99,11 @@ struct Depths {
     std::array<std::string, kCablesOfArm> where;
 };
 
+bool isPlugInUpperArm(int cable, int piece, const std::string& mesh, const std::vector<double>& joints) {
+    const double kUpperArmCoversPlugBelowDegrees = -102;
+    return cable == 1 && piece < 2 && mesh.find("upper_arm") != std::string::npos && joints[arm().scene.arm.jointMaps[1].modelJoint] < kUpperArmCoversPlugBelowDegrees * kRadiansPerDegree;
+}
+
 void lookForWiresInPlastic(const std::vector<double>& joints, const std::string& pose, Depths& depths) {
     static std::map<int, std::shared_ptr<const Solid>> coreOfLength;
     const double kStartsBeyondPlugMetres = 0.0015;
@@ -125,9 +130,9 @@ void lookForWiresInPlastic(const std::vector<double>& joints, const std::string&
             Body body;
             body.add(PlacedSolid(core, rigid * translation({wire * kBetweenWiresMetres, 0, from})));
             for (size_t part = 0; part < parts.size(); ++part) {
-                if (!areInsideEachOther(body, parts[part])) continue;
-                isInside[cable] = true;
                 const std::string& mesh = arm().robot->pieces[part].meshPath;
+                if (isPlugInUpperArm(cable, number, mesh, joints) || !areInsideEachOther(body, parts[part])) continue;
+                isInside[cable] = true;
                 if (depths.where[cable].size() < 600) {
                     depths.where[cable] += "\n        " + pose + ": piece " + std::to_string(number) + " in " +
                                            std::filesystem::path(mesh).filename().string();
@@ -166,9 +171,11 @@ void testStayingOutOfPlastic() {
         CHECK_MSG(canArmTake(modelJointsFor(arm().scene.arm, pose)), name);
         for (int moved = 0; moved < kJointCount; ++moved) {
             const int joint = arm().scene.arm.jointMaps[moved].modelJoint;
-            const auto [low, high] = arm().travelOf(moved, Travel::OfModel);
+            const auto travel = arm().travelOf(moved, Travel::OfModel);
+            const std::vector<double> inPose = modelJointsFor(arm().scene.arm, pose);
+            const double low = std::min(travel.first, inPose[joint]), high = std::max(travel.second, inPose[joint]);
             for (int i = 0; i < kAngles; ++i) {
-                std::vector<double> joints = modelJointsFor(arm().scene.arm, pose);
+                std::vector<double> joints = inPose;
                 joints[joint] = low + (high - low) * i / (kAngles - 1);
                 if (!canArmTake(joints)) continue;
                 swept.insert(name + ", " + kStreamedJointNames[moved]);

@@ -113,8 +113,7 @@ const char* wordsFor(Grab::Doing doing) {
 }
 
 Grab::Grab(const Arm& arm, const ArmPieces& pieces, SelfDepth selfDepth) : arm_(arm), pieces_(pieces), selfDepth_(std::move(selfDepth)) {
-    const Sliders sliders;
-    const std::vector<double> atLow = modelJointsFor(arm, sliders.low), atHigh = modelJointsFor(arm, sliders.high);
+    const std::vector<double> atLow = modelJointsFor(arm, arm.lowestTold), atHigh = modelJointsFor(arm, arm.highestTold);
     for (int k = 0; k < kJointCount; ++k) {
         const int joint = arm.jointMaps[k].modelJoint;
         const auto [lower, upper] = std::minmax(atLow[joint], atHigh[joint]);
