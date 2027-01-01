@@ -20,7 +20,7 @@ const double kHoldsRoundBelowMiddleMetres = 0.006;
 const double kBesideThingMetres[] = {0.006, 0.003};
 const double kAboveThingMetres[] = {0.03, 0.015, 0.008};
 const double kFingerHalfWidthMetres = 0.007;
-const double kTestLiftMetres = 0.04;
+const double kTestLiftMetres = 0.04, kSurelyUpMetres = 0.005;
 const double kMostSagRadians = 12 * kRadiansPerDegree;
 const double kDegreesPerSecond = 40;
 const double kJawDegreesPerSecond = 60;
@@ -402,22 +402,29 @@ Grab::Squeeze Grab::squeezeAt(const GrabScene& scene, const Reach& reach, const 
     return {isFree, std::acos(std::clamp(-dot(byJaw, byFinger), -1.0, 1.0))};
 }
 
-std::string Grab::whyItWouldSlip(const GrabScene& scene, const Reach& reach, double top, const Load& load, double leanRadians, bool& isTight) const {
+std::string Grab::whyItWouldSlip(const GrabScene& scene, const Reach& reach, double top, const Load& load, double leanRadians, double& holdDegrees, bool& isTight) const {
     const double kUsualFriction = 0.4, kSlippery = 0.3, kMostByCurvedSides = 0.75, kMostByFlatSides = 0.6, kReserveAgainstPull = 1.4, kReserveOfLean = 1.05;
+    const double kLeaningRadians = 10 * kRadiansPerDegree, kMostGentlyLeaning = 0.35, kHarderByDegrees = 0.5, kHardestHoldDegrees = 1.05 * kFullVoltageDegrees;
     const Grip& grip = reach.grip;
     const double overlap = std::min(top - grip.tips, kFingerHeightMetres);
     const double hingeAt = linksAt(scene, reach.there)[arm_.robot.joints[jaw_].child].at(2, 3);
-    const double newtons = scene.world.torqueAtStandstill(scene.arm.hingeOfJoint[jaw_]) / (hingeAt - grip.tips - overlap / 2);
     const double weight = load.kg * length(scene.world.settings().gravity);
     const double aside = std::fabs(dot(load.centre, grip.across) - (grip.left + grip.right) / 2);
     const double most = isHeldByCurvedSides(piecesOf(scene, true), grip.across, grip.right - grip.left) ? kMostByCurvedSides : kMostByFlatSides;
-    const auto holds = [&](double friction, double weight, double most) {
+    const auto holds = [&](double friction, double weight, double most, double degrees = kFullVoltageDegrees) {
+        const double newtons = scene.world.torqueAtStandstill(scene.arm.hingeOfJoint[jaw_], degrees / kFullVoltageDegrees) / (hingeAt - grip.tips - overlap / 2);
         const double liftPerNewton = 2 * friction * std::cos(leanRadians) - (1 - friction * friction) * std::sin(leanRadians);
         return leanRadians * kReserveOfLean <= 2 * std::atan(friction) && weight <= most * newtons * liftPerNewton &&
                weight * aside / overlap * kReserveAgainstPull <= newtons;
     };
     isTight = !holds(load.friction, weight, kMostByFlatSides);
-    if (holds(load.friction, weight, most)) return "";
+    if (holds(load.friction, weight, most)) {
+        const double mostGently = leanRadians > kLeaningRadians ? kMostGentlyLeaning : most;
+        holdDegrees = hasSlipped_ ? kHardestHoldDegrees : kGentleHoldDegrees;
+        while (holdDegrees < kFullVoltageDegrees && !holds(load.friction, weight, mostGently, holdDegrees)) holdDegrees += kHarderByDegrees;
+        if (holdDegrees >= kFullVoltageDegrees) holdDegrees = kHardestHoldDegrees;
+        return "";
+    }
     const bool isTooSlippery = !holds(load.friction, 0, most) || (load.friction < kSlippery && holds(kUsualFriction, weight, most));
     return isTooSlippery ? "is too slippery to hold." : "is too heavy for this grip.";
 }
@@ -457,7 +464,7 @@ std::string Grab::findGrasp(const GrabScene& scene, const std::vector<double>& j
             if (!fitJaw(scene, reach.there, thing, reach.grip, grasp.jaw)) continue;
             const Squeeze touch = squeezeAt(scene, reach, thing);
             bool isTight = false;
-            if (const std::string why = whyItWouldSlip(scene, reach, top, load, touch.leanRadians, isTight); !why.empty()) {
+            if (const std::string why = whyItWouldSlip(scene, reach, top, load, touch.leanRadians, grasp.holdDegrees, isTight); !why.empty()) {
                 whyNone = why;
                 continue;
             }
@@ -467,9 +474,9 @@ std::string Grab::findGrasp(const GrabScene& scene, const std::vector<double>& j
             hasRoom = true;
             const auto way = wayTo(scene, joints, grasp.above, {others, thing, kFreeOnTheWayMetres}, false, lifts);
             if (way) {
-                const double squeeze = std::min(kFullVoltageDegrees, kLeastSqueezeDegrees + kSqueezeDegreesPerKg * load.kg);
+                const double squeeze = std::min(grasp.holdDegrees, kLeastSqueezeDegrees + kSqueezeDegreesPerKg * load.kg);
                 grasp.shut = touch.jaw - squeeze * kRadiansPerDegree;
-                if (squeeze == kFullVoltageDegrees) grasp.shut = std::min(grasp.shut, jawLimits_.lower);
+                if (squeeze == grasp.holdDegrees) grasp.shut = std::min(grasp.shut, jawLimits_.lower);
                 found = grasp;
                 found.way = *way;
                 found.isTight = isTight;
@@ -616,6 +623,7 @@ std::string Grab::take(const GrabScene& scene, const std::vector<double>& joints
     whatWentWrong_.clear();
     wasStopped_ = false;
     tries_ = 0;
+    hasSlipped_ = false;
     return planTake(scene, now);
 }
 
@@ -768,6 +776,7 @@ void Grab::step(const GrabScene& scene) {
         for (const IkJoint& joint : chain_) wanted_[joint.jointIndex] = began_[joint.jointIndex] + (leg.to[joint.jointIndex] - began_[joint.jointIndex]) * share;
     }
     wanted_[jaw_] = began_[jaw_] + (leg.jaw - began_[jaw_]) * share;
+    if (leg.doing == Doing::Closing) wanted_[jaw_] = std::max(wanted_[jaw_], jawAngle(scene) - grasp_.holdDegrees * kRadiansPerDegree);
     learnSag(scene, before);
     lead_ = wanted_;
     for (const IkJoint& joint : mayBeTold_) lead_[joint.jointIndex] = std::clamp(wanted_[joint.jointIndex] + sag_[joint.jointIndex], joint.lower, joint.upper);
@@ -857,12 +866,14 @@ void Grab::legIsDone(const GrabScene& scene) {
             const double kGentler = 2;
             if (!isPressedByFingers(scene)) return tryAgainOrGiveUp(scene, "was not caught by both fingers.");
             thingWasAt_ = scene.world.pose(scene.thing).position.z;
-            begin({Doing::Lifting, wanted_, lineFromHere(kUp * kTestLiftMetres), jawNow, secondsAlong(kTestLiftMetres) * (grasp_.isTight ? kGentler : 1)});
+            liftMetres_ = metresUpInReach(scene, wanted_, gripperAt(scene, wanted_).position, grasp_.down.across, kTestLiftMetres);
+            begin({Doing::Lifting, wanted_, lineFromHere(kUp * liftMetres_), jawNow, secondsAlong(liftMetres_) * (grasp_.isTight ? kGentler : 1)});
             return;
         }
         case Doing::Lifting: {
-            const bool isUp = scene.world.pose(scene.thing).position.z > thingWasAt_ + kTestLiftMetres / 2;
-            if (!isUp || !isPressedByFingers(scene)) return tryAgainOrGiveUp(scene, "slipped out of the gripper.");
+            const bool isUp = scene.world.pose(scene.thing).position.z > thingWasAt_ + std::max(kSurelyUpMetres, liftMetres_ / 2);
+            hasSlipped_ = !isUp || !isPressedByFingers(scene);
+            if (hasSlipped_) return tryAgainOrGiveUp(scene, "slipped out of the gripper.");
             doing_ = Doing::Holding;
             settlesFor_ = 0;
             whatWentWrong_.clear();
