@@ -26,6 +26,7 @@ template <class V> inline float reduce_min(V v) { return __builtin_reduce_min(v)
 template <class V> inline bool all(V v) { return __builtin_reduce_and(v) < 0; }
 template <class V> inline bool any(V v) { return __builtin_reduce_or(v) < 0; }
 inline float3 cross(float3 a, float3 b) { return a.yzx * b.zxy - a.zxy * b.yzx; }
+inline float4 make_float4(float3 xyz, float w) { return {xyz.x, xyz.y, xyz.z, w}; }
 }
 using simd_float2 = simd::float2; using simd_float3 = simd::float3; using simd_float4 = simd::float4;
 template <class V> inline V simd_min(V a, V b) { return simd::min(a, b); }
