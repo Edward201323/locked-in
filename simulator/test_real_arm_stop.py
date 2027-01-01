@@ -81,6 +81,8 @@ def warns_and_shows_the_moment(check, root, port):
         "click-on past it", *GET_THE_ANSWER, "state past_it",
         "click-on into it", *GET_THE_ANSWER, "click-on post", "click-on Delete", *PICK_ARM, *GET_THE_ANSWER, "state without_post",
         "click-on Undo", *PICK_ARM, *GET_THE_ANSWER, "state post_is_back",
+        "click-on Workspace", "click-on into it", "click-on Replay", "wait-for recorded_world replay 10",
+        "click-on SO-101", "wait 0.1", *SHOW_IT, *CLOSE_IT, *PICK_ARM, *GET_THE_ANSWER, "click-on Delete", "wait 0.1", "state without_arm",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -99,6 +101,7 @@ def warns_and_shows_the_moment(check, root, port):
         [run[name]["stop_check"] for name in ("warns", "past_it", "without_post", "post_is_back")],
         ["stops", "plays", "plays", "stops"],
     )
+    check.equal("without an arm nothing is tried", (run["without_arm"]["stop_check"], run["without_arm"]["looks_for_stop"]), ("none", "0"))
     nothing_found = said_in_menu(run["past_it"])
     check("without a stop it says no more than that none was found", NONE_FOUND in nothing_found, nothing_found)
     check.equal("the files of the world are as before", files() == before, True)
@@ -116,7 +119,7 @@ def the_question_before_the_motors_tells_it(check, root, port):
     check.ran_clean(run)
     into_it, past_it = run["asked_into_it"], run["asked_past_it"]
     check.equal("Play asks as ever", (into_it["page"], past_it["page"]), ("ConfirmArmPlayback",) * 2)
-    check("the question begins with the stop", STOPS_AT.fullmatch(into_it["stop_words"]) and into_it["status"].startswith(into_it["stop_words"] + " ") and "switches the real arm's motors on" in into_it["status"], into_it["status"])
+    check("the question begins with the stop", STOPS_AT.fullmatch(into_it["stop_words"]) and into_it["status"].startswith(into_it["stop_words"] + " ") and "switches the real arm's motors on" in into_it["status"] and "not known yet" not in into_it["status"] + past_it["status"], into_it["status"])
     check("... and is as ever without one", past_it["status"].startswith("This switches the real arm's motors on"), past_it["status"])
     check_the_real_arm_is_left_alone(check, run)
 
@@ -135,6 +138,19 @@ def recorded_with_sliders(check, root, port, name: str, thing: str, part: str, *
     check.ran_clean(run)
     check_the_real_arm_is_left_alone(check, run)
     return run["answered"]
+
+
+def the_question_does_not_wait_for_the_answer(check, root, port):
+    folder = make_world(root, "asked early", [POST_XML], {"past it": PAST_IT})
+    (folder / "streamer" / "would_stop.py").write_text(NEVER_ANSWERS_FOR_PAST_IT.format(python=sys.executable, streamer=str(STREAMER)))
+    run = simulate(folder, port, [
+        *open_and_wait("asked early"), *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("past it"),
+        "click-on Play physics", "wait 0.1", "state asked", "click-on Cancel", "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    asked = run["asked"]
+    check("the question comes at once, and says that a stop is not ruled out yet", asked["page"] == "ConfirmArmPlayback" and "not known yet" in asked["status"], asked["status"])
+    check_the_real_arm_is_left_alone(check, run)
 
 
 def sliders_drag_the_arm_into_a_post(check, root, port):
@@ -265,6 +281,7 @@ def in_every_order_4(check, root, port): in_every_order(check, root, port, 3)
 SCENARIOS = [
     warns_and_shows_the_moment,
     the_question_before_the_motors_tells_it,
+    the_question_does_not_wait_for_the_answer,
     sliders_drag_the_arm_into_a_post,
     sliders_drag_the_jaw_shut_on_a_block,
     nobody_waits_for_an_old_trial,

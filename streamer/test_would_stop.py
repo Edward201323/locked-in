@@ -127,6 +127,15 @@ def check_moving_fast_is_no_stop(folder):
     assert (code, said) == (0, "plays_to_the_end"), (code, said, trouble)
 
 
+def check_a_fast_end_does_not_move_the_stop(folder):
+    path, recorded = folder / "fast end.txt", T.recording(T.REST, seconds=4)
+    recorded += [(recorded[-1][0] + 1 / 120, T.angles([T.REST[0] - 900, *T.REST[1:]]))]
+    test_rehearse.write(path, recorded)
+    arm = PretendArm((LIFT, T.REST[LIFT] + 100))
+    _, said, _ = would_stop(path, arm)
+    check_the_stop_is_what_the_arm_did("a fast end", said, arm, recorded)
+
+
 def check_an_arm_beyond_its_end(folder):
     path, recorded = folder / "beyond.txt", T.recording(T.REST)
     test_rehearse.write(path, recorded)
@@ -186,6 +195,7 @@ def main():
         folder = pathlib.Path(made)
         check_it_says_what_the_real_program_says(folder)
         check_moving_fast_is_no_stop(folder)
+        check_a_fast_end_does_not_move_the_stop(folder)
         check_an_arm_beyond_its_end(folder)
         check_the_way_home_is_left_out(folder)
         check_a_stop_on_the_way_to_the_start(folder)

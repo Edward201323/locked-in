@@ -5,6 +5,8 @@
 
 #include "piece_work.h"
 
+const char* const kNoRealGripWords = "How the real gripper holds a thing was never measured.";
+
 std::string inWords(const StopOfRealArm& stop) {
     if (stop.seconds <= 0) return "The real arm would stop on its way to the start: " + stop.why + ".";
     char after[32];
@@ -15,27 +17,35 @@ std::string inWords(const StopOfRealArm& stop) {
 StopCheck::StopCheck(const Arm& arm, const ArmSession& session, SceneEditor& editor, const std::string& streamerDir)
     : arm_(arm), session_(session), editor_(editor), script_(streamerDir + "/would_stop.py") {}
 
-bool StopCheck::isStillAsked(const std::string& file, std::filesystem::file_time_type writtenAt) const {
-    if (!question_ || question_->file != file || question_->writtenAt != writtenAt) return false;
-    return question_->hasItsOwnWorld || question_->around == editor_.layout();
+bool StopCheck::isSameFile(const std::string& file, std::filesystem::file_time_type writtenAt) const {
+    return question_ && question_->file == file && question_->writtenAt == writtenAt;
+}
+
+void StopCheck::forget() {
+    question_.reset();
+    askedAt_.reset();
+    isBegun_ = false;
+    ++questionNumber_;
+    answer_.reset();
+    work_.cancel();
 }
 
 void StopCheck::ask(const std::string& file) {
     if (editor_.isBorrowed()) return;
     std::error_code missing;
     const auto writtenAt = std::filesystem::last_write_time(file, missing);
-    if (missing || isStillAsked(file, writtenAt)) return;
-    question_ = Question{file, writtenAt, RecordedWorld::isIn(file), editor_.layout()};
-    askedAt_.reset();
-    isBegun_ = false;
-    answer_.reset();
-    work_.cancel();
+    if (missing) return forget();
+    const bool isSame = isSameFile(file, writtenAt);
+    if (isSame && (question_->hasItsOwnWorld || question_->around == editor_.layout())) return;
+    const bool hasItsOwnWorld = !isSame && RecordedWorld::isIn(file);
+    forget();
+    question_ = Question{file, writtenAt, hasItsOwnWorld, editor_.layout()};
 }
 
 void StopCheck::follow(double now) {
     const double kStaysTheSameSeconds = 0.4;
-    const std::string trouble = work_.finishIfDone();
-    if (!trouble.empty()) answer_ = RealArmTrial{std::nullopt, trouble};
+    work_.finishIfDone();
+    if (question_ && !editor_.isBorrowed() && !editor_.layout().arm()) forget();
     if (!question_ || isBegun_) return;
     if (!askedAt_) askedAt_ = now;
     const bool mustWait = now < *askedAt_ + kStaysTheSameSeconds || work_.isBusy() || session_.motorsOn() || editor_.isBusy() ||
@@ -43,11 +53,10 @@ void StopCheck::follow(double now) {
     if (mustWait) return;
     isBegun_ = true;
     const FindStop find = beginRealArmTrial(script_, {question_->file, question_->around, editor_.robot(), editor_.takeIdsForWorld()}, arm_);
-    work_.start("", [this, find](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
+    work_.start("", [this, find, number = questionNumber_](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
         const RealArmTrial trial = find(cancelled);
-        const bool isOutdated = cancelled;
-        return [this, trial, isOutdated] {
-            if (!isOutdated) answer_ = trial;
+        return [this, trial, number] {
+            if (number == questionNumber_) answer_ = trial;
         };
     });
 }

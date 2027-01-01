@@ -21,6 +21,9 @@ using Clock = std::chrono::steady_clock;
 
 class RealArmProgram {
 public:
+    // Without this the program, which does not end when it is interrupted, would hold up the window for two seconds.
+    ~RealArmProgram() { process_.closeInput(); }
+
     bool start(const std::string& script, const std::string& recording, const Arm& arm, std::string& error) {
         setenv("SO101_JOINTS", linesOfJoints(arm).c_str(), 1);
         const bool hasStarted = process_.start({script, recording}, error);
@@ -134,7 +137,7 @@ RealArmTrial findStop(RealArmProgram& program, const RecordingToTry& recording, 
         stepsDone = stepsUntilThen;
         program.answer(armWith(arm, trial->armJoints()).pose);
     }
-    return {std::nullopt, program.lastLine()};
+    return {std::nullopt, program.lastLine().empty() ? "The trial ended without an answer." : program.lastLine()};
 }
 
 }

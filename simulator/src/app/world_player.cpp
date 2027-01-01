@@ -73,12 +73,12 @@ void WorldPlayer::show(const fs::path& file, How how) {
 
 void WorldPlayer::showEndOf(const fs::path& file, const std::shared_ptr<const RecordedWorld>& trial) {
     if (isOpening() || !whyNotShow().empty()) return;
-    close();
     session_.notice = {};
     editor_.notice = {};
     opening_.start("Opening " + file.stem().string() + "...", [this, file, trial](const std::atomic<bool>&) -> BackgroundWork::Finish {
         return [this, file, trial] {
             if (!whyNotShow().empty()) return;
+            close();
             begin(file, How::RealArmTrial, trial);
             physics_.goTo(shownSeconds());
         };

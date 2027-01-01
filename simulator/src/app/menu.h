@@ -89,6 +89,7 @@ struct CheckedRecording {
     SceneLayout surroundings;
     double intoTableMetres = 0;
     std::string stopInWords;
+    bool isStopKnown = false;
 };
 
 struct WorldsState {

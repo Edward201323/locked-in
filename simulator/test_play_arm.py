@@ -790,7 +790,10 @@ def without_it_nothing_reaches_the_real_arm(check, root, port):
                 + body
             )
         return folder
-    started = lambda folder: (folder / "started").read_text().split() if (folder / "started").exists() else []
+    reaches_no_arm = "would_stop.py"
+    started = lambda folder: [
+        script for script in ((folder / "started").read_text().split() if (folder / "started").exists() else []) if script != reaches_no_arm
+    ]
     logs = lambda folder: [log.name for log in (folder / "streamer").glob("*.log") if log.stat().st_size]
     drive = SWITCH_MOTORS_ON[:-2]
     choose = [*OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("wave")]

@@ -14,7 +14,6 @@ namespace {
 
 const size_t kRecordingRows = 3;
 const char* const kFollowLabel = "Follow live arm";
-const char* const kNoRealGripWords = "How the real gripper holds a thing was never measured.";
 
 SliderNote loadOf(const std::vector<double>& motorLoads, const Arm& arm, int joint) {
     if (motorLoads.empty()) return {};
@@ -123,8 +122,8 @@ void drawStopOfRealArm(Column& column, PageContext& context, const std::string& 
     StopCheck& check = context.sceneControls.stopCheck;
     WorldPlayer& player = context.sceneControls.player;
     check.ask(file);
-    const RealArmTrial* const trial = check.answer();
-    if (!trial && context.session.motorsOn()) return;
+    const RealArmTrial* const trial = check.answerFor(file);
+    if (!trial && (context.session.motorsOn() || player.isShown())) return;
     if (!trial) {
         column.note("Looking for a moment where the real arm would stop...");
     } else if (!trial->trouble.empty()) {

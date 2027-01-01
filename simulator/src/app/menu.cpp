@@ -500,8 +500,9 @@ void followArmInMenu(MenuState& menu, ArmSession& session, const RecordingList& 
     followRecordingForRealArm(menu, session, recordings, layout);
     if (!menu.checkedRecording) return;
     stopCheck.ask(menu.checkedRecording->recordingFile);
-    const RealArmTrial* const trial = stopCheck.answer();
-    menu.checkedRecording->stopInWords = trial && trial->stop ? inWords(*trial->stop) : "";
+    const RealArmTrial* const trial = stopCheck.answerFor(menu.checkedRecording->recordingFile);
+    menu.checkedRecording->stopInWords = trial && trial->stop ? inWords(*trial->stop) + " " + kNoRealGripWords : "";
+    menu.checkedRecording->isStopKnown = trial && trial->trouble.empty();
 }
 
 void drawMenu(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSession& session, RecordingList& recordings,

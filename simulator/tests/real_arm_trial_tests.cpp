@@ -174,12 +174,12 @@ void testTheWorldInTheRecording(const std::string& folder) {
 
 void testCancelAndTrouble(const std::string& folder) {
     test("real arm trial: it ends when nobody waits for it, and says what it could not do");
-    const std::filesystem::path script = folder + "/never answers.py", begun = folder + "/begun";
-    std::ofstream(script) << "#!/usr/bin/env python3\nimport pathlib, sys\nprint('until 0 0 0 0 0 0 0 0', flush=True)\nsys.stdin.readline()\n"
-                             "(pathlib.Path(sys.argv[1]).parent / 'begun').touch()\nsys.stdin.read()\n";
+    const std::filesystem::path script = folder + "/never answers.py", begun = folder + "/begun", left = folder + "/left";
+    std::ofstream(script) << "#!/usr/bin/env python3\nimport pathlib, signal, sys\nsignal.signal(signal.SIGINT, lambda *_: None)\nprint('until 0 0 0 0 0 0 0 0', flush=True)\nsys.stdin.readline()\n"
+                             "(pathlib.Path(sys.argv[1]).parent / 'begun').touch()\nsys.stdin.read()\n(pathlib.Path(sys.argv[1]).parent / 'left').touch()\n";
     std::filesystem::permissions(script, std::filesystem::perms::owner_all);
     std::ofstream(folder + "/empty.txt") << "# so101-angles v1\n";
-    const FindStop find = beginRealArmTrial(script.string(), {folder + "/empty.txt", scene().layout, scene().layout.arm()->robot, 1000}, scene().arm);
+    FindStop find = beginRealArmTrial(script.string(), {folder + "/empty.txt", scene().layout, scene().layout.arm()->robot, 1000}, scene().arm);
     std::atomic<bool> cancelled{false};
     std::chrono::steady_clock::time_point cancelledAt;
     std::thread canceller([&] {
@@ -190,10 +190,14 @@ void testCancelAndTrouble(const std::string& folder) {
     const RealArmTrial trial = find(cancelled);
     const auto endedAt = std::chrono::steady_clock::now();
     canceller.join();
-    CHECK(std::filesystem::exists(begun));
+    find = nullptr;
+    CHECK(std::filesystem::exists(begun) && std::filesystem::exists(left));
     CHECK_MSG(endedAt >= cancelledAt && endedAt - cancelledAt < std::chrono::seconds(10) && !trial.stop, wordsOf(trial));
     const RealArmTrial ofNothing = tried(folder + "/empty.txt", scene().layout);
     CHECK_MSG(!ofNothing.stop && !ofNothing.trouble.empty(), wordsOf(ofNothing));
+    std::ofstream(script) << "#!/usr/bin/env python3\n";
+    const RealArmTrial silent = beginRealArmTrial(script.string(), {folder + "/empty.txt", scene().layout, scene().layout.arm()->robot, 1000}, scene().arm)(false);
+    CHECK_MSG(!silent.stop && !silent.trouble.empty(), wordsOf(silent));
 }
 
 }

@@ -24,6 +24,7 @@ class ArmInPhysics(ArmThatObeysAtOnce):
         self.calibration = calibration
         self.goal = dict(self.position)
         self.seconds_of_recording = 0.0
+        self.goals_to_the_start = self.goals_played = 0
 
     def sync_read(self, register: str, **_) -> dict[str, int]:
         if register == "Present_Position":
@@ -49,7 +50,9 @@ class ArmInPhysics(ArmThatObeysAtOnce):
 class WatchedDriver(play_on_arm.PatientDriver):
     def send(self, *args, **kwargs) -> None:
         if self.playback_place:
-            self.bus.seconds_of_recording = self.playback_place[0]
+            self.bus.goals_played += 1
+            seconds = (self.bus.goals_played - 1 - self.bus.goals_to_the_start) / play_on_arm.CONTROL_HZ
+            self.bus.seconds_of_recording = min(max(seconds, 0.0), self.playback_place[1])
         try:
             super().send(*args, **kwargs)
         except play_on_arm.Blocked as why:
@@ -72,8 +75,17 @@ def main() -> None:
     recording = parser.parse_args().recording
     calibration = calibration_of_the_real_arm()
     arm = ArmInPhysics(ClockThatNeverWaits(), calibration)
+    the_real_one = play_on_arm.glide_path
+
+    def glide_path(*args) -> list[list[int]]:
+        path = the_real_one(*args)
+        arm.goals_to_the_start = len(path)
+        return path
+
     try:
-        play_without_the_real_arm(recording, arm, calibration, PatientDriver=WatchedDriver, WayHome=NoWayHome)
+        play_without_the_real_arm(
+            recording, arm, calibration, PatientDriver=WatchedDriver, WayHome=NoWayHome, glide_path=glide_path
+        )
     except DoesNotPlay as why:
         sys.exit(str(why))
     except StopsHere as stop:
