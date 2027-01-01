@@ -1,10 +1,17 @@
 #include "grabber.h"
 
+#include <cmath>
+
 #include "../moving_piece.h"
 
 namespace {
 
 const std::string kPressPlayFirst = "Press Play first.";
+const double kBesideMetres = 0.01 - 1e-6;
+
+std::string inCentimetres(double metres) { return std::to_string(std::lround(metres * 100)) + " cm"; }
+
+std::string howFarBeside(const Grab& grab) { return grab.besideMetres() < kBesideMetres ? "" : " " + inCentimetres(grab.besideMetres()) + " beside"; }
 
 std::string wordsOnTheWay(const Grab& grab, const std::string& arm, const std::string& thing) {
     const std::string failed = thing + " " + grab.whatWentWrong() + " " + arm;
@@ -21,12 +28,14 @@ std::string wordsOnTheWay(const Grab& grab, const std::string& arm, const std::s
         case Grab::Doing::Lifting:
             return arm + " tries to lift " + thing + ".";
         case Grab::Doing::Holding:
+            if (hasFailed) return failed + " still holds it.";
             return arm + " holds " + thing + ". Move it with the ball or the sliders.";
         case Grab::Doing::Carrying:
+            if (hasFailed) return failed + " still holds it.";
             return arm + " carries " + thing + " there.";
         case Grab::Doing::TurningDown:
         case Grab::Doing::PuttingDown:
-            return arm + " puts " + thing + " down.";
+            return arm + " puts " + thing + " down" + howFarBeside(grab) + ".";
         case Grab::Doing::Opening:
             if (hasFailed) return failed + (grab.triesAgain() ? " tries again." : " gives up.");
             return arm + " opens its gripper.";
@@ -107,11 +116,7 @@ void Grabber::putWhereItPoints() {
 }
 
 void Grabber::putRightHere() {
-    const Part* const robot = hand_.chosen();
-    const Part* const thing = thingHeld();
-    if (!chooser_.isOn() || !robot || !thing || !mayLetGoNow()) return;
-    chooser_.end();
-    if (const std::string why = physics_.letGo(robot->id); !why.empty()) editor_.notice = {thing->name + " " + why, true};
+    if (chooser_.isOn() && thingHeld() && mayLetGoNow()) chooser_.takeRightHere();
 }
 
 void Grabber::stop() {
@@ -136,6 +141,8 @@ std::optional<Notice> Grabber::hintWhileChoosing() const {
     const Part* const thing = chooser_.isOn() ? thingHeld() : nullptr;
     if (!thing) return std::nullopt;
     if (chooser_.place() && !chooser_.place()->isFree) return Notice{chooser_.place()->whyNot, true};
+    if (chooser_.place() && chooser_.place()->isChecked && chooser_.place()->besideMetres >= kBesideMetres)
+        return Notice{"Click to put " + thing->name + " down " + inCentimetres(chooser_.place()->besideMetres) + " beside.  Esc keeps it.", false};
     return Notice{"Click where " + thing->name + " shall stand.  R turns it.  Enter puts it down right here.  Esc keeps it.", false};
 }
 
@@ -145,6 +152,7 @@ void Grabber::followChoosing(double now) {
     if (!hand_.chosen() || !chooser_.isOf(hand_.chosen()->id)) return chooser_.end();
     if (physics_.isPlaying() && editor_.notice.text == kPressPlayFirst) editor_.notice = {};
     const PlaceChooser::Ended ended = chooser_.follow(editor_.layout(), hand_.collision(), now);
+    if (held && ended == PlaceChooser::Ended::CantHere) return say({held->name + " " + chooser_.whyNotRightHere(), true});
     if (!held || (ended != PlaceChooser::Ended::Slipped && ended != PlaceChooser::Ended::Moved)) return;
     const char* const how = ended == PlaceChooser::Ended::Slipped ? " slipped in the gripper." : " was moved.";
     say({held->name + how + " Press \"Let go\" again to choose a place.", true});
@@ -197,14 +205,16 @@ void Grabber::sayWhatItDoes() {
     if (!thing) return;
     const Grab& grab = now->grab;
     if (doing != Grab::Doing::Nothing) {
-        say({wordsOnTheWay(grab, hand_.chosen()->name, thing->name), false});
+        const bool staysInHand = doing == Grab::Doing::Holding || doing == Grab::Doing::Carrying;
+        say({wordsOnTheWay(grab, hand_.chosen()->name, thing->name), staysInHand && !grab.whatWentWrong().empty()});
     } else if (!grab.whatWentWrong().empty()) {
         say({thing->name + " " + grab.whatWentWrong(), before != Grab::Doing::Holding});
     } else if (grab.wasStopped()) {
         say({"The grab was stopped. " + hand_.chosen()->name + " doesn't hold " + thing->name + ".", false});
     } else if (!grab.hasStayed()) {
-        say({thing->name + " did not stay where " + hand_.chosen()->name + " put it down.", true});
+        const std::string away = grab.awayMetres() < kBesideMetres ? "." : ": it is " + inCentimetres(grab.awayMetres()) + " away.";
+        say({thing->name + " did not stay where " + hand_.chosen()->name + " put it down" + away, true});
     } else {
-        say({thing->name + " is put down.", false});
+        say({thing->name + " is put down" + howFarBeside(grab) + ".", false});
     }
 }

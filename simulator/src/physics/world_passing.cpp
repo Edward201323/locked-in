@@ -61,6 +61,26 @@ void World::letPassUntilApart(int baseOfTree) {
     }
 }
 
+World World::without(int baseOfTree) const {
+    World rest = *this;
+    const auto isLeaving = [&](int body) { return treeOf(body) == baseOfTree; };
+    const auto isOfLeaving = [&](const Contact& contact) { return isLeaving(contact.bodyA) || isLeaving(contact.bodyB); };
+    for (const Contact& contact : contacts_) {
+        if (isOfLeaving(contact)) rest.wake(isLeaving(contact.bodyA) ? contact.bodyB : contact.bodyA);
+    }
+    rest.contacts_.erase(std::remove_if(rest.contacts_.begin(), rest.contacts_.end(), isOfLeaving), rest.contacts_.end());
+    const auto hasLeaving = [&](const std::pair<int, int>& trees) { return trees.first == baseOfTree || trees.second == baseOfTree; };
+    rest.passingTrees_.erase(std::remove_if(rest.passingTrees_.begin(), rest.passingTrees_.end(), hasLeaving), rest.passingTrees_.end());
+    for (int body = 0; body < bodyCount(); ++body) {
+        if (!isLeaving(body)) continue;
+        Body& gone = rest.bodies_[body];
+        gone.motion = Motion::Still;
+        gone.isLeftOut = true;
+        gone.velocity = gone.spin = {};
+    }
+    return rest;
+}
+
 void World::keepOnlyTouching(int baseOfTree, const std::vector<int>& things) {
     std::vector<int> bodiesToKeep = things;
     for (int body = 0; body < bodyCount(); ++body) {

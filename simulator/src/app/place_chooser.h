@@ -13,11 +13,12 @@ struct ChosenPlace {
     bool isFree = false;
     bool isChecked = false;
     std::string whyNot;
+    double besideMetres = 0;
 };
 
 class PlaceChooser {
 public:
-    enum class Ended { No, LostHold, Slipped, Moved, Goes };
+    enum class Ended { No, LostHold, Slipped, Moved, CantHere, Goes };
 
     explicit PlaceChooser(ScenePhysics& physics) : physics_(physics) {}
 
@@ -30,6 +31,8 @@ public:
     bool pointAt(const std::optional<Vec3>& inRoom);
     Ended follow(const SceneLayout& layout, const ArmCollision& collision, double now);
     void takeThere(const SceneLayout& layout);
+    void takeRightHere();
+    const std::string& whyNotRightHere() const { return whyNotRightHere_; }
 
     const std::optional<ChosenPlace>& place() const { return choosing_ ? choosing_->place : kNowhere; }
 
@@ -45,12 +48,13 @@ private:
         std::optional<double> heading;
         int turnsToMake = 0;
         std::optional<double> turnsFrom;
-        std::optional<Vec3> mouseAt, pointedAt, lookedAt;
+        std::optional<Vec3> mouseAt, pointedAt, lookedAt, shownAt;
         GrabPlace seen;
         std::optional<ChosenPlace> place;
         Surroundings allAround;
         double restsSince = 0;
-        bool isClicked = false, isCheckedAgain = false;
+        bool isClicked = false, isCheckedAgain = false, isRightHere = false;
+        std::optional<GrabPlace> rightHere;
     };
     static inline const std::optional<ChosenPlace> kNowhere;
 
@@ -62,12 +66,14 @@ private:
     void look(const SceneLayout& layout);
     std::optional<GrabPlace> lookQuickly() const;
     void show(const SceneLayout& layout, const GrabPlace& seen, bool isChecked);
-    void startCheck(const ArmCollision& collision);
+    void startCheck(std::function<GrabPlace()> check);
+    Ended putRightHere(const ArmCollision& collision);
     void readCheck(const SceneLayout& layout);
     bool goThereIfChecked();
 
     ScenePhysics& physics_;
     std::optional<Choosing> choosing_;
+    std::string whyNotRightHere_;
     long looks_ = 0, lookChecked_ = 0;
     std::future<GrabPlace> check_;
 };
