@@ -32,9 +32,10 @@ struct Sliders {
     Pose goal{};
 };
 
+enum class MotorsWentOn { No, Perhaps, Yes };
+
 struct MotorRun {
-    bool mayBeOn = false;
-    bool mayHaveMoved = false;
+    MotorsWentOn wentOn = MotorsWentOn::No;
     bool areReleased = false;
     bool backAtRest = false;
     std::string status = "Connecting to the arm...";

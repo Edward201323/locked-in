@@ -381,7 +381,7 @@ void testWhatTheEndOfARunSays(const std::string& folder, const ArmAndScene& with
         {"stopped after Playing, but before the motors are on", play, kPlaying, true, "Cancelled; the arm was not moved.\n" + kReleased, 1, false, {notMoved}, {notAtRest}},
         {"the sliders' script killed as the motors go on", drive, "RANGES -1 1 -1 1 -1 1 -1 1 -1 1 0 1\nPOSE 0 0 0 0 0 0\n", true, "", 137, true, {"It is not known whether the arm's motors are on."}, {notAtRest, notMoved, motorsOff, "Stopped before", "POSE"}},
         {"the servos fall silent as the sliders' motors go on", drive, "POSE 0 0 0 0 0 0\n", false, "The servos are not answering, so the arm cannot be driven back to rest.\n" + kNotReleased, 1, true, {"not answering", "It is not known whether the arm's motors are on.", "off on: gripper."}, {notAtRest, notMoved, motorsOff}},
-        {"the sliders' motors are let go as they go on", drive, "POSE 0 0 0 0 0 0\n", false, "The servos are not answering, so the arm cannot be driven back to rest.\n" + kReleased, 1, true, {"not answering", notMoved}, {notAtRest}},
+        {"the sliders' motors are let go as they go on", drive, "POSE 0 0 0 0 0 0\n", false, "The servos are not answering, so the arm cannot be driven back to rest.\n" + kReleased, 1, true, {"not answering", "The arm's motors are off."}, {notAtRest, notMoved}},
     };
     std::vector<std::unique_ptr<PretendRun>> runs;
     for (const Case& each : cases) runs.push_back(std::make_unique<PretendRun>(folder, with, collision, each.kind, each.first, each.then, each.exitCode));
@@ -393,6 +393,57 @@ void testWhatTheEndOfARunSays(const std::string& folder, const ArmAndScene& with
         for (const std::string& words : each.says) CHECK_MSG(contains(notice.text, words), seen + " | lacks " + words);
         for (const std::string& words : each.neverSays) CHECK_MSG(!contains(notice.text, words), seen + " | has " + words);
     }
+}
+
+void testClaimsOfRandomRuns(const std::string& folder, const ArmAndScene& with, ArmCollision& collision) {
+    test("session: whatever the scripts say in whatever order, the end claims only what they have said");
+    const std::string pose = "POSE 0 0 0 0 0 0\n", supply = "SUPPLY 4.9 4.6\n", cancelled = "Cancelled; the arm was not moved.\n";
+    const std::vector<std::string> lines = {pose, kPlaying, "Motors on. The arm follows the sliders.\n", supply, cancelled, kAtRest, kReleased, kNotReleased, kInterrupted,
+                                            "Stopped: gripper is 30 degrees behind its goal. Something may be in its way.\n"};
+    struct Case {
+        std::vector<std::string> said;
+        bool pressesStop;
+        int exitCode;
+        std::unique_ptr<PretendRun> run;
+    };
+    Random random(26);
+    const auto oneOf = [&](size_t count) { return std::min(count - 1, static_cast<size_t>(random.between(0, static_cast<double>(count)))); };
+    std::vector<Case> cases;
+    for (int k = 0; k < 80; ++k) {
+        Case made{{}, oneOf(2) == 1, oneOf(4) == 0 ? 0 : 1, nullptr};
+        std::string first, then;
+        for (size_t left = oneOf(6), all = left; left > 0; --left) {
+            made.said.push_back(lines[oneOf(lines.size())]);
+            (2 * left > all ? first : then) += made.said.back();
+        }
+        made.run = std::make_unique<PretendRun>(folder, with, collision, k % 2 ? Source::DriveArm : Source::PlayOnArm, first, then, made.exitCode);
+        cases.push_back(std::move(made));
+    }
+    int notMoved = 0, atRest = 0, off = 0, calm = 0;
+    for (const Case& each : cases) {
+        const Notice notice = each.run->end(each.pressesStop);
+        bool mayBeOn = false, saidAtRest = false, saidReleased = false, saidNotReleased = false;
+        std::string seen = notice.text + " | after:";
+        for (const std::string& line : each.said) {
+            seen += " " + line.substr(0, line.find('\n')) + ";";
+            if (line == cancelled) mayBeOn = false;
+            if (line == pose || line == supply || line == kPlaying || line.rfind("Motors on", 0) == 0) mayBeOn = true;
+            saidAtRest |= line == kAtRest;
+            saidReleased |= line == kReleased;
+            saidNotReleased |= line == kNotReleased;
+        }
+        const bool claimsNotMoved = contains(notice.text, "was not moved"), claimsOff = contains(notice.text, "motors are off") && !contains(notice.text, "whether its motors are off");
+        const bool claimsAtRest = contains(notice.text, "is back at rest");
+        if (claimsNotMoved) CHECK_MSG(!mayBeOn, seen);
+        if (claimsOff) CHECK_MSG(saidReleased && !saidNotReleased, seen);
+        if (claimsAtRest && each.exitCode) CHECK_MSG(saidAtRest, seen);
+        if (!notice.isWarning) CHECK_MSG((claimsNotMoved && each.pressesStop) || (claimsAtRest && claimsOff), seen);
+        if (saidNotReleased) CHECK_MSG(notice.isWarning && contains(notice.text, "unplug its power supply"), seen);
+        CHECK_MSG(claimsNotMoved + claimsAtRest + contains(notice.text, "did NOT get back") < 2, seen);
+        CHECK_MSG(!contains(notice.text, "POSE") && !contains(notice.text, "SUPPLY"), seen);
+        notMoved += claimsNotMoved, atRest += claimsAtRest, off += claimsOff, calm += !notice.isWarning;
+    }
+    CHECK_MSG(notMoved > 2 && atRest > 2 && off > 2 && calm > 2, std::to_string(notMoved) + " " + std::to_string(atRest) + " " + std::to_string(off) + " " + std::to_string(calm));
 }
 
 }
@@ -414,4 +465,5 @@ void testSession(const std::string& folder) {
     layout = with.layout;
     testEveryLineOfTheRealArm(folder, with, collision);
     testWhatTheEndOfARunSays(folder, with, collision);
+    testClaimsOfRandomRuns(folder, with, collision);
 }

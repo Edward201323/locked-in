@@ -215,6 +215,7 @@ def build_stop_keys(check, root, port):
         "import pathlib, sys, time\n"
         "began = time.monotonic()\n"
         f"while not pathlib.Path({str(folder / 'states' / 'running.txt')!r}).exists() and time.monotonic() < began + 60: time.sleep(0.05)\n"
+        "print('Playing 8.0 s of recording.', flush=True)\n"
         "print('Joint elbow_flex did not answer.', file=sys.stderr)\n"
         "sys.exit(1)\n"
     )

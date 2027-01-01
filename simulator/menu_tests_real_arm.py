@@ -601,7 +601,7 @@ def stop_before_play_on_arm_has_loaded(check, root, port):
     script = folder / "streamer" / "play_on_arm.py"
     script.write_text(script.read_text().replace("\n", "\nimport time; time.sleep(60)\n", 1))
     run = simulate(folder, port, [
-        *play_on_real_arm(), "wait 0.5", "state loading", "click-on Stop: back to rest", "wait-for source None 20", "state stopped", "quit",
+        *play_on_real_arm()[:-1], "wait-for source ArmPlayback 10", "wait 0.5", "state loading", "click-on Stop: back to rest", "wait-for source None 20", "state stopped", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
     check.equal("it is still loading", (run["loading"]["source"], run["loading"]["arm_script_sends"], run["loading"]["play_total"]), ("ArmPlayback", "0", "0"))
