@@ -561,6 +561,7 @@ void testOddRecordings(const std::string& folder) {
 void testRecordingsWithOtherZeros(const std::string& folder) {
     test("recorded: what the sliders made with other joint zeros keeps its poses, and what the real arm measured keeps its angles");
     const double kLiftTurn = 3.5 * kRadiansPerDegree, kFlexTurn = 3.2 * kRadiansPerDegree;
+    const int kTravelTicks[] = {3333 - 789, 3023 - 861, 3041 - 826, 3133 - 790};
     const Arm arm = withZeros(-12, -1.2);
     const std::string file = folder + "/zeros.txt";
     int cases = 0;
@@ -583,6 +584,10 @@ void testRecordingsWithOtherZeros(const std::string& folder) {
             Pose expected = inFile->pose;
             expected[1] += isTurned * kLiftTurn;
             expected[3] += isTurned * kFlexTurn;
+            for (int k = 0; k < 4 && isTurned; ++k) {
+                const double most = (kTravelTicks[k] / 2.0 - 20) * 2 * M_PI / 4095;
+                expected[k] = std::clamp(expected[k], -most, most);
+            }
             for (int k = 0; k < kJointCount; ++k) CHECK_MSG(std::fabs(samples[at].pose[k] - expected[k]) < (isTurned ? 1e-9 : 1e-300), name);
             ++at;
         }
@@ -593,7 +598,7 @@ void testRecordingsWithOtherZeros(const std::string& folder) {
 }
 
 void testZerosAreNoted(const std::string& folder) {
-    test("recorded: a recording made on the screen shows the same poses after the joint zeros have changed, however often");
+    test("recorded: a recording made on the screen shows the same poses after the joint zeros have changed, however often, or the nearest that the arm reaches then");
     const SceneWithArm& from = start();
     const std::string file = folder + "/noted.txt";
     ScenePhysics physics;
@@ -611,11 +616,13 @@ void testZerosAreNoted(const std::string& folder) {
     const auto now = RecordedMoves::from(file, from.arm);
     CHECK(now != nullptr);
     for (const auto& [lift, flex] : {std::pair{-8.5, 2.0}, {-20.0, 7.0}, {-12.0, -1.2}, {-20.0, 7.0}}) {
-        const auto later = RecordedMoves::from(file, withZeros(lift, flex));
+        const Arm changed = withZeros(lift, flex);
+        const auto later = RecordedMoves::from(file, changed);
+        const std::vector<double> lowest = modelJointsFor(changed, changed.lowestTold), highest = modelJointsFor(changed, changed.highestTold);
         CHECK(now && later && later->seconds() == now->seconds());
         for (double at = 0; now && later && at < now->seconds(); at += 0.05) {
             const std::vector<double> joints = now->jointsAt(at), then = later->jointsAt(at);
-            for (size_t i = 0; i < joints.size(); ++i) CHECK_NEAR(joints[i], then[i], 1e-7);
+            for (size_t i = 0; i < joints.size(); ++i) CHECK_NEAR(std::clamp(joints[i], lowest[i], highest[i]), then[i], 1e-7);
         }
     }
     CHECK(contentOf(file) == written);

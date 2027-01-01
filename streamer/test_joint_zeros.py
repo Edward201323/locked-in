@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import math
+import os
 import pathlib
 import sys
 import tempfile
@@ -11,6 +12,7 @@ from stream_angles import JOINTS
 
 HERE = pathlib.Path(__file__).resolve().parent
 LIFT_TURN, FLEX_TURN = math.radians(3.5), math.radians(3.2)
+TOLD_AT_MOST = [*(math.radians(((most - least) / 2 - 20) * 360 / 4095) for least, most in ((789, 3333), (861, 3023), (826, 3041), (790, 3133))), 2.84, 1]
 SLIDERS = "# so101-angles v1\n# made with the simulator's sliders: a pretend arm, not measured on the real one\n"
 
 
@@ -47,7 +49,7 @@ def check_shared_recordings(folder: pathlib.Path) -> None:
             flags = [flag == "1" for flag in expected.split()[1:]]
             assert poses is not None and len(poses) == len(flags) == len(in_file), name
             for pose, read, is_turned in zip(poses, in_file, flags):
-                wanted = [angle + is_turned * turn for angle, turn in zip(read, (0, LIFT_TURN, 0, FLEX_TURN, 0, 0))]
+                wanted = [max(-most, min(most, angle + turn)) for angle, turn, most in zip(read, (0, LIFT_TURN, 0, FLEX_TURN, 0, 0), TOLD_AT_MOST)]
                 assert pose == read if not is_turned else max(abs(a - b) for a, b in zip(pose, wanted)) < 1e-12, f"{name}: {pose}"
 
 
@@ -63,6 +65,10 @@ def check_new_recordings(folder: pathlib.Path) -> None:
     assert math.isclose(math.degrees(later[1] - made[0][1]), 8) and math.isclose(math.degrees(later[3] - made[0][3]), -8.2)
     with_zeros(folder, -12, -1.2)
     assert poses_in(path) == made
+    os.environ["SO101_JOINT_ZEROS"] = joint_zeros.JOINT_MAP.read_text()
+    with_zeros(folder, -20, 7)
+    assert poses_in(path) == made, "the file counts more than the zeros that the simulator began with"
+    del os.environ["SO101_JOINT_ZEROS"]
 
 
 def check_ends() -> None:

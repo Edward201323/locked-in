@@ -10,7 +10,7 @@ import socket
 import sys
 import time
 
-from joint_zeros import HowItWasMade
+from joint_zeros import MARGIN_TICKS, HowItWasMade
 from stream_angles import (
     HOST,
     JOINTS,
@@ -36,7 +36,6 @@ GLIDE_DEGREES_PER_SECOND = 45
 FOLD_DEGREES_PER_SECOND = 30
 RETURN_DEGREES_PER_SECOND = 60
 ARRIVE_DEGREES_PER_SECOND = 10
-MARGIN_TICKS = 20
 REST_TOLERANCE_TICKS = round(6 * TICKS_PER_DEGREE)
 FAR_START_TICKS = round(15 * TICKS_PER_DEGREE)
 SHORTCUT_TICKS = round(2 * TICKS_PER_DEGREE)

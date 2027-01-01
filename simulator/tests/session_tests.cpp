@@ -36,20 +36,21 @@ struct ArmAndScene {
 class PretendScripts {
 public:
     // No two may share a folder: a stopped script can leave a process that still writes into its own.
-    explicit PretendScripts(const std::string& folder) : folder_(folder + "-" + std::to_string(++made_)) {
+    explicit PretendScripts(const std::string& folder, const std::string& says = "") : folder_(folder + "-" + std::to_string(++made_)) {
         std::filesystem::create_directories(folder_ + "/recordings");
         for (const char* const name :
              {"stream_angles.py", "drive_arm.py", "play_on_arm.py", "record.py", "record_sliders.py"}) {
             const std::string path = folder_ + "/" + name;
             writeFile(path, "#!/bin/sh\ntrap 'exit 0' INT\necho \"" + std::string(name) + "\" >> '" + folder_ +
                                 "/started'\necho \"$SO101_SESSION\" >> '" + folder_ +
-                                "/session'\ncat >> '" + folder_ + "/heard'\n");
+                                "/session'\necho \"$SO101_JOINT_ZEROS\" >> '" + folder_ + "/zeros'\necho '" + says + "'\ncat >> '" + folder_ + "/heard'\n");
             std::filesystem::permissions(path, std::filesystem::perms::owner_all);
         }
     }
 
     std::string started() const { return readFile(folder_ + "/started"); }
     long long session() const { return std::atoll(readFile(folder_ + "/session").c_str()); }
+    std::string zeros() const { return readFile(folder_ + "/zeros"); }
     std::string heard() const { return readFile(folder_ + "/heard"); }
     Options options() const {
         Options options;
@@ -115,6 +116,36 @@ void testWhoseSamplesAreWhose(const std::string& folder, const ArmAndScene& with
         CHECK(session.makerOf(other) == MadeBy::Unknown);
         session.stop();
     }
+}
+
+void testZerosOfScripts(const std::string& folder, const ArmAndScene& with, ArmCollision& collision) {
+    test("session: each script gets the joint zeros that the simulator began with, whatever stands in the file by now");
+    Arm other = with.arm;
+    other.jointMaps[1].offsetRadians = -20.25 * kRadiansPerDegree;
+    for (const Source kind : kEveryRun) {
+        const PretendScripts scripts(folder + "/zeros");
+        ArmSession session(scripts.options(), other, collision);
+        session.start(kind, "take");
+        CHECK(waitUntil([&] { return scripts.zeros().find("gripper") != std::string::npos; }, 5));
+        std::istringstream lines(scripts.zeros());
+        std::string joint;
+        double scale = 0, zero = 0;
+        while (lines >> joint >> scale >> zero && joint != "shoulder_lift") {}
+        CHECK_MSG(joint == "shoulder_lift" && scale == 1 && std::fabs(zero + 20.25) < 1e-9, scripts.zeros());
+        session.stop();
+    }
+}
+
+void testRangesOfScripts(const std::string& folder, const ArmAndScene& with, ArmCollision& collision) {
+    test("session: the limits that a script tells make the sliders shorter, and only the wrist roll's and the gripper's longer");
+    const PretendScripts scripts(folder + "/ranges", "RANGES -1 1.5 -1 2 -2 1 -2 2 -3 3 0 1");
+    ArmSession session(scripts.options(), with.arm, collision);
+    session.start(Source::RecordWithSliders, "take");
+    CHECK(waitUntil([&] { session.armScript.pollRunning(); session.readScriptOutput(0); return session.sliders.low[0] == -1; }, 5));
+    const Pose low{-1, -1, with.arm.lowestTold[2], with.arm.lowestTold[3], -3, 0}, high{1.5, with.arm.highestTold[1], 1, with.arm.highestTold[3], 3, 1};
+    CHECK(session.sliders.low == low && session.sliders.high == high);
+    CHECK(high[1] < 2 && low[2] > -2 && low[3] > -2 && high[3] < 2);
+    session.stop();
 }
 
 void testRunsWithoutArm(const std::string& folder, const ArmAndScene& with, SceneLayout& layout,
@@ -212,6 +243,8 @@ void testSession(const std::string& folder) {
 
     testRunsWithArm(folder, with, collision);
     testWhoseSamplesAreWhose(folder, with, collision);
+    testZerosOfScripts(folder, with, collision);
+    testRangesOfScripts(folder, with, collision);
     testRunsWithoutArm(folder, with, layout, collision);
     testCountdownsWithoutArm(folder, with, layout, collision);
     testHowToFreeArm(folder, with, layout, collision);

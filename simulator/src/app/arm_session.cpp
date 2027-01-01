@@ -1,5 +1,6 @@
 #include "arm_session.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <map>
@@ -9,6 +10,7 @@
 #include <GLFW/glfw3.h>
 
 #include "../kinematics.h"
+#include "recorded_samples.h"
 #include "recorded_world.h"
 #include "recording_check.h"
 
@@ -238,8 +240,10 @@ void ArmSession::start(Source kind, const std::string& file) {
     const long long number = newSessionNumber();
     makerOfSession_[number] = makerFor(kind);
     setenv("SO101_SESSION", std::to_string(number).c_str(), 1);
+    setenv("SO101_JOINT_ZEROS", linesOfJointMap(arm_).c_str(), 1);
     const bool hasStarted = armScript.start(commandFor(kind, file), error, onStop);
     unsetenv("SO101_SESSION");
+    unsetenv("SO101_JOINT_ZEROS");
     if (!hasStarted) {
         source = Source::None;
         notice = {error, true};
@@ -377,6 +381,10 @@ bool ArmSession::readDataLine(const std::string& line, double frameStart) {
     in >> kind;
     if (kind == "RANGES") {
         for (int k = 0; k < kJointCount; ++k) in >> sliders.low[k] >> sliders.high[k];
+        for (int k = 0; k < kIkJointCount; ++k) {
+            sliders.low[k] = std::max(sliders.low[k], arm_.lowestTold[k]);
+            sliders.high[k] = std::min(sliders.high[k], arm_.highestTold[k]);
+        }
         return true;
     }
     if (kind == "POSE") {

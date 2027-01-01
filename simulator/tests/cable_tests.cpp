@@ -99,9 +99,9 @@ struct Depths {
     std::array<std::string, kCablesOfArm> where;
 };
 
-bool isInsideThePlugsCover(int cable, int piece, const std::vector<double>& joints) {
+bool isPlugInUpperArm(int cable, int piece, const std::string& mesh, const std::vector<double>& joints) {
     const double kUpperArmCoversPlugBelowDegrees = -102;
-    return cable == 1 && piece < 2 && joints[arm().scene.arm.jointMaps[1].modelJoint] < kUpperArmCoversPlugBelowDegrees * kRadiansPerDegree;
+    return cable == 1 && piece < 2 && mesh.find("upper_arm") != std::string::npos && joints[arm().scene.arm.jointMaps[1].modelJoint] < kUpperArmCoversPlugBelowDegrees * kRadiansPerDegree;
 }
 
 void lookForWiresInPlastic(const std::vector<double>& joints, const std::string& pose, Depths& depths) {
@@ -120,7 +120,6 @@ void lookForWiresInPlastic(const std::vector<double>& joints, const std::string&
     for (size_t i = 0; i < pieces.size(); ++i) {
         const int cable = static_cast<int>(i) / kPiecesOfCable, number = static_cast<int>(i) % kPiecesOfCable;
         const double metres = length(turned(pieces[i], {0, 0, 1}));
-        if (isInsideThePlugsCover(cable, number, joints)) continue;
         const bool isFirst = number == 0, isLast = number == kPiecesOfCable - 1;
         const double from = isFirst ? kStartsBeyondPlugMetres : 0;
         const double to = metres - (isLast ? kStartsBeyondPlugMetres : 0);
@@ -131,9 +130,9 @@ void lookForWiresInPlastic(const std::vector<double>& joints, const std::string&
             Body body;
             body.add(PlacedSolid(core, rigid * translation({wire * kBetweenWiresMetres, 0, from})));
             for (size_t part = 0; part < parts.size(); ++part) {
-                if (!areInsideEachOther(body, parts[part])) continue;
-                isInside[cable] = true;
                 const std::string& mesh = arm().robot->pieces[part].meshPath;
+                if (isPlugInUpperArm(cable, number, mesh, joints) || !areInsideEachOther(body, parts[part])) continue;
+                isInside[cable] = true;
                 if (depths.where[cable].size() < 600) {
                     depths.where[cable] += "\n        " + pose + ": piece " + std::to_string(number) + " in " +
                                            std::filesystem::path(mesh).filename().string();

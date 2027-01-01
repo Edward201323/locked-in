@@ -3,17 +3,28 @@ import math
 import os
 import pathlib
 
-JOINT_MAP = pathlib.Path(os.environ.get("SO101_JOINT_MAP") or pathlib.Path(__file__).resolve().parent.parent / "simulator" / "joint_map.txt")
+HERE = pathlib.Path(__file__).resolve().parent
+JOINT_MAP = HERE.parent / "simulator" / "joint_map.txt"
+REFERENCE_CALIBRATION_FILE = HERE / "reference_calibration.txt"
+MARGIN_TICKS = 20
+TICKS_PER_TURN = 4095
 ANGLES = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll")
 ZEROS_BEFORE_THEY_WERE_NOTED = {"shoulder_pan": 0, "shoulder_lift": -8.5, "elbow_flex": -6.4, "wrist_flex": 2, "wrist_roll": 15}
-MARK = b"# joint zeros: "
+MARK = b"# joint zeros"
 STEPS_PER_SECOND = 240
 
 
 def scales_and_zeros() -> dict[str, tuple[float, float]]:
-    rows = (line.split("#")[0].split() for line in JOINT_MAP.read_text().splitlines())
+    text = os.environ.get("SO101_JOINT_ZEROS") or JOINT_MAP.read_text()
+    rows = (line.split("#")[0].split() for line in text.splitlines())
     found = {row[0]: (float(row[1]), float(row[2])) for row in rows if row}
     return {joint: found[joint] for joint in ANGLES}
+
+
+def told_at_most() -> list[float]:
+    rows = (line.split() for line in REFERENCE_CALIBRATION_FILE.read_text().splitlines())
+    ends = {row[0]: (int(row[3]), int(row[4])) for row in rows if row and row[0] != "#"}
+    return [((ends[joint][1] - ends[joint][0]) / 2 - MARGIN_TICKS) * 2 * math.pi / TICKS_PER_TURN for joint in ANGLES[:4]]
 
 
 def zeros_now() -> dict[str, float]:
@@ -21,7 +32,7 @@ def zeros_now() -> dict[str, float]:
 
 
 def line_of_zeros() -> str:
-    return MARK.decode() + " ".join(f"{joint} {zero:g}" for joint, zero in zeros_now().items()) + "\n"
+    return MARK.decode() + ": " + " ".join(f"{joint} {zero:g}" for joint, zero in zeros_now().items()) + "\n"
 
 
 def whole_number(word: bytes) -> int | None:
@@ -31,9 +42,10 @@ def whole_number(word: bytes) -> int | None:
 class HowItWasMade:
     def __init__(self, lines) -> None:
         self.zeros = None
-        self.is_readable = True
+        self.are_zeros_whole = True
         self.is_all_by_sliders = False
-        self.tied = self.first_told = None
+        self.tied = None
+        self.first_told = {}
         self.makers = []
         for line in lines:
             if line.startswith(b"#"):
@@ -43,7 +55,7 @@ class HowItWasMade:
         if line.startswith(b"# made with the simulator's sliders:"):
             self.is_all_by_sliders = True
         if line.startswith(MARK):
-            self.read_zeros(line[len(MARK):].decode(errors="replace").split())
+            self.read_zeros(line[len(MARK):].decode(errors="replace"))
         if not line.startswith(b"#w "):
             return
         kind, *rest = line[3:].split(None, 3) or [b""]
@@ -53,19 +65,28 @@ class HowItWasMade:
         if step is None or part is None:
             return
         if kind == b"tied":
+            if self.tied is None:
+                self.makers = [made for made in self.makers if made[1] == part]
             self.tied = part
-        elif part == self.tied and kind == b"told" and self.first_told is None:
-            self.first_told = step
-        elif part == self.tied and kind == b"made_by" and len(rest) > 2 and rest[2].strip() != b"nothing":
-            self.makers.append((step, rest[2].strip()))
+        elif self.tied not in (None, part):
+            return
+        elif kind == b"told":
+            self.first_told.setdefault(part, step)
+        elif len(rest) > 2 and rest[2].strip() != b"nothing":
+            self.makers.append((step, part, rest[2].strip()))
 
-    def read_zeros(self, words: list[str]) -> None:
+    @property
+    def is_readable(self) -> bool:
+        return self.are_zeros_whole and not (self.is_all_by_sliders and any(maker != b"sliders" for _, _, maker in self.makers))
+
+    def read_zeros(self, text: str) -> None:
+        words = text[2:].split() if text.startswith(": ") else []
         try:
             zeros = {joint: float(value) for joint, value in zip(words[::2], words[1::2], strict=True)}
         except ValueError:
             zeros = {}
-        is_whole = zeros.keys() == set(ANGLES) and all(map(math.isfinite, zeros.values()))
-        self.is_readable = self.is_readable and is_whole and self.zeros in (None, zeros)
+        is_whole = zeros.keys() == set(ANGLES) and len(words) == 2 * len(ANGLES) and all(map(math.isfinite, zeros.values()))
+        self.are_zeros_whole = self.are_zeros_whole and is_whole and self.zeros in (None, zeros)
         self.zeros = zeros
 
     def turns(self) -> list[float]:
@@ -78,15 +99,18 @@ class HowItWasMade:
     def is_by_sliders_at(self, seconds: float) -> bool:
         if self.is_all_by_sliders or not self.makers:
             return self.is_all_by_sliders
-        step = (self.first_told or 0) + round(seconds * STEPS_PER_SECOND)
-        return self.makers[max(0, bisect.bisect_right(self.makers, step, key=lambda maker: maker[0]) - 1)][1] == b"sliders"
+        part = self.makers[0][1] if self.tied is None else self.tied
+        step = self.first_told.get(part, 0) + math.floor(seconds * STEPS_PER_SECOND + 0.5)
+        return self.makers[max(0, bisect.bisect_right(self.makers, step, key=lambda maker: maker[0]) - 1)][2] == b"sliders"
 
 
 def with_zeros_of_now(samples: list[tuple[float, list[float]]], how: HowItWasMade) -> list[tuple[float, list[float]]]:
     if how.has_zeros_of_now() or not samples:
         return samples
-    turns, began = how.turns(), samples[0][0]
-    return [
-        (time, [value + turn for value, turn in zip(values, turns)] + values[len(turns):]) if how.is_by_sliders_at(time - began) else (time, values)
-        for time, values in samples
-    ]
+    turns, most, began = how.turns(), told_at_most(), samples[0][0]
+
+    def turned(values: list[float]) -> list[float]:
+        angles = [value + turn for value, turn in zip(values, turns)]
+        return [max(-end, min(end, angle)) for angle, end in zip(angles, most)] + angles[len(most):] + values[len(angles):]
+
+    return [(time, turned(values)) if how.is_by_sliders_at(time - began) else (time, values) for time, values in samples]

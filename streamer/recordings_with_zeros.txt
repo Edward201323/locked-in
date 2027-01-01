@@ -93,3 +93,56 @@ unreadable: two lines of zeros that differ
 # joint zeros: shoulder_pan 0 shoulder_lift -12 elbow_flex -6.4 wrist_flex 2 wrist_roll 15
 # made with the simulator's sliders: a pretend arm, not measured on the real one
 0 10.0 0.1 -1.2 1 1.2 1.7 0.3 0.000
+===
+turned 1 1: with the sliders to the ends of old, which are past those of the real arm
+# so101-angles v1
+# made with the simulator's sliders: a pretend arm, not measured on the real one
+0 10.0 1.91 1.75 1.69 1.66 1.7 0.3 0.000
+1 11.0 -1.91 -1.75 -1.69 -1.66 1.7 0.3 0.000
+===
+turned 0 1: first by hand, and that is noted before which arm is the real one
+# so101-angles v1
+# made with the simulator: what its arm was told
+0 10.0 0.1 -1.2 1 1.2 1.7 0.3 0.000
+1 11.0 0.1 -1.1 1 1.2 1.7 0.3 0.000
+#w made_by 0 0 hand
+#w made_by 0 1 sliders
+#w told 0 0 0 0 0 0 0 0 0 4
+#w made_by 200 0 sliders
+#w tied 0 0
+===
+turned 1 0: by hand from step 23 on, and the second sample is at step 22.5
+# so101-angles v1
+# made with the simulator: what its arm was told
+0 10.0 0.1 -1.2 1 1.2 1.7 0.3 0.000
+1 10.09375 0.1 -1.1 1 1.2 1.7 0.3 0.000
+#w tied 0 0
+#w told 0 0 0 0 0 0 0 0 0 4
+#w made_by 0 0 sliders
+#w made_by 23 0 hand
+===
+unreadable: a line of zeros that was cut off
+# so101-angles v1
+# joint zeros:
+# made with the simulator's sliders: a pretend arm, not measured on the real one
+0 10.0 0.1 -1.2 1 1.2 1.7 0.3 0.000
+===
+unreadable: a line of zeros without its colon
+# so101-angles v1
+# joint zeros shoulder_pan 0 shoulder_lift -12 elbow_flex -6.4 wrist_flex -1.2 wrist_roll 15
+# made with the simulator's sliders: a pretend arm, not measured on the real one
+0 10.0 0.1 -1.2 1 1.2 1.7 0.3 0.000
+===
+unreadable: a joint that has two zeros
+# so101-angles v1
+# joint zeros: shoulder_pan 0 shoulder_lift -12 elbow_flex -6.4 wrist_flex -1.2 wrist_roll 15 shoulder_lift 20
+# made with the simulator's sliders: a pretend arm, not measured on the real one
+0 10.0 0.1 -1.2 1 1.2 1.7 0.3 0.000
+===
+unreadable: made with the sliders, and then again by hand
+# so101-angles v1
+# joint zeros: shoulder_pan 0 shoulder_lift -12 elbow_flex -6.4 wrist_flex -1.2 wrist_roll 15
+# made with the simulator's sliders: a pretend arm, not measured on the real one
+0 10.0 0.1 -1.2 1 1.2 1.7 0.3 0.000
+#w tied 0 0
+#w made_by 0 0 hand

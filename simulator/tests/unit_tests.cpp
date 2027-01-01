@@ -2538,6 +2538,16 @@ void testComingOffACorner() {
     opened[2] = -0.5;
     CHECK(goUntilStill(arm, opened, wallWithCorner).arrived);
 
+    test("pretend arm: it leaves past the corner also where something else waits beyond the place it is sent to");
+    const PosePenetrationMetres withSecondWall = [&](const Pose& pose) {
+        return std::max(wallWithCorner(pose), 0.05 * (-pose[2] - 0.7 * kRadiansPerDegree));
+    };
+    SimulatedArm between;
+    CHECK(!goUntilStill(between, {0, 1.0, 0, 0, 0, 0}, withSecondWall).arrived);
+    Pose openedLess = between.pose;
+    openedLess[2] = -0.5 * kRadiansPerDegree;
+    CHECK(goUntilStill(between, openedLess, withSecondWall).arrived);
+
     test("pretend arm: folded, whichever joint is pushed until it stops, the elbow still opens");
     SelfAvoidingArm model;
     const Pose rest{0.02762, -1.62795, 1.66861, 1.37402, 1.5075, 0.13022};

@@ -11,7 +11,7 @@
 namespace {
 
 const double kZerosBeforeTheyWereNoted[kAngleCount] = {0, -8.5, -6.4, 2, 15};
-const std::string kMarkOfZeros = "# joint zeros: ";
+const std::string kMarkOfZeros = "# joint zeros";
 
 bool beginsWith(const std::string& line, const std::string& words) { return line.rfind(words, 0) == 0; }
 
@@ -29,13 +29,23 @@ std::optional<RecordedSample> parseRecordedSample(const std::string& line) {
 }
 
 std::string lineOfJointZeros(const Arm& arm) {
-    std::string line = kMarkOfZeros;
+    std::string line = kMarkOfZeros + ": ";
     for (int k = 0; k < kAngleCount; ++k) {
         char text[64];
         std::snprintf(text, sizeof text, "%s%s %.6g", k ? " " : "", kStreamedJointNames[k], arm.jointMaps[k].offsetRadians / kRadiansPerDegree);
         line += text;
     }
     return line + "\n";
+}
+
+std::string linesOfJointMap(const Arm& arm) {
+    std::string lines;
+    for (int k = 0; k < kJointCount; ++k) {
+        char text[96];
+        std::snprintf(text, sizeof text, "%s %.15g %.15g\n", kStreamedJointNames[k], arm.jointMaps[k].scale, arm.jointMaps[k].offsetRadians / kRadiansPerDegree);
+        lines += text;
+    }
+    return lines;
 }
 
 void HowItWasMade::read(const std::string& line) {
@@ -47,17 +57,28 @@ void HowItWasMade::read(const std::string& line) {
     long step = 0;
     int part = 0;
     if (!(words >> kind) || (kind != "tied" && kind != "told" && kind != "made_by") || !(words >> step >> part)) return;
-    if (kind == "tied") tied_ = part;
-    if (part != tied_) return;
-    if (kind == "told" && !firstTold_) firstTold_ = step;
-    if (kind == "made_by" && words >> maker && maker != "nothing") makers_.push_back({step, maker});
+    if (kind == "tied") return tieTo(part);
+    if (!isOfTied(part)) return;
+    if (kind == "told") firstTold_.emplace(part, step);
+    if (kind == "made_by" && words >> maker && maker != "nothing") makers_.push_back({step, part, maker});
+}
+
+void HowItWasMade::tieTo(int part) {
+    if (!tied_) makers_.erase(std::remove_if(makers_.begin(), makers_.end(), [&](const Made& made) { return made.part != part; }), makers_.end());
+    tied_ = part;
+}
+
+bool HowItWasMade::isReadable() const {
+    const bool isAlsoByOthers = std::any_of(makers_.begin(), makers_.end(), [](const Made& made) { return made.maker != "sliders"; });
+    return isReadable_ && !(isAllBySliders_ && isAlsoByOthers);
 }
 
 void HowItWasMade::readZeros(const std::string& text) {
     Zeros zeros{};
+    const bool hasColon = beginsWith(text, ": ");
     std::array<bool, kAngleCount> found{};
-    std::istringstream words(text);
-    bool isWhole = true;
+    std::istringstream words(hasColon ? text.substr(2) : "");
+    bool isWhole = hasColon;
     for (std::string joint, value; words >> joint;) {
         const auto name = std::find(kStreamedJointNames, kStreamedJointNames + kAngleCount, joint);
         const int k = static_cast<int>(name - kStreamedJointNames);
@@ -91,9 +112,10 @@ bool HowItWasMade::hasZerosOf(const Arm& arm) const {
 
 bool HowItWasMade::isBySlidersAt(double secondsFromFirstSample) const {
     if (isAllBySliders_ || makers_.empty()) return isAllBySliders_;
-    const long step = firstTold_.value_or(0) + std::lround(secondsFromFirstSample * physics::World::kStepsPerSecond);
-    const auto after = std::upper_bound(makers_.begin(), makers_.end(), step, [](long at, const auto& maker) { return at < maker.first; });
-    return (after == makers_.begin() ? after : std::prev(after))->second == "sliders";
+    const auto told = firstTold_.find(tied_.value_or(makers_.front().part));
+    const long step = (told == firstTold_.end() ? 0 : told->second) + std::lround(secondsFromFirstSample * physics::World::kStepsPerSecond);
+    const auto after = std::upper_bound(makers_.begin(), makers_.end(), step, [](long at, const auto& maker) { return at < maker.step; });
+    return (after == makers_.begin() ? after : std::prev(after))->maker == "sliders";
 }
 
 std::vector<RecordedSample> samplesWithZerosOfNow(const std::filesystem::path& recording, const Arm& arm) {
@@ -111,6 +133,7 @@ std::vector<RecordedSample> samplesWithZerosOfNow(const std::filesystem::path& r
     for (RecordedSample& sample : samples) {
         if (!how.isBySlidersAt(sample.seconds - began)) continue;
         for (int k = 0; k < kAngleCount; ++k) sample.pose[k] += turns[k];
+        for (int k = 0; k < kIkJointCount; ++k) sample.pose[k] = std::clamp(sample.pose[k], arm.lowestTold[k], arm.highestTold[k]);
     }
     return samples;
 }

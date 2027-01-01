@@ -286,6 +286,7 @@ MostMotion mostMotionDuring(ScenePhysics& physics, const SceneLayout& layout, do
 
 void testPastTheEnds() {
     test("loose scene: an SO-101 from an old world that stands past the ends of its joints goes back to them without a jump");
+    const double kJumpDegreesPerSecond = 180;
     const std::vector<Joint>& ofModel = startScene().arm.robot.joints;
     for (const Pose& degrees : {Pose{0, 103, -60, 30, 0, 0.2}, Pose{0, -40, 102, 30, 0, 0.2}, Pose{0, -40, 60, -110, 0, 0.2}}) {
         SceneLayout layout = startScene().layout;
@@ -294,7 +295,7 @@ void testPastTheEnds() {
         physics.leadArm({folded(), false});
         physics.play(layout);
         const MostMotion motion = mostMotionDuring(physics, layout, 2);
-        std::printf("      %s\n", textOf(motion).c_str());
+        CHECK_MSG(motion.degreesPerSecond < kJumpDegreesPerSecond, textOf(motion));
         const std::vector<double> joints = physics.robotJoints().at(kOtherArmId);
         for (size_t i = 0; i < joints.size(); ++i) {
             if (ofModel[i].type != JointType::Revolute) continue;
