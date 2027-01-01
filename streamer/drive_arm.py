@@ -30,6 +30,7 @@ from play_on_arm import (
     tell_the_sliders,
     to_angles,
     to_ticks,
+    who_holds,
     write_log_line,
 )
 from stream_angles import HOST, JOINTS, PORT, Commands, find_port, open_bus
@@ -115,8 +116,7 @@ def follow_goals(driver: PatientDriver, goals: Goals, home: list[int], stop: Sto
     except ConnectionError:
         had_trouble = True
         print("Stopped: the servos stopped answering.", file=sys.stderr, flush=True)
-        driver.wait_for_contact()
-        print("They are answering again and still holding the arm.", flush=True)
+        print(f"They are answering again{who_holds(driver.wait_for_contact())}", flush=True)
     if track[-1] != pose:
         track.append(pose)
     return track, had_trouble
