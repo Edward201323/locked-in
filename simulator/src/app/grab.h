@@ -137,8 +137,9 @@ private:
     std::string planTake(const GrabScene& scene, const std::vector<double>& joints);
     std::vector<Grip> aroundOutside(const Pieces& thing, const std::vector<Vec3>& directions, double belowTop) const;
     std::vector<Grip> byWall(const Pieces& thing, const std::vector<Vec3>& directions) const;
-    std::vector<Reach> reachesFor(const GrabScene& scene, const std::vector<double>& joints, const Pieces& thing, const std::vector<Grip>& grips, double beside) const;
+    std::vector<Reach> reachesFor(const GrabScene& scene, const std::vector<double>& joints, const Pieces& thing, const std::vector<Grip>& grips, const std::vector<double>& rooms, bool opensWide) const;
     bool canComeClose(const GrabScene& scene, const Reach& reach, const Pieces& others) const;
+    bool canLiftFrom(const GrabScene& scene, const std::vector<double>& joints, Vec3 hand, Vec3 across) const;
     Load loadOf(const GrabScene& scene) const;
     Squeeze squeezeAt(const GrabScene& scene, const Reach& reach, const Pieces& thing) const;
     std::string whyItWouldSlip(const GrabScene& scene, const Reach& reach, double top, const Load& load, double leanRadians, double& holdDegrees, bool& isTight) const;
@@ -226,7 +227,7 @@ private:
     double besideMetres_ = 0, awayMetres_ = 0;
     bool hasStayed_ = true;
     Vec3 heldAt_;
-    double thingWasAt_ = 0, liftMetres_ = 0;
+    double thingWasAt_ = 0, liftMetres_ = 0, cameCloserBy_ = 0;
     Grasp grasp_;
     bool hasSlipped_ = false;
     int tries_ = 0, corrections_ = 0;
