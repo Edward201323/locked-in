@@ -356,7 +356,6 @@ inline void addPaperFloor(World& world, float color) {
     room.paperFlatRadiusMetres = 100;
     room.paperCurveRadiusMetres = 100;
     room.paperWallHeightMetres = kClearOfRoundingMetres;
-    room.wallLampBrightness = 0;
 }
 
 inline View viewOfPoint(Vec3 at, Vec3 from) { return viewOf(from, at, 0.0005, 4, 4); }

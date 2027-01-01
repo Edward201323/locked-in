@@ -47,7 +47,6 @@ void addLight(Room& room, int lightRigIndex, const std::optional<Vec3>& lampAt) 
                         softbox.spot.shareOfPower, softbox.spot.sigmaOverHalfSize, softbox.isRound);
         ++room.softboxCount;
     }
-    room.wallLight = toFloat(rig.wallLight);
     const Vec3 horizon = studio::domeRadiance(rig, {1, 0, 0});
     const Vec3 overhead = studio::domeRadiance(rig, {0, 0, 1});
     room.skyColor = toFloat(horizon) / static_cast<float>(horizon.z);
@@ -68,7 +67,6 @@ void addPaperAroundTable(Room& room, const DrawItem& table, const Mesh& tableMes
     room.paperFlatRadiusMetres = static_cast<float>(studio::paperFlatRadiusMetresAround(halfSize));
     room.paperCurveRadiusMetres = static_cast<float>(studio::kPaperCurveRadiusMetres);
     room.paperWallHeightMetres = 2.8f;
-    room.wallLampBrightness = 0.60f;
 }
 
 LookKind kindFor(Pattern pattern) {

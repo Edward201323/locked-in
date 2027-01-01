@@ -554,6 +554,121 @@ void testPhotoRoomWhileMoving() {
          [] { checkPhotoRoomWhileMoving({-5.5, 1.2, 1.2}, {0.1, 0, 0.35}); });
 }
 
+const double kPaperBelowTable = -0.7324;
+const int kDeskLamp = studio::lightRigNamed("Desk lamp");
+
+std::shared_ptr<World> paperUnder(int light, const std::optional<Vec3>& lampAt, std::vector<DrawItem> things,
+                                  MeshList& meshes) {
+    Mesh around;
+    around.low = {-0.4, -0.5, kPaperBelowTable};
+    around.high = {0.58, 0.5, 0};
+    DrawItem paper;
+    paper.meshIndex = meshes.add(around);
+    paper.role = Role::Platform;
+    things.push_back(paper);
+    return std::make_shared<World>(*StudioSet().arrange(things, meshes, light, lampAt));
+}
+
+void switchOffLightFromAbove(Room& room) {
+    room.skyBrightnessAtHorizon = 0;
+    room.skyBrightnessAddedOverhead = 0;
+}
+
+double brightestGreen(const BgraPicture& picture) {
+    int brightest = 0;
+    for (size_t green = 1; green < picture.bytes(); green += 4) brightest = std::max<int>(brightest, picture.bgra[green]);
+    return brightest;
+}
+
+void testPaperWithoutLight() {
+    test("job: with the lamps and the even light from above off, the paper is black in the finished picture and while "
+         "the camera moves", [] {
+        const double kLevelsOfFilmGrain = 3;
+        for (int light = 0; light < 3; ++light) {
+            MeshList meshes;
+            const auto world = paperUnder(light, {}, {}, meshes);
+            world->room.softboxCount = 0;
+            switchOffLightFromAbove(world->room);
+            const auto sceneAt = [&](int i) {
+                return Scene{world, viewOf({1.1, -1.1, 0.4}, {0.1, 0.004 * (i - kMovingPictures), -0.1}, 1.0, 640, 400)};
+            };
+            MetalPreview preview;
+            renderWhileMoving(preview, sceneAt, kUsualBudgetMs);
+            const double moving = brightestGreen(pictureOf(preview));
+            const double finished = brightestGreen(FinishedPicture(sceneAt(kMovingPictures)).picture());
+            CHECK_MSG(moving <= kLevelsOfFilmGrain && finished <= kLevelsOfFilmGrain,
+                      studio::lightRigs()[light].name + (": " + number(moving)) + " moving, " + number(finished) + " finished");
+        }
+    });
+}
+
+DrawItem boardAt(Vec3 place, MeshList& meshes) {
+    DrawItem board;
+    board.meshIndex = meshes.add(makeSlab({0.1, 0.1, 0.01, 0.003, 0.002}));
+    board.model = translation(place);
+    board.role = Role::Object;
+    board.material = {{0.5, 0.5, 0.5}, 0.6, 0, Pattern::None};
+    return board;
+}
+
+double directLightOnPaper(const std::shared_ptr<World>& world, Vec3 place) {
+    Settings settings = fewThreads();
+    settings.mostBounces = 1;
+    MetalExposure exposure(world, viewOf(place + Vec3{-0.5, 0, 0.9}, place, 0.005, 16, 16), settings);
+    while (exposure.expose(16)) {}
+    double sum = 0;
+    for (const float3& light : exposure.picture().light) sum += light.y;
+    return sum / static_cast<double>(exposure.picture().light.size());
+}
+
+void testShadowOnPaper() {
+    test("job: a board before the desk lamp takes all its direct light from the paper, and the shadow goes along with "
+         "the lamp", [] {
+        const Vec3 board{0.2, 0, -0.1};
+        const Vec3 lamps[2] = {{0.6, 0.3, 0.7}, {0.6, -0.3, 0.7}};
+        const auto behindBoard = [&](Vec3 lamp) {
+            return lamp + (board - lamp) * ((kPaperBelowTable - lamp.z) / (board.z - lamp.z));
+        };
+        for (const Vec3& lamp : lamps) {
+            const auto lightAt = [&](Vec3 place, bool hasBoard) {
+                MeshList meshes;
+                const auto world = paperUnder(kDeskLamp, lamp, hasBoard ? std::vector<DrawItem>{boardAt(board, meshes)}
+                                                                        : std::vector<DrawItem>{}, meshes);
+                switchOffLightFromAbove(world->room);
+                return directLightOnPaper(world, place);
+            };
+            for (const Vec3& other : lamps) {
+                const double left = lightAt(behindBoard(other), true) / lightAt(behindBoard(other), false);
+                const bool isShaded = other.y == lamp.y;
+                CHECK_MSG(isShaded ? left < 0.001 : std::fabs(left - 1) < 0.02,
+                          "lamp at " + number(lamp.y) + ", behind the lamp at " + number(other.y) + ": " + number(left));
+            }
+        }
+    });
+}
+
+void testPaperWhileMoving() {
+    test("job: the paper, its curve and a shadow on it look as in the finished picture while the camera moves", [] {
+        const int kWidth = 1280, kHeight = 800;
+        const double kEnoughMsForFullSize = 80;
+        for (int light = 0; light < 3; ++light) {
+            MeshList meshes;
+            const auto world = paperUnder(light, {}, {boardAt({0.1, 0, -0.35}, meshes)}, meshes);
+            const auto sceneAt = [&](int i) {
+                const Vec3 target{-0.4, 0.004 * (i - kMovingPictures), -0.35};
+                return Scene{world, viewOf({1.1, -0.5, 0.4}, target, 1.0, kWidth, kHeight)};
+            };
+            MetalPreview preview;
+            renderWhileMoving(preview, sceneAt, kEnoughMsForFullSize);
+            const FinishedPicture finished(sceneAt(kMovingPictures));
+            const double off = meanLevelsOff(pictureOf(preview), finished.picture());
+            const double worst = worstPatchOff(pictureOf(preview), finished.picture());
+            CHECK_MSG(off < 2 && worst < 4, studio::lightRigs()[light].name + (": " + number(off)) + " levels off, " +
+                                                number(worst) + " in the worst patch");
+        }
+    });
+}
+
 void testMirroringTableEdge() {
     test("job: the table's edge that mirrors a lamp is a whole bright line while the camera moves", [] {
         const double kEnoughMsForFullSize = 80;
@@ -914,6 +1029,9 @@ void testSharpness() {
     testMovingShadow();
     testThinPrintedCup();
     testPhotoRoomWhileMoving();
+    testPaperWithoutLight();
+    testShadowOnPaper();
+    testPaperWhileMoving();
     testMirroringTableEdge();
     testOakStrokesFromNear();
     testGrainOfDraggedThing();
