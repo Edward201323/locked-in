@@ -6,10 +6,13 @@ import math
 import pathlib
 import random
 import sys
+import tempfile
 import unittest.mock
+import xml.etree.ElementTree as ET
 
 import numpy as np
 
+import joint_zeros
 import play_on_arm
 import test_drive_arm
 import test_play_on_arm
@@ -27,6 +30,7 @@ ABOVE_B = [2450, 1300, 2150, 2250, 2650]
 REACH_TICKS = 5 * TICKS_PER_DEGREE
 SLACK_TICKS = 1 * TICKS_PER_DEGREE
 SECONDS_PER_MOVE = 3.0
+BASE_OVER_TABLE_METRES = 0.0024
 
 
 class SaggingArm(test_play_on_arm.FakeBus):
@@ -63,7 +67,8 @@ class ThingInReach(test_play_on_arm.FakeBus):
             self.taken_from = self.thing
             self.position[JAW] = THING_WIDTH
         if not self.right_places and "Going back to rest..." in sys.stdout.getvalue():
-            self.right_places = [self.thing] + ([self.taken_from] if self.taken_from else [])
+            is_told_to_hold = self.taken_from and self.goal[JAW] < THING_WIDTH - play_on_arm.SETTLE_TICKS
+            self.right_places = [self.taken_from] if is_told_to_hold else [self.thing] + [self.taken_from] * bool(self.taken_from)
 
 
 class SaggingArmWithThing(ThingInReach, SaggingArm):
@@ -204,23 +209,170 @@ def gripper_at(ticks):
     return check_fk.link_poses([*map(math.degrees, arm), jaw])["gripper_link"]
 
 
-def back_off_along_the_fingers():
+def check_backing_off(zeros):
     pick = random.Random(7)
     whole = 0
-    for _ in range(200):
+    for _ in range(60):
         ends = (1200, 2900), (1100, 2300), (1400, 2800), (1500, 2900), (1100, 3000)
         pose = [*(pick.randint(*joint) for joint in ends), OPEN]
         began = gripper_at(pose)
-        fingers = -began[:3, 2]
-        path = play_on_arm.backed_off(pose, CAL)
-        whole += len(path) * play_on_arm.BACK_OFF_METRES_PER_STEP > 0.119
-        for place in {*range(4, len(path), 15), len(path) - 1} - {-1}:
-            gone = (place + 1) * play_on_arm.BACK_OFF_METRES_PER_STEP
-            meant = -min(gone, 0.07) * fingers + [0, 0, max(gone - 0.07, 0)]
-            off = np.linalg.norm(gripper_at(path[place])[:3, 3] - began[:3, 3] - meant) * 1000
-            assert off <= 12, f"{pose}: after {gone * 1000:.0f} mm it is {off:.0f} mm off its way"
-    assert whole > 50, "hardly any pose could back off all the way"
-    print(f"{whole} of 200 random poses back off 7 cm from where the fingers point and then rise 5 cm, the others part of it.")
+        away, up = began[:3, 2], np.array([0, 0, 1])
+        path = play_on_arm.backed_off(pose, CAL, joint_zeros.zeros_now())
+        moves = [gripper_at(ticks)[:3, 3] - began[:3, 3] for ticks in [*path[::4], *path[-1:]]] or [np.zeros(3)]
+        straight_back = next((k for k, moved in enumerate(moves) if np.linalg.norm(moved - moved @ away * away) > 0.002), len(moves))
+        corner = moves[max(straight_back - 1, 0)]
+        backwards = [moved @ away for moved in moves[:straight_back]]
+        rises = [(moved - corner) @ up for moved in moves[straight_back:]]
+        beside = [np.linalg.norm(moved - corner - rise * up) for moved, rise in zip(moves[straight_back:], rises)]
+        what = f"{zeros}, {pose}"
+        assert all(np.diff([0, *backwards]) > -0.002) and max(backwards, default=0) < 0.124, f"{what}: backs off {backwards}"
+        assert all(np.diff([0, *rises]) > -0.001) and max(rises, default=0) < 0.054, f"{what}: rises {rises}"
+        assert max(beside, default=0) < 0.004, f"{what}: {max(beside) * 1000:.0f} mm beside its way up"
+        backed_all_the_way = abs(corner @ away - 0.07) < 0.004
+        assert not backed_all_the_way or moves[-1] @ away > 0.04, f"{what}: comes back to the thing"
+        whole += backed_all_the_way and abs(max(rises, default=0) - 0.05) < 0.004
+    assert whole > 15, f"only {whole} poses could back off all the way"
+    print(f"{zeros}: {whole} of 60 random poses back off 7 cm from where the fingers point and then rise 5 cm, the others part of it.")
+
+
+def back_off_along_the_fingers():
+    check_backing_off("the zeros in use")
+    others = {"shoulder_lift": -8.5, "elbow_flex": 1, "wrist_flex": 6}
+    with tempfile.TemporaryDirectory() as folder:
+        joint_map = pathlib.Path(folder) / "joint_map.txt"
+        joint_map.write_text("".join(f"{joint} {scale} {others.get(joint, zero)}\n" for joint, (scale, zero) in check_fk.joint_map().items()))
+        with (
+            unittest.mock.patch.object(check_fk, "JOINT_MAP", joint_map),
+            unittest.mock.patch.object(joint_zeros, "JOINT_MAP", joint_map),
+        ):
+            check_backing_off("other zeros")
+
+
+def points_of_the_arm():
+    points = {}
+    for link in ET.parse(check_fk.URDF).getroot().findall("link"):
+        for shape in link.findall("collision"):
+            origin = shape.find("origin")
+            turn = check_fk.Rotation.from_euler("xyz", check_fk.numbers(origin, "rpy", "0 0 0")).as_matrix()
+            data = (check_fk.URDF.parent / shape.find("geometry/mesh").get("filename")).read_bytes()
+            corners = np.frombuffer(data[84:], dtype=[("normal", "<f4", 3), ("corners", "<f4", (3, 3)), ("rest", "<u2")])["corners"]
+            corners = np.unique(corners.reshape(-1, 3), axis=0).astype(float) @ turn.T + check_fk.numbers(origin, "xyz", "0 0 0")
+            points.setdefault(link.get("name"), []).append(corners)
+    spread = np.random.default_rng(1).normal(size=(150, 3))
+    outermost = {link: np.vstack(parts) for link, parts in points.items() if link not in ("base_link", "shoulder_link")}
+    return {link: corners[np.unique((corners @ spread.T).argmax(0))] for link, corners in outermost.items()}
+
+
+def height_over_table(points, ticks):
+    *arm, jaw = play_on_arm.to_angles(ticks, CAL)
+    links = check_fk.link_poses([*map(math.degrees, arm), jaw])
+    return min((corners @ links[link][2, :3]).min() + links[link][2, 3] for link, corners in points.items()) + BASE_OVER_TABLE_METRES
+
+
+def keep_clear_of_the_table():
+    points = points_of_the_arm()
+    pick = random.Random(13)
+    fingers_up, elbow_below = [2080, 2900, 1650, 1100, 2000], [2080, 2500, 900, 2050, 2000]
+    poses = [fingers_up, elbow_below]
+    while len(poses) < 40:
+        pose = [REST[0], pick.randint(900, 2900), pick.randint(900, 3000), pick.randint(900, 3000), pick.choice([2030, 3030, pick.randint(1200, 3000)])]
+        if 0.01 < height_over_table(points, [*pose, OPEN]) < 0.10:
+            poses.append(pose)
+    lowest = 1
+    for pose in poses:
+        bus = play([[*pose, OPEN], [*pose, 2400], [*pose, OPEN]], bus_kind=test_play_on_arm.FakeBus)
+        if "the way it came" in bus.output:
+            continue
+        home = bus.sent[round(3 * SECONDS_PER_MOVE * play_on_arm.CONTROL_HZ) :]
+        arms = [home[k] for k in range(0, len(home), 12)]
+        height = min(height_over_table(points, ticks) for ticks in arms)
+        assert height > 0, f"{pose}: the arm goes {-height * 1000:.0f} mm into the table on the way home"
+        if pose == elbow_below:
+            tips = [gripper_at(ticks) @ [0, 0, -0.1, 1] for ticks in arms[: play_on_arm.CONTROL_HZ // 12]]
+            swung = max(np.linalg.norm(tip - tips[0]) for tip in tips)
+            assert swung < 0.09, f"{pose}: the elbow flips over and swings the fingers {swung * 1000:.0f} mm away"
+        lowest = min(lowest, height)
+    print(f"From {len(poses)} poses the whole arm stays over the table, by {lowest * 1000:.0f} mm at least.")
+
+
+def really_back_off_first():
+    bus = play([[*PLACE_A, OPEN], [*PLACE_A, SHUT_ON_IT], [*ABOVE_B, SHUT_ON_IT], [*PLACE_B, SHUT_ON_IT], [*PLACE_B, OPEN]])
+    began = gripper_at([*PLACE_B, OPEN])
+    home = bus.sent[round(5 * SECONDS_PER_MOVE * play_on_arm.CONTROL_HZ) :]
+    backs = []
+    for ticks in home[::6]:
+        moved = gripper_at(ticks)[:3, 3] - began[:3, 3]
+        back = moved @ began[:3, 2]
+        beside = np.linalg.norm(moved - back * began[:3, 2])
+        if beside > 0.01:
+            break
+        backs.append(back)
+    assert max(backs) > 0.06, f"only backed off {max(backs) * 1000:.0f} mm before it went elsewhere"
+    print("The goals it sends really go straight back from B first.")
+
+
+CARRIED_UP = [[*PLACE_A, OPEN], [*PLACE_A, SHUT_ON_IT], [*ABOVE_B, SHUT_ON_IT]]
+PUT_DOWN = [*CARRIED_UP, [*PLACE_B, SHUT_ON_IT], [*PLACE_B, OPEN]]
+
+
+def put_back_when_stopped_while_opening():
+    for way, at in ((play, 9.60), (slide, 9.09)):
+        for trouble in ({"ctrl_c_at": [at]}, {"silent": (at, at + 0.35)}):
+            bus = way([*CARRIED_UP, [*ABOVE_B, OPEN]], **trouble)
+            check_the_thing_stays(bus, f"{way.__name__}, stopped while opening")
+            assert play_on_arm.farthest(bus.thing, PLACE_A) <= REACH_TICKS, f"{way.__name__}: dropped the thing in the air"
+    print("Stopped while the gripper only begins to open, it still puts the thing back instead of dropping it.")
+
+
+def notice_a_gripper_that_hardly_opened():
+    bus = slide([[*PLACE_A, 2510], [*PLACE_A, 2530], [*PLACE_A, 2490], [*ABOVE_B, 2490], [*PLACE_B, 2490], [*PLACE_B, OPEN]])
+    check_the_thing_stays(bus, "opened only 3 degrees wider than the thing")
+    assert play_on_arm.farthest(bus.thing, PLACE_B) <= REACH_TICKS, "it did not stay at B"
+    print("A gripper that only opened 3 degrees wider than the thing counts as well.")
+
+
+def let_go_only_where_it_was_taken():
+    lift = 1
+    bus = play(CARRIED_UP, wall=(lift, 1450), wall_from=9.1, wall_until_it_says="Resting the motors")
+    check_the_thing_stays(bus, "held up for a while on the way back to A")
+    bus = play(CARRIED_UP, wall=(lift, 1450), wall_from=9.1)
+    assert "Could not put it back" in bus.output and "Back at rest." in bus.output and not bus.taken_from
+    print("It opens only once it is back at A. If it can't get there, it says so and lets go where it is.")
+
+
+class CutOffOnTheWayHome(ThingInReach):
+    def sync_read(self, name, normalize=True, num_retry=0):
+        if name == "Present_Position" and not self.silent and "Going back to rest..." in sys.stdout.getvalue():
+            self.silent = self.clock.t, self.clock.t + 0.1
+        return super().sync_read(name, normalize, num_retry)
+
+
+def survive_a_cut_at_the_very_start():
+    for way in (play, slide):
+        check_the_thing_stays(way(CARRIED_UP, bus_kind=CutOffOnTheWayHome), f"{way.__name__}, cut off as it turns home")
+    print("Servos that don't answer as it turns home don't make it let go of the arm.")
+
+
+class TremblingWrist(ThingInReach):
+    def sync_read(self, name, normalize=True, num_retry=0):
+        reading = super().sync_read(name, normalize, num_retry)
+        if name == "Present_Position" and self.clock.t > 20:
+            reading["wrist_roll"] += 2 * (-1) ** len(self.readings)
+        return reading
+
+
+def go_on_gently_and_stop_at_once():
+    elbow_stuck = {"wall": (2, 2450), "wall_from": 15.1}
+    bus = play(PUT_DOWN, **elbow_stuck, wall_until_it_says="Resting the motors")
+    home = [(at, pose) for at, pose in bus.readings if at > 15.1]
+    speeds = [play_on_arm.farthest(a, b) / TICKS_PER_DEGREE / (later - at) for (at, a), (later, b) in zip(home, home[1:]) if later - at > 0.01]
+    assert max(speeds) <= play_on_arm.RETURN_DEGREES_PER_SECOND + 6, f"jerked at {max(speeds):.0f} degrees a second after resting the motors"
+    for arm in (ThingInReach, TremblingWrist):
+        bus = play(PUT_DOWN, **elbow_stuck, bus_kind=arm, ctrl_c_at=[21, 21.1])
+        assert bus.clock.t < 21.3, f"{arm.__name__}: let go {bus.clock.t - 21.1:.1f} s after the second Ctrl-C"
+        bus = play(PUT_DOWN, **elbow_stuck, bus_kind=arm)
+        assert bus.clock.t < 60, f"{arm.__name__}: pushed against something that is stuck for {bus.clock.t:.0f} s"
+    print("After a rest it goes on gently, gives up where it is stuck, and lets go at once after a second Ctrl-C.")
 
 
 def main():
@@ -228,9 +380,16 @@ def main():
     put_back_what_it_still_holds()
     come_back_the_way_it_went()
     back_off_along_the_fingers()
+    keep_clear_of_the_table()
+    really_back_off_first()
+    put_back_when_stopped_while_opening()
+    notice_a_gripper_that_hardly_opened()
+    let_go_only_where_it_was_taken()
+    survive_a_cut_at_the_very_start()
+    go_on_gently_and_stop_at_once()
     try_random_moves_and_troubles()
     try_every_short_order()
-    print("\nThe arm never undoes its move on the way home.")
+    print("\nAll checks of the way home passed.")
 
 
 if __name__ == "__main__":
