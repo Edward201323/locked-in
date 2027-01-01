@@ -555,8 +555,24 @@ struct HeldByTheArm {
         const double until = physics.seconds() + 60;
         while (grab().isMoving() && physics.seconds() < until) {
             physics.letTimePass(physics::World::kStepSeconds);
+            noteGoals();
             afterEachStep();
         }
+    }
+
+    double jawAheadDegrees() const {
+        const int jaw = startScene().arm.jointMaps[kGripper].modelJoint;
+        return ((*physics.armJoints())[jaw] - (*physics.jobs.jointsOf(kArmId))[jaw]) / kRadiansPerDegree;
+    }
+
+    void noteGoals() {
+        const Grab::Doing doing = grab().doing();
+        const bool isOpen = doing == Grab::Doing::GoingThere || doing == Grab::Doing::ComingDown || doing == Grab::Doing::Opening || doing == Grab::Doing::Leaving;
+        if (!isOpen && doing != Grab::Doing::Nothing) mostJawAheadDegrees = std::max(mostJawAheadDegrees, jawAheadDegrees());
+        std::vector<double> goals = *physics.jobs.jointsOf(kArmId);
+        goals[startScene().arm.jointMaps[kGripper].modelJoint] = 0;
+        if (!goalsBefore.empty()) mostGoalStepDegrees = std::max(mostGoalStepDegrees, degreesApart(goalsBefore, goals));
+        goalsBefore = goals;
     }
 
     double slippedOnTheWay() {
@@ -573,6 +589,8 @@ struct HeldByTheArm {
     ScenePhysics physics;
     std::string said;
     bool isHeld = false;
+    double mostGoalStepDegrees = 0, mostJawAheadDegrees = 0;
+    std::vector<double> goalsBefore;
 };
 
 struct PutDown {
@@ -1669,6 +1687,40 @@ void testPlacesAtTheEdgeOfReach() {
     for (size_t i = 0; i < all.size(); ++i) CHECK_MSG(all[i].empty(), "thing " + std::to_string(i) + " " + all[i]);
 }
 
+void testGoalsWhereTheArmEnds() {
+    test("grab: at the edge of its reach the arm lifts a thing only as high as it can, and no goal of a joint jumps");
+    const double kMostInAStepDegrees = 0.6;
+    struct Lifted {
+        std::string what;
+        bool isHeld = false;
+        double mostInAStepDegrees = 0;
+    };
+    const std::vector<Lifted> all = inThreads<Lifted>(48, [](size_t i) {
+        std::mt19937 random(4700 + static_cast<unsigned>(i));
+        const double wide = between(random, 0.02, 0.035), high = between(random, 0.015, 0.03), aside = between(random, -1.2, 1.2);
+        Part thing = usualThing(i % 2 ? PartShape::Box : PartShape::Cylinder, {wide, wide, high});
+        const Vec3 shoulder = shoulderInRoom();
+        const double away = reachPointingDown(0.01).farthestMetres - between(random, 0, 0.025);
+        thing.xMetres = shoulder.x + away * std::cos(aside);
+        thing.yMetres = shoulder.y + away * std::sin(aside);
+        thing.turnDegrees.z = between(random, -180, 180);
+        HeldByTheArm arm(thing);
+        Lifted seen;
+        seen.what = millimetres(wide) + " x " + millimetres(high) + " mm, " + millimetres(away) + " mm away: " + arm.said;
+        seen.isHeld = arm.isHeld;
+        if (arm.isHeld) putDown(arm);
+        seen.mostInAStepDegrees = arm.mostGoalStepDegrees;
+        return seen;
+    });
+    int held = 0;
+    for (const Lifted& seen : all) {
+        held += seen.isHeld;
+        CHECK_MSG(seen.mostInAStepDegrees < kMostInAStepDegrees, seen.what + " a goal jumps by " + number(seen.mostInAStepDegrees) + " degrees");
+        CHECK_MSG(seen.isHeld || seen.mostInAStepDegrees == 0, seen.what + " is lost on the way up");
+    }
+    CHECK_MSG(held >= 20, std::to_string(held) + " held");
+}
+
 std::set<std::string> makersOf(HeldByTheArm& arm, const std::function<void()>& whatIsDone) {
     const std::filesystem::path file = std::filesystem::temp_directory_path() / ("so101-grab-tests-" + std::to_string(getpid()) + ".txt");
     std::string error;
@@ -2017,6 +2069,7 @@ void testGrab() {
     testTakingThingsToChosenPlaces();
     testPuttingSmallThingsBack();
     testPlacesAtTheEdgeOfReach();
+    testGoalsWhereTheArmEnds();
     testCarryingWideThingsPastTheArm();
     testClicksBeforeTheCheck();
     testWhoMovedTheArm();

@@ -224,7 +224,7 @@ private:
     double besideMetres_ = 0, awayMetres_ = 0;
     bool hasStayed_ = true;
     Vec3 heldAt_;
-    double thingWasAt_ = 0;
+    double thingWasAt_ = 0, liftMetres_ = 0;
     Grasp grasp_;
     int tries_ = 0, corrections_ = 0;
 };

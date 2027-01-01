@@ -20,7 +20,7 @@ const double kHoldsRoundBelowMiddleMetres = 0.006;
 const double kBesideThingMetres[] = {0.006, 0.003};
 const double kAboveThingMetres[] = {0.03, 0.015, 0.008};
 const double kFingerHalfWidthMetres = 0.007;
-const double kTestLiftMetres = 0.04;
+const double kTestLiftMetres = 0.04, kSurelyUpMetres = 0.005;
 const double kMostSagRadians = 12 * kRadiansPerDegree;
 const double kDegreesPerSecond = 40;
 const double kJawDegreesPerSecond = 60;
@@ -857,11 +857,12 @@ void Grab::legIsDone(const GrabScene& scene) {
             const double kGentler = 2;
             if (!isPressedByFingers(scene)) return tryAgainOrGiveUp(scene, "was not caught by both fingers.");
             thingWasAt_ = scene.world.pose(scene.thing).position.z;
-            begin({Doing::Lifting, wanted_, lineFromHere(kUp * kTestLiftMetres), jawNow, secondsAlong(kTestLiftMetres) * (grasp_.isTight ? kGentler : 1)});
+            liftMetres_ = metresUpInReach(scene, wanted_, gripperAt(scene, wanted_).position, grasp_.down.across, kTestLiftMetres);
+            begin({Doing::Lifting, wanted_, lineFromHere(kUp * liftMetres_), jawNow, secondsAlong(liftMetres_) * (grasp_.isTight ? kGentler : 1)});
             return;
         }
         case Doing::Lifting: {
-            const bool isUp = scene.world.pose(scene.thing).position.z > thingWasAt_ + kTestLiftMetres / 2;
+            const bool isUp = scene.world.pose(scene.thing).position.z > thingWasAt_ + std::max(kSurelyUpMetres, liftMetres_ / 2);
             if (!isUp || !isPressedByFingers(scene)) return tryAgainOrGiveUp(scene, "slipped out of the gripper.");
             doing_ = Doing::Holding;
             settlesFor_ = 0;
