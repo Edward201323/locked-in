@@ -225,6 +225,7 @@ void testTimeSpeedPauseStepAndReset(const SceneLayout& layout) {
     slow.play(layout);
     for (int i = 0; i < 30; ++i) slow.letTimePass(kPictureSeconds);
     CHECK_NEAR(slow.seconds(), 0.25, 1e-9);
+    CHECK_NEAR(slow.worldSeconds(), 0.25, 1e-9);
     const Fallen quarter = letFall(layout, 0.25);
     for (const auto& [id, place] : slow.moved()) {
         CHECK_VEC(middleOf(place), middleOf(quarter.physics.moved().at(id)), 1e-9);

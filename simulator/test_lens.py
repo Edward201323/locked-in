@@ -403,7 +403,7 @@ def says_why_it_stays_sharp(check, root, port):
     check.ran_clean(run)
     says = lambda name: " ".join(run[name]["texts"].split("|"))
     words = lambda name: re.sub(r"[-\d.]+ [-\d.]+ [-\d.]+ [-\d.]+ ", "", says(name))
-    check("from the wrist it says why", "from the wrist are always sharp" in words("wrist"), words("wrist")[-300:])
+    check("from the wrist it says why", "from the wrist go by the wrist camera" in words("wrist"), words("wrist")[-300:])
     check("in Studio style it says why", "Only the Traced style can blur" in words("studio"), words("studio")[-300:])
     check("with a lens it says that the window shows something else", "not quite what the window shows" in words("traced"),
           words("traced")[-300:])
