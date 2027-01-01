@@ -22,14 +22,12 @@ inline Ray cameraRay(METAL_CONSTANT const View& view, uint x, uint y, METAL_THRE
     const float2 inPixel = nextRandomPair(random);
     const float dx = randomTentOffset(inPixel.x);
     const float dy = randomTentOffset(inPixel.y);
-    const float acrossView = (float(x) + 0.5f + dx) / float(view.width) * 2.0f - 1.0f;
-    const float upView = 1.0f - (float(y) + 0.5f + dy) / float(view.height) * 2.0f;
+    const float3 toOneMetre =
+        directionThrough(view, vec2((float(x) + 0.5f + dx) / float(view.width), (float(y) + 0.5f + dy) / float(view.height)));
+    if (view.lensRadiusMetres > 0.0f) return throughLens(view, toOneMetre, nextRandomPair(random));
     Ray ray;
     ray.origin = view.eye;
-    ray.direction = normalize(view.forward + view.right * acrossView + view.up * upView);
-    if (view.lensRadiusMetres > 0.0f) {
-        return throughLens(view, view.forward + view.right * acrossView + view.up * upView, nextRandomPair(random));
-    }
+    ray.direction = normalize(toOneMetre);
     return ray;
 }
 

@@ -6,6 +6,7 @@
 #include "../camera.h"
 #include "../scene_layout.h"
 #include "options.h"
+#include "wrist_camera.h"
 
 enum class ViewPreset { Home, Front, Side, Top };
 
@@ -26,6 +27,14 @@ struct ScreenPoint {
     double depth;
 };
 
+struct LineOnScreen {
+    ScreenPoint from, to;
+};
+
+struct ViewRect {
+    double left, top, width, height;
+};
+
 struct MoveKeys {
     bool forward = false;
     bool back = false;
@@ -42,8 +51,10 @@ public:
 
     Viewpoint viewpoint() const;
     CameraAxes axes() const { return axesOf(viewpoint()); }
+    ViewRect pictureIn(ViewSize view) const;
     Vec3 rayThrough(double x, double y, ViewSize view) const;
     std::optional<ScreenPoint> project(Vec3 point, ViewSize view) const;
+    std::vector<LineOnScreen> projectLine(Vec3 from, Vec3 to, ViewSize view) const;
 
     void goToPreset(ViewPreset view, const std::vector<Vec3>& armOutline);
     void goTo(const CameraPose& target, const std::vector<Vec3>& armOutline);
@@ -60,6 +71,7 @@ public:
     void moveWithKeys(const MoveKeys& held, bool textFieldFocused, double frameStart);
 
     CameraPose freeView;
+    WristCamera wristCamera;
 
 private:
     struct Glide {

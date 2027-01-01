@@ -50,6 +50,7 @@
 #include "scene_tests.h"
 #include "session_tests.h"
 #include "touching_tests.h"
+#include "view_camera_tests.h"
 #include "selfcollision.h"
 #include "shapes.h"
 #include "simulated_arm.h"
@@ -4054,6 +4055,7 @@ int main(int argc, char** argv) {
         {"joint map", [&] { testJointMap(scratch); }},
         {"arm model", [&] { testArmModel(scratch); }},
         {"camera", [&] { testCamera(); }},
+        {"view camera", [&] { testViewCamera(); }},
         {"udp", [&] { testUdp(); }},
         {"png", [&] { testPng(scratch); }},
         {"shapes", [&] { testShapes(); }},
