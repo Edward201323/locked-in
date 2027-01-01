@@ -315,6 +315,12 @@ def check_what_may_move_the_arm():
                 assert play_on_arm.may_move_arm(
                     path
                 ) == expected, f"made {name}: {'refused' if expected else 'would have moved the arm'}"
+        odd = (pathlib.Path(__file__).resolve().parent / "recordings_for_the_gates.txt").read_text()
+        for case in odd.split("===\n"):
+            (expected, name), text = case.split("\n", 1)[0].split(": ", 1), case.split("\n", 1)[1]
+            for ending in ("\n", "\r\n"):
+                path.write_bytes(text.replace("\n", ending).encode())
+                assert play_on_arm.may_move_arm(path) == (expected == "allowed"), f"{name} should be {expected}"
         path.write_text(refused["by Grab"])
         opened, play_on_arm.open_bus = [], lambda *how, **more: opened.append(how)
         arguments, sys.argv = sys.argv, ["play_on_arm.py", str(path)]
