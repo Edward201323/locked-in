@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -9,7 +10,9 @@
 #include "arm_in_hand.h"
 #include "arm_session.h"
 #include "background_work.h"
+#include "file_stamp.h"
 #include "grabber.h"
+#include "piece_work.h"
 #include "recording_list.h"
 #include "scene_editor.h"
 #include "scene_physics.h"
@@ -36,8 +39,9 @@ public:
     void tryRecording(const std::string& name, const std::string& file);
     void stop();
 
-    bool isAbout(const About& about) const { return question_ && question_->about == about; }
+    bool isAbout(const About& about) const;
     bool isTrying() const { return question_ && !answer_; }
+    bool isStillAtWork() const { return work_.isBusy(); }
     int worldsDone() const { return done_ ? done_->load() : 0; }
     const TriesAnswer* answer() const { return answer_ ? &*answer_ : nullptr; }
     std::string comparedWithLast() const { return answer_ && last_ ? comparedInWords(*answer_, *last_) : ""; }
@@ -49,17 +53,27 @@ public:
 private:
     struct Question {
         About about;
+        int arm = 0;
         TriedMove::Kind kind = TriedMove::Kind::Recording;
         std::string name;
         PlanOfMove plan;
+        std::vector<std::string> files = {};
+        // Empty once it turns out that the real arm could not play it.
         std::string playsAsRealArm = {};
-        SceneLayout asAsked;
+        bool isReadByRealArm = false;
+        SceneLayout asAsked = {};
+        std::optional<physics::Pose> thingAsAsked = {};
+        std::vector<std::optional<FileStamp>> stamps = {};
     };
     struct Failure {
         std::string how;
         std::shared_ptr<const RecordedWorld> world;
     };
     void ask(Question question);
+    std::vector<std::optional<FileStamp>> stampsNow() const;
+    std::optional<physics::Pose> thingNow() const;
+    bool isOutdated() const;
+    void findOutIfForRealArm();
     void begin();
     std::vector<double> followerJoints() const;
     SceneLayout layoutNow() const;
@@ -73,8 +87,9 @@ private:
     const std::string script_;
 
     std::optional<Question> question_;
+    PieceWork pieceWork_;
     std::vector<PlayAsRealArm> realArms_;
-    bool isBegun_ = false;
+    bool isBegun_ = false, canShowWorlds_ = false;
     std::shared_ptr<std::atomic<int>> done_;
     std::optional<TriesAnswer> answer_, last_;
     std::optional<TriedMove> tried_;

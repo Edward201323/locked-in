@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <regex>
 #include <utility>
 
 #include "../control_part.h"
@@ -104,17 +105,19 @@ class GrabWatch {
 public:
     GrabWatch(const TriedMove& move, const WorldTrial& trial, const Arm& arm, PlayedMove& seen)
         : move_(move), trial_(trial), seen_(seen), hand_(trial.bodies().robots.at(move.arm).arm.inWorld()), body_(bodyOf(trial, move.thing)),
-          jaw_(hand_.bodyOfLink[arm.robot.joints[hand_.jawJoint].child]), began_(place()) {}
+          jaw_(hand_.bodyOfLink[arm.robot.joints[hand_.jawJoint].child]), fixedFinger_(hand_.bodyOfLink[arm.robot.joints[hand_.jawJoint].parent]),
+          began_(place()) {}
 
     void afterStep(long step) {
-        const double kPressesNewtons = 0.5, kFromAbove = 0.7, kAsideMetres = 0.004;
-        bool isByJaw = false, isByHand = false;
+        const double kPressesNewtons = 0.5, kFromAbove = 0.7, kAsideMetres = 0.004, kLooseSeconds = 0.05;
+        bool isByJaw = false, isByHand = false, isByFinger = false;
         for (const physics::Touch& touch : trial_.bodies().world.touches()) {
             const bool isThing = touch.bodyA == body_ || touch.bodyB == body_;
             const int other = touch.bodyA == body_ ? touch.bodyB : touch.bodyA;
             const bool isArm = std::count(hand_.bodyOfLink.begin(), hand_.bodyOfLink.end(), other) > 0;
             if (!isThing || !isArm || touch.forceNewtons <= 0) continue;
             (other == jaw_ ? isByJaw : isByHand) = true;
+            isByFinger |= other == fixedFinger_;
             const bool pressesFromAbove = std::fabs(touch.normal.z) > kFromAbove && touch.point.z > place().z && touch.forceNewtons > kPressesNewtons;
             seen_.wasLandedOn |= pressesFromAbove && step < move_.closes;
         }
@@ -122,7 +125,8 @@ public:
         seen_.wasPinched |= isByJaw && isByHand && step >= move_.closes;
         if (step == move_.closes) seen_.wasPushedAside = std::hypot(place().x - began_.x, place().y - began_.y) > kAsideMetres;
         if (step + 1 == move_.isHeld) seen_.liftedMetres = place().z - began_.z;
-        if (step + 1 == move_.opens) seen_.wasHeldUntilOpened = isByJaw || isByHand;
+        if (step < move_.isHeld || isByJaw || isByFinger) inGripperAt_ = step;
+        if (step < move_.opens && step - inGripperAt_ > stepsIn(kLooseSeconds)) seen_.wasHeldUntilOpened = false;
     }
 
 private:
@@ -132,8 +136,9 @@ private:
     const WorldTrial& trial_;
     PlayedMove& seen_;
     const ArmInWorld& hand_;
-    const int body_, jaw_;
+    const int body_, jaw_, fixedFinger_;
     const Vec3 began_;
+    long inGripperAt_ = 0;
 };
 
 physics::Pose poseAtStart(const Part& part, const SceneLayout& layout) { return physics::poseOf(worldFromPart(part, layout.floorZ)); }
@@ -190,6 +195,9 @@ Miss missOf(const PlayedMove& right, const PlayedMove& tried, size_t i) {
         const double off = std::fabs(got.opening - wanted.opening) / std::fabs(wanted.opening);
         if (off > kNearOpening) return {off / kNearOpening, howItOpened(part, wanted.opening, got.opening)};
     }
+    if (const double unasked = std::fabs(got.opening - wanted.opening); std::fabs(wanted.opening) <= kHardlyOpened && unasked > kHardlyOpened) {
+        return {unasked / kHardlyOpened, part.name + " was " + (isControl(part) ? "moved" : got.opening > wanted.opening ? "opened" : "closed") + ", though it should not be"};
+    }
     if (right.world->parts[i].place.isEmpty()) return {};
     const physics::Pose there = poseAtEnd(*right.world, i), ended = poseAtEnd(*tried.world, i);
     const double off = length(ended.position - there.position);
@@ -217,15 +225,18 @@ Outcome outcomeOfPuttingDown(const TriedMove& move, const PlayedMove& right, con
     const Vec3 off = ended.position - move.wanted.position;
     const bool isBall = move.start.find(move.thing)->shape == PartShape::Ball;
     if (!isBall && leansDegrees(move.wanted, ended) > kUprightDegrees) return {Outcome::Is::Elsewhere, thing + " fell over"};
-    const bool isThere = std::hypot(off.x, off.y) <= kNearMetres && std::fabs(off.z) <= kNearHeightMetres;
-    return isThere ? Outcome{} : Outcome{Outcome::Is::Elsewhere, thing + " ended more than 10 mm away"};
+    if (std::hypot(off.x, off.y) > kNearMetres) return {Outcome::Is::Elsewhere, thing + " ended more than 10 mm away"};
+    if (std::fabs(off.z) > kNearHeightMetres) return {Outcome::Is::Elsewhere, thing + " ended " + (off.z > 0 ? "higher" : "lower") + " than it should"};
+    return {};
 }
+
+std::string withoutDegrees(const std::string& why) { return std::regex_replace(why, std::regex(" \\d+ degrees "), " too far "); }
 
 }
 
 PlannedMove planned(const Arm& arm, const GrabToTry& grab, const std::atomic<bool>& cancelled) { return GrabPlan(arm, grab, cancelled).made(); }
 
-PlannedMove planned(const Arm& arm, SceneLayout start, const std::vector<double>& followerJoints, const RecordingPaths& pathOf) {
+PlannedMove planned(const Arm& arm, SceneLayout start, const std::vector<double>& followerJoints, const RecordingPaths& pathOf, const std::atomic<bool>& cancelled) {
     for (Part& part : start.parts) part.job.loops = part.job.asRealArm = false;
     ArmJobs jobs;
     const std::vector<std::string> without = jobs.beginUnlessOn(start, followerJoints, arm, pathOf);
@@ -235,7 +246,7 @@ PlannedMove planned(const Arm& arm, SceneLayout start, const std::vector<double>
     told->scene.layout = start;
     told->parts.resize(start.parts.size());
     for (RecordedWorld::OfPart& part : told->parts) part.stepsUntilNext.add(0, {1});
-    for (long rest = stepsIn(kSettlesSeconds); rest > 0; ++told->steps) {
+    for (long rest = stepsIn(kSettlesSeconds); rest > 0 && !cancelled; ++told->steps) {
         jobs.advance(physics::World::kStepSeconds);
         if (!jobs.playSomething()) --rest;
         for (size_t i = 0; i < start.parts.size(); ++i) {
@@ -250,7 +261,7 @@ PlannedMove planned(const Arm& arm, SceneLayout start, const std::vector<double>
     return {std::move(move), ""};
 }
 
-PlannedMove planned(const Arm& arm, const RecordingToTry& recording, const std::vector<double>& followerJoints) {
+PlannedMove planned(const Arm& arm, const RecordingToTry& recording, const std::vector<double>& followerJoints, const std::atomic<bool>& cancelled) {
     std::string error;
     const std::optional<WorldOfRecording> around = worldOf(recording, error);
     if (!around) return {std::nullopt, error};
@@ -261,6 +272,7 @@ PlannedMove planned(const Arm& arm, const RecordingToTry& recording, const std::
     const Part* const follower = move.start.arm();
     if (around->recorded) {
         move.told = around->recorded;
+        move.isInOwnWorld = true;
         if (follower) {
             const std::vector<double>& began = move.told->parts[move.told->indexOf(follower->id)].start;
             const std::optional<ArmLead> first = move.told->leadAt(move.told->indexOf(follower->id), 0);
@@ -275,7 +287,7 @@ PlannedMove planned(const Arm& arm, const RecordingToTry& recording, const std::
         told->parts.resize(move.start.parts.size());
         told->steps = stepsIn(moves->seconds());
         RecordedWorld::OfPart& ofArm = told->parts[told->indexOf(follower->id)];
-        for (long step = 0; step <= told->steps; ++step) ofArm.told.add(step, toldValues(moves->jointsAt(step / kStepsPerSecond)));
+        for (long step = 0; step <= told->steps && !cancelled; ++step) ofArm.told.add(step, toldValues(moves->jointsAt(step / kStepsPerSecond)));
         ofArm.stepsUntilNext.add(0, {1});
         move.followerJoints = moves->jointsAt(0);
         move.told = told;
@@ -311,7 +323,7 @@ PlayedMove played(const TriedMove& move, const WorldErrors& errors, const Arm& a
 }
 
 Outcome outcomeOf(const TriedMove& move, const PlayedMove& right, const PlayedMove& tried) {
-    if (tried.stop) return {Outcome::Is::Failed, "the real arm would stop: " + tried.stop->why};
+    if (tried.stop) return {Outcome::Is::Failed, "the real arm would stop: " + withoutDegrees(tried.stop->why)};
     if (move.kind == TriedMove::Kind::Grab) return outcomeOfGrab(move, right, tried);
     if (move.kind == TriedMove::Kind::PutDown) return outcomeOfPuttingDown(move, right, tried);
     Miss worst;

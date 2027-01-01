@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "app/tries_answer.h"
+#include "app/world_trial.h"
 #include "kinematics.h"
 #include "scene_with_arm.h"
 
@@ -63,6 +64,8 @@ void forEachAtOnce(int count, const std::function<void(int)>& doIt) {
     }
     for (auto& thread : threads) thread.get();
 }
+
+bool isNear(double a, double b) { return std::fabs(a - b) < 1e-9; }
 
 PlanOfMove planOf(const GrabToTry& grab) {
     return [grab](const std::atomic<bool>& cancelled) { return planned(scene().arm, grab, cancelled); };
@@ -120,6 +123,21 @@ void testSizesOfErrors() {
     CHECK_NEAR(static_cast<double>(std::count_if(weight.begin(), weight.end(), [](double times) { return times < 1; })) / kDraws, 0.5, 0.05);
 }
 
+void testErrorsReachTheWorld() {
+    test("tries: a wrong world is wrong where it should be");
+    const SceneLayout right = with({block(kBlock, "block", 0.18, 0.02)});
+    WorldErrors errors;
+    ErrorsOfThing& ofBlock = errors.things[kBlock];
+    ofBlock.xMetres = 0.004, ofBlock.yMetres = -0.003, ofBlock.turnDegrees = 7, ofBlock.widerMetres = 0.001, ofBlock.weightTimes = 1.2;
+    errors.arms[right.arm()->id].tableUpMetres = 0.002;
+    const SceneLayout wrong = withErrors(right, errors);
+    const Part &was = *right.find(kBlock), &is = *wrong.find(kBlock);
+    CHECK(isNear(is.xMetres - was.xMetres, 0.004) && isNear(is.yMetres - was.yMetres, -0.003) && isNear(is.turnDegrees.z - was.turnDegrees.z, 7));
+    CHECK(isNear(is.sizeMetres.x, 0.031) && isNear(is.sizeMetres.y, 0.031) && isNear(is.sizeMetres.z, 0.03));
+    CHECK(isNear(massKg(is), 1.2 * 31.0 * 31 / 900 * massKg(was)));
+    CHECK_MSG(isNear((is.upMetres - wrong.arm()->upMetres) - (was.upMetres - right.arm()->upMetres), 0.002), "the table is 2 mm higher under the thing than the arm believes");
+}
+
 void testGroups() {
     test("tries: things that stand on each other are off together, others each by their own");
     Part below = block(kBlock, "below", 0.2, 0, 0.04), above = block(kOther, "above", 0.205, 0.005), apart = block(79, "apart", 0.1, 0.15);
@@ -161,7 +179,7 @@ void testWords() {
     CHECK_MSG(whyItFails(held) == "Most often a finger landed on block (40).", whyItFails(held));
     CHECK(whyItFails(answerWith(TriedMove::Kind::Grab, {{100, good}})).empty());
     const std::string put = inWords(answerWith(TriedMove::Kind::PutDown, {{50, good}, {30, {Is::Elsewhere, "x"}}, {13, {Is::Dropped, "y"}}, {7, missed}}));
-    CHECK_MSG(contains(put, "where you want it in 40 to 60 of 100") && contains(put, "elsewhere in 30") && contains(put, "dropped in 13") && contains(put, "never lifted in 7"), put);
+    CHECK_MSG(contains(put, "when you pressed T in 40 to 60 of 100") && contains(put, "elsewhere in 30") && contains(put, "dropped in 13") && contains(put, "never lifted in 7"), put);
 
     // The chance that luck alone does it is 2 / 2^n when all n worlds that changed changed the same way.
     const auto compared = [&](int better, int worse) {
@@ -228,6 +246,25 @@ void testNamesOfFailures() {
     CHECK_MSG(seen({}, deep).is != Is::AsWanted, "the jaw is 25 degrees less open than it thinks");
 }
 
+void testWeakMotor() {
+    test("tries: a gripper that squeezes half as hard presses half as hard");
+    const TriedMove move = *planOf(grabOf(with({block(kBlock, "block", 0.18, 0.02)}), kBlock))(kGoesOn).move;
+    const auto pressedWith = [&](double squeezeTimes) {
+        WorldErrors errors;
+        errors.arms[move.arm].squeezeTimes = squeezeTimes;
+        WorldTrial trial(scene().arm, move.start, move.told, move.followerJoints, errors, WorldTrial::ArmStands::AsInScene);
+        for (long step = 0; step < move.isHeld; ++step) trial.goOnAsTold(step);
+        double newtons = 0;
+        for (const physics::Touch& touch : trial.bodies().world.touches()) {
+            const int thing = trial.bodies().bodyOfPart.at(kBlock);
+            if (touch.bodyA == thing || touch.bodyB == thing) newtons += touch.forceNewtons;
+        }
+        return newtons;
+    };
+    const double strong = pressedWith(1), weak = pressedWith(0.5);
+    CHECK_MSG(strong > 1 && weak > 0.35 * strong && weak < 0.65 * strong, number(strong) + " and " + number(weak));
+}
+
 void testRandomGrabs() {
     test("tries: whatever lies there, it is held only when the thing is up in the gripper at the end");
     Random random(41);
@@ -279,6 +316,7 @@ void testPuttingDown() {
     const TriesAnswer answer = answerOf(planOf(grab));
     const int all = answer.count(Is::AsWanted) + answer.count(Is::Elsewhere) + answer.count(Is::Dropped) + answer.count(Is::Failed);
     CHECK(answer.kind == TriedMove::Kind::PutDown && all == 100);
+    CHECK_MSG(answer.count(Is::AsWanted) > 20 && answer.count(Is::Dropped) < 20, inWords(answer));
     const TriedMove move = *planOf(grab)(kGoesOn).move;
     const PlayedMove right = played(move, {}, scene().arm, Keep::Ends, kGoesOn);
     for (int world = 0; world < 12; ++world) {
@@ -287,12 +325,27 @@ void testPuttingDown() {
         if (answer.outcomes[world].is == Is::AsWanted) CHECK_MSG(std::hypot(ended.x - x, ended.y - y) <= 0.0105, words(ended));
         if (answer.outcomes[world].how == "block ended more than 10 mm away") CHECK_MSG(std::hypot(ended.x - x, ended.y - y) > 0.0095, words(ended));
     }
+    TriedMove opensOnTheWay = move;
+    const auto told = std::make_shared<RecordedWorld>(*move.told);
+    const size_t arm = told->indexOf(move.arm);
+    const int jaw = scene().arm.jointMaps[kJointCount - 1].modelJoint;
+    const long opensAt = (move.isHeld + move.opens) / 2, shutsAgainAt = opensAt + 120;
+    told->parts[arm].told = {};
+    for (long step = 0; step < move.steps; ++step) {
+        std::vector<double> joints = move.told->leadAt(arm, step)->joints;
+        if (step >= opensAt && step < shutsAgainAt) joints[jaw] += 0.8;
+        joints.push_back(0);
+        told->parts[arm].told.add(step, joints);
+    }
+    opensOnTheWay.told = told;
+    const Outcome letGo = outcomeOf(opensOnTheWay, right, played(opensOnTheWay, {}, scene().arm, Keep::Ends, kGoesOn));
+    CHECK_MSG(letGo.is == Is::Dropped && letGo.how == "block was dropped on the way", letGo.how);
     TriedMove other = move;
     other.wanted.position.x += 0.03;
-    CHECK(outcomeOf(other, right, right).is == Is::Elsewhere);
-    PlayedMove fell = right;
-    fell.wasHeldUntilOpened = false;
-    CHECK(outcomeOf(move, right, fell).is == Is::Dropped);
+    CHECK(outcomeOf(other, right, right).is == Is::Elsewhere && outcomeOf(other, right, right).how == "block ended more than 10 mm away");
+    TriedMove onTop = move;
+    onTop.wanted.position.z -= 0.01;
+    CHECK(outcomeOf(onTop, right, right).is == Is::Elsewhere && outcomeOf(onTop, right, right).how == "block ended higher than it should");
 }
 
 std::shared_ptr<RecordedWorld> ended(const SceneLayout& layout, const std::vector<physics::Pose>& places) {
@@ -349,33 +402,49 @@ void testWhatARecordingDid() {
     const auto howOpened = [&](double share) { return outcomeOf(move, opened(0.8), opened(share)).how; };
     CHECK(whyNothingToTry(move, opened(0.8)).empty() && howOpened(0.8).empty() && howOpened(0.62).empty() && howOpened(0.98).empty());
     CHECK(howOpened(0) == "drawer was not opened" && howOpened(0.5) == "drawer was not opened as far");
-    PlayedMove stopped = right;
-    stopped.stop = StopOfRealArm{2, "elbow is 20 degrees behind its goal", right.world};
+    CHECK(outcomeOf(move, opened(0), opened(0.05)).how.empty() && outcomeOf(move, opened(0), opened(0.9)).how == "drawer was opened, though it should not be");
     move.start = layout;
-    CHECK(outcomeOf(move, right, stopped).is == Is::Failed && contains(outcomeOf(move, right, stopped).how, "elbow"));
+    const auto stoppedBy = [&](const std::string& why) {
+        PlayedMove stopped = right;
+        stopped.stop = StopOfRealArm{2, why, right.world};
+        return outcomeOf(move, right, stopped);
+    };
+    CHECK(stoppedBy("elbow is 20 degrees behind its goal").is == Is::Failed && contains(stoppedBy("elbow is 20 degrees behind its goal").how, "elbow"));
+    CHECK_MSG(stoppedBy("elbow is 20 degrees behind its goal").how == stoppedBy("elbow is 31 degrees behind its goal").how, "one kind of failure, however far behind");
+    CHECK(stoppedBy("elbow is 20 degrees behind its goal").how != stoppedBy("wrist is 20 degrees behind its goal").how);
 }
 
 void testCancelling() {
-    test("tries: it ends soon when nobody waits for it");
+    test("tries: it begins no other world once nobody waits for it");
+    const int kThreads = 3;
+    const SceneLayout layout = with({block(kBlock, "block", 0.18, 0.02)});
     std::atomic<bool> cancelled{false};
-    std::atomic<int> done{0};
-    const PlanOfMove plan = planOf(grabOf(with({block(kBlock, "block", 0.18, 0.02)}), kBlock));
-    auto tried = std::async(std::launch::async, [&] { return tryInAllWorlds(plan, {}, scene().arm, done, cancelled); });
-    CHECK(waitUntil([&] { return done > 0; }, 60));
-    cancelled = true;
-    const auto at = std::chrono::steady_clock::now();
-    tried.wait();
-    CHECK_MSG(secondsSince(at) < 2 && done < 100, number(secondsSince(at)));
+    std::atomic<int> done{0}, played{0};
+    const PlayAsRealArm pressesIt = [&](const WorldOfRecording&, const WorldErrors&, const std::atomic<bool>&) {
+        if (++played == 10) cancelled = true;
+        return RealArmTrial{std::nullopt, "", ended(layout, {physics::poseOf(worldFromPart(*layout.find(kBlock), layout.floorZ))}), {kBlock}};
+    };
+    const PlanOfMove plan = [&](const std::atomic<bool>&) {
+        TriedMove move;
+        move.start = layout;
+        return PlannedMove{move, ""};
+    };
+    const Tried tried = tryInAllWorlds(plan, std::vector<PlayAsRealArm>(kThreads, pressesIt), scene().arm, done, cancelled);
+    CHECK_MSG(played >= 10 && played < 10 + kThreads, std::to_string(played));
+    const PlayedMove seen = ::played(*planOf(grabOf(layout, kBlock))(kGoesOn).move, {}, scene().arm, Keep::Ends, cancelled);
+    CHECK_MSG(!seen.wasTouched, "a move under way ends too");
 }
 
 }
 
 void testTries() {
     testSizesOfErrors();
+    testErrorsReachTheWorld();
     testGroups();
     testWords();
     testGrabs();
     testNamesOfFailures();
+    testWeakMotor();
     testRandomGrabs();
     testPuttingDown();
     testWhatARecordingDid();

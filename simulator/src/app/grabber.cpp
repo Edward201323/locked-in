@@ -1,5 +1,7 @@
 #include "grabber.h"
 
+#include <utility>
+
 #include "../moving_piece.h"
 
 namespace {
@@ -150,6 +152,13 @@ void Grabber::followChoosing(double now) {
     say({held->name + how + " Press \"Let go\" again to choose a place.", true});
 }
 
+const Grabber::BeforeGrab* Grabber::beforeThisGrab() const {
+    const Part* const robot = hand_.chosen();
+    const Part* const thing = thingHeld();
+    const auto before = robot ? before_.find(robot->id) : before_.end();
+    return thing && before != before_.end() && before->second.thing == thing->id ? &before->second : nullptr;
+}
+
 void Grabber::follow(double now) {
     followChoosing(now);
     clearOutdatedWords();
@@ -161,9 +170,10 @@ void Grabber::follow(double now) {
     if (!robot || !thing || !physics_.isOn()) return asked_.reset();
     if (robot->followsArm && session_.source == Source::PoseOnScreen) session_.stop();
     const auto selfDepth = [this](const std::vector<Mat4>& links) { return hand_.collision().selfPenetrationWithMarginMetres(links); };
-    before_ = BeforeGrab{robot->id, thing->id, physics_.asItIsNow(layout), physics_.armJoints().value_or(std::vector<double>{})};
+    BeforeGrab before{robot->id, thing->id, physics_.asItIsNow(layout), physics_.armJoints().value_or(std::vector<double>{})};
     const std::string why = physics_.grab(*robot, thing->id, arm_, selfDepth);
     if (!why.empty()) editor_.notice = {thing->name + " " + why, true};
+    if (why.empty()) before_[robot->id] = std::move(before);
     asked_.reset();
 }
 

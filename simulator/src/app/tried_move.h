@@ -34,6 +34,7 @@ struct TriedMove {
 
     PlayAsRealArm asRealArm;
     long recordingBegins = 0;
+    bool isInOwnWorld = false;
 };
 
 struct PlannedMove {
@@ -42,9 +43,9 @@ struct PlannedMove {
 };
 PlannedMove planned(const Arm& arm, const GrabToTry& grab, const std::atomic<bool>& cancelled);
 // Plays what the arms of the scene have as their job, each once.
-PlannedMove planned(const Arm& arm, SceneLayout start, const std::vector<double>& followerJoints, const RecordingPaths& pathOf);
+PlannedMove planned(const Arm& arm, SceneLayout start, const std::vector<double>& followerJoints, const RecordingPaths& pathOf, const std::atomic<bool>& cancelled);
 // Plays a recording in its own world, or in the one around when it has none.
-PlannedMove planned(const Arm& arm, const RecordingToTry& recording, const std::vector<double>& followerJoints);
+PlannedMove planned(const Arm& arm, const RecordingToTry& recording, const std::vector<double>& followerJoints, const std::atomic<bool>& cancelled);
 
 struct PlayedMove {
     std::shared_ptr<const RecordedWorld> world;
@@ -52,7 +53,7 @@ struct PlayedMove {
     std::string trouble;
     std::set<int> pressedButtons;
 
-    bool wasTouched = false, wasLandedOn = false, wasPushedAside = false, wasPinched = false, wasHeldUntilOpened = false;
+    bool wasTouched = false, wasLandedOn = false, wasPushedAside = false, wasPinched = false, wasHeldUntilOpened = true;
     double liftedMetres = 0;
 };
 enum class Keep { Ends, WholeWay };

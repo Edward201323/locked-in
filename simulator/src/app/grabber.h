@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -28,7 +29,7 @@ public:
         SceneLayout layout;
         std::vector<double> followerJoints;
     };
-    const BeforeGrab* beforeGrabOf(int thing) const { return before_ && before_->thing == thing ? &*before_ : nullptr; }
+    const BeforeGrab* beforeThisGrab() const;
 
     void sayWhyNot(const std::string& why);
     void grab(const Part& thing);
@@ -69,7 +70,7 @@ private:
     ScenePhysics& physics_;
     ArmInHand& hand_;
     std::optional<Asked> asked_;
-    std::optional<BeforeGrab> before_;
+    std::map<int, BeforeGrab> before_;
     int seenArm_ = 0;
     Grab::Doing seen_ = Grab::Doing::Nothing;
     Said said_;

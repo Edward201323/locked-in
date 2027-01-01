@@ -94,7 +94,7 @@ std::string inWords(const TriesAnswer& answer) {
     const std::string held = outOfAll(answer.count(Is::AsWanted), static_cast<int>(answer.outcomes.size()));
     if (answer.kind == Kind::Grab) return "Held in " + held;
     if (answer.kind == Kind::Recording) return "Ended as it should in " + held;
-    return "Stood where you want it in " + held + " It landed elsewhere in " + std::to_string(answer.count(Is::Elsewhere)) + ", was dropped in " +
+    return "Stood where you pointed when you pressed T in " + held + " It landed elsewhere in " + std::to_string(answer.count(Is::Elsewhere)) + ", was dropped in " +
            std::to_string(answer.count(Is::Dropped)) + " and never lifted in " + std::to_string(answer.count(Is::Failed)) + ".";
 }
 

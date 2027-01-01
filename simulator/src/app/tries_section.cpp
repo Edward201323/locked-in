@@ -13,6 +13,7 @@ void drawAnswer(Column& column, WorldTries& tries, const TriesAnswer& answer) {
     if (!answer.whyNot.empty()) return say("It was not tried. " + answer.whyNot, theme::warning);
     say(inWords(answer), theme::ink);
     if (answer.kind == TriedMove::Kind::Recording) {
+        if (answer.isInOwnWorld) column.note("Tried in the world it was recorded with, not in the one on screen.");
         column.note(kAsItShouldWords);
         column.y += kGap;
     }

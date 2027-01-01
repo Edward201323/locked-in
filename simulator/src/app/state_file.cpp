@@ -364,7 +364,7 @@ void writePhysics(std::ostream& out, const StateSources& from) {
     out << "stop_words=" << (trial && trial->stop ? inWords(*trial->stop) : trial ? trial->trouble : "") << "\n";
     const WorldTries& tries = from.controls.tries;
     const TriesAnswer* const tried = tries.answer();
-    out << "tries=" << (tries.isTrying() ? "trying" : !tried ? "none" : tried->whyNot.empty() ? "answered" : "not_tried") << "\ntries_going=" << tries.isTrying() << "\ntries_done=" << tries.worldsDone() << "\n";
+    out << "tries=" << (tries.isTrying() ? "trying" : !tried ? "none" : tried->whyNot.empty() ? "answered" : "not_tried") << "\ntries_going=" << tries.isTrying() << "\ntries_at_work=" << tries.isStillAtWork() << "\ntries_done=" << tries.worldsDone() << "\n";
     out << "tries_good=" << (tried ? tried->count(Outcome::Is::AsWanted) : 0) << "\ntries_words=" << (!tried ? "" : tried->whyNot.empty() ? inWords(*tried) : tried->whyNot) << "\n";
     out << "world_is_recorded=" << (player.isRecording() ? player.nameOfRecording() : "") << "\n";
     out << "world_recorded_seconds=" << physics.recordedSeconds() << "\n";

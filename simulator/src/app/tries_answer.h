@@ -13,6 +13,7 @@ struct TriesAnswer {
     std::string name;
     std::vector<Outcome> outcomes;
     std::string whyNot;
+    bool isInOwnWorld = false;
 
     int count(Outcome::Is is) const;
     std::string failedMostOften() const;
