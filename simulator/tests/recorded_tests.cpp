@@ -553,6 +553,62 @@ void testWhoMadeWhatIsKept() {
     }
 }
 
+void testKeepInEveryOrder() {
+    test("recorded: in every order of five of follow, stop following, samples from elsewhere, play or pause, and Keep, a pose counts as a hand's only if a hand led the arm and its motors there");
+    enum Action { Follow, StopFollowing, SamplesFromElsewhere, PlayOrPause, Keep, kActions };
+    const char* const words[] = {"follow", "stop following", "samples from elsewhere", "play or pause", "keep"};
+    const int kLongest = 5;
+    const double kSagsAtMostRadians = 0.1;
+    const std::vector<double> byHand = start().joints({0, 5, 25, 50, 0, 0.6}), elsewhere = start().joints({45, 5, 25, 50, 0, 0.6});
+    const auto isNear = [&](const std::vector<double>& one, const std::vector<double>& other) {
+        bool isIt = one.size() == other.size();
+        for (size_t i = 0; isIt && i < one.size(); ++i) isIt = std::fabs(one[i] - other[i]) < kSagsAtMostRadians;
+        return isIt;
+    };
+    int byHandSeen = 0, orders = 1;
+    for (int i = 0; i < kLongest; ++i) orders *= kActions;
+    for (int order = 0; order < orders; ++order) {
+        SceneLayout layout = start().layout;
+        layout.parts.erase(std::remove_if(layout.parts.begin(), layout.parts.end(), [](const Part& part) { return !part.followsArm; }), layout.parts.end());
+        Part& arm = *layout.find(layout.arm()->id);
+        arm.joints = arm.motorGoals = elsewhere;
+        for (double& joint : arm.joints) joint += 0.015;
+        arm.jointsMadeBy = MadeBy::Recording;
+        ArmLead shown{arm.joints, false, MadeBy::Recording};
+        ScenePhysics physics;
+        physics.leadArm(shown);
+        std::string told;
+        for (int rest = order, i = 0; i < kLongest; ++i, rest /= kActions) {
+            const Action action = static_cast<Action>(rest % kActions);
+            told += std::string(i ? ", " : "") + words[action];
+            if (action == Follow) shown = {byHand, true, MadeBy::Hand};
+            if (action == StopFollowing) shown.isMeasured = false;
+            if (action == SamplesFromElsewhere) shown = {elsewhere, false, MadeBy::Unknown};
+            if (action == PlayOrPause && physics.isPlaying()) {
+                physics.pause();
+            } else if (action == PlayOrPause) {
+                physics.play(layout);
+                while (!physics.isOn()) physics.prepare(layout);
+            }
+            if (action == Keep && physics.isOn()) {
+                layout = physics.asItIsNow(layout);
+                physics.reset();
+                if (!shown.isMeasured) shown = {layout.arm()->joints, false, layout.arm()->jointsMadeBy};
+            }
+            physics.leadArm(shown);
+            for (int picture = 0; picture < 3; ++picture) physics.letTimePass(1.0 / 60);
+            const Part now = *physics.asItIsNow(layout).arm();
+            if (!isHandOrSliders(now.jointsMadeBy)) continue;
+            ++byHandSeen;
+            const bool isByHand = isNear(now.joints, byHand) && (now.motorGoals.empty() || isNear(now.motorGoals, byHand));
+            if (isByHand) continue;
+            CHECK_MSG(false, told);
+            break;
+        }
+    }
+    CHECK(byHandSeen > orders / 10);
+}
+
 void testJawForTheRealArm(const std::string& folder) {
     test("recorded: a jaw that presses a thin wall is told to go beyond closed, and the real arm only to close");
     const SceneWithArm& from = start();
@@ -664,5 +720,6 @@ void testRecordedWorlds(const std::string& scratch) {
     testOddRecordings(folder);
     testWhoseLeadIsRecorded(folder);
     testWhoMadeWhatIsKept();
+    testKeepInEveryOrder();
     testEvenMovesForTheRealArm(folder);
 }

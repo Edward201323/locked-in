@@ -86,7 +86,7 @@ void testRunsWithArm(const std::string& folder, const ArmAndScene& with, ArmColl
 }
 
 void testWhoseSamplesAreWhose(const std::string& folder, const ArmAndScene& with, ArmCollision& collision) {
-    test("session: only samples with the number of the last session are that session's, also just after it, and those of others are unknown");
+    test("session: a sample with the number of a session is that session's, also after it or during the next one, and those of others are unknown");
     const std::pair<Source, MadeBy> makers[] = {{Source::LiveArm, MadeBy::Hand},         {Source::RecordByHand, MadeBy::Hand},
                                                 {Source::RecordWithSliders, MadeBy::Sliders}, {Source::PoseOnScreen, MadeBy::Sliders},
                                                 {Source::DriveArm, MadeBy::Sliders},     {Source::PlayOnScreen, MadeBy::Recording},
@@ -110,8 +110,9 @@ void testWhoseSamplesAreWhose(const std::string& folder, const ArmAndScene& with
             CHECK(session.makerOf(other) == MadeBy::Unknown && session.makerOf(Sample{}) == MadeBy::Unknown);
             if (!isOver) session.stop();
         }
-        session.start(Source::LiveArm);
-        CHECK(session.makerOf(its) == MadeBy::Unknown);
+        session.start(maker == MadeBy::Hand ? Source::PlayOnScreen : Source::LiveArm, "take");
+        CHECK(session.makerOf(its) == maker);
+        CHECK(session.makerOf(other) == MadeBy::Unknown);
         session.stop();
     }
 }
