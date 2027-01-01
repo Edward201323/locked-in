@@ -193,7 +193,7 @@ def live(args: argparse.Namespace) -> int:
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     target = (HOST, args.udp_port)
     header = recording_header(recorded_now(args.hz), calibration)
-    recording = record_path.open("x") if record_path else None
+    recording = record_path.open("x", buffering=1) if record_path else None
     if recording:
         recording.write(header)
 
@@ -209,6 +209,11 @@ def live(args: argparse.Namespace) -> int:
     exit_code = 0
     try:
         for _ in pace(args.hz):
+            if waiting_for_go and (waiting_for_go.poll() or waiting_for_go.closed):
+                if waiting_for_go.closed:
+                    break
+                waiting_for_go = None
+                print("Recording started.", flush=True)
             sample_time = time.time()
             read_started = time.perf_counter()
             try:
@@ -221,11 +226,6 @@ def live(args: argparse.Namespace) -> int:
             values = [math.radians(reading[joint]) for joint in JOINTS[:5]] + [reading["gripper"] / 100]
 
             sock.sendto(for_simulator(format_sample(sent, sample_time, values)), target)
-            if waiting_for_go and (waiting_for_go.poll() or waiting_for_go.closed):
-                if waiting_for_go.closed:
-                    break
-                waiting_for_go = None
-                print("Recording started.", flush=True)
             if recording and not waiting_for_go:
                 recording.write(f"{format_sample(saved_samples, sample_time, values)} {read_ms:.3f}\n")
                 saved_samples += 1

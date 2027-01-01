@@ -48,27 +48,36 @@ inline float3 interpolatedBloom(device const float4* averages, constant BloomGri
     return mix(above, below, fraction.y);
 }
 
-inline uchar3 developedColor(float3 light, float3 bloom, uint2 at, uint width, uint height) {
-    const float3 color = developPixel(light, bloom, at.x, at.y, int(width), int(height));
+// With a check while the shader runs instead of kOfSensor, pictures without a sensor come out a little different.
+template <bool kOfSensor>
+inline uchar3 developedColor(float3 light, float3 bloom, uint2 at, uint width, uint height, constant Sensor& sensor) {
+    float3 color;
+    if constexpr (kOfSensor) color = developPixelOfSensor(light, bloom, at.x, at.y, int(width), int(height), sensor);
+    else color = developPixel(light, bloom, at.x, at.y, int(width), int(height));
     return uchar3(clamp(color + 0.5f, 0.0f, 255.0f));
 }
 
 }
 
-kernel void developPrint(uint2 at [[thread_position_in_grid]],
-                         constant BloomGrid& nearGrid [[buffer(kNearGridBuffer)]],
-                         device const float4* nearBloom [[buffer(kNearBloomBuffer)]],
-                         constant BloomGrid& farGrid [[buffer(kFarGridBuffer)]],
-                         device const float4* farBloom [[buffer(kFarBloomBuffer)]],
-                         device uchar* print [[buffer(kPrintBuffer)]],
-                         texture2d<float, access::read> light [[texture(kLightTexture)]]) {
+template <bool kOfSensor>
+kernel void developAny(uint2 at [[thread_position_in_grid]],
+                       constant BloomGrid& nearGrid [[buffer(kNearGridBuffer)]],
+                       device const float4* nearBloom [[buffer(kNearBloomBuffer)]],
+                       constant BloomGrid& farGrid [[buffer(kFarGridBuffer)]],
+                       device const float4* farBloom [[buffer(kFarBloomBuffer)]],
+                       device uchar* print [[buffer(kPrintBuffer)]],
+                       constant Sensor& sensor [[buffer(kSensorBuffer)]],
+                       texture2d<float, access::read> light [[texture(kLightTexture)]]) {
     const float2 pixelCentre = float2(at) + 0.5f;
     const float3 bloom = 0.5f * (interpolatedBloom(nearBloom, nearGrid, pixelCentre) +
                                 interpolatedBloom(farBloom, farGrid, pixelCentre));
     const uint width = light.get_width();
-    const uchar3 color = developedColor(light.read(at).xyz, bloom, at, width, light.get_height());
+    const uchar3 color = developedColor<kOfSensor>(light.read(at).xyz, bloom, at, width, light.get_height(), sensor);
     device uchar* rgb = print + (at.y * width + at.x) * 3;
     rgb[0] = color.x;
     rgb[1] = color.y;
     rgb[2] = color.z;
 }
+
+template [[host_name("developPrint")]] kernel decltype(developAny<false>) developAny<false>;
+template [[host_name("developPrintOfSensor")]] kernel decltype(developAny<true>) developAny<true>;

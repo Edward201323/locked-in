@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest.mock
 
@@ -80,14 +81,15 @@ def check_replay(recording, poses):
     def replay(*options, until=None):
         child = subprocess.Popen([sys.executable, SCRIPT, "--udp-port", port, "replay", str(recording), *options],
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        got, began = [], time.perf_counter()
+        got, began, first_at = [], time.perf_counter(), None
         try:
             while child.poll() is None:
                 try:
                     got.append(stream_angles.parse_sample(sock.recv(1024).decode()) + (time.time(),))
+                    first_at = first_at or time.perf_counter()
                 except TimeoutError:
                     pass
-                if until and time.perf_counter() - began > until:
+                if until and time.perf_counter() - (first_at or began + 30) > until:
                     child.send_signal(signal.SIGINT)
                     until = None
         finally:
@@ -190,6 +192,13 @@ def check_listener():
         second.returncode != 0 and "Cannot listen" in second.stderr,
         second.stderr.strip()[:70],
     )
+    too_long = threading.Timer(30, listener.kill)
+    too_long.start()
+    for _ in range(20):
+        asked = time.perf_counter()
+        listener.stdout.readline()
+        if time.perf_counter() - asked > 0.05: break
+    too_long.cancel()
     out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     seq = sent = 0
     began = time.perf_counter()
@@ -235,6 +244,9 @@ def check_recorder(folder, port):
         str(saved),
         port,
     ], stdout=subprocess.PIPE, text=True)
+    until = time.perf_counter() + 30
+    while not saved.exists() and recorder.poll() is None and time.perf_counter() < until:
+        time.sleep(0.01)
     time.sleep(1.5)
     recorder.send_signal(signal.SIGINT)
     said = recorder.communicate(timeout=5)[0]

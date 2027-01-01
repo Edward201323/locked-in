@@ -17,7 +17,7 @@ public:
     bool expose(int samples, const std::atomic<bool>* stop = nullptr) override;
     bool done() const override { return done_; }
     Picture picture() const override;
-    std::vector<unsigned char> developedRgb() override { return develop(picture(), settings_.threads); }
+    std::vector<unsigned char> developedRgb() override;
     double samplesPerPixel() const override;
     float worstNoiseOutOf255() const override { return worstNoiseOutOf255_; }
     long long nonFiniteSamples() const override { return nonFiniteSamples_; }

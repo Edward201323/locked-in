@@ -17,8 +17,8 @@ from menu_tests_real_arm import (
     play_on_the_arm_to_the_end, pose_on_screen, real_arm_is_off_at_first, stop_before_play_on_arm_has_loaded,
 )
 from menu_tests_recordings import (
-    as_the_real_arm, as_the_real_arm_beside_the_motors, build_and_recordings, long_list, playback_on_screen, record_by_hand,
-    record_with_sliders, rename_and_delete,
+    as_the_real_arm, as_the_real_arm_beside_the_motors, build_and_recordings, call_off_before_the_recorder_has_loaded, long_list,
+    playback_on_screen, record_by_hand, record_with_sliders, rename_and_delete,
 )
 from menu_tests_tables_and_arms import (
     arm_on_screen_may_go, build_arm_in_use, build_robots, build_saved_without_arm, build_stop_keys, build_table,
@@ -87,6 +87,7 @@ SCENARIOS = [
     playback_on_screen,
     rename_and_delete,
     long_list,
+    call_off_before_the_recorder_has_loaded,
     record_by_hand,
     record_with_sliders,
     pose_on_screen,

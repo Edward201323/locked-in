@@ -1,3 +1,4 @@
+#include "pathtracer/automatic_exposure.h"
 #include "pathtracer/metal_exposure.h"
 #include "pathtracer/metal_preview.h"
 
@@ -28,6 +29,7 @@ long long MetalExposure::nonFiniteSamples() const { return 0; }
 MetalExposure::Times MetalExposure::times() const { return {}; }
 
 struct MetalPreview::Implementation {
+    AutomaticExposure exposure;
     std::string failure = kWhyUnavailable;
 };
 MetalPreview::MetalPreview() : implementation_(std::make_unique<Implementation>()) {}
@@ -40,6 +42,13 @@ void MetalPreview::releaseMemory() {}
 int MetalPreview::width() const { return 0; }
 int MetalPreview::height() const { return 0; }
 double MetalPreview::tracedSamples() const { return 0; }
+View MetalPreview::asLastExposed(View view) const {
+    if (!isAutomatic(view.automatic)) return view;
+    view.sensor.exposure = implementation_->exposure.times();
+    view.automatic = {};
+    return view;
+}
+bool MetalPreview::exposureStillChanges() const { return implementation_->exposure.stillChanges(); }
 const unsigned char* MetalPreview::bgra() const { return nullptr; }
 
 }

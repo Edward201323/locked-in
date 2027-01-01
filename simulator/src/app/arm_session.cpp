@@ -261,9 +261,9 @@ void ArmSession::start(Source kind, const std::string& file) {
     std::string error;
     const bool movesRealArm = kind == Source::DriveArm || kind == Source::PlayOnArm;
     const OnStop onStop = movesRealArm ? OnStop::LetFinish : OnStop::Interrupt;
-    const long long number = newSessionNumber();
-    makerOfSession_[number] = makerFor(kind);
-    setenv("SO101_SESSION", std::to_string(number).c_str(), 1);
+    sessionNumber_ = newSessionNumber();
+    makerOfSession_[sessionNumber_] = makerFor(kind);
+    setenv("SO101_SESSION", std::to_string(sessionNumber_).c_str(), 1);
     setenv("SO101_JOINTS", linesOfJoints(arm_).c_str(), 1);
     const bool hasStarted = armScript.start(commandFor(kind, file), error, onStop);
     unsetenv("SO101_SESSION");
@@ -345,11 +345,8 @@ void ArmSession::startCountdown(Source kind, const std::string& file, double now
 
 void ArmSession::cancelCountdown() {
     recording.phase = RecordingPhase::NotRecording;
-    if (recording.kind == Source::RecordByHand) {
-        armScript.stop();
-    } else {
-        notice = {"Cancelled. Nothing was recorded.", false};
-    }
+    if (recording.kind == Source::RecordByHand) stop();
+    notice = {"Cancelled. Nothing was recorded.", false};
 }
 
 void ArmSession::finishCountdown(long long samplesReceived) {

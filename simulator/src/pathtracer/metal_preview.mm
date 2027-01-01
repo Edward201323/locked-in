@@ -9,6 +9,8 @@
 #include <map>
 #include <optional>
 
+#include "automatic_exposure.h"
+#include "film_curve.h"
 #include "motion_scaler.h"
 #include "picture_memory.h"
 
@@ -35,7 +37,7 @@ struct Programs {
     id<MTLComputePipelineState> gatherLamps, spreadReach, reach;
     id<MTLComputePipelineState> guide, reuseLight, smooth, compose;
     id<MTLComputePipelineState> reuseFineLamps, smoothFineLamps, addFineLamps, smoothSmallMetal, traceThinEdges;
-    id<MTLComputePipelineState> averageNearCells, averageFarCells, develop;
+    id<MTLComputePipelineState> averageNearCells, averageFarCells, develop, developOfSensor;
     id<MTLComputePipelineState> prepareBlur, widestBlurInTile, blur;
 
     std::string whyNoBlur;
@@ -232,7 +234,7 @@ std::shared_ptr<PreviewMemory> allocate(int maxPrintWidth, int maxPrintHeight) {
     const size_t farCells = cellsToCover(maxPrintWidth, maxPrintHeight, kMinFarCellPixels);
     const size_t printPixels = static_cast<size_t>(maxPrintWidth) * maxPrintHeight;
     memory->nearBloom = chip.newBuffer(nearCells * sizeof(float4), MTLResourceStorageModePrivate);
-    memory->farBloom = chip.newBuffer(farCells * sizeof(float4), MTLResourceStorageModePrivate);
+    memory->farBloom = chip.newBuffer(farCells * sizeof(float4));
     memory->print = chip.newBuffer(printPixels * 4);
     allAllocated = allAllocated && memory->metalLightThenEnlarged && memory->nearBloom && memory->farBloom;
     if (!allAllocated || !memory->print) return nullptr;
@@ -262,6 +264,8 @@ public:
 
     Chip::Work tracing() const;
     std::vector<Chip::Piece> startPrinting() const;
+    Chip::Work printing(const Sensor& sensor) const;
+    CoarseLight coarseLight() const;
     const Chip::ThingsOnChip& things() const { return things_; }
     int tracedWidth() const { return tracedWidth_; }
     int tracedHeight() const { return tracedHeight_; }
@@ -291,7 +295,7 @@ private:
     Chip::Work following() const;
     Chip::Piece startEnlarging() const;
     Chip::Work blurring() const;
-    Chip::Work developing() const;
+    BloomGrid bloomGrid(int cellsPerCell) const;
     void bind(id<MTLComputeCommandEncoder> encoder) const;
     void bindPictureBefore(id<MTLComputeCommandEncoder> encoder) const;
     void bindScene(id<MTLComputeCommandEncoder> encoder) const;
@@ -766,7 +770,11 @@ Chip::Piece PreviewPasses::startEnlarging() const {
 std::vector<Chip::Piece> PreviewPasses::startPrinting() const {
     std::vector<Chip::Piece> pieces;
     if (scaler_) pieces.push_back(startEnlarging());
-    pieces.push_back(Chip::instance().start(developing(), Chip::PieceKind::Preview));
+    const auto blurringThenPrinting = [this](id<MTLComputeCommandEncoder> encoder) {
+        if (blur_) blurring()(encoder);
+        printing(view_.sensor)(encoder);
+    };
+    pieces.push_back(Chip::instance().start(blurringThenPrinting, Chip::PieceKind::Preview));
     return pieces;
 }
 
@@ -789,15 +797,24 @@ Chip::Work PreviewPasses::blurring() const {
     };
 }
 
-Chip::Work PreviewPasses::developing() const {
-    return [this](id<MTLComputeCommandEncoder> encoder) {
+BloomGrid PreviewPasses::bloomGrid(int cellsPerCell) const {
+    const simd::uint2 size = preview_.printSize;
+    const double sharePrinted = static_cast<double>(size.x) / view_.width;
+    const double nearCell = nearBloomCellPixels(view_.width, view_.height) * sharePrinted;
+    const int nearCellPixels = std::max(kMinNearCellPixels, static_cast<int>(std::lround(nearCell)));
+    return bloomGridOver(size.x, size.y, nearCellPixels * cellsPerCell);
+}
+
+CoarseLight PreviewPasses::coarseLight() const {
+    const simd::uint2 size = preview_.printSize;
+    const int cellPixels = static_cast<int>(bloomGrid(kNearCellsPerFarCell).cellPixels);
+    return {static_cast<const float4*>(memory_->farBloom.contents), static_cast<int>(size.x), static_cast<int>(size.y), cellPixels};
+}
+
+Chip::Work PreviewPasses::printing(const Sensor& sensor) const {
+    return [this, sensor](id<MTLComputeCommandEncoder> encoder) {
         const simd::uint2 size = preview_.printSize;
-        const double sharePrinted = static_cast<double>(size.x) / view_.width;
-        const double nearCell = nearBloomCellPixels(view_.width, view_.height) * sharePrinted;
-        const int nearCellPixels = std::max(kMinNearCellPixels, static_cast<int>(std::lround(nearCell)));
-        const BloomGrid nearGrid = bloomGridOver(size.x, size.y, nearCellPixels);
-        const BloomGrid farGrid = bloomGridOver(size.x, size.y, nearCellPixels * kNearCellsPerFarCell);
-        if (blur_) blurring()(encoder);
+        const BloomGrid nearGrid = bloomGrid(1), farGrid = bloomGrid(kNearCellsPerFarCell);
         Preview toPrint = preview_;
         if (blur_) toPrint.enlargedPixelsAcrossPrintPixel = 1;
         bind(encoder);
@@ -809,9 +826,10 @@ Chip::Work PreviewPasses::developing() const {
         [encoder setBytes:&farGrid length:sizeof farGrid atIndex:kFarGridBuffer];
         [encoder setBuffer:memory_->farBloom offset:0 atIndex:kFarBloomBuffer];
         [encoder setBuffer:memory_->print offset:0 atIndex:kPrintBuffer];
+        [encoder setBytes:&sensor length:sizeof sensor atIndex:kSensorBuffer];
         dispatch(encoder, programs_.averageNearCells, nearGrid.cells.x, nearGrid.cells.y);
         dispatch(encoder, programs_.averageFarCells, farGrid.cells.x, farGrid.cells.y);
-        dispatch(encoder, programs_.develop, size.x, size.y);
+        dispatch(encoder, changesPicture(sensor) ? programs_.developOfSensor : programs_.develop, size.x, size.y);
     };
 }
 
@@ -858,6 +876,7 @@ Programs loadPrograms(bool forBentView) {
     programs.averageNearCells = chip.program(@"previewAverageNearCells", forBentView);
     programs.averageFarCells = chip.program(@"averageFarCells", forBentView);
     programs.develop = chip.program(@"previewDevelop", forBentView);
+    programs.developOfSensor = chip.program(@"previewDevelopOfSensor", forBentView);
     return programs;
 }
 
@@ -882,6 +901,7 @@ struct MetalPreview::Implementation {
     MotionScaler scaler;
     uint picturesRendered = 0;
     double tracedSamples = 0;
+    AutomaticExposure exposure;
     std::string failure;
 
     const Programs& programsFor(bool bentView, bool withBlur);
@@ -889,6 +909,7 @@ struct MetalPreview::Implementation {
     std::shared_ptr<PreviewMemory> memoryFor(const View& view) const;
     Outcome attempt(const std::shared_ptr<const World>& world, const View& view, const Settings& settings,
                     double scale, PreviewKind kind, const std::atomic<bool>* stop);
+    bool expose(const PreviewPasses& passes, const View& view, bool isFirst);
 };
 
 const Programs& MetalPreview::Implementation::programsFor(bool bentView, bool withBlur) {
@@ -905,9 +926,21 @@ std::shared_ptr<PreviewMemory> MetalPreview::Implementation::memoryFor(const Vie
     return allocate(size.x, size.y);
 }
 
-Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>& world, const View& view,
+bool MetalPreview::Implementation::expose(const PreviewPasses& passes, const View& view, bool isFirst) {
+    exposure.hasSeen(view, passes.coarseLight());
+    if (!isFirst) return true;
+    Sensor sensor = view.sensor;
+    sensor.exposure = exposure.times();
+    return finishAll({Chip::instance().start(passes.printing(sensor), Chip::PieceKind::Preview)});
+}
+
+Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>& world, const View& asked,
                                               const Settings& settings, double scale, PreviewKind kind,
                                               const std::atomic<bool>* stop) {
+    View view = asked;
+    const bool isExposedByItself = isAutomatic(view.automatic);
+    const std::optional<float> exposureTimes = exposure.forPicture(view);
+    if (isExposedByItself) view.sensor.exposure = exposureTimes.value_or(1.0f);
     const Programs& programs = programsFor(view.isBent, blurs(view));
     if (last.view.isBent != view.isBent) last = {};
     const double startedMs = nowMs();
@@ -941,6 +974,7 @@ Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>
     [things.buildCommands waitUntilCompleted];
     if (things.buildCommands.status != MTLCommandBufferStatusCompleted) return Outcome::ChipFailed;
     if (outcome != Outcome::Rendered) return outcome;
+    if (isExposedByItself && !expose(passes, view, !exposureTimes)) return Outcome::ChipFailed;
 
     if (isMoving) pace.size.learnCost(startedMs, 4.0 * passes.tracedWidth() * passes.tracedHeight());
     pace.size.finished();
@@ -997,6 +1031,13 @@ void MetalPreview::releaseMemory() {
 const std::string& MetalPreview::failure() const { return implementation_->failure; }
 int MetalPreview::width() const { return implementation_->last.width; }
 int MetalPreview::height() const { return implementation_->last.height; }
+View MetalPreview::asLastExposed(View view) const {
+    if (!isAutomatic(view.automatic)) return view;
+    view.sensor.exposure = implementation_->exposure.times();
+    view.automatic = {};
+    return view;
+}
+bool MetalPreview::exposureStillChanges() const { return implementation_->exposure.stillChanges(); }
 double MetalPreview::tracedSamples() const { return implementation_->tracedSamples; }
 const unsigned char* MetalPreview::bgra() const {
     return static_cast<const unsigned char*>(implementation_->last.memory->print.contents);

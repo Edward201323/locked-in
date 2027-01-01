@@ -85,7 +85,7 @@ def record(path: pathlib.Path | None, calibration: dict, goals: Goals, hz: float
     sample_time = time.time()
     how_it_was_made = "# made with the simulator's sliders: a pretend arm, not measured on the real one\n"
     header = recording_header(recorded_now(hz) + how_it_was_made, calibration)
-    with path.open("x") if path else contextlib.nullcontext() as file:
+    with path.open("x", buffering=1) if path else contextlib.nullcontext() as file:
         if file:
             file.write(header)
 
