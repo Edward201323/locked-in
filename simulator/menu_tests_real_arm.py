@@ -4,7 +4,7 @@ import sys
 from camera import all_close, degrees
 from menu_state import (
     added_parts, controls, difference, labels_in_section, largest_difference, number, numbers, stop_buttons,
-    table_size_and_place,
+    table_size_and_place, written_at,
 )
 from menu_steps import (
     ADD_BOX, ARM_LABELS, NEW_WORLD, OPEN_REAL_ARM_SECTION, PICK_ARM, SWITCH_MOTORS_ON, WAIT_FOR_ARM_SCRIPT,
@@ -360,7 +360,7 @@ def drive_the_arm(check, root, port):
     wanted = low[ELBOW] + 0.3 * (high[ELBOW] - low[ELBOW])
     moving, there = run["moving"], run["there"]
     gone = degrees(abs(numbers(moving, "last_sample")[ELBOW] - numbers(on, "last_sample")[ELBOW]))
-    took = difference(on, moving)
+    took = written_at(folder, "moving") - written_at(folder, "on")
     check(
         "a slider drives the arm's joint at no more than 40 degrees a second",
         15 < gone < 40 * took + 3,

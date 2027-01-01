@@ -6,7 +6,7 @@ import subprocess
 from camera import all_close, degrees
 from menu_state import (
     controls, difference, labels_in_section, largest_difference, menu_says, menu_texts, number, numbers, stop_buttons,
-    table_size_and_place, window_says,
+    table_size_and_place, window_says, written_at,
 )
 from menu_steps import (
     ARM_LABELS_WITH_A_RECORDING, OPEN_REAL_ARM_SECTION, PHYSICS_BAR_LABELS, PICK_ARM, SMALL_TABLE, WAIT_FOR_ARM_SCRIPT,
@@ -393,10 +393,10 @@ def call_off_before_the_recorder_has_loaded(check, root, port):
     folder = make_folder(root, "loads-slowly", {})
     recorder = folder / "streamer" / "record.py"
     first_line, rest = recorder.read_text().split("\n", 1)
-    ended = folder / "ended.txt"
+    life = folder / "life.txt"
     recorder.write_text(
-        f"{first_line}\nimport time\ntry: time.sleep(60)\n"
-        f"finally: open({str(ended)!r}, 'a').write(f'{{time.time()}}\\n')\n{rest}"
+        f"{first_line}\nimport time\ndef note(what): open({str(life)!r}, 'a').write(f'{{what}} {{time.time()}}\\n')\n"
+        f"try: note('began'); time.sleep(60)\nfinally: note('ended')\n{rest}"
     )
     ways = {"Cancel": "click-on Cancel", "Esc": "key esc"}
     run = simulate(folder, port, [
@@ -418,12 +418,13 @@ def call_off_before_the_recorder_has_loaded(check, root, port):
             ("None", "0", "Cancelled. Nothing was recorded.", "0"),
         )
     check.equal("nothing was recorded", run.recordings(), [])
-    ends = [float(line) for line in ended.read_text().split()] if ended.exists() else []
-    looked = [(folder / "states" / f"after_{name}.txt").stat().st_mtime for name in ways]
+    notes = [(what, float(when)) for what, when in (line.split() for line in life.read_text().splitlines())] if life.exists() else []
+    looked = [written_at(folder, f"after_{name}") for name in ways]
+    lives = [next((i for i, look in enumerate(looked) if when < look), len(looked)) for _, when in notes]
     check(
-        "... and each recorder had ended by then",
-        len(ends) == len(ways) and all(end < look for end, look in zip(ends, looked)),
-        (ends, looked),
+        "... and each recorder that had begun had ended by then",
+        [what for what, _ in notes] == ["began", "ended"] * (len(notes) // 2) and lives[::2] == lives[1::2] and len(looked) not in lives,
+        (notes, looked),
     )
 
 
@@ -513,8 +514,7 @@ def record_by_hand(check, root, port):
     samples = samples_in_file(recordings / "take-01.txt")
     if not check("it has samples", len(samples) > 1, len(samples)): return
     first, last = samples[0][1], samples[-1][1]
-    written_at = lambda name: (folder / "states" / f"{name}.txt").stat().st_mtime
-    zero = written_at("counting") + number(counting, "countdown_left")
+    zero = written_at(folder, "counting") + number(counting, "countdown_left")
     check(
         "it begins when the count reaches zero, with nothing from the three seconds before",
         abs(first - zero) < MOST_A_PICTURE_LAGS,
@@ -522,8 +522,8 @@ def record_by_hand(check, root, port):
     )
     check(
         "... and ends when Space is pressed",
-        0 < last - written_at("live_on") < 0.25 + MOST_A_PICTURE_LAGS,
-        f"{last - written_at('live_on'):.2f} s after the last look, and Space 0.25 s after it",
+        0 < last - written_at(folder, "live_on") < 0.25 + MOST_A_PICTURE_LAGS,
+        f"{last - written_at(folder, 'live_on'):.2f} s after the last look, and Space 0.25 s after it",
     )
     length = float(saved["recordings"].split("|")[0].split(":")[1])
     pressed = number(run["live_on"], "time") + 0.25 - number(live, "time") + number(live, "rec_seconds")
