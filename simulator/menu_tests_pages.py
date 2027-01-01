@@ -230,7 +230,7 @@ def tabs(check, root, port):
     folder = make_folder(root, "tabs-motors", {"wave": wave_samples(8)})
     run = simulate(folder, port, [
         *play_on_real_arm(), "wait 2.5", "key tab", "wait 0.2", "state playing",
-        "click-on Stop: back to rest", "wait 0.3", "state stopping", "wait 10", "state stopped", "quit"], STUDIO_STYLE)
+        "click-on Stop: back to rest", "wait 0.3", "state stopping", "wait-for source None 30", "wait 0.2", "state stopped", "quit"], STUDIO_STYLE)
     check.ran_clean(run)
     playing = run["playing"]
     check(
