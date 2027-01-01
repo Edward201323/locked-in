@@ -98,6 +98,6 @@ std::string whyPictureStaysSharp(const SceneControls& controls) {
     const Progress* const tracing = controls.renderer.progress();
     if (!tracing) return "Only the Traced style can blur. Studio pictures are sharp.";
     if (tracing->state == Progress::State::Failed) return "This needs the graphics chip to trace light. Pictures are sharp.";
-    if (controls.camera.looksFromWrist()) return "Pictures from the wrist are always sharp. Those of the free view can blur.";
+    if (controls.camera.looksFromWrist()) return "Pictures from the wrist go by the wrist camera. Those of the free view can blur.";
     return "";
 }
