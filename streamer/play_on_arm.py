@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import bisect
+import dataclasses
 import datetime
 import json
 import math
@@ -57,6 +58,13 @@ REST_MOTORS_SECONDS = 1.5
 SETTLE_TICKS = 6
 MAX_ARRIVAL_SECONDS = 3.0
 MAKERS_ON_THE_ARM_ITSELF = {b"hand", b"sliders"}
+JAW = JOINTS.index("gripper")
+JAW_MOVED_TICKS = round(3 * TICKS_PER_DEGREE)
+JAW_CLOSES_AFTER = 0.5
+BACK_OFF_METRES, RISE_METRES = 0.07, 0.05
+BACK_OFF_METRES_PER_STEP = 0.0015
+UPPER_ARM_METRES, FOREARM_METRES = 0.1160, 0.1350
+UPPER_ARM_AT_ZERO, FOREARM_AT_ZERO, FINGERS_AT_ZERO = (math.radians(degrees) for degrees in (84.5, 17.1, 12.9))
 REPORT_PROGRESS = False
 
 
@@ -441,26 +449,10 @@ def fold_to_rest(driver: PatientDriver, start: list[int], calibration: dict, sto
         sent, error = follow_patiently(driver, path, stop, "folding to rest")
         if error:
             print(f"Could not fold the arm to rest: {error}. Putting it back where it was...", file=sys.stderr, flush=True)
-            retrace_home(driver, path, sent, stop)
+            WayHome(driver, path, sent, stop).retrace(0)
             return None
         driver.wait_for_arrival(rest)
         return rest
-    finally:
-        driver.patient = was_patient
-
-
-def go_straight_home(driver: PatientDriver, home: list[int], stop: StopRequests) -> bool:
-    here = driver.read()
-    driver.steps_behind = 0
-    path = [here] + glide_path(here, home, FOLD_DEGREES_PER_SECOND)
-    was_patient, driver.patient = driver.patient, True
-    try:
-        _, error = follow_patiently(driver, path, stop, "going back to rest")
-        if error:
-            print(f"Could not go straight back to rest: {error}. Going back the way it came instead...", file=sys.stderr, flush=True)
-            return False
-        driver.wait_for_arrival(home)
-        return True
     finally:
         driver.patient = was_patient
 
@@ -469,35 +461,211 @@ def side(value: int, reference: int) -> int:
     return (value > reference) - (value < reference)
 
 
-def retrace_home(driver: Driver, track: list[list[int]], index: int, stop: StopRequests) -> None:
-    home = track[0]
-    start = pose = driver.read()
-    driver.steps_behind = 0
-    already_passed = [place for place in range(index + 1) if farthest(track[place], start) <= SHORTCUT_TICKS]
-    if already_passed:
-        index = already_passed[0]
-    pushed_side = [side(goal, position) for goal, position in zip(track[index], start)]
+def with_jaw(pose: list[int], jaw: int) -> list[int]:
+    return [*pose[:JAW], jaw]
 
-    def pose_without_pushing(place: int) -> list[int]:
-        if place == 0:
-            return home
-        return [position if pushed and side(goal, position) == pushed else goal for goal, position, pushed in zip(track[place], start, pushed_side)]
 
-    steps = 0
-    while index > 0 or pose != home:
-        if stop.presses >= 2:
-            raise KeyboardInterrupt
-        steps += 1
-        degrees_left = farthest(pose, home) / TICKS_PER_DEGREE
-        ease_in = min(1, steps / (CONTROL_HZ / 2))
-        max_step = step_for(min(driver.return_speed(), ARRIVE_DEGREES_PER_SECOND + 2 * degrees_left) * ease_in)
-        while index > 0 and (pose == pose_without_pushing(index) or farthest(pose_without_pushing(index - 1), pose) <= max_step):
-            index -= 1
-            pushed_side = [pushed if side(goal, position) == pushed else 0 for goal, position, pushed in zip(track[index], start, pushed_side)]
-        pose = step_toward(pose, pose_without_pushing(index), max_step)
-        driver.send(pose)
-    for _ in range(CONTROL_HZ // 3):
-        driver.send(home)
+@dataclasses.dataclass
+class Grips:
+    is_shut: bool = False
+    have_closed: bool = False
+    widest: int = 0
+    last_open_place: int = 0
+
+
+def grips_in(track: list[list[int]]) -> Grips:
+    grips = Grips(widest=track[0][JAW])
+    narrowest = grips.widest
+    for place, pose in enumerate(track):
+        jaw = pose[JAW]
+        if grips.is_shut:
+            narrowest = min(narrowest, jaw)
+            if jaw > narrowest + JAW_MOVED_TICKS:
+                grips.is_shut, grips.widest = False, jaw
+        else:
+            grips.widest = max(grips.widest, jaw)
+            grips.is_shut, narrowest = jaw < grips.widest - JAW_MOVED_TICKS, jaw
+        if grips.is_shut:
+            grips.have_closed = True
+        else:
+            grips.last_open_place = place
+    return grips
+
+
+def backed_off(pose: list[int], calibration: dict) -> list[list[int]]:
+    pan, lift, elbow, flex, roll, jaw = to_angles(pose, calibration)
+    upper_arm = UPPER_ARM_AT_ZERO - lift
+    forearm = FOREARM_AT_ZERO - lift - elbow
+    fingers = FINGERS_AT_ZERO - lift - elbow - flex
+    out = UPPER_ARM_METRES * math.cos(upper_arm) + FOREARM_METRES * math.cos(forearm)
+    up = UPPER_ARM_METRES * math.sin(upper_arm) + FOREARM_METRES * math.sin(forearm)
+    path = []
+    steps = round((BACK_OFF_METRES + RISE_METRES) / BACK_OFF_METRES_PER_STEP)
+    for step in range(1, steps + 1):
+        gone = step * BACK_OFF_METRES_PER_STEP
+        back, rise = min(gone, BACK_OFF_METRES), max(gone - BACK_OFF_METRES, 0)
+        wrist_out, wrist_up = out - back * math.cos(fingers), up - back * math.sin(fingers) + rise
+        reach = math.hypot(wrist_out, wrist_up)
+        bend = (UPPER_ARM_METRES**2 + reach**2 - FOREARM_METRES**2) / (2 * UPPER_ARM_METRES * reach)
+        if abs(bend) > 1:
+            break
+        upper_arm = math.atan2(wrist_up, wrist_out) + math.acos(bend)
+        forearm = math.atan2(
+            wrist_up - UPPER_ARM_METRES * math.sin(upper_arm),
+            wrist_out - UPPER_ARM_METRES * math.cos(upper_arm),
+        )
+        lift = UPPER_ARM_AT_ZERO - upper_arm
+        elbow = FOREARM_AT_ZERO - lift - forearm
+        flex = FINGERS_AT_ZERO - lift - elbow - fingers
+        wanted = [pan, lift, elbow, flex, roll, jaw]
+        reached = with_jaw(to_ticks(wanted, calibration), pose[JAW])
+        if max(abs(a - b) for a, b in zip(to_angles(reached, calibration)[1:4], wanted[1:4])) > math.radians(1):
+            break
+        path.append(reached)
+    return path
+
+
+def in_steps(start: list[int], path: list[list[int]], max_step: int) -> list[list[int]]:
+    steps = [start]
+    for pose in path:
+        while farthest(steps[-1], pose) > max_step:
+            steps.append(step_toward(steps[-1], pose, max_step))
+        steps.append(pose)
+    return steps
+
+
+class WayHome:
+    def __init__(self, driver: PatientDriver, track: list[list[int]], sent: int, stop: StopRequests, straight: bool = False) -> None:
+        self.driver, self.track, self.sent, self.stop = driver, track, sent, stop
+        self.home = track[0]
+        self.grips = grips_in(track[: sent + 1])
+        self.widest_so_far = max(pose[JAW] for pose in track[: sent + 1])
+        self.stages = [*([] if self.is_home() else self.ways_there(straight)), self.arrive]
+
+    def ways_there(self, straight: bool) -> list:
+        if not self.grips.have_closed:
+            return [self.go_straight if straight else self.retrace_all]
+        holds = self.grips.is_shut and not self.is_shut_on_nothing()
+        return [*([self.put_back] if holds else []), self.back_off, self.go_straight]
+
+    def is_home(self) -> bool:
+        return farthest(self.driver.read()[:JAW], self.home[:JAW]) <= SHORTCUT_TICKS
+
+    def is_shut_on_nothing(self) -> bool:
+        shut = to_ticks([0] * len(JOINTS), self.driver.calibration)[JAW]
+        return self.driver.read()[JAW] <= shut + JAW_MOVED_TICKS
+
+    def go(self) -> None:
+        dropouts = times_stuck = 0
+        if self.put_back in self.stages:
+            print("The gripper still holds something. Putting it back where it was taken...", flush=True)
+        while self.stages:
+            try:
+                self.stages[0]()
+                self.stages.pop(0)
+            except ConnectionError:
+                dropouts += 1
+                if dropouts > MAX_DROPOUTS:
+                    raise
+                self.driver.wait_for_contact()
+            except Blocked as error:
+                times_stuck += 1
+                if times_stuck >= RETURN_TRIES:
+                    raise
+                print(f"Slow getting back: {error}. Resting the motors, then trying again...", flush=True)
+                self.driver.rest_motors()
+
+    def start(self) -> list[int]:
+        measured = self.driver.read()
+        self.driver.steps_behind = 0
+        goal = self.driver.goal or measured
+        pose = [g if abs(g - m) <= WAITING_LAG_TICKS else m for g, m in zip(goal, measured)]
+        longest_lag = WAITING_LAG_TICKS if self.driver.patient else MAX_LAG_TICKS
+        return with_jaw(pose, max(goal[JAW], measured[JAW] - longest_lag + SETTLE_TICKS))
+
+    def put_back(self) -> None:
+        self.retrace(self.grips.last_open_place)
+
+    def retrace_all(self) -> None:
+        self.grips.is_shut = False
+        self.retrace(0)
+
+    def retrace(self, end: int) -> None:
+        driver, track = self.driver, self.track
+        measured = driver.read()
+        pose = self.start()
+        passed = [place for place in range(end, self.sent) if farthest(track[place][:JAW], measured[:JAW]) <= SHORTCUT_TICKS]
+        index = passed[0] if passed else self.sent
+        blocked_goal = track[index]
+        is_held = [abs(goal - position) > WAITING_LAG_TICKS for goal, position in zip(blocked_goal, measured)]
+        grip, width = pose[JAW], max(pose[JAW], measured[JAW])
+
+        def jaw_at(place: int) -> int:
+            if self.grips.is_shut and place <= self.grips.last_open_place:
+                return self.grips.widest
+            if self.grips.is_shut:
+                return track[place][JAW] if track[place][JAW] > width else grip
+            return grip if self.grips.have_closed else track[place][JAW]
+
+        def aim(place: int) -> list[int]:
+            aims = [position if held else goal for goal, position, held in zip(track[place], measured, is_held)]
+            return with_jaw(aims, jaw_at(place))
+
+        def let_go_of_passed(place: int) -> None:
+            for k, held in enumerate(is_held):
+                low, high = sorted((measured[k], blocked_goal[k]))
+                is_held[k] = held and place > end and low <= track[place][k] <= high
+
+        let_go_of_passed(index)
+        steps = 0
+        while index > end or pose != aim(end):
+            if self.stop.presses >= 2:
+                raise KeyboardInterrupt
+            steps += 1
+            degrees_left = farthest(pose, aim(end)) / TICKS_PER_DEGREE
+            ease_in = min(1, steps / (CONTROL_HZ / 2))
+            max_step = step_for(min(driver.return_speed(), ARRIVE_DEGREES_PER_SECOND + 2 * degrees_left) * ease_in)
+            while index > end and (pose == aim(index) or farthest(aim(index - 1), pose) <= max_step):
+                index -= 1
+                let_go_of_passed(index)
+            self.sent = index
+            pose = step_toward(pose, aim(index), max_step)
+            driver.send(pose)
+
+    def back_off(self) -> None:
+        pose = self.start()
+        measured = self.driver.read()
+        jaw = max(pose[JAW], min(self.widest_so_far, measured[JAW] + JAW_MOVED_TICKS * 2))
+        opened = with_jaw(pose, jaw)
+        path = in_steps(pose, [opened, *backed_off(opened, self.driver.calibration)], step_for(FOLD_DEGREES_PER_SECOND))
+        error = self.follow(path, "backing off")
+        if error:
+            print(f"Could not back off all the way: {error}.", file=sys.stderr, flush=True)
+
+    def go_straight(self) -> None:
+        pose = self.start()
+        path = [pose] + glide_path(pose, with_jaw(self.home, pose[JAW]), FOLD_DEGREES_PER_SECOND)
+        for place in range(round(len(path) * JAW_CLOSES_AFTER), len(path)):
+            path[place] = with_jaw(path[place], step_toward(path[place - 1], self.home, step_for(FOLD_DEGREES_PER_SECOND))[JAW])
+        error = self.follow(path, "going back to rest")
+        if error:
+            print(f"Could not go straight back to rest: {error}. Going back the way it came instead...", file=sys.stderr, flush=True)
+            self.stages.insert(1, self.retrace_all)
+            return
+        self.driver.wait_for_arrival(path[-1])
+
+    def arrive(self) -> None:
+        pose = self.start()
+        error = self.follow(in_steps(pose, [self.home] * (CONTROL_HZ // 3), step_for(FOLD_DEGREES_PER_SECOND)), "closing the gripper")
+        if error:
+            raise error
+
+    def follow(self, path: list[list[int]], move_name: str) -> Blocked | None:
+        was_patient, self.driver.patient = self.driver.patient, True
+        try:
+            return follow_patiently(self.driver, path, self.stop, move_name)[1]
+        finally:
+            self.driver.patient = was_patient
 
 
 def release(bus) -> None:
@@ -581,20 +749,6 @@ def play_track(driver: PatientDriver, track: list[list[int]], duration: float, s
     return sent, asked_to_stop
 
 
-def return_to_rest(driver: PatientDriver, track: list[list[int]], sent: int, stop: StopRequests, straight: bool) -> None:
-    for dropouts in range(MAX_DROPOUTS + 1):
-        try:
-            if straight and go_straight_home(driver, track[0], stop):
-                return
-            straight = False
-            retrace_home(driver, track, sent, stop)
-            return
-        except ConnectionError:
-            if dropouts == MAX_DROPOUTS:
-                raise
-            driver.wait_for_contact()
-
-
 def supply_summary(driver: Driver) -> str:
     return (
         f"Supply voltage: {driver.volts_before_start:.1f} V before starting, {driver.lowest_volts:.1f} V at its"
@@ -651,7 +805,7 @@ def play(
 
         sent, asked_to_stop = play_track(driver, track, duration, speed, stop)
         print("Going back to rest...")
-        return_to_rest(driver, track, sent, stop, straight=asked_to_stop)
+        WayHome(driver, track, sent, stop, straight=asked_to_stop).go()
         print("Back at rest.")
         return 0 if sent == len(track) - 1 else 1
     except KeyboardInterrupt:
