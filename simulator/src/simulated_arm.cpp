@@ -126,15 +126,18 @@ private:
     }
 
     std::vector<Pose> ifFree(const std::vector<Pose>& way) {
-        for (const double degreesBetweenLooks : {0.4, 0.1}) {
+        const double kMostDegreesAtOnce = 0.1, kFewestDegreesAtOnce = 0.01, kMetresPerDegree = 0.0005;
+        for (const bool isRough : {true, false}) {
             Pose from = pose_;
             for (const Pose& to : way) {
-                double farthest = 0;
-                for (int k = 0; k < 6; ++k) farthest = std::max(farthest, std::fabs(degreesLeft(from, to, k)));
-                const int looks = static_cast<int>(std::ceil(farthest / degreesBetweenLooks));
-                for (int n = 1; n <= looks; ++n) {
-                    if (!isAllowedDepth(lookAt(between(from, to, static_cast<double>(n) / looks)), depthNow_)) return {};
+                double length = 0;
+                for (int k = 0; k < 6; ++k) length = std::max(length, std::fabs(degreesLeft(from, to, k)));
+                for (double gone = 0; gone < length;) {
+                    const double room = std::max(depthNow_, 0.0) - lookAt(between(from, to, gone / length));
+                    if (gone > 0 && room < 0) return {};
+                    gone += isRough ? 0.4 : std::clamp(room / kMetresPerDegree, kFewestDegreesAtOnce, kMostDegreesAtOnce);
                 }
+                if (!isAllowedDepth(lookAt(to), depthNow_)) return {};
                 from = to;
             }
         }
@@ -240,7 +243,10 @@ ArmStep stepToward(SimulatedArm& arm, const Pose& goal, double seconds, const Po
     WayAround& around = arm.around;
     if (around.goal != goal) {
         const bool isSame = isSameWay(arm.pose, goal, around.goal);
-        if (!isSame || !leadsToward(around, arm.pose, goal)) around.poses.clear();
+        if (!around.poses.empty() && (!isSame || !leadsToward(around, arm.pose, goal))) {
+            around.poses.clear();
+            arm.speed = {};
+        }
         if (!isSame || !isAsFarOrFarther(arm.pose, goal, around.goal)) around.tried = 0;
         around.goal = goal;
     }

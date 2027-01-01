@@ -2704,12 +2704,15 @@ void testAroundSmallThings() {
     }
 
     for (double roomDegrees = 0; roomDegrees < 1; roomDegrees += 0.005) {
-        for (const double picturesPerSecond : {12.0, 30.0, 60.0, 90.0}) {
+        for (const auto& [picturesPerSecond, panAsksAfter] : {std::pair{12.0, 0}, {30.0, 0}, {60.0, 0}, {90.0, 0}, {30.0, 2}, {60.0, 3}, {60.0, 5}, {90.0, 7}}) {
             arm = {};
             goUntilStill(arm, {0, opened[1], 0, 0, 0, 0}, wallWithBump(0.0003));
             ends.low[1] = arm.pose[1] - roomDegrees * degree;
+            Pose asked = opened;
+            int backingUp = 0;
             for (int n = 0; n < 600; ++n) {
-                stepToward(arm, opened, std::min(1 / picturesPerSecond, 1 / 30.0), wallWithBump(0.0003), ends);
+                stepToward(arm, asked, std::min(1 / picturesPerSecond, 1 / 30.0), wallWithBump(0.0003), ends);
+                if (arm.speed[1] < 0 && ++backingUp == panAsksAfter) asked[0] = degree;
                 CHECK_MSG(arm.pose[1] >= ends.low[1], number(roomDegrees) + " degrees of room: " + number((ends.low[1] - arm.pose[1]) / degree) + " beyond");
             }
         }
@@ -2737,6 +2740,18 @@ void testAroundSmallThings() {
     arm = {};
     CHECK(!goUntilStill(arm, {0, 9 * degree, 0, 0, 0, 0}, step).arrived);
     CHECK(goUntilStill(arm, {0, 2.2 * degree, 0, 0, 0, 0}, step).arrived);
+
+    test("pretend arm: a thin edge on top of the bump does not stop it either");
+    for (double bumpMetres = 0.0001; bumpMetres < 0.0004; bumpMetres += 0.000005) {
+        for (double edgeAt = 1.9; edgeAt < 2.1; edgeAt += 0.03) {
+            const PosePenetrationMetres bump = wallWithBump(bumpMetres);
+            const PosePenetrationMetres withEdge = [=](const Pose& pose) { return bump(pose) + 0.0003 * std::max(0.0, 0.05 - std::fabs(pose[2] / degree + edgeAt)); };
+            arm = {};
+            goUntilStill(arm, {0, opened[1], 0, 0, 0, 0}, withEdge);
+            goUntilStill(arm, opened, withEdge);
+            CHECK_MSG(arm.pose[2] == opened[2], number(bumpMetres * 1000) + " mm, edge at " + number(edgeAt) + ": " + number(arm.pose[2] / degree));
+        }
+    }
 
     test("pretend arm: at a bump that is too big it stops and stays still");
     arm = {};
