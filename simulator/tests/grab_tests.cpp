@@ -1195,7 +1195,7 @@ void testTakingThingsToChosenPlaces() {
 }
 
 void testPuttingSmallThingsBack() {
-    test("grab: a small thing can be put back where it stood, unless it slid up so far that the fingers hang below it");
+    test("grab: a small thing can be put back where it stood, unless it slid up so far that the fingers reach as low as it does");
     const double kThereMetres = 0.005, kUprightDegrees = 5;
     static const Vec3 kFingertipsInGripper{0, 0, -0.1055};
     struct PutBack {
@@ -1248,6 +1248,29 @@ void testPuttingSmallThingsBack() {
     }
     std::printf("%d of %zu small things are held, %d of them slid up.\n", held, all.size(), slidUp);
     CHECK_MSG(held >= 140 && slidUp <= 15, std::to_string(held) + " held, " + std::to_string(slidUp) + " slid up");
+}
+
+void testPlacesAtTheEdgeOfReach() {
+    test("grab: where the arm only just gets its fingers up and off a tall thing, it still puts it there");
+    const double kThereMetres = 0.01;
+    const struct { PartShape shape; Vec3 size; double x, y; } kOnlyJust[] = {{PartShape::Box, {0.03, 0.03, 0.07}, 0.12, 0.06}, {PartShape::Box, {0.03, 0.03, 0.07}, 0.18, 0.18}, {PartShape::Cylinder, {0.035, 0.035, 0.07}, 0.18, 0.18}, {PartShape::Cup, {0.05, 0.05, 0.06}, 0.27, 0.10}};
+    const std::vector<std::string> all = inThreads<std::string>(2 * std::size(kOnlyJust), [&](size_t i) -> std::string {
+        const auto& to = kOnlyJust[i / 2];
+        Part thing = usualThing(to.shape, to.size);
+        thing.xMetres = 0.19;
+        thing.yMetres = -0.10;
+        thing.turnDegrees.z = i % 2 ? -30 : 0;
+        HeldByTheArm arm(thing);
+        if (!arm.isHeld) return "isn't held: " + arm.said;
+        const std::optional<GrabPlace> place = arm.physics.lookAtPlace(kArmId, {{to.x, to.y, startScene().layout.floorZ + thing.upMetres}, std::nullopt}, false);
+        if (!place || place->why != GrabPlace::Why::Nothing) return "is refused";
+        arm.physics.putAt(kArmId, *place);
+        arm.waitForTheArm([] {});
+        letTimePass(arm.physics, 1);
+        const double away = length(placeOf(arm.thingAt()) - place->thing.position);
+        return away < kThereMetres ? "" : "stands " + millimetres(away) + " mm away";
+    });
+    for (size_t i = 0; i < all.size(); ++i) CHECK_MSG(all[i].empty(), "thing " + std::to_string(i) + " " + all[i]);
 }
 
 std::set<std::string> makersOf(HeldByTheArm& arm, const std::function<void()>& whatIsDone) {
@@ -1490,6 +1513,7 @@ void testGrab() {
     testPuttingDownWideThings();
     testTakingThingsToChosenPlaces();
     testPuttingSmallThingsBack();
+    testPlacesAtTheEdgeOfReach();
     testCarryingWideThingsPastTheArm();
     testClicksBeforeTheCheck();
     testWhoMovedTheArm();

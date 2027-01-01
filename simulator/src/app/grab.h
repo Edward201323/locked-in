@@ -169,7 +169,7 @@ private:
     double metresUpInReach(const GrabScene& scene, std::vector<double> joints, Vec3 from, Vec3 across, double most) const;
     bool canLeave(const GrabScene& scene, const Hanging& held, std::vector<double> joints, Vec3 at, Vec3 across, const Pieces& standing) const;
     bool isThingFreeAbove(const Hanging& held, const Pieces& leaning, double height) const;
-    void findWay(const GrabScene& scene, const Hanging& held, bool isQuick, Lifts& lifts, GrabPlace& place) const;
+    void findWay(const GrabScene& scene, const Hanging& held, double higher, bool isQuick, Lifts& lifts, GrabPlace& place) const;
     void standStill(const GrabScene& scene);
     void beginLowering(const GrabScene& scene);
     bool isWhereItWasPut(const GrabScene& scene) const;

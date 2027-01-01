@@ -204,7 +204,7 @@ bool Grab::isThingFreeAbove(const Hanging& held, const Pieces& leaning, double h
     return true;
 }
 
-void Grab::findWay(const GrabScene& scene, const Hanging& held, bool isQuick, Lifts& lifts, GrabPlace& place) const {
+void Grab::findWay(const GrabScene& scene, const Hanging& held, double higher, bool isQuick, Lifts& lifts, GrabPlace& place) const {
     const double kHeights[] = {0.03, 0.06, 0.10, 0.15, 0.015}, kSame = 2 * kRadiansPerDegree;
     const double kRoomToCorrectDegrees = 4;
     const int kRounds = 30;
@@ -213,7 +213,7 @@ void Grab::findWay(const GrabScene& scene, const Hanging& held, bool isQuick, Li
     std::optional<std::vector<double>> blocked;
     const physics::Pose down{{0, 0, 0}, physics::quatOf(pointingDown(place.across))};
     const physics::Mat3 leaning = mat3Of((down * held.inHand).turn);
-    const Vec3 thingAt = whereToOpen(held, place.thing, leaning) + kUp * kMayOpenHigherMetres;
+    const Vec3 thingAt = whereToOpen(held, place.thing, leaning) + kUp * higher;
     const Vec3 to = thingAt - (down * held.inHand).position;
     const Pieces hanging = moved(held.withLoad, physics::Pose{to, down.turn} * inverseOf(held.hand));
     const Pieces standing = moved(held.thing, place.thing * inverseOf(held.at));
@@ -264,26 +264,31 @@ GrabPlace Grab::lookAtPlace(const GrabScene& scene, const std::vector<double>& j
     const Hanging held = hangingNow(scene, joints);
     GrabPlace best;
     Lifts lifts;
-    const auto isPossible = [&](double angle) {
+    const auto isPossible = [&](double angle, double higher) {
         bool fits = false;
         GrabPlace place = standsAt(scene, held, wish.at, angle, fits);
-        if (place.why == GrabPlace::Why::Nothing) findWay(scene, held, isQuick, lifts, place);
+        if (place.why == GrabPlace::Why::Nothing) findWay(scene, held, higher, isQuick, lifts, place);
         const bool isBetter = best.across.x == 0 && best.across.y == 0;
         if (isBetter || place.why == GrabPlace::Why::Nothing || (best.why != GrabPlace::Why::Nothing && place.why > best.why)) best = place;
         return place.why == GrabPlace::Why::Nothing;
     };
+    const auto isOneOfThemPossible = [&](const std::vector<double>& angles) {
+        best = {};
+        const auto at = [&](double higher) { return std::any_of(angles.begin(), angles.end(), [&](double angle) { return isPossible(angle, higher); }); };
+        return at(0) || (best.why == GrabPlace::Why::NoRoomForGripper && at(kMayOpenHigherMetres));
+    };
     if (wish.heading) {
-        if (isPossible(*wish.heading) || isQuick) return best;
+        if (isOneOfThemPossible({*wish.heading}) || isQuick) return best;
         const GrabPlace asWished = best;
-        const auto wouldGo = [&](int quarters) { return isPossible(*wish.heading + quarters * M_PI / 2); };
+        const auto wouldGo = [&](int quarters) { return isOneOfThemPossible({*wish.heading + quarters * M_PI / 2}); };
         const bool isAboutTheTurn = wouldGo(1) || wouldGo(2) || wouldGo(3);
         best = asWished;
         if (isAboutTheTurn) best.why = GrabPlace::Why::NotThatTurn;
         return best;
     }
-    for (int turn = 0; turn < kTurnsTried; ++turn) {
-        if (isPossible(held.heading + zeroThenOutwards(turn) * 2 * M_PI / kTurnsTried)) break;
-    }
+    std::vector<double> allAround;
+    for (int turn = 0; turn < kTurnsTried; ++turn) allAround.push_back(held.heading + zeroThenOutwards(turn) * 2 * M_PI / kTurnsTried);
+    isOneOfThemPossible(allAround);
     return best;
 }
 
