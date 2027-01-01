@@ -54,7 +54,7 @@ kernel void estimateNoiseOfAreas(uint2 at [[thread_position_in_grid]],
             for (uint y = patchY; y < patchEnd.y; ++y) {
                 for (uint x = patchX; x < patchEnd.x; ++x) {
                     const uint2 pixel = uint2(x, y);
-                    const float3 change = changeOnFilmOutOf255(light.read(pixel).xyz, lightBefore.read(pixel).xyz);
+                    const float3 change = changeOnFilmOutOf255(light.read(pixel).xyz * plan.exposure, lightBefore.read(pixel).xyz * plan.exposure);
                     squaredPixelChangeSum += dot(change, change) / 3.0f;
                     changeSum += change;
                     samples += counts[y * size.x + x];
@@ -93,7 +93,7 @@ kernel void measureNoiseOfOneSample(uint2 at [[thread_position_in_grid]],
     const float4 rest = restAndNoise.read(at);
     const float brightness = luminance(matteLight.xyz * matteColor + rest.xyz);
     const float varianceOfOneSample = (square(matteLight.w * luminance(matteColor)) + square(rest.w)) * counts[index];
-    noiseOfOneSample.write(float4(sqrt(varianceOfOneSample) * filmSlopeOutOf255(brightness)), at);
+    noiseOfOneSample.write(float4(sqrt(varianceOfOneSample) * filmSlopeOutOf255(brightness * plan.exposure) * plan.exposure), at);
 }
 
 kernel void planSamplesOfAreas(uint2 at [[thread_position_in_grid]],

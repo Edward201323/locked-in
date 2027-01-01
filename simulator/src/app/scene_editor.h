@@ -148,6 +148,7 @@ public:
     bool isChangingWorld() const { return waitingToSave() || (work_.isBusy() && workChangesWorld_); }
 
     std::optional<SavedView> takeOpenedView();
+    unsigned worldsShown() const { return worldsShown_; }
 
     Notice notice;
     SceneList scenes;
@@ -258,6 +259,7 @@ private:
     std::string copyOf_;
     std::map<std::string, SceneLayout> savedLayouts_;
     std::optional<SavedView> openedView_;
+    unsigned worldsShown_ = 0;
     std::optional<PendingSave> pendingSave_;
     bool workChangesWorld_ = false;
     BackgroundWork work_;

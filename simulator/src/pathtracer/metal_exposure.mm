@@ -7,6 +7,7 @@
 #include <numeric>
 #include <thread>
 
+#include "automatic_exposure.h"
 #include "picture_memory.h"
 
 namespace pathtracer {
@@ -140,7 +141,7 @@ private:
     void addSmoothing(FilterRound round, std::vector<Chip::Work>& works) const;
     Chip::Work smoothing(FilterRound round, int spacing, const SplitLight& from, const SplitLight& to) const;
     Chip::Work joiningLight() const;
-    Chip::Work developing() const;
+    Chip::Work developing(const Sensor& sensor) const;
 
     bool tracePiece(double samples, const Chip::Work& work);
     Shot shotOf(uint firstSample, uint samples) const;
@@ -225,6 +226,7 @@ Shot MetalExposure::Implementation::shotOf(uint firstSample, uint samples) const
     shot.tilesAcross = tilesAcross;
     shot.usesBlueNoise = settings.usesBlueNoise;
     shot.log2OfRandomSequenceLength = log2OfRandomSequenceLength(settings);
+    shot.exposure = view.sensor.exposure;
     return shot;
 }
 
@@ -236,6 +238,7 @@ SamplePlan MetalExposure::Implementation::samplePlan() const {
     plan.areasDown = cellsToCover(view.height, kAreaPixels);
     plan.allowedNoiseOutOf255 = settings.allowedNoiseOutOf255 * kSafetyMarginOfAllowedNoise;
     plan.maxSamplesPerPixel = kMaxSamplesPlannedPerPixel;
+    plan.exposure = view.sensor.exposure;
     return plan;
 }
 
@@ -549,8 +552,8 @@ Chip::Work MetalExposure::Implementation::joiningLight() const {
     };
 }
 
-Chip::Work MetalExposure::Implementation::developing() const {
-    return [this](id<MTLComputeCommandEncoder> encoder) {
+Chip::Work MetalExposure::Implementation::developing(const Sensor& sensor) const {
+    return [this, sensor](id<MTLComputeCommandEncoder> encoder) {
         const int nearCellPixels = nearBloomCellPixels(view.width, view.height);
         const BloomGrid nearGrid = bloomGridOver(view.width, view.height, nearCellPixels);
         const BloomGrid farGrid = bloomGridOver(view.width, view.height, nearCellPixels * kNearCellsPerFarCell);
@@ -561,6 +564,7 @@ Chip::Work MetalExposure::Implementation::developing() const {
         [encoder setBytes:&farGrid length:sizeof farGrid atIndex:kFarGridBuffer];
         [encoder setBuffer:memory->farBloom offset:0 atIndex:kFarBloomBuffer];
         [encoder setBuffer:memory->print offset:0 atIndex:kPrintBuffer];
+        [encoder setBytes:&sensor length:sizeof sensor atIndex:kSensorBuffer];
         dispatch(encoder, programs(view.isBent).averageNearCells, MTLSizeMake(nearGrid.cells.x, nearGrid.cells.y, 1),
                  cellsPerGroup);
         dispatch(encoder, programs(view.isBent).averageFarCells, MTLSizeMake(farGrid.cells.x, farGrid.cells.y, 1), cellsPerGroup);
@@ -573,7 +577,17 @@ bool MetalExposure::Implementation::makePrint() {
     for (int attempt = 0; attempt < kMaxAttempts; ++attempt) {
         times.filter = 0;
         times.develop = 0;
-        if (filterNewSamples(times.filter) && run({developing()}, times.develop)) return true;
+        Sensor sensor = view.sensor;
+        bool isPrinted = filterNewSamples(times.filter) && run({developing(sensor)}, times.develop);
+        if (isPrinted && isAutomatic(view.automatic)) {
+            const int cellPixels = nearBloomCellPixels(view.width, view.height) * kNearCellsPerFarCell;
+            const auto* coarseLight = static_cast<const float4*>(memory->farBloom.contents);
+            sensor.exposure = exposureFor(coarseLight, cellsToCover(view.width, view.height, cellPixels), view.automatic);
+            double again = 0;
+            isPrinted = run({developing(sensor)}, again);
+            times.develop += again;
+        }
+        if (isPrinted) return true;
     }
     failure = kGaveUpOnAllAttempts;
     done = true;

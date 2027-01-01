@@ -56,4 +56,6 @@ struct SceneView {
     std::optional<Vec3> lampAt = std::nullopt;
     std::optional<CameraLens> lens = std::nullopt;
     double worldSeconds = 0;
+    double cameraSeconds = 0;
+    unsigned cameraNumber = 0;
 };

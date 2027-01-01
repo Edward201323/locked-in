@@ -170,6 +170,7 @@ bool SceneEditor::isLocked(const Part& part) const {
 void SceneEditor::borrow(const SceneLayout& shown) {
     if (!own_) own_ = Own{layout_, selectedId_};
     layout_ = shown;
+    ++worldsShown_;
     selectNothing();
 }
 
@@ -178,6 +179,7 @@ void SceneEditor::giveBack() {
     layout_ = own_->layout;
     selectedId_ = own_->selectedId;
     own_.reset();
+    ++worldsShown_;
 }
 
 int SceneEditor::takeIdsForWorld() {
@@ -1007,6 +1009,7 @@ void SceneEditor::openFrom(const std::filesystem::path& folder, const WhichWorld
             copyOf_ = then.copyOf;
             savedLayouts_[then.name] = scene.layout;
             openedView_ = scene.view;
+            ++worldsShown_;
             selectNothing();
             notice = {news + hint, false};
         };

@@ -1608,12 +1608,13 @@ kernel void previewDevelop(uint2 at [[thread_position_in_grid]],
                            constant BloomGrid& farGrid [[buffer(kFarGridBuffer)]],
                            device const float4* farBloom [[buffer(kFarBloomBuffer)]],
                            device uchar4* print [[buffer(kPrintBuffer)]],
+                           constant Sensor& sensor [[buffer(kSensorBuffer)]],
                            texture2d<float, access::read> light [[texture(kLightTexture)]]) {
     const float2 pixelCentre = float2(at) + 0.5f;
     const float3 bloom = 0.5f * (interpolatedBloom(nearBloom, nearGrid, pixelCentre) +
                                 interpolatedBloom(farBloom, farGrid, pixelCentre));
     const uint2 size = preview.printSize;
     const float3 color = sharpened(light, at, size, preview.enlargedPixelsAcrossPrintPixel);
-    const uchar3 rgb = developedColor(color, bloom, at, size.x, size.y);
+    const uchar3 rgb = developedColor(color, bloom, at, size.x, size.y, sensor);
     print[at.y * size.x + at.x] = uchar4(rgb.zyx, 255);
 }

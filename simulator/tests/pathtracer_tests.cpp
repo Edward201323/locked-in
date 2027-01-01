@@ -7,6 +7,7 @@
 #include "camera_lens_tests.h"
 #include "lens_tests.h"
 #include "wrist_blur_tests.h"
+#include "wrist_sensor_tests.h"
 #include "normals.h"
 #include "pathtracer/room_photo.h"
 #include "pathtracer/screws_and_pinholes.h"
@@ -1587,6 +1588,7 @@ int main(int argc, char** argv) {
         testLens();
         testCameraLens();
         testWristBlur();
+        testWristSensor();
         testPhotoRoom();
     }
     testEngines(meshes, broken);

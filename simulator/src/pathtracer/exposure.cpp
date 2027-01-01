@@ -3,12 +3,32 @@
 #include <algorithm>
 #include <cmath>
 
+#include "automatic_exposure.h"
 #include "camera_ray.h"
 #include "parallel.h"
 #include "path.h"
 #include "shader_types.h"
 
 namespace pathtracer {
+
+namespace {
+
+uint microseconds(double seconds) { return static_cast<uint>(std::llround(seconds * 1e6)); }
+
+void describeSensor(View& view, const CameraLens& lens) {
+    const CameraExposure& exposure = lens.exposure;
+    const CameraNoise& noise = lens.noise;
+    view.sensor.exposure = exposure.isAutomatic() ? 1 : static_cast<float>(exposure.leastTimes);
+    view.sensor.electronsAtWhite = static_cast<float>(noise.electronsAtWhite);
+    view.sensor.ownElectrons = static_cast<float>(noise.ownElectrons);
+    view.sensor.gain = static_cast<float>(noise.gain);
+    view.sensor.pixelsAcross = static_cast<float>(lens.width);
+    view.sensor.noiseNumber = noise.seed * 2654435761u + view.worldMicroseconds;
+    view.automatic = {static_cast<float>(exposure.leastTimes), static_cast<float>(exposure.mostTimes), static_cast<float>(exposure.aimsAtGrey),
+                      static_cast<float>(exposure.settlesInSeconds)};
+}
+
+}
 
 View viewOf(Vec3 eye, Vec3 target, double verticalFovRadians, int width, int height, Vec3 up) {
     const Vec3 forward = normalize(target - eye);
@@ -33,7 +53,10 @@ View viewOf(const SceneView& scene, int width, int height) {
     view.lensRadiusMetres = static_cast<float>(lens.blur.apertureRadiusMetres);
     view.focusMetres = static_cast<float>(lens.blur.sharpAtMetres);
     view.shutterSeconds = static_cast<float>(lens.blur.shutterSeconds);
-    view.worldMicroseconds = static_cast<uint>(std::llround(scene.worldSeconds * 1e6));
+    view.worldMicroseconds = microseconds(scene.worldSeconds);
+    view.cameraMicroseconds = microseconds(scene.cameraSeconds);
+    view.cameraNumber = scene.cameraNumber;
+    describeSensor(view, lens);
     view.right = normalize(view.right) * static_cast<float>(lens.width / (2 * lens.focalX));
     view.up = normalize(view.up) * static_cast<float>(lens.height / (2 * lens.focalY));
     view.middleOfLens = vec2(static_cast<float>(lens.middleX / lens.width), static_cast<float>(lens.middleY / lens.height));
@@ -99,7 +122,8 @@ float Exposure::estimateNoise(const Tile& tile) const {
             const double mean = luminance(pixel.lightSum) / count;
             const double sampleVariance = std::max(pixel.brightnessSquaredSum / count - mean * mean, 0.0);
             const double varianceOfMean = sampleVariance / (count - 1);
-            const double slope = filmSlopeOutOf255(static_cast<float>(mean));
+            const float exposure = view_.sensor.exposure;
+            const double slope = exposure * filmSlopeOutOf255(static_cast<float>(mean) * exposure);
             varianceSum += varianceOfMean * slope * slope;
         }
     }
@@ -146,6 +170,16 @@ Picture Exposure::picture() const {
         picture.light[i] = pixels_[i].lightSum / static_cast<float>(std::max(pixels_[i].samples, 1u));
     }
     return picture;
+}
+
+std::vector<unsigned char> Exposure::developedRgb() {
+    const Picture seen = picture();
+    Sensor sensor = view_.sensor;
+    if (isAutomatic(view_.automatic)) {
+        const std::vector<float4> cells = coarseLight(seen, settings_.threads);
+        sensor.exposure = exposureFor(cells.data(), cells.size(), view_.automatic);
+    }
+    return develop(seen, settings_.threads, sensor);
 }
 
 double Exposure::samplesPerPixel() const {

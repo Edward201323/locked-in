@@ -105,6 +105,7 @@ physics::BodyPlan bodyOfSinglePiece(const Part& part, double floorZ, SharedStlSh
 }
 
 const double kPictureSeconds = 1.0 / 60;
+const double kLongestCatchUpSeconds = 0.1;
 const long kLongestPictureSteps = 48;
 
 Vec3 levelIfNearly(Vec3 turnDegrees) {
@@ -248,15 +249,17 @@ void ScenePhysics::reset() {
 }
 
 void ScenePhysics::letTimePass(double realSeconds) {
-    const double kLongestCatchUpSeconds = 0.1;
     const double seconds = std::min(realSeconds, kLongestCatchUpSeconds);
-    worldSeconds_ += seconds * (isGoing() ? timeSpeed : 1);
     if (replay_) {
         if (!replay_->isPlaying) return;
         goTo(replay_->seconds + seconds * timeSpeed);
         replay_->isPlaying = replay_->seconds < replay_->recorded->seconds();
         return;
     }
+    const double passed = seconds * (isGoing() ? timeSpeed : 1);
+    worldSeconds_ += passed;
+    const bool isPaused = playsArmsOnly() && armsArePaused_;
+    if (!run_ && !isPaused) secondsNotPaused_ += passed;
     if (!run_ && !isWaiting()) noteWhatIsLedWithoutPhysics();
     if (recorder_ && !run_ && !isWaiting()) recordWithoutPhysics(playsArmsOnly() ? seconds * timeSpeed : seconds);
     if (isPlaying()) goOn(seconds * timeSpeed);
@@ -523,6 +526,7 @@ void ScenePhysics::goOn(double seconds) {
         if (again_) ++again_->step;
     });
     run_->seconds += seconds;
+    secondsNotPaused_ += seconds;
     for (auto& [part, left] : leftByGrab_) {
         const auto robot = run_->robots.find(part);
         if (robot == run_->robots.end()) continue;
@@ -684,6 +688,8 @@ void ScenePhysics::finishRecording() {
 void ScenePhysics::replay(std::shared_ptr<const RecordedWorld> recorded) {
     reset();
     replay_ = Replay{std::move(recorded), 0, true, std::nullopt};
+    worldSeconds_ = secondsNotPaused_ = 0;
+    ++timesJumped_;
     showReplay();
 }
 
@@ -695,7 +701,10 @@ void ScenePhysics::runAgain(std::shared_ptr<const RecordedWorld> recorded, const
 
 void ScenePhysics::goTo(double seconds) {
     if (!replay_) return;
-    replay_->seconds = std::clamp(seconds, 0.0, replay_->recorded->seconds());
+    const double before = std::exchange(replay_->seconds, std::clamp(seconds, 0.0, replay_->recorded->seconds()));
+    const bool isNext = replay_->seconds >= before && replay_->seconds <= before + kLongestCatchUpSeconds * std::max(timeSpeed, 1.0);
+    if (!isNext) ++timesJumped_;
+    worldSeconds_ = secondsNotPaused_ = replay_->seconds;
     showReplay();
 }
 

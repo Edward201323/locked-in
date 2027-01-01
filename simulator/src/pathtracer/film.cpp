@@ -37,6 +37,18 @@ public:
         return mix(upper, lower, cellY - top);
     }
 
+    std::vector<float4> averagesAndCounts(const Picture& picture) const {
+        std::vector<float4> cells;
+        for (int row = 0; row < rows_; ++row) {
+            for (int column = 0; column < columns_; ++column) {
+                const int across = std::min(cellPixels_, picture.width - column * cellPixels_);
+                const int down = std::min(cellPixels_, picture.height - row * cellPixels_);
+                cells.push_back(simd::make_float4(cellAt(column, row), static_cast<float>(across * down)));
+            }
+        }
+        return cells;
+    }
+
 private:
     float3 averageOfCell(const Picture& picture, int column, int row) const {
         const int left = column * cellPixels_;
@@ -58,7 +70,12 @@ private:
 
 }
 
-std::vector<unsigned char> develop(const Picture& picture, int threads) {
+std::vector<float4> coarseLight(const Picture& picture, int threads) {
+    const int cellPixels = nearBloomCellPixels(picture.width, picture.height) * kNearCellsPerFarCell;
+    return DownscaledLight(picture, cellPixels, threads).averagesAndCounts(picture);
+}
+
+std::vector<unsigned char> develop(const Picture& picture, int threads, const Sensor& sensor) {
     const int width = picture.width;
     const int height = picture.height;
     std::vector<unsigned char> rgb(static_cast<size_t>(width) * height * 3);
@@ -72,7 +89,7 @@ std::vector<unsigned char> develop(const Picture& picture, int threads) {
             const float3 bloom =
                 0.5f * (nearBloom.interpolatedAt(x + 0.5f, y + 0.5f) + farBloom.interpolatedAt(x + 0.5f, y + 0.5f));
             const float3 color =
-                developPixel(picture.light[pixel], bloom, static_cast<uint>(x), static_cast<uint>(y), width, height);
+                developPixel(picture.light[pixel], bloom, static_cast<uint>(x), static_cast<uint>(y), width, height, sensor);
             for (int channel = 0; channel < 3; ++channel) {
                 rgb[pixel * 3 + channel] = static_cast<unsigned char>(clamp(color[channel] + 0.5f, 0, 255));
             }

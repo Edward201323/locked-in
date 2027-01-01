@@ -25,7 +25,8 @@ inline int nearBloomCellPixels(int width, int height) {
     return isSmall ? kMinNearBloomCellPixels : 2 * kMinNearBloomCellPixels;
 }
 
-std::vector<unsigned char> develop(const Picture& picture, int threads = 0);
+std::vector<unsigned char> develop(const Picture& picture, int threads = 0, const Sensor& sensor = {});
+std::vector<float4> coarseLight(const Picture& picture, int threads = 0);
 
 bool writePfm(const std::string& path, const Picture& picture);
 
