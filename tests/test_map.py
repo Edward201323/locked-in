@@ -112,7 +112,7 @@ def what_is_wrong_with(identifier: str, line: Line, code: dict[str, str], all_wo
     if not set(re.findall(r"\w+", identifier)) <= all_words: return "which is nowhere in the code"
     if "::" in identifier:
         owner = identifier.split("::")[-2]
-        begins = re.compile(rf"\b(?:class|struct|namespace) {owner}\b(?!;)")
+        begins = re.compile(rf"\b(?:class|struct|enum|using|namespace) {owner}\b(?!;)")
         owned = [text for text in code.values() if owner in text and begins.search(text)]
         return "" if any(has(text, identifier) for text in owned) else f"which {owner} does not have"
     named = {without_ending(file) for file in [*line.files, *sum(line.groups, [])]}
