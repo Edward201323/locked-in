@@ -63,6 +63,7 @@ public:
         std::vector<RecordedMoves::Moment> moments;
         std::vector<std::string> warnings;
         std::optional<double> asksForJawAt;
+        bool isGone = false;
     };
 
     virtual ~RealArmProgram() = default;
@@ -130,7 +131,7 @@ private:
     };
     double secondsIn(const AtWork& arm) const;
     static double lengthOf(const AtWork& arm);
-    static const RecordedMoves& movesOf(const AtWork& arm);
+    static const RecordedMoves& movesOf(const AtWork& arm, double at);
     void followTheScreen(AtWork& arm, double jaw);
     std::vector<double> jointsNow(const AtWork& arm) const;
 

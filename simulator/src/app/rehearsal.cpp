@@ -52,7 +52,7 @@ public:
         unsetenv("SO101_JOINTS");
         if (!hasStarted) return {nullptr, error};
         const Heard heard = hear();
-        if (!isReady_) return {nullptr, program_.pollRunning() ? "The real arm's program took too long to work out its way." : program_.lastLine()};
+        if (!isReady_) return {nullptr, program_.exitCode() > 128 ? "The real arm's program took too long to work out its way." : program_.lastLine()};
         return {RecordedMoves::of(heard.moments, RecordedMoves::RealArm{arm_.jointMaps[kGripper].modelJoint, mayHoldAtTheEnd_, self}), "The real arm's program gave no poses."};
     }
 
@@ -85,6 +85,9 @@ private:
             if (!isRunning) break;
             std::this_thread::sleep_for(std::chrono::microseconds(50));
         }
+        program_.closeInput();
+        program_.stop();
+        heard.isGone = true;
         heard.warnings.push_back("The real arm's program has stopped answering, so the arm here no longer shows what the real one would do.");
         return heard;
     }
@@ -112,6 +115,10 @@ private:
 }
 
 Rehearsal rehearseOnRealArm(const std::string& script, const std::string& recording, const std::vector<double>& joints, const Arm& arm) {
-    const auto program = std::make_shared<ProgramOfRealArm>(recording, arm);
-    return program->start(script, joints, program);
+    try {
+        const auto program = std::make_shared<ProgramOfRealArm>(recording, arm);
+        return program->start(script, joints, program);
+    } catch (const std::filesystem::filesystem_error&) {
+        return {nullptr, "There is no room for a copy of the recording."};
+    }
 }

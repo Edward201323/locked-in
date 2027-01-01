@@ -181,7 +181,7 @@ void ArmJobs::advance(double seconds, const std::function<std::vector<double>(in
         if (!measured) arm.onScreen.reset();
         if (measured && arm.plays && arm.plays->realArm()) followTheScreen(arm, measured(part)[arm.plays->realArm()->jaw]);
         if (!arm.plays || arm.loops || secondsIn(arm) < lengthOf(arm)) continue;
-        arm.joints = movesOf(arm).jointsAt(lengthOf(arm));
+        arm.joints = movesOf(arm, lengthOf(arm)).jointsAt(lengthOf(arm));
         arm.played = std::move(arm.plays);
         arm.plays.reset();
     }
@@ -198,7 +198,8 @@ void ArmJobs::followTheScreen(AtWork& arm, double jaw) {
     }
     screen.at = at;
     const auto hear = [&](const RealArmProgram::Heard& heard) {
-        screen.moves.goOnWith(heard.moments);
+        if (heard.isGone) screen.moves = *arm.plays;
+        else screen.moves.goOnWith(heard.moments);
         screen.asksForJawAt = heard.asksForJawAt;
         warnings_.insert(warnings_.end(), heard.warnings.begin(), heard.warnings.end());
     };
@@ -211,7 +212,6 @@ void ArmJobs::followTheScreen(AtWork& arm, double jaw) {
         }
         screen.moves = {};
         hear(program->playAgain(jaws));
-        if (screen.moves.isEmpty()) screen.moves = *arm.plays;
         screen.isFollowing = true;
     }
     while (screen.asksForJawAt && *screen.asksForJawAt <= at + kRounding) {
@@ -220,15 +220,17 @@ void ArmJobs::followTheScreen(AtWork& arm, double jaw) {
     }
 }
 
-const RecordedMoves& ArmJobs::movesOf(const AtWork& arm) {
-    return arm.onScreen && arm.onScreen->isFollowing ? arm.onScreen->moves : arm.plays ? *arm.plays : *arm.played;
+const RecordedMoves& ArmJobs::movesOf(const AtWork& arm, double at) {
+    const bool areKnown = arm.onScreen && !arm.onScreen->moves.isEmpty() && (arm.onScreen->isFollowing || at <= arm.onScreen->moves.seconds());
+    return areKnown ? arm.onScreen->moves : arm.plays ? *arm.plays : *arm.played;
 }
 
 double ArmJobs::lengthOf(const AtWork& arm) {
     const double rehearsed = (arm.plays ? arm.plays : arm.played)->seconds();
-    if (!arm.onScreen || !arm.onScreen->isFollowing) return rehearsed;
+    if (!arm.onScreen || arm.onScreen->moves.isEmpty()) return rehearsed;
     const double soFar = arm.onScreen->moves.seconds();
-    return arm.onScreen->asksForJawAt ? std::max(rehearsed, soFar) : soFar;
+    const bool hasEnded = arm.onScreen->isFollowing && !arm.onScreen->asksForJawAt;
+    return hasEnded ? soFar : std::max(rehearsed, soFar);
 }
 
 double ArmJobs::secondsIn(const AtWork& arm) const {
@@ -274,8 +276,8 @@ void ArmJobs::loop(int part, bool loops) {
 std::vector<double> ArmJobs::jointsNow(const AtWork& arm) const {
     if (!arm.plays) return arm.joints;
     if (seconds_ < recordingsBeginAt_) return between(arm.joints, arm.plays->jointsAt(0), seconds_ / recordingsBeginAt_);
-    const RecordedMoves& moves = movesOf(arm);
     const double at = secondsIn(arm), end = lengthOf(arm);
+    const RecordedMoves& moves = movesOf(arm, std::min(at, end));
     if (!arm.loops || at <= end) return moves.jointsAt(at);
     return between(moves.jointsAt(end), moves.jointsAt(0), (at - end) / arm.backToStartSeconds);
 }

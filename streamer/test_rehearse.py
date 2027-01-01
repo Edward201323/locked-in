@@ -358,20 +358,30 @@ def check_it_never_opens_the_real_arm(folder):
     settings["never calibrated"].write_text(json.dumps({joint: {**T.CAL[joint], "range_min": 0, "range_max": 4095} for joint in JOINTS}))
     settings["broken"].write_text("{")
 
-    def exit_code(calibration, change="", path=path, more=(), told=""):
+    def watched(calibration, change="", path=path, more=(), told=""):
         return subprocess.run(
             [sys.executable, "-c", WATCHED.replace("{change}", change), str(HERE), str(path), *(f"{value:.15f}" for value in T.angles(T.REST)), *more],
             capture_output=True, text=True, input=told, env={
                 **os.environ, "SO101_CALIBRATION": str(calibration), "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": os.pathsep.join([str(packages), os.environ.get("PYTHONPATH", "")]),
             },
-        ).returncode
+        )
 
+    def exit_code(*args):
+        return watched(*args).returncode
+
+    JawOnAThing.width = SHUT + 100
+    bus, _ = bus_of_the_real_program(shuts, T.REST, JawOnAThing)
+    jaws = {round(seconds, 4): T.angles(ticks)[5] for seconds, ticks in bus.readings}
+    answers = "again\n" + "".join(f"{jaw:.15f}\n" for jaw in jaws.values())
     with concurrent.futures.ThreadPoolExecutor() as pool:
         codes = dict(zip(settings, pool.map(exit_code, settings.values())))
-        while_it_holds = pool.submit(exit_code, settings["calibrated"], "", shuts, [f"--screen={nothing_known}"], "again\n" + "0.1\n" * 3000).result()
+        while_it_holds = pool.submit(watched, settings["calibrated"], "", shuts, [f"--screen={nothing_known}"], answers).result()
         otherwise = list(pool.map(lambda change: exit_code(settings["calibrated"], change), OTHER_WAYS_TO_THE_MOTORS))
     assert codes == {"calibrated": 0, "never calibrated": 0, "broken": 1, "missing": 0}, f"a rehearsal reached for a port, a file or the network: {codes}"
-    assert while_it_holds == 0, f"a rehearsal of a way home with something in the gripper reached for a port, a file or the network: {while_it_holds}"
+    assert while_it_holds.returncode == 0, f"a rehearsal with something in the gripper reached for a port, a file or the network: {while_it_holds.returncode}"
+    with_it = while_it_holds.stdout.split("# ready")[1]
+    assert "Stopped" not in with_it and "# ends" in with_it, "it must put back what it holds under that watch"
+    assert len(moves_in(with_it)) == len(bus.sent) + 1, (len(moves_in(with_it)), len(bus.sent))
     assert otherwise == [1, 1, 9], f"the motors must stay out of reach whatever play_on_arm.py does: {otherwise}"
 
 

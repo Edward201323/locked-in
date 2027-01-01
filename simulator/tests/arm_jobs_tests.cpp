@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 
@@ -319,17 +320,18 @@ void testAsRealArm(const Recordings& recordings) {
     };
     struct TurnsAsideOnceHeldOpen : RealArmProgram {
         std::vector<double> folded, aside;
-        int jaw = 0, step = 0;
+        int jaw = 0, step = 0, lastIfHeld = 120;
         bool isHeldOpen = false;
         std::vector<JawAt> known;
 
         Heard upTo(double seconds) {
             Heard heard;
+            const int last = isHeldOpen ? lastIfHeld : 180;
             for (; step / 60.0 <= seconds + 1e-9; ++step) {
-                if (isHeldOpen && step > 120) return heard;
+                if (step > last) return heard;
                 heard.moments.push_back({step / 60.0, isHeldOpen ? aside : folded});
             }
-            if (step <= 180) heard.asksForJawAt = (step - 1) / 60.0;
+            if (step <= last) heard.asksForJawAt = (step - 1) / 60.0;
             return heard;
         }
         Heard playAgain(const std::vector<JawAt>& jaws) override {
@@ -390,17 +392,41 @@ void testAsRealArm(const Recordings& recordings) {
     each.advance(8);
     CHECK_MSG(isAt(folded()), "without physics nothing holds the jaw open");
 
-    test("arm jobs: when the real arm's program stops answering, an arm goes on as worked out at Play");
-    struct SaysNothing : RealArmProgram {
-        Heard playAgain(const std::vector<JawAt>&) override { return {{}, {"gone"}, {}}; }
-        Heard tellJaw(double) override { return {}; }
+    test("arm jobs: a move that got longer on screen goes on after a jump back into its longer part");
+    program->lastIfHeld = 300;
+    ArmJobs longer;
+    longer.beginUnlessOn(alone, folded(), arm, recordings.paths(), MadeBy::Unknown, asReal);
+    const auto goOnTo = [&](double until, double open) {
+        while (longer.seconds() < until - 1e-9) longer.advance(1 / 240.0, [&](int) { return jawOf(open); });
     };
-    ArmJobs left;
-    left.beginUnlessOn(alone, folded(), arm, recordings.paths(), MadeBy::Unknown, [&](const std::string&, const std::vector<double>&) {
-        return RecordedMoves::of({{0, folded()}, {3, aside}}, RecordedMoves::RealArm{jaw, false, std::make_shared<SaysNothing>()});
-    });
-    for (int k = 0; k < 4 * 240; ++k) left.advance(1 / 240.0, [&](int) { return folded(); });
-    CHECK(left.takeWarnings() == std::vector<std::string>{"gone"} && !left.isPlaying(kFollowerId) && degreesApart(*left.jointsOfFollower(), aside) < 1e-9);
+    goOnTo(4.5, 0.1);
+    longer.jumpTo(4);
+    for (const double until : {4.1, 4.5}) {
+        goOnTo(until, 0.1);
+        CHECK_MSG(longer.isPlaying(kFollowerId) && degreesApart(*longer.jointsOfFollower(), aside) < 1e-9, number(until));
+    }
+    goOnTo(6, 0.1);
+    CHECK(!longer.isPlaying(kFollowerId) && std::fabs(longer.positionInLongest()->total - 5) < 1e-6);
+
+    test("arm jobs: when the real arm's program stops answering, an arm goes on as worked out at Play");
+    struct Goes : RealArmProgram {
+        std::vector<RecordedMoves::Moment> before;
+        Heard playAgain(const std::vector<JawAt>&) override {
+            if (before.empty()) return {{}, {"gone"}, {}, true};
+            return {before, {}, 1};
+        }
+        Heard tellJaw(double) override { return {{}, {"gone"}, {}, true}; }
+    };
+    for (const bool goesInTheMiddle : {false, true}) {
+        const auto goes = std::make_shared<Goes>();
+        if (goesInTheMiddle) goes->before = {{0, folded()}, {1, folded()}};
+        ArmJobs left;
+        left.beginUnlessOn(alone, folded(), arm, recordings.paths(), MadeBy::Unknown, [&](const std::string&, const std::vector<double>&) {
+            return RecordedMoves::of({{0, folded()}, {3, aside}}, RecordedMoves::RealArm{jaw, false, goes});
+        });
+        for (int k = 0; k < 4 * 240; ++k) left.advance(1 / 240.0, [&](int) { return folded(); });
+        CHECK(left.takeWarnings() == std::vector<std::string>{"gone"} && !left.isPlaying(kFollowerId) && degreesApart(*left.jointsOfFollower(), aside) < 1e-9);
+    }
 }
 
 void testRehearsal(const std::string& folder) {
@@ -435,7 +461,22 @@ void testRehearsal(const std::string& folder) {
     const RealArmProgram::Heard second = realArm.program->tellJaw(angleOf(0.5));
     CHECK(!second.asksForJawAt && ends(second, 0.5, 0.1) && second.warnings == std::vector<std::string>{"it is held"});
     CHECK(ends(realArm.program->playAgain({{0.25, angleOf(0.75)}}), 2, 0.3));
-    CHECK_MSG(!realArm.program->tellJaw(angleOf(0.1)).warnings.empty(), "a program that is gone is told of");
+    const RealArmProgram::Heard last = realArm.program->tellJaw(angleOf(0.1));
+    CHECK_MSG(last.isGone && !last.warnings.empty(), "a program that is gone is told of");
+
+    test("arm jobs: without room for a copy of the recording nothing is rehearsed, and it is said why");
+    std::map<std::string, std::string> before;
+    for (const char* const name : {"TMPDIR", "TMP", "TEMP"}) {
+        if (const char* const value = std::getenv(name)) before[name] = value;
+        setenv(name, (folder + "/no such folder").c_str(), 1);
+    }
+    Rehearsal without{done.moves, ""};
+    try {
+        without = rehearseOnRealArm(script, recording, stands, arm);
+    } catch (const std::filesystem::filesystem_error&) {
+    }
+    for (const char* const name : {"TMPDIR", "TMP", "TEMP"}) before.count(name) ? setenv(name, before[name].c_str(), 1) : unsetenv(name);
+    CHECK(!without.moves && !without.trouble.empty());
 }
 
 void testSliders(const Recordings& recordings) {
