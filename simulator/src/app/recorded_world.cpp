@@ -11,6 +11,8 @@
 
 #include <unistd.h>
 
+#include "arm_session.h"
+
 namespace fs = std::filesystem;
 
 namespace {
@@ -646,7 +648,7 @@ bool addSamplesOfTiedArm(const fs::path& recording, const Arm& arm, std::string&
         std::snprintf(text, sizeof text, "%ld %.6f", i, beganAt + at);
         out << text;
         for (int k = 0; k < kJointCount; ++k) {
-            std::snprintf(text, sizeof text, " %.5f", poseValueFor(arm, k, joints));
+            std::snprintf(text, sizeof text, " %.5f", std::clamp(poseValueFor(arm, k, joints), kLowestOfAnyArm[k], kHighestOfAnyArm[k]));
             out << text;
         }
         out << " 0.000\n";

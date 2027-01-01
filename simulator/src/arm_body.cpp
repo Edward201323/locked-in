@@ -97,6 +97,11 @@ ArmPieces armPiecesOf(const Robot& robot, const std::map<std::string, Mesh>& mes
     return pieces;
 }
 
+Stops stopsOf(const Joint& joint) {
+    const ExtraTravelDegrees more = joint.name == kGripperJoint ? kExtraTravelOfGripper : kExtraTravel;
+    return {joint.lower - more.below * kRadiansPerDegree, joint.upper + more.above * kRadiansPerDegree};
+}
+
 ArmInWorld addArm(physics::World& world, const Robot& robot, const ArmPieces& pieces, const Pose& base,
                   const std::vector<double>& jointValues, const ArmMotors& motors, physics::Motion motionOfBase) {
     const int links = static_cast<int>(robot.links.size());
@@ -138,15 +143,14 @@ ArmInWorld addArm(physics::World& world, const Robot& robot, const ArmPieces& pi
         const Joint& joint = robot.joints[i];
         if (joint.type != JointType::Revolute) continue;
         addBody(joint.child);
-        const ExtraTravelDegrees more = joint.name == kGripperJoint ? kExtraTravelOfGripper : kExtraTravel;
         const physics::Quat turn = turnFromZTo(joint.axis);
         physics::HingePlan hinge;
         hinge.bodyA = arm.bodyOfLink[joint.parent];
         hinge.bodyB = arm.bodyOfLink[joint.child];
         hinge.hingeInA = inBody[joint.parent] * physics::poseOf(joint.origin) * Pose{{}, turn};
         hinge.hingeInB = {{}, turn};
-        hinge.lowest = joint.lower - more.below * kRadiansPerDegree;
-        hinge.highest = joint.upper + more.above * kRadiansPerDegree;
+        hinge.lowest = stopsOf(joint).lowest;
+        hinge.highest = stopsOf(joint).highest;
         hinge.angle = jointValues[i];
         for (const JointGear& gear : motors.gears) {
             if (joint.name != gear.joint) continue;
