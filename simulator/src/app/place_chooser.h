@@ -44,12 +44,13 @@ private:
         Mat4 inRoom;
         std::optional<double> heading;
         int turnsToMake = 0;
+        std::optional<double> turnsFrom;
         std::optional<Vec3> mouseAt, pointedAt, lookedAt;
         GrabPlace seen;
         std::optional<ChosenPlace> place;
         Surroundings allAround;
         double restsSince = 0;
-        bool isClicked = false;
+        bool isClicked = false, isCheckedAgain = false;
     };
     static inline const std::optional<ChosenPlace> kNowhere;
 
@@ -59,7 +60,7 @@ private:
     bool wasMovedInRoom() const;
     bool pointsElsewhere() const;
     void look(const SceneLayout& layout);
-    std::optional<GrabPlace> lookNow(bool isQuick) const;
+    std::optional<GrabPlace> lookQuickly() const;
     void show(const SceneLayout& layout, const GrabPlace& seen, bool isChecked);
     void startCheck(const ArmCollision& collision);
     void readCheck(const SceneLayout& layout);

@@ -486,7 +486,7 @@ void ScenePhysics::goOn(double seconds) {
         if (recorder_) recordStep(world);
         for (auto& [part, robot] : run_->robots) {
             const ArmLead lead = leadOf(part, robot);
-            noteWhatGrabLeads(part, robot, lead.joints);
+            noteWhatIsLed(part, lead.joints);
             if (recorder_) recorder_->told(part, lead, makerOfLead(part, robot));
             robot.arm.beforeStep(world, lead);
         }
@@ -494,6 +494,9 @@ void ScenePhysics::goOn(double seconds) {
         if (again_) ++again_->step;
     });
     run_->seconds += seconds;
+    for (auto& [part, left] : leftByGrab_) {
+        if (const auto robot = run_->robots.find(part); robot != run_->robots.end()) left.stands = robot->second.arm.jointsShown(run_->playback);
+    }
     const bool wasTold = again_ && again_->step >= again_->recorded->steps;
     if (wasTold && again_->step - again_->recorded->steps < kLongestPictureSteps) run_->isPlaying = false;
     noteWhereAllIs();
@@ -529,14 +532,14 @@ void ScenePhysics::noteWhoTippedOver() {
 }
 
 // Keep and Reset must not end this: the pose that Grab left could then be recorded as one of the sliders and played on the real arm.
-void ScenePhysics::noteWhatGrabLeads(int part, const SceneRobot& robot, const std::vector<double>& lead) {
+void ScenePhysics::noteWhatIsLed(int part, const std::vector<double>& lead) {
     const Grabbing* const grabbing = grabbingOf(part);
+    if (grabbing && grabbing->grab.isMoving()) {
+        leftByGrab_[part].lead = lead;
+        return;
+    }
     const auto left = leftByGrab_.find(part);
-    const bool isMoving = grabbing && grabbing->grab.isMoving();
-    const bool isLeft = left != leftByGrab_.end() && (areSameAngles(lead, left->second.lead) || areSameAngles(lead, left->second.stands));
-    if (isMoving) leftByGrab_[part] = {lead, {}};
-    if (!isMoving && !isLeft && left != leftByGrab_.end()) leftByGrab_.erase(left);
-    if (isMoving || isLeft) leftByGrab_[part].stands = robot.arm.jointsShown(run_->playback);
+    if (left != leftByGrab_.end() && !areSameAngles(lead, left->second.lead) && !areSameAngles(lead, left->second.stands)) leftByGrab_.erase(left);
 }
 
 MadeBy ScenePhysics::makerOfLead(int part, const SceneRobot& robot) const {
@@ -590,18 +593,20 @@ void ScenePhysics::recordStep(const physics::World& world) {
     for (const auto& [part, robot] : run_->robots) recorder_->hasJoints(part, robot.arm.jointsIn(world));
 }
 
+MadeBy ScenePhysics::makerWithoutPhysics(int part, const std::vector<double>& lead) {
+    noteWhatIsLed(part, lead);
+    if (jobs.isLedByRecording(part)) return MadeBy::Recording;
+    if (leftByGrab_.count(part)) return MadeBy::Grab;
+    return jobs.isLed(part) ? MadeBy::Sliders : followerIsLedBy;
+}
+
 void ScenePhysics::recordWithoutPhysics(double seconds) {
     notRecordedYet_ += seconds;
     const std::vector<double> follower = jobs.jointsOfFollower().value_or(armLead_.joints);
     const RobotJoints others = jobs.jointsOfOthers();
-    const auto makerOfJob = [](bool isLedByRecording) { return isLedByRecording ? MadeBy::Recording : MadeBy::Sliders; };
-    const auto wasLeftByGrab = [&](const std::vector<double>& joints) {
-        return std::any_of(leftByGrab_.begin(), leftByGrab_.end(), [&](const auto& left) { return areSameAngles(joints, left.second.lead) || areSameAngles(joints, left.second.stands); });
-    };
-    const auto makerOfFollower = [&] { return wasLeftByGrab(follower) ? MadeBy::Grab : jobs.jointsOfFollower() ? makerOfJob(jobs.followerIsLedByRecording()) : followerIsLedBy; };
     for (; notRecordedYet_ >= physics::World::kStepSeconds; notRecordedYet_ -= physics::World::kStepSeconds) {
-        for (const auto& [part, joints] : others) recorder_->told(part, {joints, false}, wasLeftByGrab(joints) ? MadeBy::Grab : makerOfJob(jobs.isLedByRecording(part)));
-        recorder_->followerIsLed(follower, armLead_.isMeasured, makerOfFollower());
+        for (const auto& [part, joints] : others) recorder_->told(part, {joints, false}, makerWithoutPhysics(part, joints));
+        recorder_->followerIsLed(follower, armLead_.isMeasured, makerWithoutPhysics(recorder_->follower(), follower));
         recorder_->stepIsDone();
     }
 }

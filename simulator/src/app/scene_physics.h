@@ -136,7 +136,8 @@ private:
     void recordStep(const physics::World& world);
     void recordWithoutPhysics(double seconds);
     MadeBy makerOfLead(int part, const SceneRobot& robot) const;
-    void noteWhatGrabLeads(int part, const SceneRobot& robot, const std::vector<double>& lead);
+    void noteWhatIsLed(int part, const std::vector<double>& lead);
+    MadeBy makerWithoutPhysics(int part, const std::vector<double>& lead);
     std::vector<double> jointsAtStart(int part, const std::vector<double>& usual) const;
     Mat4 placeOfBody(int body) const;
     void noteWhoTippedOver();

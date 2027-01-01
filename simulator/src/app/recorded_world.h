@@ -69,6 +69,7 @@ public:
     void beginsWithPlay();
 
     void startsAt(int partId, const std::vector<double>& joints);
+    int follower() const { return follower_; }
     void followerIsMadeBy(MadeBy maker);
     void told(int partId, const ArmLead& lead, MadeBy maker);
     void followerIsLed(const std::vector<double>& joints, bool isMeasured, MadeBy maker);

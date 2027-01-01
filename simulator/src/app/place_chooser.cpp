@@ -57,6 +57,7 @@ void PlaceChooser::begin(int arm, int thing) {
 
 void PlaceChooser::turn() {
     if (!choosing_) return;
+    if (choosing_->place && !choosing_->turnsToMake) choosing_->turnsFrom = choosing_->seen.heading();
     ++choosing_->turnsToMake;
     choosing_->lookedAt.reset();
     choosing_->isClicked = false;
@@ -116,14 +117,14 @@ void PlaceChooser::look(const SceneLayout& layout) {
     choosing_->lookedAt = choosing_->pointedAt;
     choosing_->allAround = surroundings();
     if (choosing_->turnsToMake) {
-        const std::optional<GrabPlace> before = lookNow(true);
-        if (before) choosing_->heading = before->heading() + std::exchange(choosing_->turnsToMake, 0) * M_PI / 2;
+        if (const std::optional<GrabPlace> before = lookQuickly(); before && !choosing_->turnsFrom) choosing_->turnsFrom = before->heading();
+        if (choosing_->turnsFrom) choosing_->heading = *std::exchange(choosing_->turnsFrom, std::nullopt) + std::exchange(choosing_->turnsToMake, 0) * M_PI / 2;
     }
-    if (const std::optional<GrabPlace> seen = lookNow(true)) show(layout, *seen, false);
+    if (const std::optional<GrabPlace> seen = lookQuickly()) show(layout, *seen, false);
 }
 
-std::optional<GrabPlace> PlaceChooser::lookNow(bool isQuick) const {
-    return physics_.lookAtPlace(choosing_->arm, {*choosing_->pointedAt, choosing_->heading}, isQuick);
+std::optional<GrabPlace> PlaceChooser::lookQuickly() const {
+    return physics_.lookAtPlace(choosing_->arm, {*choosing_->pointedAt, choosing_->heading}, true);
 }
 
 void PlaceChooser::startCheck(const ArmCollision& collision) {
@@ -138,10 +139,10 @@ void PlaceChooser::readCheck(const SceneLayout& layout) {
     if (!check_.valid() || check_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
     const GrabPlace seen = check_.get();
     if (!choosing_ || !choosing_->place || lookChecked_ != looks_) return;
-    if (!hasSomethingMoved()) return show(layout, seen, true);
+    if (!hasSomethingMoved() || choosing_->isCheckedAgain) return show(layout, seen, true);
     if (!choosing_->isClicked) return;
-    choosing_->allAround = surroundings();
-    if (const std::optional<GrabPlace> now = lookNow(false)) show(layout, *now, true);
+    look(layout);
+    choosing_->isCheckedAgain = true;
 }
 
 bool PlaceChooser::goThereIfChecked() {
@@ -186,8 +187,9 @@ PlaceChooser::Ended PlaceChooser::follow(const SceneLayout& layout, const ArmCol
 }
 
 void PlaceChooser::takeThere(const SceneLayout& layout) {
-    if (!choosing_ || !choosing_->mouseAt) return;
-    choosing_->isClicked = false;
+    if (!choosing_) return;
+    choosing_->isClicked = choosing_->isCheckedAgain = false;
+    if (!choosing_->mouseAt) return;
     choosing_->pointedAt = choosing_->mouseAt;
     const bool isShownRed = choosing_->place && !choosing_->place->isFree && !pointsElsewhere();
     if (isShownRed) return;

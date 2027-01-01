@@ -1057,11 +1057,31 @@ void testWhoMovedTheArm() {
     HeldByTheArm kept(inFrontOfTheArm(usualThing(PartShape::Box, {0.03, 0.03, 0.03})));
     kept.physics.followerIsLedBy = MadeBy::Sliders;
     const std::vector<double> stands = *kept.physics.armJoints();
+    const auto leadKept = [&](const std::vector<double>& joints) {
+        kept.physics.jobs.lead(kArmId, joints);
+        letTimePass(kept.physics, 0.5);
+    };
     kept.physics.reset();
     kept.physics.jobs.leadFrom(*kept.layout.arm(), stands);
     CHECK(kept.isHeld && makersOf(kept, [&] { letTimePass(kept.physics, 0.5); }).count("grab"));
     kept.physics.jobs.lead(kArmId, aside);
-    CHECK(makersOf(kept, [&] { letTimePass(kept.physics, 0.5); }) == Makers{"sliders"});
+    CHECK(makersOf(kept, [&] {
+        letTimePass(kept.physics, 0.5);
+        leadKept(stands);
+        leadKept(aside);
+    }) == Makers{"sliders"});
+
+    for (int steps = 0; steps < 6; ++steps) {
+        HeldByTheArm opening(inFrontOfTheArm(usualThing(PartShape::Box, {0.03, 0.03, 0.03})));
+        CHECK(opening.isHeld && opening.physics.letGo(kArmId).empty());
+        opening.physics.followerIsLedBy = MadeBy::Sliders;
+        while (opening.grab().isMoving() && opening.grab().doing() != Grab::Doing::Opening) opening.physics.letTimePass(physics::World::kStepSeconds);
+        for (int step = 0; step < steps; ++step) opening.physics.letTimePass(physics::World::kStepSeconds);
+        const std::vector<double> now = *opening.physics.armJoints();
+        opening.physics.reset();
+        opening.physics.jobs.leadFrom(*opening.layout.arm(), now);
+        CHECK_MSG(makersOf(opening, [&] { letTimePass(opening.physics, 0.5); }).count("grab"), number(steps) + " steps after it began to open");
+    }
 }
 
 struct ChoosingWithAHeldBlock {
