@@ -283,13 +283,12 @@ ArmLead ScenePhysics::leadOf(int part, const SceneRobot& robot) const {
     if (!lead.isMeasured) lead.stepsUntilNext = isLedEachStep(part) ? 1 : stepsOfPicture_;
     const auto held = heldAtStart_.find(part);
     if (lead.isMeasured || held == heldAtStart_.end() || jobs.isPlaying(part)) return lead;
-    const auto& [joints, motorGoals, madeBy, isLeft] = held->second;
+    const auto& [joints, motorGoals, madeBy] = held->second;
     const bool isLedByAnother = isHandOrSliders(lead.madeBy) && !isHandOrSliders(madeBy) && !jobs.isMovedBySliders(part);
     if (isLedByAnother) return lead;
     for (size_t i = 0; i < lead.joints.size(); ++i) {
         if (isSameAngle(lead.joints[i], joints[i])) lead.joints[i] = motorGoals[i];
     }
-    if (!isLeft && lead.joints == motorGoals) lead.madeBy = worseOf(lead.madeBy, madeBy);
     return lead;
 }
 
@@ -492,7 +491,14 @@ void ScenePhysics::beginUnlessOn(const SceneLayout& placed) {
         }
         robot->second.arm.beginAiming(aims);
     }
-    for (auto& [part, robot] : run_->robots) robot.madeBy = makerOfMoves(part, leadOf(part, robot), !robot.leadAsPlaced);
+    for (auto& [part, robot] : run_->robots) {
+        const ArmLead lead = leadOf(part, robot);
+        const auto held = heldAtStart_.find(part);
+        const bool isHeldAsPlaced = held != heldAtStart_.end() && !lead.isMeasured && lead.joints == held->second.motorGoals;
+        robot.madeBy = makerOfMoves(part, lead, !robot.leadAsPlaced);
+        if (isHeldAsPlaced) robot.madeBy = worseOf(robot.madeBy, held->second.madeBy);
+        robot.toldBefore = lead.joints;
+    }
     noteWhereAllIs();
 }
 
@@ -515,12 +521,11 @@ void ScenePhysics::goOn(double seconds) {
         for (auto& [part, robot] : run_->robots) {
             const ArmLead lead = leadOf(part, robot);
             noteWhatIsLed(part, lead);
-            robot.madeBy = makerOfMoves(part, lead, !robot.leadAsPlaced);
-            if (recorder_) recorder_->told(part, lead, makerToRecord(part, lead, !robot.leadAsPlaced));
+            const MadeBy maker = makerOfMoves(part, lead, !robot.leadAsPlaced);
+            const bool isToldAnew = lead.isMeasured || lead.joints != std::exchange(robot.toldBefore, lead.joints);
+            if (isToldAnew || !isHandOrSliders(maker)) robot.madeBy = maker;
+            if (recorder_) recorder_->told(part, lead, isHandOrSliders(robot.madeBy) ? makerToRecord(part, lead, !robot.leadAsPlaced) : robot.madeBy);
             robot.arm.beforeStep(world, lead);
-            const auto held = heldAtStart_.find(part);
-            const bool isLedAway = held != heldAtStart_.end() && isHandOrSliders(lead.madeBy) && lead.joints != held->second.motorGoals;
-            if (isLedAway) held->second.isLeft = true;
         }
         if (recorder_) recorder_->stepIsDone();
         if (again_) ++again_->step;
@@ -646,9 +651,12 @@ bool ScenePhysics::record(const std::filesystem::path& file, const SceneLayout& 
         return false;
     }
     const Part* const arm = placed.arm();
-    const bool isLedBySession = followerIsLedBy != MadeBy::Nothing;
-    const MadeBy firstPose = isLedBySession || !arm ? followerIsLedBy : makerOfPose(*arm);
-    if (isLedBySession || !isHandOrSliders(firstPose)) recorder_->followerIsMadeBy(firstPose);
+    const MadeBy firstPose = arm ? makerOfPose(*arm) : MadeBy::Nothing;
+    if (followerIsLedBy != MadeBy::Nothing) {
+        recorder_->followerIsMadeBy(followerIsLedBy);
+    } else if (!isHandOrSliders(firstPose)) {
+        recorder_->followerBeginsAtPoseOf(firstPose);
+    }
     if (!run_) return true;
     for (const auto& [part, robot] : run_->robots) recorder_->startsAt(part, robot.arm.jointsIn(run_->playback.world()));
     return true;
