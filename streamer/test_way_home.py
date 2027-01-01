@@ -91,21 +91,21 @@ def on_pretend_servos(bus_kind):
         yield
 
 
-def play(moves, seconds_per_move=SECONDS_PER_MOVE, bus_kind=ThingInReach, **more):
+def play(moves, seconds_per_move=SECONDS_PER_MOVE, bus_kind=ThingInReach, start=REST, **more):
     samples = []
-    for start, end in zip([REST, *moves], moves):
+    for before, after in zip([REST, *moves], moves):
         for k in range(int(seconds_per_move * 120)):
             share = (1 - math.cos(math.pi * k / (seconds_per_move * 120))) / 2
-            samples.append((len(samples) / 120, test_play_on_arm.angles([a + (b - a) * share for a, b in zip(start, end)])))
+            samples.append((len(samples) / 120, test_play_on_arm.angles([a + (b - a) * share for a, b in zip(before, after)])))
     with on_pretend_servos(bus_kind):
-        return test_play_on_arm.run("play", REST, samples, **more)[0]
+        return test_play_on_arm.run("play", start, samples, from_anywhere=start != REST, **more)[0]
 
 
-def slide(moves, seconds_per_move=SECONDS_PER_MOVE, bus_kind=ThingInReach, quit_at=None, **more):
+def slide(moves, seconds_per_move=SECONDS_PER_MOVE, bus_kind=ThingInReach, quit_at=None, start=REST, **more):
     steps = [(k * seconds_per_move, move) for k, move in enumerate(moves)]
     quit_at = quit_at or len(moves) * seconds_per_move
     with on_pretend_servos(bus_kind):
-        bus, *_, bus.output = test_drive_arm.run("slide", REST, steps, quit_at, **more)
+        bus, *_, bus.output = test_drive_arm.run("slide", start, steps, quit_at, **more)
     return bus
 
 
@@ -463,6 +463,57 @@ def come_home_with_a_wall_beside_the_gripper():
     print(f"With a wall beside the gripper it still comes home, {was_in_the_way} times after it ran into it.")
 
 
+def blocked_between(begins_at, ends_at):
+    class Blocked(test_play_on_arm.FakeBus):
+        on_the_way_home_from = None
+
+        def _has_wall(self, joint):
+            return begins_at <= self.clock.t < ends_at and super()._has_wall(joint)
+
+        def _advance(self):
+            super()._advance()
+            if self.on_the_way_home_from is None and any(said in sys.stdout.getvalue() for said in ("Going back to rest...", "Putting it back")):
+                self.on_the_way_home_from = len(self.sent)
+
+    return Blocked
+
+
+def come_home_when_the_gripper_is_blocked_for_a_while():
+    folded_rest = play_on_arm.rest_pose(CAL)
+    unfolded = [2079, 1500, 3034, 2857, 3030, 2045]
+    tries = [(way, unfolded, [REST], 15.0, 2100, 0, math.inf, stop) for way in (play, slide) for stop in (None, 5.0)]
+    tries += [(way, REST, [[*ABOVE_B, OPEN]], 3.0, 2450, 0, freed, stop) for way, freed in ((play, 3.0), (slide, 5.0)) for stop in (None, 2.5)]
+    tries.append((play, REST, [[*ABOVE_B, 2443], [*ABOVE_B, 2221], [*ABOVE_B, 3410]], 2.0, 2252, 10.74, 21.98, None))
+    for seed in range(120):
+        pick = random.Random(seed)
+        place, jaw, moves = ABOVE_B, 2221, []
+        for _ in range(pick.randint(1, 4)):
+            if pick.random() < 0.5:
+                place = pick.choice([PLACE_A, ABOVE_B, PLACE_B, BESIDE_THE_REST_PLACE])
+            else:
+                jaw = pick.choice([2221, 2440, 3000, 3410])
+            moves.append([*place, jaw])
+        start = pick.choice([REST, unfolded, [2046, 1500, 2500, 2800, 2010, 2045]])
+        begins_at = pick.choice([0, pick.uniform(0, 2.0 * len(moves) + 8)])
+        stopped_at = pick.choice([None, pick.uniform(1, 2.0 * len(moves) + 8)])
+        narrowest = 2240 if start == REST else 2060
+        ends_at = pick.choice([math.inf, begins_at + pick.uniform(0.5, 12)])
+        tries.append((pick.choice([play, slide]), start, moves, 2.0, pick.randint(narrowest, 3300), begins_at, ends_at, stopped_at))
+    was_stuck = 0
+    for way, start, moves, seconds, wall, begins_at, ends_at, stopped_at in tries:
+        stops = [stopped_at] if stopped_at else []
+        bus = way(moves, seconds, bus_kind=blocked_between(begins_at, ends_at), start=start, wall=(JAW, wall), ctrl_c_at=stops)
+        what = f"{way.__name__} {moves} from {start}, the gripper can't open beyond {wall} from {begins_at:.1f} to {ends_at:.1f} s, stopped at {stopped_at}"
+        off = min(play_on_arm.farthest(bus.position[:JAW], place[:JAW]) for place in (REST, folded_rest, start))
+        assert off <= play_on_arm.SETTLE_TICKS, f"{what}: lets go of the arm {off:.0f} ticks from rest"
+        told = [pose[JAW] for pose in bus.sent[bus.on_the_way_home_from or len(bus.sent) :]]
+        jump = max((after - before for before, after in zip(told, told[1:])), default=0)
+        assert jump <= play_on_arm.WAITING_LAG_TICKS, f"{what}: the gripper is told to open {jump} ticks at once"
+        was_stuck += "Slow" in bus.output or "Could not" in bus.output or "Stopped" in bus.output
+    assert was_stuck > 20, f"the gripper was stuck only {was_stuck} times"
+    print(f"Blocked for a while, the gripper never jumps open, and the arm is never let go halfway, {was_stuck} times after it was stuck.")
+
+
 def strays_from(way_there, way_home):
     return max(min(play_on_arm.farthest(pose[:JAW], earlier[:JAW]) for earlier in way_there) for pose in way_home) / TICKS_PER_DEGREE
 
@@ -801,6 +852,7 @@ def main():
     open_only_where_there_is_room()
     try_loosening_and_tightening()
     come_home_with_a_wall_beside_the_gripper()
+    come_home_when_the_gripper_is_blocked_for_a_while()
     stay_at_rest_with_an_empty_gripper()
     open_again_after_a_blocked_first_fold()
     try_every_short_order()

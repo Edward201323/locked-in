@@ -413,8 +413,7 @@ class PatientDriver(Driver):
 
     def send(self, pose: list[int]) -> None:
         self.goal = pose
-        if self.stuck_opening and len(self.stuck_opening) > 1:
-            pose = with_jaw(pose, min(pose[JAW], max(self.stuck_opening)))
+        pose = self.no_wider_than_it_gets(pose)
         try:
             self.send_once(pose)
             self.grip.follow(pose, self.measured)
@@ -446,6 +445,11 @@ class PatientDriver(Driver):
                 write_log_line(self.log, f"FAILED with {type(error).__name__}: {error} | {self.describe()}")
             raise
 
+    def no_wider_than_it_gets(self, pose: list[int]) -> list[int]:
+        if not self.stuck_opening or len(self.stuck_opening) < 2:
+            return pose
+        return with_jaw(pose, min(pose[JAW], max(self.stuck_opening)))
+
     def rest_motors(self) -> list[int]:
         here = self.read()
         here = with_jaw(here, min(here[JAW], max(self.goal[JAW], here[JAW] - GENTLE_SQUEEZE_TICKS)))
@@ -454,6 +458,7 @@ class PatientDriver(Driver):
         return here
 
     def wait_for_arrival(self, pose: list[int]) -> None:
+        pose = self.no_wider_than_it_gets(pose)
         for _ in range(round(MAX_ARRIVAL_SECONDS * CONTROL_HZ)):
             if farthest(self.measured, pose) <= SETTLE_TICKS:
                 return
@@ -744,7 +749,8 @@ class WayHome:
         goal = self.driver.goal or measured
         pose = [g if abs(g - m) <= WAITING_LAG_TICKS else m for g, m in zip(goal, measured)]
         longest_lag = WAITING_LAG_TICKS if self.driver.patient else MAX_LAG_TICKS
-        return with_jaw(pose, max(goal[JAW], measured[JAW] - longest_lag + SETTLE_TICKS))
+        squeezed = max(goal[JAW], measured[JAW] - longest_lag + SETTLE_TICKS)
+        return with_jaw(pose, min(squeezed, max(pose[JAW], measured[JAW])))
 
     @contextlib.contextmanager
     def patiently(self):
@@ -783,11 +789,12 @@ class WayHome:
         measured = driver.measured
         jaw_at = jaw_at and functools.cache(jaw_at)
         if jaw_at:
-            pose = with_jaw(pose, max(jaw_at(self.sent), min(pose[JAW], measured[JAW])))
+            pose = with_jaw(pose, min(max(jaw_at(self.sent), min(pose[JAW], measured[JAW])), max(pose[JAW], measured[JAW])))
         passed = [place for place in range(end, self.sent) if farthest(track[place][:JAW], measured[:JAW]) <= SHORTCUT_TICKS]
         index = passed[0] if passed else self.sent
         blocked_goal = track[index]
-        is_held = [abs(goal - position) > WAITING_LAG_TICKS for goal, position in zip(blocked_goal[:JAW], measured)] + [False]
+        is_held = [abs(goal - position) > WAITING_LAG_TICKS for goal, position in zip(blocked_goal[:JAW], measured)]
+        is_held.append(blocked_goal[JAW] - measured[JAW] > GENTLE_SQUEEZE_TICKS)
 
         def aim(place: int) -> list[int]:
             aims = [position if held else goal for goal, position, held in zip(track[place], measured, is_held)]
