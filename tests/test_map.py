@@ -108,15 +108,18 @@ def has(text: str, identifier: str) -> bool:
     return bool(re.search(rf"\b{last}\b" + (r"\(" if identifier.endswith("()") else ""), text))
 
 
-def bodies_of(owner: str, text: str) -> list[str]:
+def bodies_of(owner: str, code: dict[str, str]) -> list[str]:
     bodies = []
-    for begin in re.finditer(rf"\b(?:class|struct|enum|namespace) {owner}\b[^;(){{}}]*{{", text):
-        depth = 1
-        for brace in re.compile("[{}]").finditer(text, begin.end()):
-            depth += 1 if brace[0] == "{" else -1
-            if depth == 0:
-                bodies.append(text[begin.end():brace.start()])
-                break
+    begins = re.compile(rf"\b(?:class|struct|enum|namespace) (?:alignas\(\w+\) )?{owner}\b([^;(){{}}]*){{")
+    for text in code.values():
+        for begin in begins.finditer(text) if owner in text else ():
+            depth = 1
+            for brace in re.compile("[{}]").finditer(text, begin.end()):
+                depth += 1 if brace[0] == "{" else -1
+                if depth == 0:
+                    bodies.append(text[begin.end():brace.start()])
+                    break
+            for base in set(re.findall(r"[A-Z]\w+", begin[1])) - {owner}: bodies += bodies_of(base, code)
     return bodies
 
 
@@ -124,8 +127,7 @@ def what_is_wrong_with(identifier: str, line: Line, code: dict[str, str], all_wo
     if not set(re.findall(r"\w+", identifier)) <= all_words: return "which is nowhere in the code"
     if "::" in identifier:
         owner = identifier.split("::")[-2]
-        bodies = [body for text in code.values() if owner in text for body in bodies_of(owner, text)]
-        return "" if any(has(body, identifier) for body in bodies) else f"which {owner} does not have"
+        return "" if any(has(body, identifier) for body in bodies_of(owner, code)) else f"which {owner} does not have"
     named = {without_ending(file) for file in [*line.files, *sum(line.groups, [])]}
     if identifier[0].islower() and not any(has(code.get(family, ""), identifier) for family in named):
         return "which is in none of the files that this line names"
