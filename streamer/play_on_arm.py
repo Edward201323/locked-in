@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import bisect
+import collections
 import dataclasses
 import datetime
 import json
@@ -61,6 +62,8 @@ MAKERS_ON_THE_ARM_ITSELF = {b"hand", b"sliders"}
 JAW = JOINTS.index("gripper")
 JAW_MOVED_TICKS = round(3 * TICKS_PER_DEGREE)
 JAW_CLOSES_AFTER = 0.5
+HOLD_TICKS = WAITING_LAG_TICKS - SETTLE_TICKS
+HOLD_STEPS = CONTROL_HZ // 6
 BACK_OFF_METRES, RISE_METRES = 0.07, 0.05
 BACK_OFF_METRES_PER_STEP = 0.0015
 UPPER_ARM_METRES, FOREARM_METRES = 0.1160, 0.1350
@@ -307,6 +310,26 @@ def write_log_line(log, text: str) -> None:
         pass
 
 
+@dataclasses.dataclass
+class JawOnThing:
+    widest: int
+    narrowest: int
+    steps_held: int = 0
+    latest: collections.deque[int] = dataclasses.field(default_factory=lambda: collections.deque(maxlen=HOLD_STEPS))
+
+    def follow(self, jaw: int, goal: int) -> None:
+        self.latest.append(jaw)
+        stands_still = len(self.latest) == HOLD_STEPS and max(self.latest) - min(self.latest) <= SETTLE_TICKS
+        was_opened = jaw > self.narrowest + JAW_MOVED_TICKS
+        presses = jaw - goal > HOLD_TICKS
+        if was_opened and not presses:
+            self.widest = self.narrowest = jaw
+        self.widest, self.narrowest = max(self.widest, jaw), min(self.narrowest, jaw)
+        has_shut = jaw < self.widest - JAW_MOVED_TICKS and not was_opened
+        holds = presses and has_shut and (self.steps_held or stands_still)
+        self.steps_held = self.steps_held + 1 if holds else 0
+
+
 class PatientDriver(Driver):
     def __init__(self, bus, calibration: dict, udp_port: int = PORT, log=None, patient: bool = True) -> None:
         super().__init__(bus, calibration, udp_port)
@@ -315,6 +338,7 @@ class PatientDriver(Driver):
         self.steps_sent = self.steps_waited = 0
         self.measured = self.goal = self.volts = None
         self.playback_place = None
+        self.jaw = None
 
     def read(self) -> list[int]:
         self.measured = super().read()
@@ -330,6 +354,18 @@ class PatientDriver(Driver):
             f"  waited {self.steps_waited} steps for the arm or the supply"
         )
 
+    def gripping_gently(self, pose: list[int], may_hold: bool) -> list[int]:
+        measured = self.measured[JAW]
+        self.jaw = self.jaw or JawOnThing(measured, measured)
+        self.jaw.follow(measured, pose[JAW])
+        if not may_hold or not self.jaw.steps_held:
+            return pose
+        if self.jaw.steps_held % CONTROL_HZ == 1:
+            torque = self.bus.sync_read("Torque_Enable", normalize=False, num_retry=PACKET_RETRIES)
+            if not torque[JOINTS[JAW]]:
+                raise Blocked(f"{JOINTS[JAW]} has let go by itself")
+        return with_jaw(pose, measured - HOLD_TICKS)
+
     def send_once(self, pose: list[int]) -> None:
         super().send(pose)
         self.steps_sent += 1
@@ -341,14 +377,15 @@ class PatientDriver(Driver):
                 recording_seconds, duration = self.playback_place
                 print(f"AT {recording_seconds:.2f} {duration:.2f}", flush=True)
 
-    def send(self, pose: list[int]) -> None:
+    def send(self, pose: list[int], may_hold: bool = False) -> None:
         self.goal = pose
         try:
-            self.send_once(pose)
+            self.goal = self.gripping_gently(pose, may_hold)
+            self.send_once(self.goal)
             steps_without_moving = steps_waited_for_supply = 0
             last_moved_to = self.measured
             while self.patient:
-                lag, joint = farthest_off(self.measured, pose)
+                lag, joint = farthest_off(self.measured, self.goal)
                 behind = lag > WAITING_LAG_TICKS
                 supply_is_low = self.volts is not None and self.volts < WAITING_VOLTS
                 wait_for_supply = supply_is_low and steps_waited_for_supply < MAX_SAG_WAIT_SECONDS * CONTROL_HZ
@@ -364,7 +401,8 @@ class PatientDriver(Driver):
                 if wait_for_supply:
                     steps_waited_for_supply += 1
                 self.steps_waited += 1
-                self.send_once(pose)
+                self.goal = self.gripping_gently(pose, may_hold)
+                self.send_once(self.goal)
         except Exception as error:
             if self.log:
                 write_log_line(self.log, f"FAILED with {type(error).__name__}: {error} | {self.describe()}")
@@ -575,8 +613,7 @@ class WayHome:
         self.driver.steps_behind = 0
         goal = self.driver.goal or measured
         pose = [g if abs(g - m) <= WAITING_LAG_TICKS else m for g, m in zip(goal, measured)]
-        longest_lag = WAITING_LAG_TICKS if self.driver.patient else MAX_LAG_TICKS
-        return with_jaw(pose, max(goal[JAW], measured[JAW] - longest_lag + SETTLE_TICKS))
+        return with_jaw(pose, max(goal[JAW], measured[JAW] - HOLD_TICKS))
 
     def put_back(self) -> None:
         self.retrace(self.grips.last_open_place)
@@ -625,7 +662,7 @@ class WayHome:
                 let_go_of_passed(index)
             self.sent = index
             pose = step_toward(pose, aim(index), max_step)
-            driver.send(pose)
+            driver.send(pose, may_hold=True)
 
     def back_off(self) -> None:
         pose = self.start()
@@ -732,7 +769,7 @@ def play_track(driver: PatientDriver, track: list[list[int]], duration: float, s
                 break
             recording_seconds = max(index - steps_besides_recording, 0) / CONTROL_HZ * speed
             driver.playback_place = (min(recording_seconds, duration), duration)
-            driver.send(track[index])
+            driver.send(track[index], may_hold=True)
             sent = index
     except Blocked as error:
         print(f"\nStopped: {error}. Something may be in its way.", file=sys.stderr)

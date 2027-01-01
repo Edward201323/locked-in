@@ -41,6 +41,7 @@ class SaggingArm(test_play_on_arm.FakeBus):
 
 class ThingInReach(test_play_on_arm.FakeBus):
     thing_at = tuple(PLACE_A)
+    width = THING_WIDTH
 
     def __init__(self, *args, **more):
         super().__init__(*args, **more)
@@ -54,14 +55,14 @@ class ThingInReach(test_play_on_arm.FakeBus):
         *arm, jaw = self.position
         if self.taken_from:
             self.thing = arm
-            self.position[JAW] = max(jaw, THING_WIDTH)
-            if jaw > THING_WIDTH + SLACK_TICKS:
+            self.position[JAW] = max(jaw, self.width)
+            if jaw > self.width + SLACK_TICKS:
                 self.taken_from = None
         elif play_on_arm.farthest(arm, self.thing) > REACH_TICKS:
-            self.came_open = jaw > THING_WIDTH
-        elif self.came_open and jaw <= THING_WIDTH:
+            self.came_open = jaw > self.width
+        elif self.came_open and jaw <= self.width:
             self.taken_from = self.thing
-            self.position[JAW] = THING_WIDTH
+            self.position[JAW] = self.width
         if not self.right_places and "Going back to rest..." in sys.stdout.getvalue():
             self.right_places = [self.thing] + ([self.taken_from] if self.taken_from else [])
 
