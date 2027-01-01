@@ -7,6 +7,7 @@
 #include <cstring>
 #include <iterator>
 #include <map>
+#include <optional>
 
 #include "motion_scaler.h"
 #include "picture_memory.h"
@@ -23,6 +24,8 @@ const float kMaxHistoryFrames = 16;
 const double kMaxEnlargedPixels = 8 << 20;
 const double kSmallestScaleEnlargedToTwice = 0.71;
 const double kChipFallsAsleepAfterMs = 100;
+const int kMostBlurTilesAcross = 32;
+const int kFewestBlurTilePixels = 8;
 const double kScales[] = {1,    0.9,  0.8,  0.71, 0.63, 0.56, 0.5,  0.44, 0.39,
                           0.35, 0.31, 0.27, 0.24, 0.21, 0.18, 0.15, 0.12, 0.1};
 const int kSmallestScaleIndex = static_cast<int>(std::size(kScales)) - 1;
@@ -33,6 +36,11 @@ struct Programs {
     id<MTLComputePipelineState> guide, reuseLight, smooth, compose;
     id<MTLComputePipelineState> reuseFineLamps, smoothFineLamps, addFineLamps, smoothSmallMetal, traceThinEdges;
     id<MTLComputePipelineState> averageNearCells, averageFarCells, develop;
+    id<MTLComputePipelineState> prepareBlur, widestBlurInTile, blur;
+
+    std::string whyNoBlur;
+
+    void loadBlur(bool forBentView);
 };
 
 struct ReusableTextures {
@@ -41,6 +49,10 @@ struct ReusableTextures {
     id<MTLTexture> fineLampOrSmallMetalLight;
     simd::uint2 size{0, 0}, tracedFinePixel{0, 0};
     simd::float2 jitter{0, 0};
+};
+
+struct BlurMemory {
+    id<MTLTexture> light, smear, tiles;
 };
 
 struct PreviewMemory {
@@ -55,6 +67,7 @@ struct PreviewMemory {
     id<MTLTexture> fineLight, fineDepth, fineMotion, fineForget, metalLightThenEnlarged;
     ReusableTextures reusableOfLastPicture, reusableOfNextPicture;
     id<MTLBuffer> nearBloom, farBloom, print;
+    BlurMemory blur;
 
     int enlargedWidth() const { return enlargedPixelsAcrossPrintPixel * maxPrintWidth; }
     int enlargedHeight() const { return enlargedPixelsAcrossPrintPixel * maxPrintHeight; }
@@ -226,6 +239,16 @@ std::shared_ptr<PreviewMemory> allocate(int maxPrintWidth, int maxPrintHeight) {
     return memory;
 }
 
+bool addBlurMemory(PreviewMemory& memory) {
+    if (memory.blur.smear && memory.blur.tiles && memory.blur.light) return true;
+    Chip& chip = Chip::instance();
+    const int width = memory.maxPrintWidth, height = memory.maxPrintHeight;
+    memory.blur.smear = chip.newPrivateTexture(MTLPixelFormatRG16Float, width, height);
+    memory.blur.tiles = chip.newPrivateTexture(MTLPixelFormatRGBA16Float, kMostBlurTilesAcross, cellsToCover(height, kFewestBlurTilePixels));
+    memory.blur.light = chip.newPrivateTexture(MTLPixelFormatRGBA16Float, width, height);
+    return memory.blur.smear && memory.blur.tiles && memory.blur.light;
+}
+
 struct LightAndShine {
     SplitLight light;
     id<MTLTexture> shine;
@@ -234,7 +257,7 @@ struct LightAndShine {
 class PreviewPasses {
 public:
     PreviewPasses(const Programs& programs, const World& world, const View& view, const Settings& settings,
-                  double scale, uint picturesRendered, std::shared_ptr<PreviewMemory> memory,
+                  double scale, PreviewKind kind, uint picturesRendered, std::shared_ptr<PreviewMemory> memory,
                   id<MTLFXTemporalScaler> scaler, const RenderedPicture& last);
 
     Chip::Work tracing() const;
@@ -267,6 +290,7 @@ private:
     Chip::Work tracingThinEdges() const;
     Chip::Work following() const;
     Chip::Piece startEnlarging() const;
+    Chip::Work blurring() const;
     Chip::Work developing() const;
     void bind(id<MTLComputeCommandEncoder> encoder) const;
     void bindPictureBefore(id<MTLComputeCommandEncoder> encoder) const;
@@ -285,6 +309,7 @@ private:
     id<MTLBuffer> placementsBefore_;
     std::array<int, kMaxFollowedThings> thingsBefore_{};
     Preview preview_;
+    std::optional<Blur> blur_;
 };
 
 void dispatch(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> program, uint across, uint down) {
@@ -344,9 +369,24 @@ bool sameThingsLookTheSame(const World& world, const World& worldBefore, const s
     return true;
 }
 
+bool blurs(const View& view) { return view.lensRadiusMetres > 0 || view.shutterSeconds > 0; }
+
+float smearPerMotion(const View& view, const View& before) {
+    const double kFastestCameraMetresPerSecond = 5;
+    const double seconds = 1e-6 * (view.worldMicroseconds - before.worldMicroseconds);
+    const bool hasJumped = simd::distance(view.eye, before.eye) > kFastestCameraMetresPerSecond * seconds;
+    return seconds > 0 && !hasJumped ? static_cast<float>(view.shutterSeconds / seconds) : 0;
+}
+
+Blur blurOf(simd::uint2 printSize, float smearPerMotion) {
+    const int tilePixels = std::max(kFewestBlurTilePixels, cellsToCover(printSize.x, kMostBlurTilesAcross));
+    const uint across = cellsToCover(printSize.x, tilePixels), down = cellsToCover(printSize.y, tilePixels);
+    return {simd::make_uint2(across, down), static_cast<uint>(tilePixels), smearPerMotion};
+}
+
 PreviewPasses::PreviewPasses(const Programs& programs, const World& world, const View& view, const Settings& settings,
-                             double scale, uint picturesRendered, std::shared_ptr<PreviewMemory> memory,
-                             id<MTLFXTemporalScaler> scaler, const RenderedPicture& last)
+                             double scale, PreviewKind kind, uint picturesRendered,
+                             std::shared_ptr<PreviewMemory> memory, id<MTLFXTemporalScaler> scaler, const RenderedPicture& last)
     : programs_(programs),
       world_(world),
       view_(view),
@@ -392,6 +432,8 @@ PreviewPasses::PreviewPasses(const Programs& programs, const World& world, const
     preview_.jitterBefore = before_.jitter;
     preview_.printSize = scaler_ ? simd::make_uint2(memory_->maxPrintWidth, memory_->maxPrintHeight) : fineSize;
     preview_.enlargedPixelsAcrossPrintPixel = scaler_ ? memory_->enlargedPixelsAcrossPrintPixel : 1;
+    const bool isSmeared = kind == PreviewKind::WhileMoving && reusesLast;
+    if (blurs(view)) blur_ = blurOf(preview_.printSize, isSmeared ? smearPerMotion(view, last.view) : 0);
 }
 
 void PreviewPasses::bind(id<MTLComputeCommandEncoder> encoder) const {
@@ -418,7 +460,7 @@ Chip::Work PreviewPasses::tracing() const {
     std::vector<std::vector<Chip::Work>> groupsOfIndependentPasses;
     groupsOfIndependentPasses.push_back({findingSurfaces()});
     groupsOfIndependentPasses.push_back({exposing(), tracingSmallMetal()});
-    if (scaler_) groupsOfIndependentPasses.back().push_back(following());
+    if (scaler_ || blur_) groupsOfIndependentPasses.back().push_back(following());
     groupsOfIndependentPasses.push_back({gatheringLamps(), guiding(1)});
     id<MTLTexture> penumbra = memory_->penumbraB, nextPenumbra = memory_->penumbraA;
     id<MTLTexture> reach = memory_->reachB, nextReach = memory_->reachA;
@@ -728,6 +770,25 @@ std::vector<Chip::Piece> PreviewPasses::startPrinting() const {
     return pieces;
 }
 
+Chip::Work PreviewPasses::blurring() const {
+    return [this](id<MTLComputeCommandEncoder> encoder) {
+        const BlurMemory& memory = memory_->blur;
+        bind(encoder);
+        [encoder setBytes:&*blur_ length:sizeof *blur_ atIndex:kBlurBuffer];
+        [encoder setTexture:scaler_ ? memory_->metalLightThenEnlarged : memory_->fineLight atIndex:kLightTexture];
+        [encoder setTexture:memory_->fineDepth atIndex:kFineDepthTexture];
+        [encoder setTexture:memory_->fineMotion atIndex:kFineMotionTexture];
+        [encoder setTexture:memory.light atIndex:kBlurLightTexture];
+        [encoder setTexture:memory.smear atIndex:kBlurSmearTexture];
+        [encoder setTexture:memory.tiles atIndex:kBlurTilesTexture];
+        [encoder setTexture:memory.tiles atIndex:kBlurTilesOutTexture];
+        dispatch(encoder, programs_.prepareBlur, preview_.printSize.x, preview_.printSize.y);
+        dispatch(encoder, programs_.widestBlurInTile, blur_->tiles.x, blur_->tiles.y);
+        [encoder setTexture:memory_->metalLightThenEnlarged atIndex:kLightTexture];
+        dispatch(encoder, programs_.blur, preview_.printSize.x, preview_.printSize.y);
+    };
+}
+
 Chip::Work PreviewPasses::developing() const {
     return [this](id<MTLComputeCommandEncoder> encoder) {
         const simd::uint2 size = preview_.printSize;
@@ -736,9 +797,13 @@ Chip::Work PreviewPasses::developing() const {
         const int nearCellPixels = std::max(kMinNearCellPixels, static_cast<int>(std::lround(nearCell)));
         const BloomGrid nearGrid = bloomGridOver(size.x, size.y, nearCellPixels);
         const BloomGrid farGrid = bloomGridOver(size.x, size.y, nearCellPixels * kNearCellsPerFarCell);
+        if (blur_) blurring()(encoder);
+        Preview toPrint = preview_;
+        if (blur_) toPrint.enlargedPixelsAcrossPrintPixel = 1;
         bind(encoder);
+        [encoder setBytes:&toPrint length:sizeof toPrint atIndex:kPreviewBuffer];
         [encoder setTexture:memory_->fineLight atIndex:kFineLightTexture];
-        [encoder setTexture:scaler_ ? memory_->metalLightThenEnlarged : memory_->fineLight atIndex:kLightTexture];
+        [encoder setTexture:scaler_ || blur_ ? memory_->metalLightThenEnlarged : memory_->fineLight atIndex:kLightTexture];
         [encoder setBytes:&nearGrid length:sizeof nearGrid atIndex:kNearGridBuffer];
         [encoder setBuffer:memory_->nearBloom offset:0 atIndex:kNearBloomBuffer];
         [encoder setBytes:&farGrid length:sizeof farGrid atIndex:kFarGridBuffer];
@@ -796,27 +861,40 @@ Programs loadPrograms(bool forBentView) {
     return programs;
 }
 
+void Programs::loadBlur(bool forBentView) {
+    if (blur || !whyNoBlur.empty()) return;
+    Chip& chip = Chip::instance();
+    prepareBlur = chip.program(@"previewPrepareBlur", forBentView, whyNoBlur);
+    widestBlurInTile = chip.program(@"previewWidestBlurInTile", forBentView, whyNoBlur);
+    blur = chip.program(@"previewBlur", forBentView, whyNoBlur);
+}
+
 }
 
 struct MetalPreview::Implementation {
     std::optional<Programs> straight, bent;
-    PreviewSize size;
+    struct Pace {
+        PreviewSize size;
+        bool isTooSmallToEnlargeUntilStill = false;
+    };
+    Pace whenSharp, whenBlurred;
     RenderedPicture last;
     MotionScaler scaler;
-    bool isTooSmallToEnlargeUntilStill = false;
     uint picturesRendered = 0;
     double tracedSamples = 0;
     std::string failure;
 
-    const Programs& programsFor(bool bentView);
+    const Programs& programsFor(bool bentView, bool withBlur);
+    Pace& paceOf(const View& view) { return blurs(view) ? whenBlurred : whenSharp; }
     std::shared_ptr<PreviewMemory> memoryFor(const View& view) const;
     Outcome attempt(const std::shared_ptr<const World>& world, const View& view, const Settings& settings,
                     double scale, PreviewKind kind, const std::atomic<bool>* stop);
 };
 
-const Programs& MetalPreview::Implementation::programsFor(bool bentView) {
+const Programs& MetalPreview::Implementation::programsFor(bool bentView, bool withBlur) {
     std::optional<Programs>& programs = bentView ? bent : straight;
     if (!programs) programs = loadPrograms(bentView);
+    if (withBlur) programs->loadBlur(bentView);
     return *programs;
 }
 
@@ -830,12 +908,14 @@ std::shared_ptr<PreviewMemory> MetalPreview::Implementation::memoryFor(const Vie
 Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>& world, const View& view,
                                               const Settings& settings, double scale, PreviewKind kind,
                                               const std::atomic<bool>* stop) {
-    const Programs& programs = programsFor(view.isBent);
+    const Programs& programs = programsFor(view.isBent, blurs(view));
     if (last.view.isBent != view.isBent) last = {};
     const double startedMs = nowMs();
     const std::shared_ptr<PreviewMemory> memory = memoryFor(view);
-    const std::string& whyUnavailable = Chip::instance().whyUnavailable(view.isBent);
-    if (!whyUnavailable.empty() || !memory) {
+    const std::string& whyNoPicture = Chip::instance().whyUnavailable(view.isBent);
+    const std::string& whyUnavailable = whyNoPicture.empty() && blurs(view) ? programs.whyNoBlur : whyNoPicture;
+    const bool hasRoom = memory && (!blurs(view) || addBlurMemory(*memory));
+    if (!whyUnavailable.empty() || !hasRoom) {
         failure = whyUnavailable.empty() ? "the graphics chip has no room for the picture" : whyUnavailable;
         return Outcome::ChipFailed;
     }
@@ -846,13 +926,14 @@ Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>
     } else {
         scaler.startMakingInBackground(memory->enlargedWidth(), memory->enlargedHeight());
     }
-    if (!isMoving) isTooSmallToEnlargeUntilStill = false;
+    if (!isMoving) whenSharp.isTooSmallToEnlargeUntilStill = whenBlurred.isTooSmallToEnlargeUntilStill = false;
+    Pace& pace = paceOf(view);
     const id<MTLFXTemporalScaler> madeScaler =
-        isTooSmallToEnlargeUntilStill || world->thingCount() > kMaxFollowedThings
+        pace.isTooSmallToEnlargeUntilStill || world->thingCount() > kMaxFollowedThings
             ? nil
             : scaler.madeFor(memory->enlargedWidth(), memory->enlargedHeight());
-    const PreviewPasses passes(programs, *world, view, settings, scale, picturesRendered, memory, madeScaler, last);
-    isTooSmallToEnlargeUntilStill = isTooSmallToEnlargeUntilStill || passes.usedScaler() != madeScaler;
+    const PreviewPasses passes(programs, *world, view, settings, scale, kind, picturesRendered, memory, madeScaler, last);
+    pace.isTooSmallToEnlargeUntilStill = pace.isTooSmallToEnlargeUntilStill || passes.usedScaler() != madeScaler;
     const Chip::ThingsOnChip& things = passes.things();
     if (!things.structure) return Outcome::ChipFailed;
     ++picturesRendered;
@@ -861,8 +942,8 @@ Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>
     if (things.buildCommands.status != MTLCommandBufferStatusCompleted) return Outcome::ChipFailed;
     if (outcome != Outcome::Rendered) return outcome;
 
-    if (isMoving) size.learnCost(startedMs, 4.0 * passes.tracedWidth() * passes.tracedHeight());
-    size.finished();
+    if (isMoving) pace.size.learnCost(startedMs, 4.0 * passes.tracedWidth() * passes.tracedHeight());
+    pace.size.finished();
     std::swap(memory->reusableOfLastPicture, memory->reusableOfNextPicture);
     tracedSamples = static_cast<double>(kSamples) * passes.tracedWidth() * passes.tracedHeight();
     last.width = passes.printWidth();
@@ -878,7 +959,7 @@ Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>
 
 MetalPreview::MetalPreview() : implementation_(std::make_unique<Implementation>()) {
     @autoreleasepool {
-        implementation_->programsFor(false);
+        implementation_->programsFor(false, false);
     }
 }
 
@@ -889,7 +970,7 @@ bool MetalPreview::render(const std::shared_ptr<const World>& world, const View&
     @autoreleasepool {
         implementation_->failure.clear();
         const double viewPixels = static_cast<double>(view.width) * view.height;
-        PreviewSize& size = implementation_->size;
+        PreviewSize& size = implementation_->paceOf(view).size;
         const simd::int2 printSize = maxPrintSize(view);
         const double smallestScale = isEnlargedToTwice(printSize.x, printSize.y) ? kSmallestScaleEnlargedToTwice : 0;
         const double affordableScale = kind == PreviewKind::WhileMoving
