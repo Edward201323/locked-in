@@ -808,11 +808,12 @@ def films_of_one_recording_are_equally_bright(check, root, port):
     ]
     film = lambda take: ["click-on Workspace", "wait 0.1", f"click-on {take}", "wait 0.1", "click-on Save as video", "wait-for recorded_world film 10",
                          "wait-for recorded_world none 100", "wait 1"]
-    run = simulate(folder, port, [
-        *open_and_wait("arms"), f"click-on {ONE}", *record(1.6), *film("take-01"), *film("take-01"),
-        *open_and_wait("still"), "key 5", "click-on View", "wait 0.2", *pick_camera("Very noisy (example)"), "click-on View", "wait 0.1", *record(0.6), *film("take-01"), "quit",
-    ], ["--style", "traced", "--size", 1000, 860, "--trace-samples", 8, *start_with(WITH_SENSOR, folder)], timeout=260)
-    check.ran_clean(run)
+    for camera, steps in (
+        (WITH_SENSOR, [*open_and_wait("arms"), f"click-on {ONE}", *record(1.6), *film("take-01"), *film("take-01")]),
+        (VERY_NOISY, [*open_and_wait("still"), *record(0.6), *film("take-01")]),
+    ):
+        args = ["--style", "traced", "--size", 800, 500, "--trace-samples", 8, *start_with(camera, folder)]
+        check.ran_clean(simulate(folder, port, [*steps, "quit"], args, timeout=200))
     shown = [frames_of(path) for path in sorted((folder / "videos").glob("*.mp4"), key=lambda film: film.stat().st_mtime)]
     check.equal("there are three films, and two are equally long", (len(shown), len(shown[0]) == len(shown[1])), (3, True))
     *films, still = [np.array([patches_of(frame).mean() for frame in frames]) for frames in shown]
@@ -820,7 +821,7 @@ def films_of_one_recording_are_equally_bright(check, root, port):
     apart = np.abs(films[0] - films[1])
     check("each picture is as bright in one as in the other", apart.max() < MOST_LEVELS_LEFT_ALONE, apart.round(2))
     changes = [float(np.abs(a - b).mean()) for a, b in zip(shown[2], shown[2][1:])]
-    check("the noise goes on in a film in which nothing moves", min(changes) > 0.3, np.round(changes, 2))
+    check("the noise goes on in a film in which nothing moves", min(changes) > 1, np.round(changes, 2))
     check("they are as bright as the file says", np.abs(films[0] - AIM).max() < 12, (films[0].min(), films[0].max()))
     check("where nothing moves, it begins as bright as it ends", np.abs(still - still[-1]).max() < 1.5, still[::6].round(1))
     check("none begins with a jump", max(np.abs(np.diff(film[:20])).max() for film in films) < 1.5, films[0][:20].round(1))
