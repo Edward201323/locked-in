@@ -1,0 +1,149 @@
+#include "wrist_camera.h"
+
+#include <algorithm>
+#include <cmath>
+#include <initializer_list>
+#include <system_error>
+
+#include <tinyxml2.h>
+
+namespace {
+
+struct NamedNumber {
+    const char* name;
+    double* value;
+};
+
+bool readNumbers(const tinyxml2::XMLElement* element, const char* what, std::initializer_list<NamedNumber> numbers,
+                 std::initializer_list<const char*> otherNames, std::string& error) {
+    if (!element) {
+        error = std::string("<") + what + "> is missing";
+        return false;
+    }
+    for (const NamedNumber& number : numbers) {
+        if (element->QueryDoubleAttribute(number.name, number.value) == tinyxml2::XML_SUCCESS && std::isfinite(*number.value)) continue;
+        error = std::string(number.name) + " in <" + what + "> is missing or no number";
+        return false;
+    }
+    for (const tinyxml2::XMLAttribute* given = element->FirstAttribute(); given; given = given->Next()) {
+        const std::string name = given->Name();
+        const bool isKnown =
+            std::any_of(numbers.begin(), numbers.end(), [&](const NamedNumber& number) { return name == number.name; }) ||
+            std::any_of(otherNames.begin(), otherNames.end(), [&](const char* other) { return name == other; });
+        if (isKnown) continue;
+        error = name + " in <" + what + "> is not known here";
+        return false;
+    }
+    return true;
+}
+
+bool readLens(const tinyxml2::XMLElement& root, CameraLens& lens, std::string& error) {
+    double width = 0, height = 0;
+    if (!readNumbers(root.FirstChildElement("picture"), "picture", {{"width", &width}, {"height", &height}}, {}, error)) return false;
+    const double kMostPixels = 20000;
+    if (!(width >= 1 && height >= 1 && width <= kMostPixels && height <= kMostPixels)) {
+        error = "the picture needs a width and a height in pixels";
+        return false;
+    }
+    lens.width = static_cast<int>(width);
+    lens.height = static_cast<int>(height);
+    const tinyxml2::XMLElement* const element = root.FirstChildElement("lens");
+    double centreX = 0, centreY = 0;
+    if (!readNumbers(element, "lens",
+                     {{"fx", &lens.focalX}, {"fy", &lens.focalY}, {"cx", &centreX}, {"cy", &centreY}, {"k1", &lens.bending[0]},
+                      {"k2", &lens.bending[1]}, {"k3", &lens.bending[2]}, {"k4", &lens.bending[3]}},
+                     {"model"}, error)) {
+        return false;
+    }
+    const double kFromMiddleOfPixelToItsCorner = 0.5;
+    lens.middleX = centreX + kFromMiddleOfPixelToItsCorner;
+    lens.middleY = centreY + kFromMiddleOfPixelToItsCorner;
+    const char* const model = element->Attribute("model");
+    const std::string named = model ? model : "";
+    if (named != "fisheye" && named != "pinhole") {
+        error = "the model of the lens must be fisheye or pinhole";
+        return false;
+    }
+    lens.model = named == "fisheye" ? CameraLens::Model::Fisheye : CameraLens::Model::Pinhole;
+    error = problemWith(lens);
+    return error.empty();
+}
+
+bool readPlace(const tinyxml2::XMLElement& root, WristCamera& camera, std::string& error) {
+    Vec3 &eye = camera.eyeMetres, &lookAt = camera.lookAtMetres, &up = camera.upInPicture;
+    if (!readNumbers(root.FirstChildElement("place"), "place",
+                     {{"x", &eye.x}, {"y", &eye.y}, {"z", &eye.z}, {"look_x", &lookAt.x}, {"look_y", &lookAt.y}, {"look_z", &lookAt.z},
+                      {"up_x", &up.x}, {"up_y", &up.y}, {"up_z", &up.z}},
+                     {}, error)) {
+        return false;
+    }
+    const Vec3 ahead = lookAt - eye;
+    if (length(cross(ahead, up)) > 1e-3 * length(ahead) * length(up)) return true;
+    error = "the camera must look at another point than its own, and not along its up";
+    return false;
+}
+
+}
+
+bool readWristCamera(const std::filesystem::path& path, WristCamera& camera, std::string& error) {
+    tinyxml2::XMLDocument document;
+    if (document.LoadFile(path.string().c_str()) != tinyxml2::XML_SUCCESS) {
+        error = "it cannot be read";
+        return false;
+    }
+    const tinyxml2::XMLElement* const root = document.FirstChildElement("wrist_camera");
+    const char* const name = root ? root->Attribute("name") : nullptr;
+    if (!name || !*name) {
+        error = "it needs <wrist_camera name=\"...\">";
+        return false;
+    }
+    WristCamera read;
+    read.name = name;
+    const char* const isExample = root->Attribute("example");
+    const std::string example = isExample ? isExample : "";
+    if (example != "yes" && example != "no") {
+        error = "example must be yes or no";
+        return false;
+    }
+    read.isExample = example == "yes";
+    const tinyxml2::XMLElement* const note = root->FirstChildElement("note");
+    read.note = note && note->GetText() ? note->GetText() : "";
+    CameraLens lens;
+    if (!readLens(*root, lens, error) || !readPlace(*root, read, error)) return false;
+    read.lens = lens;
+    read.verticalFovDegrees = verticalFovInMiddle(lens) / kRadiansPerDegree;
+    camera = read;
+    return true;
+}
+
+int WristCameras::numberOf(const std::string& name) const {
+    const auto found = std::find_if(all.begin(), all.end(), [&](const WristCamera& camera) { return camera.name == name; });
+    return found == all.end() ? -1 : static_cast<int>(found - all.begin());
+}
+
+WristCameras readWristCameras(const std::filesystem::path& folder) {
+    WristCameras cameras;
+    std::vector<std::filesystem::path> files;
+    std::error_code ignored;
+    for (std::filesystem::directory_iterator entry(folder, ignored), end; !ignored && entry != end; entry.increment(ignored)) {
+        if (entry->path().extension() == ".xml") files.push_back(entry->path());
+    }
+    std::sort(files.begin(), files.end());
+    for (const std::filesystem::path& file : files) {
+        WristCamera camera;
+        std::string error;
+        const bool isRead = readWristCamera(file, camera, error);
+        if (isRead && cameras.numberOf(camera.name) >= 0) error = "another camera is called " + camera.name;
+        if (error.empty()) {
+            cameras.all.push_back(camera);
+        } else if (cameras.trouble.empty()) {
+            cameras.trouble = file.filename().string() + " is left out: " + error + ".";
+        }
+    }
+    return cameras;
+}
+
+std::string chipWords(const WristCamera& camera, const std::string& wrist) {
+    if (!camera.lens) return wrist;
+    return wrist + (camera.isExample ? ", example camera" : ", " + camera.name);
+}

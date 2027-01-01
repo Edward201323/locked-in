@@ -770,10 +770,36 @@ Outcome traceThenPrint(const PreviewPasses& passes) {
     return finishAll(pieces) ? Outcome::Rendered : Outcome::ChipFailed;
 }
 
+Programs loadPrograms(bool forBentView) {
+    Chip& chip = Chip::instance();
+    Programs programs;
+    programs.surfaces = chip.program(@"previewSurfaces", forBentView);
+    programs.expose = chip.program(@"previewExpose", forBentView);
+    programs.traceMoreLampRays = chip.program(@"previewMoreLampRays", forBentView);
+    programs.traceSmallMetal = chip.program(@"previewTraceSmallMetal", forBentView);
+    programs.follow = chip.program(@"previewFollow", forBentView);
+    programs.gatherLamps = chip.program(@"previewGatherLamps", forBentView);
+    programs.spreadReach = chip.program(@"previewSpreadReach", forBentView);
+    programs.reach = chip.program(@"previewInverseReach", forBentView);
+    programs.guide = chip.program(@"previewGuide", forBentView);
+    programs.reuseLight = chip.program(@"previewReuseLight", forBentView);
+    programs.smooth = chip.program(@"previewSmooth", forBentView);
+    programs.compose = chip.program(@"previewCompose", forBentView);
+    programs.reuseFineLamps = chip.program(@"previewReuseFineLamps", forBentView);
+    programs.smoothFineLamps = chip.program(@"previewSmoothFineLamps", forBentView);
+    programs.addFineLamps = chip.program(@"previewAddFineLamps", forBentView);
+    programs.smoothSmallMetal = chip.program(@"previewSmoothSmallMetal", forBentView);
+    programs.traceThinEdges = chip.program(@"previewTraceThinEdges", forBentView);
+    programs.averageNearCells = chip.program(@"previewAverageNearCells", forBentView);
+    programs.averageFarCells = chip.program(@"averageFarCells", forBentView);
+    programs.develop = chip.program(@"previewDevelop", forBentView);
+    return programs;
+}
+
 }
 
 struct MetalPreview::Implementation {
-    Programs programs;
+    std::optional<Programs> straight, bent;
     PreviewSize size;
     RenderedPicture last;
     MotionScaler scaler;
@@ -782,10 +808,17 @@ struct MetalPreview::Implementation {
     double tracedSamples = 0;
     std::string failure;
 
+    const Programs& programsFor(bool bentView);
     std::shared_ptr<PreviewMemory> memoryFor(const View& view) const;
     Outcome attempt(const std::shared_ptr<const World>& world, const View& view, const Settings& settings,
                     double scale, PreviewKind kind, const std::atomic<bool>* stop);
 };
+
+const Programs& MetalPreview::Implementation::programsFor(bool bentView) {
+    std::optional<Programs>& programs = bentView ? bent : straight;
+    if (!programs) programs = loadPrograms(bentView);
+    return *programs;
+}
 
 std::shared_ptr<PreviewMemory> MetalPreview::Implementation::memoryFor(const View& view) const {
     const PreviewMemory* const known = last.memory.get();
@@ -797,6 +830,8 @@ std::shared_ptr<PreviewMemory> MetalPreview::Implementation::memoryFor(const Vie
 Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>& world, const View& view,
                                               const Settings& settings, double scale, PreviewKind kind,
                                               const std::atomic<bool>* stop) {
+    const Programs& programs = programsFor(view.isBent);
+    if (last.view.isBent != view.isBent) last = {};
     const double startedMs = nowMs();
     const std::shared_ptr<PreviewMemory> memory = memoryFor(view);
     const std::string& whyUnavailable = Chip::instance().whyUnavailable();
@@ -843,28 +878,7 @@ Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>
 
 MetalPreview::MetalPreview() : implementation_(std::make_unique<Implementation>()) {
     @autoreleasepool {
-        Chip& chip = Chip::instance();
-        Programs& programs = implementation_->programs;
-        programs.surfaces = chip.program(@"previewSurfaces");
-        programs.expose = chip.program(@"previewExpose");
-        programs.traceMoreLampRays = chip.program(@"previewMoreLampRays");
-        programs.traceSmallMetal = chip.program(@"previewTraceSmallMetal");
-        programs.follow = chip.program(@"previewFollow");
-        programs.gatherLamps = chip.program(@"previewGatherLamps");
-        programs.spreadReach = chip.program(@"previewSpreadReach");
-        programs.reach = chip.program(@"previewInverseReach");
-        programs.guide = chip.program(@"previewGuide");
-        programs.reuseLight = chip.program(@"previewReuseLight");
-        programs.smooth = chip.program(@"previewSmooth");
-        programs.compose = chip.program(@"previewCompose");
-        programs.reuseFineLamps = chip.program(@"previewReuseFineLamps");
-        programs.smoothFineLamps = chip.program(@"previewSmoothFineLamps");
-        programs.addFineLamps = chip.program(@"previewAddFineLamps");
-        programs.smoothSmallMetal = chip.program(@"previewSmoothSmallMetal");
-        programs.traceThinEdges = chip.program(@"previewTraceThinEdges");
-        programs.averageNearCells = chip.program(@"previewAverageNearCells");
-        programs.averageFarCells = chip.program(@"averageFarCells");
-        programs.develop = chip.program(@"previewDevelop");
+        implementation_->programsFor(false);
     }
 }
 

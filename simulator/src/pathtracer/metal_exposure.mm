@@ -31,31 +31,35 @@ struct Programs {
     id<MTLComputePipelineState> intersectAll;
 };
 
-const Programs& programs() {
-    static const Programs programs = [] {
-        Chip& chip = Chip::instance();
-        Programs loaded;
-        loaded.exposeTiles = chip.program(@"exposeTiles");
-        loaded.measureTileNoise = chip.program(@"measureTileNoise");
-        loaded.exposeBatches = chip.program(@"exposeBatches");
-        loaded.addBatchSums = chip.program(@"addBatchSums");
-        loaded.estimateNoiseOfAreas = chip.program(@"estimateNoiseOfAreas");
-        loaded.rememberLight = chip.program(@"rememberLight");
-        loaded.measureNoiseOfOneSample = chip.program(@"measureNoiseOfOneSample");
-        loaded.planSamplesOfAreas = chip.program(@"planSamplesOfAreas");
-        loaded.countBatchesWanted = chip.program(@"countBatchesWanted");
-        loaded.listBatchesWanted = chip.program(@"listBatchesWanted");
-        loaded.splitLight = chip.program(@"splitLight");
-        loaded.smoothLightATrous = chip.program(@"smoothLightATrous");
-        loaded.joinLight = chip.program(@"joinLight");
-        loaded.averageLight = chip.program(@"averageLight");
-        loaded.averageNearCells = chip.program(@"averageNearCells");
-        loaded.averageFarCells = chip.program(@"averageFarCells");
-        loaded.developPrint = chip.program(@"developPrint");
-        loaded.intersectAll = chip.program(@"intersectAll");
-        return loaded;
-    }();
-    return programs;
+Programs loadPrograms(bool forBentView) {
+    Chip& chip = Chip::instance();
+    Programs loaded;
+    loaded.exposeTiles = chip.program(@"exposeTiles", forBentView);
+    loaded.measureTileNoise = chip.program(@"measureTileNoise", forBentView);
+    loaded.exposeBatches = chip.program(@"exposeBatches", forBentView);
+    loaded.addBatchSums = chip.program(@"addBatchSums", forBentView);
+    loaded.estimateNoiseOfAreas = chip.program(@"estimateNoiseOfAreas", forBentView);
+    loaded.rememberLight = chip.program(@"rememberLight", forBentView);
+    loaded.measureNoiseOfOneSample = chip.program(@"measureNoiseOfOneSample", forBentView);
+    loaded.planSamplesOfAreas = chip.program(@"planSamplesOfAreas", forBentView);
+    loaded.countBatchesWanted = chip.program(@"countBatchesWanted", forBentView);
+    loaded.listBatchesWanted = chip.program(@"listBatchesWanted", forBentView);
+    loaded.splitLight = chip.program(@"splitLight", forBentView);
+    loaded.smoothLightATrous = chip.program(@"smoothLightATrous", forBentView);
+    loaded.joinLight = chip.program(@"joinLight", forBentView);
+    loaded.averageLight = chip.program(@"averageLight", forBentView);
+    loaded.averageNearCells = chip.program(@"averageNearCells", forBentView);
+    loaded.averageFarCells = chip.program(@"averageFarCells", forBentView);
+    loaded.developPrint = chip.program(@"developPrint", forBentView);
+    loaded.intersectAll = chip.program(@"intersectAll", forBentView);
+    return loaded;
+}
+
+const Programs& programs(bool forBentView = false) {
+    static const Programs straight = loadPrograms(false);
+    if (!forBentView) return straight;
+    static const Programs bent = loadPrograms(true);
+    return bent;
 }
 
 void loadProgramsOnce() { programs(); }
@@ -321,7 +325,7 @@ MetalExposure::Implementation::Outcome MetalExposure::Implementation::traceUncle
         const bool traced = tracePiece(tiles * samplesPerTile, [&](id<MTLComputeCommandEncoder> encoder) {
             bindScene(encoder, shotOf(samplesPerPixelDone, samples));
             [encoder setBuffer:memory->tiles offset:tilesTracedInPass * sizeof(uint32_t) atIndex:kTilesBuffer];
-            [encoder setComputePipelineState:programs().exposeTiles];
+            [encoder setComputePipelineState:programs(view.isBent).exposeTiles];
             [encoder dispatchThreadgroups:MTLSizeMake(tiles, 1, 1)
                     threadsPerThreadgroup:MTLSizeMake(kTilePixels, kTilePixels, 1)];
         });
@@ -350,7 +354,7 @@ bool MetalExposure::Implementation::updateUncleanTiles() {
         [encoder setBuffer:memory->tiles offset:0 atIndex:kTilesBuffer];
         [encoder setBuffer:memory->tileNoise offset:0 atIndex:kTileNoiseBuffer];
         [encoder setThreadgroupMemoryLength:kMostSimdGroups * sizeof(float2) atIndex:0];
-        [encoder setComputePipelineState:programs().measureTileNoise];
+        [encoder setComputePipelineState:programs(view.isBent).measureTileNoise];
         [encoder dispatchThreadgroups:MTLSizeMake(uncleanTiles.size(), 1, 1)
                 threadsPerThreadgroup:MTLSizeMake(kTilePixels, kTilePixels, 1)];
     };
@@ -399,12 +403,12 @@ bool MetalExposure::Implementation::filterAndEstimateNoise(Planning planning) {
         const MTLSize areas = MTLSizeMake(plan.areasAcross, plan.areasDown, 1);
         const MTLSize areasPerGroup = MTLSizeMake(8, 4, 1);
         bindPlan(encoder);
-        dispatch(encoder, programs().estimateNoiseOfAreas, areas, areasPerGroup);
-        dispatchPerPixel(encoder, programs().rememberLight);
+        dispatch(encoder, programs(view.isBent).estimateNoiseOfAreas, areas, areasPerGroup);
+        dispatchPerPixel(encoder, programs(view.isBent).rememberLight);
         if (planning == Planning::None) return;
-        dispatchPerPixel(encoder, programs().measureNoiseOfOneSample);
-        dispatch(encoder, programs().planSamplesOfAreas, areas, areasPerGroup);
-        dispatchPerPixel(encoder, programs().countBatchesWanted);
+        dispatchPerPixel(encoder, programs(view.isBent).measureNoiseOfOneSample);
+        dispatch(encoder, programs(view.isBent).planSamplesOfAreas, areas, areasPerGroup);
+        dispatchPerPixel(encoder, programs(view.isBent).countBatchesWanted);
     };
     return run({estimating}, times.samples);
 }
@@ -426,7 +430,7 @@ bool MetalExposure::Implementation::listNextRows() {
         [encoder setBuffer:memory->batchList offset:0 atIndex:kBatchListBuffer];
         [encoder setBuffer:memory->batchListLength offset:0 atIndex:kBatchListLengthBuffer];
         [encoder setBytes:&firstRow length:sizeof firstRow atIndex:kFirstRowBuffer];
-        dispatch(encoder, programs().listBatchesWanted, MTLSizeMake(view.width, rowsListed - firstRow, 1),
+        dispatch(encoder, programs(view.isBent).listBatchesWanted, MTLSizeMake(view.width, rowsListed - firstRow, 1),
                  MTLSizeMake(16, 16, 1));
     };
     return run({listing}, times.samples);
@@ -441,8 +445,8 @@ bool MetalExposure::Implementation::traceNextBatches() {
         bindScene(encoder, shotOf(0, 0));
         [encoder setBuffer:memory->batchList offset:batchesTraced * sizeof(uint32_t) atIndex:kBatchListBuffer];
         [encoder setBuffer:memory->batchSums offset:0 atIndex:kBatchSumsBuffer];
-        dispatch(encoder, programs().exposeBatches, MTLSizeMake(batches, 1, 1), MTLSizeMake(64, 1, 1));
-        dispatch(encoder, programs().addBatchSums, MTLSizeMake(batches, 1, 1), MTLSizeMake(64, 1, 1));
+        dispatch(encoder, programs(view.isBent).exposeBatches, MTLSizeMake(batches, 1, 1), MTLSizeMake(64, 1, 1));
+        dispatch(encoder, programs(view.isBent).addBatchSums, MTLSizeMake(batches, 1, 1), MTLSizeMake(64, 1, 1));
     });
     if (!traced) return false;
     batchesTraced += batches;
@@ -475,7 +479,7 @@ std::vector<Chip::Work> MetalExposure::Implementation::filteringSamples() const 
         return {[this](id<MTLComputeCommandEncoder> encoder) {
             bindSampleSums(encoder, shotOf(0, 0));
             [encoder setTexture:memory->light atIndex:kLightTexture];
-            dispatchPerPixel(encoder, programs().averageLight);
+            dispatchPerPixel(encoder, programs(view.isBent).averageLight);
         }};
     }
     std::vector<Chip::Work> works;
@@ -507,7 +511,7 @@ Chip::Work MetalExposure::Implementation::splittingLight() const {
         [encoder setTexture:memory->unfiltered.matteAndNoise atIndex:kMatteLightOutTexture];
         [encoder setTexture:memory->unfiltered.restAndNoise atIndex:kRestOutTexture];
         [encoder setTexture:memory->shapeThenNoiseOfOneSample atIndex:kShapeTexture];
-        dispatchPerPixel(encoder, programs().splitLight);
+        dispatchPerPixel(encoder, programs(view.isBent).splitLight);
     };
 }
 
@@ -531,7 +535,7 @@ Chip::Work MetalExposure::Implementation::smoothing(FilterRound round, int spaci
         [encoder setTexture:to.restAndNoise atIndex:kRestOutTexture];
         [encoder setTexture:guide.matteAndNoise atIndex:kMatteGuideTexture];
         [encoder setTexture:guide.restAndNoise atIndex:kRestGuideTexture];
-        dispatchPerPixel(encoder, programs().smoothLightATrous);
+        dispatchPerPixel(encoder, programs(view.isBent).smoothLightATrous);
     };
 }
 
@@ -541,7 +545,7 @@ Chip::Work MetalExposure::Implementation::joiningLight() const {
         [encoder setTexture:memory->light atIndex:kLightTexture];
         [encoder setTexture:memory->filteredTwice.matteAndNoise atIndex:kMatteLightTexture];
         [encoder setTexture:memory->filteredTwice.restAndNoise atIndex:kRestTexture];
-        dispatchPerPixel(encoder, programs().joinLight);
+        dispatchPerPixel(encoder, programs(view.isBent).joinLight);
     };
 }
 
@@ -557,10 +561,10 @@ Chip::Work MetalExposure::Implementation::developing() const {
         [encoder setBytes:&farGrid length:sizeof farGrid atIndex:kFarGridBuffer];
         [encoder setBuffer:memory->farBloom offset:0 atIndex:kFarBloomBuffer];
         [encoder setBuffer:memory->print offset:0 atIndex:kPrintBuffer];
-        dispatch(encoder, programs().averageNearCells, MTLSizeMake(nearGrid.cells.x, nearGrid.cells.y, 1),
+        dispatch(encoder, programs(view.isBent).averageNearCells, MTLSizeMake(nearGrid.cells.x, nearGrid.cells.y, 1),
                  cellsPerGroup);
-        dispatch(encoder, programs().averageFarCells, MTLSizeMake(farGrid.cells.x, farGrid.cells.y, 1), cellsPerGroup);
-        dispatchPerPixel(encoder, programs().developPrint);
+        dispatch(encoder, programs(view.isBent).averageFarCells, MTLSizeMake(farGrid.cells.x, farGrid.cells.y, 1), cellsPerGroup);
+        dispatchPerPixel(encoder, programs(view.isBent).developPrint);
     };
 }
 

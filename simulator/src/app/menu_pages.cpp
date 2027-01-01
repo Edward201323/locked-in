@@ -398,6 +398,32 @@ void drawLensChoice(Column& column, SceneControls& controls) {
     column.y += kGap;
 }
 
+std::string wordsOf(const WristCamera& camera) {
+    return camera.name + (camera.isExample ? " (example)" : "");
+}
+
+void drawWristCameraChoice(Column& column, MenuState& menu, SceneControls& controls) {
+    const WristCameras& cameras = controls.wristCameras;
+    if (cameras.all.size() < 2 && cameras.trouble.empty()) return;
+    column.caption("Wrist camera");
+    const WristCamera& chosen = controls.camera.wristCamera;
+    if (column.ui.dropDown(column.left, column.y, column.width, "Wrist camera", wordsOf(chosen), menu.openList == OpenList::WristCamera)) {
+        openOrClose(menu, OpenList::WristCamera);
+    }
+    column.y += kFieldHeight + kGap;
+    if (menu.openList == OpenList::WristCamera) {
+        drawOpenList(column, column.left, column.width, cameras.all.size(), [&](size_t i, double left, double top, double width) {
+            const WristCamera& camera = cameras.all[i];
+            if (!column.ui.row(left, top, width, kRowHeight, wordsOf(camera), camera.name == chosen.name)) return;
+            controls.camera.wristCamera = camera;
+            menu.openList = OpenList::None;
+        });
+    }
+    if (!chosen.note.empty()) column.note(chosen.note);
+    if (!cameras.trouble.empty()) column.note(cameras.trouble);
+    column.y += kSectionGap - kGap;
+}
+
 void drawWristChoice(Column& column, MenuState& menu, SceneControls& controls) {
     std::vector<const Part*> robots;
     for (const Part& part : controls.editor.layout().parts) {
@@ -441,6 +467,8 @@ void drawViewPage(Column& column, PageContext& context) {
         column.y += kGap;
     }
     column.y += kSectionGapAfterChoice;
+
+    drawWristCameraChoice(column, context.menu, sceneControls);
 
     column.caption("Save");
     drawPictureAndVideoButtons(column, sceneControls.captures);

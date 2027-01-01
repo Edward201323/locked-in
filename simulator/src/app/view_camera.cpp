@@ -18,14 +18,6 @@ const double kEyeAboveSurfaceMetres = 0.02;
 const double kNearestProjectedMetres = 0.03;
 const double kLongestMoveStepSeconds = 0.1;
 
-struct WristCameraInGripperLink {
-    Vec3 eyeMetres{-0.0079, -0.070, 0.010};
-    Vec3 lookAtMetres{-0.0079, -0.0002, -0.0981};
-    Vec3 upInPicture{0, -1, 0};
-    double verticalFovDegrees = 60;
-};
-const WristCameraInGripperLink kWristCamera;
-
 CameraPose lookAtArmFrom(double azimuthDegrees, double elevationDegrees) {
     const double azimuth = azimuthDegrees * kRadiansPerDegree;
     const double elevation = elevationDegrees * kRadiansPerDegree;
@@ -78,8 +70,8 @@ ViewCamera::ViewCamera(const Options& options, const SceneLayout& layout)
 Viewpoint ViewCamera::viewpoint() const {
     if (looksFromWrist_) {
         const auto inRoom = [&](Vec3 point) { return transformPoint(roomFromGripper_, point); };
-        return {inRoom(kWristCamera.eyeMetres), inRoom(kWristCamera.lookAtMetres),
-                inRoom(kWristCamera.upInPicture) - inRoom({}), kWristCamera.verticalFovDegrees * kRadiansPerDegree};
+        return {inRoom(wristCamera.eyeMetres), inRoom(wristCamera.lookAtMetres), inRoom(wristCamera.upInPicture) - inRoom({}),
+                wristCamera.verticalFovDegrees * kRadiansPerDegree, wristCamera.lens};
     }
     const Vec3 forward{std::cos(freeView.pitchRadians) * std::cos(freeView.headingRadians),
                        std::cos(freeView.pitchRadians) * std::sin(freeView.headingRadians),
@@ -87,8 +79,21 @@ Viewpoint ViewCamera::viewpoint() const {
     return {freeView.eye, freeView.eye + forward, {0, 0, 1}, freeVerticalFovRadians_};
 }
 
+ViewRect ViewCamera::pictureIn(ViewSize view) const {
+    if (!looksFromWrist_ || !wristCamera.lens) return {0, 0, view.width, view.height};
+    const double aspect = static_cast<double>(wristCamera.lens->width) / wristCamera.lens->height;
+    const double width = std::max(std::round(std::min(view.width, view.height * aspect)), 1.0);
+    const double height = std::max(std::round(std::min(view.height, view.width / aspect)), 1.0);
+    return {std::floor((view.width - width) / 2), std::floor((view.height - height) / 2), width, height};
+}
+
 Vec3 ViewCamera::rayThrough(double x, double y, ViewSize view) const {
     const CameraAxes a = axes();
+    if (const std::optional<CameraLens> lens = viewpoint().lens) {
+        const ViewRect picture = pictureIn(view);
+        const Slopes slopes = slopesThrough(*lens, {(x - picture.left) / picture.width, (y - picture.top) / picture.height});
+        return normalize(a.forward + a.right * slopes.right + a.up * slopes.up);
+    }
     const double reach = std::tan(viewpoint().verticalFovRadians / 2);
     const double across = (2 * x / view.width - 1) * reach * view.width / view.height;
     const double upwards = (1 - 2 * y / view.height) * reach;
@@ -101,6 +106,12 @@ std::optional<ScreenPoint> ViewCamera::project(Vec3 point, ViewSize view) const 
     const Vec3 fromEye = point - from.eye;
     const double depth = dot(fromEye, a.forward);
     if (depth < kNearestProjectedMetres) return std::nullopt;
+    if (from.lens) {
+        const ViewRect picture = pictureIn(view);
+        const std::optional<PicturePoint> at = shareOfPictureAt(*from.lens, {dot(fromEye, a.right) / depth, dot(fromEye, a.up) / depth});
+        if (!at || at->x < 0 || at->x > 1 || at->y < 0 || at->y > 1) return std::nullopt;
+        return ScreenPoint{picture.left + at->x * picture.width, picture.top + at->y * picture.height, depth};
+    }
     const double reach = std::tan(from.verticalFovRadians / 2);
     const double x = (dot(fromEye, a.right) / (depth * reach * view.width / view.height) + 1) / 2 * view.width;
     const double y = (1 - dot(fromEye, a.up) / (depth * reach)) / 2 * view.height;

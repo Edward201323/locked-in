@@ -112,13 +112,17 @@ void drawRecordingLight(Ui& ui, const ArmSession& session, double frameStart, do
 
 void drawLineToTarget(Ui& ui, const GripperTarget& target, Vec3 tip, const ViewCamera& camera, ViewSize view) {
     if (!target.shown || length(target.position - tip) <= kShortestLineToTargetMetres) return;
-    const std::optional<ScreenPoint> from = camera.project(tip, view);
-    const std::optional<ScreenPoint> to = camera.project(target.position, view);
-    if (!from || !to) return;
     const Color orange{1.0f, 0.74f, 0.30f, 1};
     const Color faintWhite{1, 1, 1, 0.7f};
     const bool outOfReach = target.missDistance > kReachTolerance;
-    ui.line(from->x, from->y, to->x, to->y, 1.5, outOfReach ? orange : faintWhite);
+    const int pieces = camera.viewpoint().lens ? 48 : 1;
+    std::optional<ScreenPoint> from = camera.project(tip, view);
+    for (int piece = 1; piece <= pieces; ++piece) {
+        const Vec3 end = piece == pieces ? target.position : tip + (target.position - tip) * (static_cast<double>(piece) / pieces);
+        const std::optional<ScreenPoint> to = camera.project(end, view);
+        if (from && to) ui.line(from->x, from->y, to->x, to->y, 1.5, outOfReach ? orange : faintWhite);
+        from = to;
+    }
 }
 
 double stripWidth(ViewSize view) {
@@ -172,7 +176,7 @@ void drawAxes(Ui& ui, const CameraAxes& camera, double viewHeight) {
 void drawOverlay(Ui& ui, const MenuFrame& frame, const MenuState& menu, ArmSession& session, SceneControls& controls,
                  const Progress* renderProgress, const GripperTarget& target, Vec3 tip, const std::string& wristOf) {
     const ViewCamera& camera = controls.camera;
-    drawChips(ui, {camera.looksFromWrist() ? wristOf : "Perspective", menu.shownActivity}, menu.shownActivity != kIdleWords, session.motorsOn());
+    drawChips(ui, {camera.looksFromWrist() ? chipWords(camera.wristCamera, wristOf) : "Perspective", menu.shownActivity}, menu.shownActivity != kIdleWords, session.motorsOn());
     drawReadings(ui, frame.readings, frame.view.width);
     if (renderProgress && !renderProgress->failureReason.empty()) {
         drawTracingFailure(ui, renderProgress->failureReason, frame.view.width);

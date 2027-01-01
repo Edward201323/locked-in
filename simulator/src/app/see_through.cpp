@@ -108,7 +108,7 @@ void SeeThrough::drawAll(const std::vector<DrawItem>& items, const MeshList& mes
     }
 }
 
-void SeeThrough::draw(int width, int height, const SceneView& from, const std::vector<DrawItem>& scene, const MeshList& meshes) {
+void SeeThrough::draw(const PixelRect& place, const SceneView& from, const std::vector<DrawItem>& scene, const MeshList& meshes) {
     if (items_.empty()) {
         forgetUnused();
         return;
@@ -119,10 +119,27 @@ void SeeThrough::draw(int width, int height, const SceneView& from, const std::v
         std::fprintf(stderr, "%s\n", error.c_str());
         return;
     }
-    const double kNear = 0.01, kFar = 30;
-    const Camera camera = cameraOf(from, width, height, kNear, kFar);
+    if (!from.lens) {
+        drawSharp(place, kWindowFramebuffer, from, scene, meshes);
+    } else {
+        const WidePicture wide = lensPass_.begin(from, place.width, place.height);
+        glBindFramebuffer(GL_FRAMEBUFFER, wide.framebuffer);
+        glClear(GL_COLOR_BUFFER_BIT);
+        drawSharp({0, 0, wide.width, wide.height}, wide.framebuffer, wide.scene, scene, meshes);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        if (!lensPass_.bendInto(place, from, error)) std::fprintf(stderr, "%s\n", error.c_str());
+    }
     resetState();
-    glViewport(0, 0, width, height);
+    forgetUnused();
+}
+
+void SeeThrough::drawSharp(const PixelRect& place, unsigned int framebuffer, const SceneView& from, const std::vector<DrawItem>& scene, const MeshList& meshes) {
+    const double kNear = 0.01, kFar = 30;
+    const Camera camera = cameraOf(from, place.width, place.height, kNear, kFar);
+    resetState();
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    glViewport(place.left, place.bottom, place.width, place.height);
     glClear(GL_DEPTH_BUFFER_BIT);
     glUseProgram(program_);
     setMatrix(program_, "uView", camera.view);
@@ -141,8 +158,7 @@ void SeeThrough::draw(int width, int height, const SceneView& from, const std::v
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glDepthFunc(GL_LEQUAL);
     glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     drawAll(items_, meshes);
     resetState();
-    forgetUnused();
 }

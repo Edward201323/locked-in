@@ -5,6 +5,7 @@
 
 #include "../mesh_list.h"
 #include "../scene.h"
+#include "../styles/lens_pass.h"
 #include "../ui.h"
 #include "scene_editor.h"
 #include "scene_items.h"
@@ -14,7 +15,7 @@ public:
     void show(const PartToPlace& held, const SceneItems& scene, const std::vector<double>& followerJoints, MeshList& meshes);
     void showBall(const DrawItem& marker);
     void showNothing() { items_.clear(); }
-    void draw(int width, int height, const SceneView& from, const std::vector<DrawItem>& scene, const MeshList& meshes);
+    void draw(const PixelRect& place, const SceneView& from, const std::vector<DrawItem>& scene, const MeshList& meshes);
 
 private:
     struct Uploaded {
@@ -23,6 +24,7 @@ private:
         bool isInUse = false;
     };
 
+    void drawSharp(const PixelRect& place, unsigned int framebuffer, const SceneView& from, const std::vector<DrawItem>& scene, const MeshList& meshes);
     void drawAll(const std::vector<DrawItem>& items, const MeshList& meshes);
     const Uploaded& uploaded(int meshIndex, const MeshList& meshes);
     void forgetUnused();
@@ -32,4 +34,5 @@ private:
     Color color_{};
     std::map<int, Uploaded> uploaded_;
     unsigned int program_ = 0;
+    LensPass lensPass_;
 };

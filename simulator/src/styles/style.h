@@ -11,6 +11,15 @@ namespace pathtracer {
 struct Settings;
 }
 
+struct PixelRect {
+    int left = 0, bottom = 0;
+    int width = 0, height = 0;
+};
+
+struct PixelSize {
+    int width = 0, height = 0;
+};
+
 struct Frame {
     int width, height;
     double seconds;
@@ -19,6 +28,10 @@ struct Frame {
     const std::vector<DrawItem>& items;
     const MeshList& meshes;
     const pathtracer::Settings& tracing;
+    int left = 0, bottom = 0;
+    PixelSize view{width, height};
+
+    PixelRect place() const { return {left, bottom, width, height}; }
 };
 
 struct Progress {
