@@ -35,6 +35,7 @@ def sliders_through_a_pipe(clock, steps, quit_at):
     lines = [(at, " ".join(map(str, test_play_on_arm.angles(pose)))) for at, pose in steps] + [(quit_at, "q")]
     for at, line in lines:
         clock.events.append((at, lambda line=line: os.write(write_end, f"{line}\n".encode())))
+    clock.events.append((quit_at + 60, lambda: os.close(write_end)))
     return drive_arm.Goals(os.fdopen(read_end, "rb", buffering=0))
 
 
