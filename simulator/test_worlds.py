@@ -1184,8 +1184,8 @@ def not_left_while_recording(check, root, port):
     ]
     run = simulate(folder, port, [
         "wait 0.3", *open_world("one"), *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("wave"),
-        *ADD_BOX, "click-on Play physics", "click-on Switch the motors on and play", "wait-for source ArmPlayback 10",
-        "click-on Home", *try_all, "state playing",
+        *ADD_BOX, "click-on Play physics", "click-on Switch the motors on and play",
+        "wait-for status Playing 20.0 s of recording. 20", "click-on Home", *try_all, "state playing",
         *save_on_page("three"), "state another_name",
         *save_on_page("one"), "state saved",
         "click-on Home", "click-on Undo", "click-on Undo", "click-on Undo", "wait 0.1", "state undone",
@@ -1218,8 +1218,12 @@ def not_left_while_recording(check, root, port):
     for name in moments:
         check(
             f"{name}: the world stays open",
-            run[name]["scene"] == "one" and "?" not in run[name]["status"] and "Do not save" not in controls(run[name]),
-            (run[name]["scene"], run[name]["status"]),
+            (
+                run[name]["scene"] == "one"
+                and "?" not in run[name]["status"]
+                and not {"Do not save", "Save name"} & {*controls(run[name])}
+            ),
+            (run[name]["scene"], run[name]["status"], run[name]["controls"]),
         )
     check.equal(
         "it is not saved as another world",
