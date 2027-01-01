@@ -9,7 +9,7 @@ import sys
 import arm_opens
 import test_openables
 from menu_state import number, numbers
-from menu_steps import OPEN_REAL_ARM_SECTION, play_on_real_arm
+from menu_steps import OPEN_REAL_ARM_SECTION, WAIT_FOR_ARM_SCRIPT, play_on_real_arm
 from scene_files import ARM_XML, open_and_wait, places, write_scene
 from simulator_run import (
     STREAMER, STUDIO_STYLE, chosen_scenarios, make_folder, move_recordings_to_world, run_in_turns, simulate,
@@ -124,7 +124,7 @@ def write_grip_world(folder: pathlib.Path, name: str) -> None:
     ], usual=(ARM_XML, WIDE_TABLE_XML))
 
 
-FOLLOW_LIVE_ARM = [*OPEN_REAL_ARM_SECTION, "click-on Follow live arm", "wait-for source Live 5"]
+FOLLOW_LIVE_ARM = [*OPEN_REAL_ARM_SECTION, "click-on Follow live arm", WAIT_FOR_ARM_SCRIPT]
 
 
 def look_for_seconds(seconds: float) -> list[str]:

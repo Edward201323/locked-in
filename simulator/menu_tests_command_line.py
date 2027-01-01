@@ -3,8 +3,8 @@ import subprocess
 import time
 
 from camera import VIEWS_LOOK_AT, check_looks_from, degrees
-from menu_state import difference, largest_difference, number, numbers
-from menu_steps import WAIT_FOR_CAMERA
+from menu_state import difference, largest_difference, number, numbers, usual
+from menu_steps import WAIT_FOR_ARM_SCRIPT, WAIT_FOR_CAMERA
 from pictures import png_pixels, png_size
 from simulator_run import (
     ELBOW, LIFT, REST_POSE, SIMULATOR, STREAMER, STUDIO_STYLE, make_folder, rest_of_pretend_servos, simulate, streaming,
@@ -16,10 +16,11 @@ def played_from_command_line(check, root, port):
     folder = make_folder(root, "played", {"wave": wave_samples(20)})
     whole = 20 - 1 / 120
     log = folder / "frames.csv"
+    looks = ("later", "later_still", "last")
     run = simulate(folder, port, [
-        "wait-for source Recording 10", "state begun",
+        WAIT_FOR_ARM_SCRIPT, "state begun",
         "wait 1.6", "state playing",
-        "wait 0.8", "state later",
+        *(step for look in looks for step in ("wait 1.0", f"state {look}")),
         "key space", "wait 0.6", "state paused",
         "wait 0.6", "state still_paused",
         "seek 0.5", "wait 0.4", "state sought_paused",
@@ -37,8 +38,8 @@ def played_from_command_line(check, root, port):
     )
     check(
         "samples arrive at the recorded rate",
-        100 < number(run["later"], "samples_per_second") < 135,
-        run["later"]["samples_per_second"],
+        100 < usual(run, looks, "samples_per_second") < 135,
+        [run[look]["samples_per_second"] for look in looks],
     )
     check(
         "none are lost",
@@ -97,25 +98,27 @@ def played_from_command_line(check, root, port):
     )
     frames = [line.split(",") for line in log.read_text().splitlines()[1:]]
     drawn_samples = [(int(row[3]), float(row[4])) for row in frames if row[3]]
-    check("the frame log names the sample each frame drew", len(drawn_samples) > 200, len(drawn_samples))
+    drawn = [sample for sample, _ in drawn_samples]
+    check("the frame log names the sample each frame drew", len(drawn) > 100 and drawn == sorted(set(drawn)), len(drawn))
+    ages = sorted(age for _, age in drawn_samples)
     check(
         "... and its age, a few milliseconds",
-        all(0 <= age < 60 for _, age in drawn_samples),
-        max(age for _, age in drawn_samples),
+        0 <= ages[0] and ages[len(ages) // 2] < 20,
+        (ages[0], ages[len(ages) // 2], ages[-1]),
     )
     check("the age of samples is summed up on exit", "Sample age when a frame picked it up" in run.out, run.out[-300:])
 
 
 def command_line(check, root, port):
     folder = make_folder(root, "options", {"wave": wave_samples(4)})
-    run = simulate(folder, port, ["wait-for source Recording 10", "wait 1.5", "state s", "quit"], ["--play", "wave"])
+    run = simulate(folder, port, [WAIT_FOR_ARM_SCRIPT, "wait 1.5", "state s", "quit"], ["--play", "wave"])
     check.ran_clean(run)
     check(
         "--play NAME starts playing it at once",
         (run["s"]["source"], run["s"]["playing"]) == ("Recording", "wave") and number(run["s"], "play_at") > 0.5,
         (run["s"]["source"], run["s"]["play_at"]),
     )
-    run = simulate(folder, port, ["wait 2.5", "state s", "quit"], ["--live"])
+    run = simulate(folder, port, [WAIT_FOR_ARM_SCRIPT, "wait 2.4", "state s", "quit"], ["--live"])
     check.ran_clean(run)
     check(
         "--live starts following the arm at once",

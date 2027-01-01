@@ -393,7 +393,7 @@ RunningWindow::RunningWindow(const Options& options, const Arm& arm, const MeshF
       placedArmShown_(idOfPlacedArm()),
       armCable_(options.armCableFiles),
       sectionBefore_(menu_.section),
-      stateSources_{sceneControls_, window, interactive, ui, armWithoutPhysics_, receiver, session_, target_,
+      stateSources_{sceneControls_, window, interactive, ui, armWithoutPhysics_, lastSample_, receiver, session_, target_,
                     menu_, recordings_, input, stats_, tracedViews_, sceneItems_, linkPosesInRoom_},
       testScript_(options.testInput,
                   {ui, input, armWithoutPhysics_, menu_.recordingScroll.notches, quitRequested_, sceneControls_, stateSources_}) {

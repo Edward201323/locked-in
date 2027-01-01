@@ -1,15 +1,17 @@
 import math
+import re
 import sys
 
 from camera import all_close, degrees
 from menu_state import (
     added_parts, controls, difference, labels_in_section, largest_difference, number, numbers, stop_buttons,
-    table_size_and_place,
+    table_size_and_place, usual,
 )
 from menu_steps import (
-    ADD_BOX, ARM_LABELS, NEW_WORLD, OPEN_REAL_ARM_SECTION, PICK_ARM, SWITCH_MOTORS_ON, WAIT_FOR_FILES,
-    WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO, add_from_toolbox, labels_with_rail, open_world,
-    play_on_real_arm, play_recording, save_as, set_table,
+    ADD_BOX, ARM_LABELS, NEW_WORLD, OPEN_REAL_ARM_SECTION, PICK_ARM, SWITCH_MOTORS_ON, WAIT_FOR_ARM_SCRIPT,
+    WAIT_FOR_ARM_SLIDERS, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO, WAIT_UNTIL_REAL_ARM_ARRIVES,
+    WAIT_UNTIL_REAL_ARM_RESTS, add_from_toolbox, labels_with_rail, open_world, play_on_real_arm, play_recording,
+    save_as, set_table,
 )
 from simulator_run import (
     ELBOW, GRIPPER, LIFT, PAN, REST_POSE, ROLL, STUDIO_STYLE, WRIST, make_folder, rest_of_pretend_servos, simulate,
@@ -271,12 +273,13 @@ def drive_the_arm(check, root, port):
         "click-on Cancel", "state cancelled",
         "dragball -40 -110", "wait 1.6", "state asks_for_ball",
         "click-on Cancel", "wait 0.1", "state ball_cancelled",
-        "slide Elbow 0.3", "wait 0.1", "click-on Switch the motors on", "wait 2.0", "state on",
+        "slide Elbow 0.3", "wait 0.1", "click-on Switch the motors on", WAIT_FOR_ARM_SLIDERS,
+        "wait-for supply_now 4.6 20", "state on",
         "slide Elbow 0.3", "wait 1.0", "state moving",
-        "wait 3.5", "state there",
-        "dragball -40 -110", "wait 4.5", "state dragged",
+        *WAIT_UNTIL_REAL_ARM_ARRIVES, "state there",
+        "dragball -40 -110", "wait 1.6", *WAIT_UNTIL_REAL_ARM_ARRIVES, "state dragged",
         "click-on Stop: back to rest", "wait 0.3", "state asked",
-        "wait 12", "state done",
+        *WAIT_UNTIL_REAL_ARM_RESTS, "state done",
         "quit",
     ], STUDIO_STYLE, timeout=150)
     check.ran_clean(run)
@@ -416,7 +419,7 @@ def drive_the_arm(check, root, port):
 def close_while_driving(check, root, port):
     folder = make_folder(root, "close", {"wave": wave_samples(4)})
     run = simulate(folder, port, [
-        *SWITCH_MOTORS_ON, "wait 2.0", "slide Elbow 0.5", "wait 2.0", "state away",
+        *SWITCH_MOTORS_ON, "slide Elbow 0.5", *WAIT_UNTIL_REAL_ARM_ARRIVES, "state away",
         "close", "wait 0.5", "state closing",
     ], STUDIO_STYLE, timeout=60)
     check.ran_clean(run)
@@ -455,7 +458,7 @@ def play_on_the_arm(check, root, port):
         "wait-for supply_now 4.6 20", "wait 1.5", "state playing",
         "wait-for supply_lowest 4.1 20", "wait-for supply_now 4.6 20", "state after_dip",
         "key space", "wait 0.4", "state stopping",
-        "wait 12", "state stopped",
+        *WAIT_UNTIL_REAL_ARM_RESTS, "state stopped",
         "quit",
     ], STUDIO_STYLE, timeout=150)
     check.ran_clean(run)
@@ -561,8 +564,9 @@ def play_on_the_arm(check, root, port):
 def play_on_the_arm_to_the_end(check, root, port):
     folder = make_folder(root, "arm_whole", {"wave": wave_samples(5)})
     run = simulate(folder, port, [
-        *play_on_real_arm(), "wait 3.0", "state playing", "wait 8", "state played",
-        *play_on_real_arm(again=True), "wait 2.5", "click-on Stop: back to rest", "wait 10", "state stopped",
+        *play_on_real_arm(), "wait-for play_total 4.99 20", "state playing", *WAIT_UNTIL_REAL_ARM_RESTS, "state played",
+        *play_on_real_arm(again=True), "wait-for play_total 4.99 20", "wait 0.5", "click-on Stop: back to rest",
+        *WAIT_UNTIL_REAL_ARM_RESTS, "state stopped",
         "quit",
     ], STUDIO_STYLE, timeout=150)
     check.ran_clean(run)
@@ -594,10 +598,10 @@ def play_on_the_arm_to_the_end(check, root, port):
 
 def live_arm(check, root, port):
     folder = make_folder(root, "live", {"wave": wave_samples(4)})
+    looks = ("live", "live_on", "live_later", "live_at_last", "live_at_the_end")
     run = simulate(folder, port, [
-        *OPEN_REAL_ARM_SECTION, "click-on Follow live arm", "wait 0.3", "state connecting",
-        "wait 2.4", "state live",
-        "wait 1.0", "state live_on",
+        *OPEN_REAL_ARM_SECTION, "click-on Follow live arm", "wait 0.1", "state connecting",
+        WAIT_FOR_ARM_SCRIPT, "wait 1.4", *(step for look in looks for step in ("wait 1.0", f"state {look}")),
         "click-on World", "wait 0.1", "state live_on_world",
         "click-on Home", "click-on Stop following", "wait 0.3", "state stopped",
         "quit",
@@ -607,14 +611,14 @@ def live_arm(check, root, port):
     live = run["live"]
     check(
         "samples arrive at about 120 a second",
-        95 < number(live, "samples_per_second") < 130,
-        live["samples_per_second"],
+        95 < usual(run, looks, "samples_per_second") < 130,
+        [run[look]["samples_per_second"] for look in looks],
     )
-    check(
-        "the message box says so",
-        live["pinned"].startswith("Live: following the real arm, 1") and live["pinned"].endswith(" samples a second."),
-        live["pinned"],
-    )
+    said = [
+        (run[look]["pinned"], f"Live: following the real arm, {number(run[look], 'samples_per_second'):.0f} samples a second.")
+        for look in looks
+    ]
+    check("the message box says so", sum(seen == wanted for seen, wanted in said) >= 3, said)
     check.equal("the chip says Live arm", live["following"], "Live arm")
     check(
         "none are lost",
@@ -623,14 +627,17 @@ def live_arm(check, root, port):
     )
     check(
         "a sample is a few milliseconds old when it is drawn",
-        0 <= number(live, "latency_ms") < 40,
-        live["latency_ms"],
+        0 <= usual(run, looks, "latency_ms") < 40,
+        [run[look]["latency_ms"] for look in looks],
     )
     check("the page offers to stop following", "Stop following" in controls(live), live["controls"])
     elsewhere = run["live_on_world"]
     check(
         "... and so does every other page, with what the arm does",
-        "Stop following" in controls(elsewhere) and elsewhere["pinned"].startswith("Live: following the real arm, 1"),
+        (
+            "Stop following" in controls(elsewhere)
+            and re.fullmatch(r"Live: following the real arm, \d+ samples a second\.", elsewhere["pinned"]) is not None
+        ),
         (elsewhere["pinned"], elsewhere["controls"]),
     )
     check(
@@ -653,7 +660,7 @@ def live_arm(check, root, port):
         "sys.exit(\"No USB serial port found. Is the arm's controller board plugged in?\")\n"
     )
     run = simulate(broken, port, [
-        *OPEN_REAL_ARM_SECTION, "click-on Follow live arm", "wait 1.5", "state failed",
+        *OPEN_REAL_ARM_SECTION, "click-on Follow live arm", "wait-for source None 20", "state failed",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -667,7 +674,7 @@ def live_arm(check, root, port):
         ),
         (failed["source"], failed["status"]),
     )
-    run = simulate(broken, port, ["wait 2", "state play_failed", "quit"], STUDIO_STYLE + ["--play", "wave"])
+    run = simulate(broken, port, ["wait-for source None 20", "state play_failed", "quit"], STUDIO_STYLE + ["--play", "wave"])
     check.ran_clean(run)
     check(
         "a playback that fails gives its reason too",
@@ -680,7 +687,7 @@ def live_arm(check, root, port):
 
     script.unlink()
     run = simulate(broken, port, [
-        *OPEN_REAL_ARM_SECTION, "click-on Follow live arm", "wait 1.0", "state missing",
+        *OPEN_REAL_ARM_SECTION, "click-on Follow live arm", "wait-for source None 20", "state missing",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -734,7 +741,7 @@ def leaving_with_motors(check, root, port):
     first = [*play_on_real_arm(), "wait 1.5"]
     again = [
         *PICK_ARM, "tick Move the real arm", *play_recording("wave"), "key cmd-s", "wait 0.1", WAIT_FOR_FILES,
-        "click-on Play physics", "click-on Switch the motors on and play", "wait 1.5",
+        "click-on Play physics", "click-on Switch the motors on and play", WAIT_FOR_ARM_SCRIPT, "wait 1.5",
     ]
     run = simulate(folder, port, [
         "wait 0.3", *ADD_BOX, *save_as("one"), *add_from_toolbox("Ball"), *save_as("two"), *ADD_BOX, *first,

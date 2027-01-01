@@ -1,4 +1,5 @@
 import itertools
+import statistics
 
 from menu_steps import PHYSICS_BAR_LABELS, PROPERTIES_SECTIONS
 
@@ -15,6 +16,10 @@ def numbers(state: dict, key: str) -> list[float]:
 
 def number(state: dict, key: str) -> float:
     return float(state[key])
+
+
+def usual(run, states, key: str) -> float:
+    return statistics.median(number(run[state], key) for state in states)
 
 
 def largest_difference(one, other) -> float:

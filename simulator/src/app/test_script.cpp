@@ -438,7 +438,8 @@ void TestScript::checkAwaitedState(double frameStart) {
 
 void TestScript::runDueStep(double frameStart, double sinceStart, std::vector<Shortcut>& shortcuts) {
     const bool waiting = !scripted_.awaitedStateLine.empty();
-    if (stepsDone_ >= steps_.size() || sinceStart < scripted_.nextStepAtSinceStart || waiting) return;
+    const bool knowsWhatTouches = handles_.controls.editor.robot()->solidsAreReady();
+    if (stepsDone_ >= steps_.size() || sinceStart < scripted_.nextStepAtSinceStart || waiting || !knowsWhatTouches) return;
     const Step& step = steps_[stepsDone_];
     ++stepsDone_;
     scripted_.nextStepAtSinceStart = sinceStart + kSecondsBetweenSteps;

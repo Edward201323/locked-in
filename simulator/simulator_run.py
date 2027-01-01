@@ -213,7 +213,36 @@ def looks_that_trust_a_fixed_wait(steps: list[str], states: dict) -> list[str]:
     return found
 
 
+STARTS_AN_ARM_SCRIPT = ("click-on Follow live arm", "click-on Record by hand", "click-on Switch the motors on", "--play", "--live")
+ANSWERS_OF_AN_ARM_SCRIPT = (
+    "wait-for arm_script_sends 1", "wait-for have_ranges 1", "wait-for rec_live 1", "wait-for play_total ",
+    "wait-for supply_now ", "wait-for last_sample_made_by ",
+)
+ENDS_AN_ARM_SCRIPT = ("wait-for source None", "wait-for motors_on 0", "click-on Stop", "click-on Cancel", "key esc", "click-on Reset")
+LONGEST_WAIT_FOR_AN_UNANSWERED_SCRIPT = 1
+
+
+def waits_that_trust_an_arm_script_to_be_quick(steps: list[str]) -> list[str]:
+    found, started_by, waited = [], "", 0.0
+    for step in steps:
+        verb, _, rest = step.partition(" ")
+        if step.startswith(STARTS_AN_ARM_SCRIPT): started_by, waited = step, 0.0
+        elif step.startswith((*ANSWERS_OF_AN_ARM_SCRIPT, *ENDS_AN_ARM_SCRIPT)): started_by = ""
+        elif verb == "wait" and started_by:
+            waited += float(rest)
+            if waited < LONGEST_WAIT_FOR_AN_UNANSWERED_SCRIPT: continue
+            found.append(f"a fixed wait of {waited:g} s follows '{started_by}'")
+            started_by = ""
+    return found
+
+
 def simulate(folder: pathlib.Path, port: int, steps: list[str], args=(), timeout: float = 120, environment: dict = {}) -> Run:
+    hasty = waits_that_trust_an_arm_script_to_be_quick([*(str(each) for each in args if each in ("--play", "--live")), *steps])
+    if hasty:
+        raise AssertionError(
+            f"{'; '.join(hasty)}. On a busy computer the arm's script takes longer to begin. Wait for it with "
+            "WAIT_FOR_ARM_SCRIPT or WAIT_FOR_ARM_SLIDERS from menu_steps.py, and after that as long as you like."
+        )
     script = []
     for step in steps:
         verb, _, rest = step.partition(" ")

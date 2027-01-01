@@ -51,7 +51,7 @@ LEAST_FREE_BYTES, SECONDS_BETWEEN_STARTS = 3 * 2 ** 30, 0.05
 running_now = set()
 one_starts_at_a_time = threading.Lock()
 # These measure real time themselves, and fail beside the others.
-TIMED = ["physics: pieces"]
+TIMED = ["physics: pieces", "menu: command_line", "unit tests: session"]
 PARTS_OF_PROGRAMS = {"unit tests": "unit_tests.cpp", "physics": "physics_tests.cpp"}
 SAID_AT_THE_END = {"forward kinematics": "kinematics agree to within", "inverse kinematics": "when other starting shapes are tried"}
 
@@ -213,7 +213,6 @@ def jobs_of(group: str, commands: list, scenarios: dict, tree: pathlib.Path, mad
     if group in PARTS_OF_PROGRAMS:
         program = made / (pathlib.Path(commands[0][0]).name + ".exe")
         jobs = [Job(group, part, [program, part], "program") for part in parts_of(tests / PARTS_OF_PROGRAMS[group])]
-        for job in jobs: job.runs_first = job.key in TIMED
         return jobs
     if group == "path tracer":
         return [Job(group, part.strip(": "), [made / "pathtracer_tests.exe", part], "program") for part in parts_of_path_tracer(tree / "simulator")]
@@ -420,7 +419,7 @@ def main() -> int:
     skipped = [job for job in jobs if job.key in needs_the_mac.SCENARIOS]
     jobs = [job for job in jobs if job.key not in needs_the_mac.SCENARIOS]
 
-    for number, job in enumerate(jobs): job.first_port = 20000 + 20 * number
+    for number, job in enumerate(jobs): job.first_port, job.runs_first = 20000 + 20 * number, job.key in TIMED
 
     memory = RUNS / "seconds.json"
     times = json.loads(memory.read_text()) if memory.exists() else {}

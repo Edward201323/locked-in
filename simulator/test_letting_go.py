@@ -7,7 +7,7 @@ import pathlib
 import sys
 
 from menu_state import controls
-from menu_steps import PICK_ARM, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, open_world
+from menu_steps import PICK_ARM, WAIT_FOR_ARM_SCRIPT, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, open_world
 from scene_files import TABLE_TOP_METRES, open_and_wait, part_xml, physics_seconds, places, write_scene
 from simulator_run import STUDIO_STYLE, chosen_scenarios, make_folder, move_recordings_to_world, run_in_turns, simulate, streaming
 from test_arms import FOLDED_JOINTS, LARGE_TABLE_XML, ONE, REST_POSE, TWO, add_job, arms_xml, robot_xml
@@ -426,7 +426,7 @@ def keeps_off_it_after_following_the_arm(check, root, port):
     move_recordings_to_world(folder, "world")
     run = simulate(folder, port, [
         *open_and_wait("world"), *ON_SCREEN_ONLY, *PLAY, "wait 3", "click-on Pause physics", "wait 0.1", "state moved",
-        *PICK_ARM, "click-on Real arm", "click-on Follow live arm", "wait-for source Live 5", "wait 0.5", "click-on Stop following", "wait-for source None 5", "wait 0.2",
+        *PICK_ARM, "click-on Real arm", "click-on Follow live arm", WAIT_FOR_ARM_SCRIPT, "wait 0.5", "click-on Stop following", "wait-for source None 5", "wait 0.2",
         "click-on Keep", "wait 0.4", "state kept", "click-on SO-101", "wait 0.1", "click-on Sliders", "wait 0.1", "untick Physics", *SHORT_RECORDING, "state end", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -435,7 +435,7 @@ def keeps_off_it_after_following_the_arm(check, root, port):
     check("where a recording has left the arm, there is nothing for the real arm, though the screen followed the real one in between", seen == [(False, False)], seen)
 
 
-FOLLOW_THE_ARM = [*PICK_ARM, "click-on Real arm", "click-on Follow live arm", "wait-for source Live 5", "wait-for last_sample_made_by hand 10", "wait 0.3"]
+FOLLOW_THE_ARM = [*PICK_ARM, "click-on Real arm", "click-on Follow live arm", WAIT_FOR_ARM_SCRIPT, "wait-for last_sample_made_by hand 10", "wait 0.3"]
 STOP_FOLLOWING = ["click-on Stop following", "wait-for source None 5", "wait 0.1"]
 RECORD_WHERE_IT_STANDS = ["click-on SO-101", "wait 0.1", "click-on Sliders", "wait 0.1", *SHORT_RECORDING]
 

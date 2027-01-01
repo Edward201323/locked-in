@@ -10,8 +10,8 @@ import time
 from menu_state import added_parts, arms_that_follow, check_tidy, controls, menu_says, menu_texts, number
 from menu_steps import (
     ADD_BOX, DELETE_ARM, FOCUS_SCENE_NAME, GO_TO_WORLD_PAGE, NEW_WORLD, OPEN_REAL_ARM_SECTION, PICK_ARM,
-    RECORDING_LABELS, SWITCH_MOTORS_ON, WAIT_FOR_CAMERA, WAIT_FOR_FILES, open_world, play_on_real_arm, play_recording,
-    save_as, type_in,
+    RECORDING_LABELS, SWITCH_MOTORS_ON, WAIT_FOR_ARM_SCRIPT, WAIT_FOR_CAMERA, WAIT_FOR_FILES, open_world,
+    play_on_real_arm, play_recording, save_as, type_in,
 )
 from simulator_run import (
     LIFT, STREAMER, STUDIO_STYLE, TemporaryDisk, chosen_scenarios, make_folder, run_in_turns, simulate, wave_samples,
@@ -1042,9 +1042,9 @@ def without_the_arm(check, root, port):
         ]
         run = simulate(folder, port, [
             "wait 0.3", *ON_SCREEN_ONLY, *save_as("bench"), *OPEN_REAL_ARM_SECTION, "click-on Follow live arm",
-            "wait-for source Live 5", *try_it, "state live",
+            WAIT_FOR_ARM_SCRIPT, *try_it, "state live",
             "click-on Stop following", "wait-for source None 10", *PICK_ARM,
-            *SWITCH_MOTORS_ON[len(OPEN_REAL_ARM_SECTION):], "wait-for have_ranges 1 10", "wait 1", *try_it,
+            *SWITCH_MOTORS_ON[len(OPEN_REAL_ARM_SECTION):], "wait 1", *try_it,
             "state sliders",
             "click-on Stop: back to rest", "wait-for source None 20", *try_it[1:], "state free",
             "quit",
