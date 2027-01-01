@@ -511,7 +511,15 @@ void ScenePhysics::beginUnlessOn(const SceneLayout& placed) {
         }
         robot->second.arm.beginAiming(aims);
     }
-    for (auto& [part, robot] : run_->robots) robot.madeBy = makerOfMoves(part, leadOf(part, robot), !robot.leadAsPlaced);
+    for (auto& [part, robot] : run_->robots) {
+        const ArmLead lead = leadOf(part, robot);
+        noteWhatIsLed(part, lead);
+        const auto held = heldAtStart_.find(part);
+        const bool isHeldAsPlaced = held != heldAtStart_.end() && !lead.isMeasured && lead.joints == held->second.motorGoals;
+        robot.madeBy = makerOfMoves(part, lead, !robot.leadAsPlaced);
+        if (isHeldAsPlaced) robot.madeBy = worseOf(robot.madeBy, held->second.madeBy);
+        robot.toldBefore = lead.joints;
+    }
     noteWhereAllIs();
 }
 
@@ -534,8 +542,10 @@ void ScenePhysics::goOn(double seconds) {
         for (auto& [part, robot] : run_->robots) {
             const ArmLead lead = leadOf(part, robot);
             noteWhatIsLed(part, lead);
-            robot.madeBy = makerOfMoves(part, lead, !robot.leadAsPlaced);
-            if (recorder_) recorder_->told(part, lead, makerToRecord(part, lead, !robot.leadAsPlaced));
+            const MadeBy maker = makerOfMoves(part, lead, !robot.leadAsPlaced);
+            const bool isToldAnew = std::exchange(robot.toldBefore, lead.joints) != lead.joints || lead.isMeasured;
+            if (isToldAnew || !isHandOrSliders(maker)) robot.madeBy = maker;
+            if (recorder_) recorder_->told(part, lead, isHandOrSliders(robot.madeBy) ? makerToRecord(part, lead, !robot.leadAsPlaced) : robot.madeBy);
             robot.arm.beforeStep(world, lead);
         }
         if (recorder_) recorder_->stepIsDone();
@@ -661,7 +671,14 @@ bool ScenePhysics::record(const std::filesystem::path& file, const SceneLayout& 
         recorder_.reset();
         return false;
     }
-    if (followerIsLedBy != MadeBy::Nothing) recorder_->followerIsMadeBy(followerIsLedBy);
+    if (!run_) noteWhatIsLedWithoutPhysics();
+    const Part* const arm = placed.arm();
+    const MadeBy firstPose = arm ? makerOfPose(*arm) : MadeBy::Nothing;
+    if (followerIsLedBy != MadeBy::Nothing) {
+        recorder_->followerIsMadeBy(followerIsLedBy);
+    } else if (!isHandOrSliders(firstPose)) {
+        recorder_->followerBeginsAtPoseOf(firstPose);
+    }
     if (!run_) return true;
     for (const auto& [part, robot] : run_->robots) recorder_->startsAt(part, robot.arm.jointsIn(run_->playback.world()));
     return true;

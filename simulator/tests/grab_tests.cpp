@@ -1879,6 +1879,24 @@ void testWhoMovedTheArm() {
     }
 }
 
+void testWhoMadeAPoseAfterReset() {
+    test("grab: after Reset the arm stands as it was placed, and nothing of Grab is left in what is recorded or kept");
+    HeldByTheArm arm(inFrontOfTheArm(usualThing(PartShape::Box, {0.03, 0.03, 0.03})));
+    CHECK(arm.isHeld);
+    arm.physics.reset();
+    arm.physics.play(arm.layout);
+    CHECK(makersOf(arm, [&] { letTimePass(arm.physics, 0.5); }) == std::set<std::string>{"nothing"});
+    CHECK(arm.physics.asItIsNow(arm.layout).arm()->jointsMadeBy == MadeBy::Sliders);
+
+    HeldByTheArm atOnce(inFrontOfTheArm(usualThing(PartShape::Box, {0.03, 0.03, 0.03})));
+    CHECK(atOnce.isHeld);
+    atOnce.physics.reset();
+    CHECK(makersOf(atOnce, [&] {
+        atOnce.physics.play(atOnce.layout);
+        letTimePass(atOnce.physics, 0.5);
+    }) == std::set<std::string>{"nothing"});
+}
+
 struct ChoosingWithAHeldBlock {
     explicit ChoosingWithAHeldBlock(const std::vector<Part>& more = {}) : arm(inFrontOfTheArm(usualThing(PartShape::Box, {0.03, 0.03, 0.03})), more), chooser(arm.physics) { chooser.begin(kArmId, kThingId); }
 
@@ -2144,6 +2162,7 @@ void testGrab() {
     testCarryingWideThingsPastTheArm();
     testClicksBeforeTheCheck();
     testWhoMovedTheArm();
+    testWhoMadeAPoseAfterReset();
 }
 
 int runGrabTrials(int things, int impossible, unsigned seed) {
