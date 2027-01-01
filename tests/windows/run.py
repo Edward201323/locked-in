@@ -362,9 +362,7 @@ def report(jobs: list[Job], not_run: dict[str, str], skipped: list[Job], changed
     if broken:
         print("\nFAILED HERE")
         for job, what, seen in broken:
-            fault, sign = needs_the_mac.KNOWN_FAULTS.get(job.key, ("", ""))
-            known = f"\n      known: {fault}" if fault and sign in seen else ""
-            print(f"  {job.key}: {what}{known}\n      saw: {' '.join(seen.split())[:400]}")
+            print(f"  {job.key}: {what}\n      saw: {' '.join(seen.split())[:400]}")
     if excused_unneeded:
         print("\nPassed, though needs_the_mac.py says that they can't here (take them out if it stays so):")
         for line in excused_unneeded: print(f"  {line}")

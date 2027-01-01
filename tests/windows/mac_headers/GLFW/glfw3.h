@@ -80,6 +80,6 @@ void glfwPollEvents(); void glfwRestoreWindow(GLFWwindow*); GLFWcharfun glfwSetC
 GLFWdropfun glfwSetDropCallback(GLFWwindow*, GLFWdropfun); void glfwSetInputMode(GLFWwindow*, int, int);
 GLFWkeyfun glfwSetKeyCallback(GLFWwindow*, GLFWkeyfun); GLFWscrollfun glfwSetScrollCallback(GLFWwindow*, GLFWscrollfun);
 void glfwSetWindowPos(GLFWwindow*, int, int); void glfwSetWindowShouldClose(GLFWwindow*, int); void glfwSetWindowSize(GLFWwindow*, int, int);
-void glfwSetWindowTitle(GLFWwindow*, const char*); void glfwSetWindowUserPointer(GLFWwindow*, void*); void glfwShowWindow(GLFWwindow*);
+void glfwSetWindowTitle(GLFWwindow*, const char*); void glfwSetWindowUserPointer(GLFWwindow*, void*); void glfwShowWindow(GLFWwindow*); void glfwHideWindow(GLFWwindow*);
 void glfwSwapBuffers(GLFWwindow*); void glfwSwapInterval(int); void glfwTerminate(); void glfwWaitEventsTimeout(double);
 void glfwWindowHint(int, int); int glfwWindowShouldClose(GLFWwindow*);

@@ -13,8 +13,13 @@ CHANGES = {
     # A test says only the first four checks that failed. Behind those that fail on every Windows computer, others would go unseen.
     "tests/unit_testing.h": [("if (g_testFailures <= 4) {", "{")],
     "tests/pathtracer_testing.h": [("    if (g_testFailures > 4) return;\n", "")],
-    # A path's c_str() is wide on Windows.
+}
+# A path is made of wide characters on Windows. Where a branch has other lines, the compiler says so.
+CHANGES_TO_COMPILE = {
     "src/scene_file.cpp": [("open(path.c_str()", "_wopen(path.c_str()")],
+    "src/main.cpp": [("ArmCables::load(cables, error)", "ArmCables::load(cables.string(), error)")],
+    "tests/cable_tests.cpp": [('parent_path() / "cables.txt"', 'parent_path().string() + "/cables.txt"')],
+    "tests/photo_room_tests.cpp": [("readHdr(path)", "readHdr(path.string())")],
 }
 
 
@@ -39,6 +44,7 @@ def copy_code(simulator: pathlib.Path, copy: pathlib.Path) -> None:
                     sys.exit(f"{name} no longer has the line that Windows needs changed: {before.strip()}\n"
                              "Look at it and bring CHANGES in tests/windows/prepare_code.py up to date.")
                 text = text.replace(before, after)
+            for before, after in CHANGES_TO_COMPILE.get(name, []): text = text.replace(before, after)
             kept.add(name)
             write_if_new(copy / name, text)
     for file in copy.rglob("*"):

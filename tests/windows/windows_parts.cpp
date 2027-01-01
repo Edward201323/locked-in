@@ -132,6 +132,7 @@ GLFWwindow* glfwCreateWindow(int width, int height, const char*, GLFWmonitor*, G
 void glfwWindowHint(int, int) {}
 void glfwMakeContextCurrent(GLFWwindow*) {}
 void glfwShowWindow(GLFWwindow*) {}
+void glfwHideWindow(GLFWwindow*) {}
 int glfwWindowShouldClose(GLFWwindow* window) { return window->shouldClose; }
 void glfwSetWindowShouldClose(GLFWwindow* window, int value) { window->shouldClose = value; }
 void glfwSetWindowTitle(GLFWwindow*, const char*) {}

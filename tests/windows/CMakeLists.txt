@@ -76,6 +76,7 @@ target_compile_definitions(simulator PRIVATE
   DEFAULT_FONT="${SIMULATOR}/assets/font.pgm"
   DEFAULT_NORMALS="${NORMALS_FILE}"
   DEFAULT_WORLDS="${SIMULATOR}/default_worlds"
+  DEFAULT_ROOM_PHOTO="${SIMULATOR}/assets/small_empty_room_1_white_2k.hdr"
   DEFAULT_STREAMER_DIR="${STREAMER}"
   DEFAULT_PYTHON_DIR="${PYTHON_DIR}")
 
@@ -85,6 +86,7 @@ set(WHAT_TESTS_READ
   TEST_NORMALS="${NORMALS_FILE}"
   TEST_DEFAULT_WORLDS="${SIMULATOR}/default_worlds"
   TEST_MESHES="${SIMULATOR}/model/assets"
+  TEST_ROOM_PHOTO="${SIMULATOR}/assets/small_empty_room_1_white_2k.hdr"
   TEST_DEMO="${STREAMER}/recordings/demo.txt"
   TEST_REAL_SAG="${SIMULATOR}/tests/real_sag.txt"
   TEST_REAL_RUNS="${SIMULATOR}/tests/real_runs.txt"
@@ -94,7 +96,7 @@ set(WHAT_TESTS_READ
   TEST_DRAWER_TIPPING="${SIMULATOR}/tests/drawer_tipping.py"
   TEST_PYTHON="${SO101_PYTHON}")
 # With the real streamer folder here, a test could move the real arm.
-set(NOTHING_REAL DEFAULT_URDF="" DEFAULT_JOINT_MAP="" DEFAULT_FONT="" DEFAULT_NORMALS="" DEFAULT_WORLDS="" DEFAULT_STREAMER_DIR="/nowhere")
+set(NOTHING_REAL DEFAULT_URDF="" DEFAULT_JOINT_MAP="" DEFAULT_FONT="" DEFAULT_NORMALS="" DEFAULT_WORLDS="" DEFAULT_ROOM_PHOTO="" DEFAULT_STREAMER_DIR="/nowhere")
 foreach(tests simulator_tests physics_tests pathtracer_tests)
   sources_on_the_mac(${tests} SOURCES)
   add_executable(${tests} ${SOURCES})

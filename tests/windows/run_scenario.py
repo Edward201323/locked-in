@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import _winapi
 
 PORTS_EACH = 20
 PICTURES, SPEED, TRACING, FILMS = "pictures", "speed", "tracing", "films"
@@ -69,6 +70,17 @@ def close_folders_the_mac_way() -> None:
     os.chmod = chmod
 
 
+def link_folders_the_mac_way() -> None:
+    usual = os.symlink
+
+    # Windows lets only an administrator make a symbolic link, but anyone a junction.
+    def symlink(target, link, *args, **how):
+        if os.path.isdir(target): _winapi.CreateJunction(os.path.abspath(target), os.fspath(link))
+        else: usual(target, link, *args, **how)
+
+    os.symlink = symlink
+
+
 def ports_of_its_own():
     first = int(os.environ["SO101_FIRST_PORT"])
     for port in range(first, first + PORTS_EACH):
@@ -94,15 +106,23 @@ def watch(simulator_run, pictures) -> None:
     simulator_run.Run = WatchedRun
     usual = simulator_run.simulate
 
-    def simulate(folder, port, steps, *args, **kwargs):
-        if "--frame-log" in map(str, next(iter(args), kwargs.get("options", []))): needs_a_mac.add(SPEED)
+    def simulate(folder, port, steps, args=(), **how):
+        options = [str(option) for option in args]
+        if "--frame-log" in options: needs_a_mac.add(SPEED)
+        # The simulator looks for the last / to find the folder of the robot's file.
+        options = [option.replace("\\", "/") if before == "--urdf" else option for before, option in zip(["", *options], options)]
         for step in steps:
             verb, _, rest = step.partition(" ")
             if verb == "wait-for" and rest.startswith("traced"): needs_a_mac.add(TRACING)
             if verb in STEPS: needs_a_mac.add(STEPS[verb])
-        return usual(folder, port, steps, *args, **kwargs)
+        return usual(folder, port, steps, options, **how)
 
     simulator_run.simulate = simulate
+
+
+def scenarios_in(module, lists: str) -> list:
+    listed = getattr(module, lists, ())
+    return [one for entry in listed for one in (entry if isinstance(entry, (list, tuple)) else [entry])]
 
 
 def list_scenarios(folder: str, suites: list[str]) -> int:
@@ -112,7 +132,7 @@ def list_scenarios(folder: str, suites: list[str]) -> int:
     for suite in suites:
         try: module = importlib.import_module(suite)
         except BaseException: continue
-        found[suite] = {each: [s.__name__ for s in getattr(module, each, ())] for each in ("SCENARIOS", "ALONE")}
+        found[suite] = {each: [s.__name__ for s in scenarios_in(module, each)] for each in ("SCENARIOS", "ALONE")}
     print(json.dumps(found))
     return 0
 
@@ -124,10 +144,11 @@ def main() -> int:
     sys.argv = [suite]
     write_paths_the_mac_way()
     close_folders_the_mac_way()
+    link_folders_the_mac_way()
     import pictures
     import simulator_run
     watch(simulator_run, pictures)
-    scenario = next(s for s in importlib.import_module(suite).SCENARIOS if s.__name__ == name)
+    scenario = next(s for s in scenarios_in(importlib.import_module(suite), "SCENARIOS") if s.__name__ == name)
     root = pathlib.Path(tempfile.mkdtemp(prefix=f"so101-{suite}-{name}-"))
     began = time.perf_counter()
     checks = simulator_run.run_scenario(scenario, root)

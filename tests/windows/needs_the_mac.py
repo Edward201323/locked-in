@@ -8,12 +8,15 @@ WHY = {
 GROUPS = {
     "build": "builds with the Mac's own compiler and Metal, here another build is made",
     "traced view": "needs the graphics chip for almost every check",
+    "lens blur": "needs the graphics chip, which draws each blurred picture",
     "calibration": "needs LeRobot and a Mac's terminal (termios)",
     "turns": "tests tests/turn.sh, which only runs on the Mac",
 }
 
+CHIP = "runs on the graphics chip"
+NO_METAL = r"\| there is no Metal on Windows$"
 PARTS = {
-    "path tracer": [("metal", ["runs on the graphics chip"]), ("job", ["runs on the graphics chip"])],
+    "path tracer": [("metal", [CHIP]), ("job", [CHIP])],
 }
 
 PICTURE = "looks at a picture"
@@ -22,7 +25,6 @@ MADE_FOR_THE_MAC = "tests how the Mac's app is named and built"
 FILES_OF_THE_MAC = "tests how the Mac treats files that are locked, open or half written"
 SPEED = "reads how fast it runs"
 JUST_THEN = "looks for 0.6 s at a list that is read anew every 2 s, and here the recording is in it by then"
-TOO_SHORT = "looks 6.5 s after the start at a recording that is over after 6.3 s here"
 
 SCENARIOS = {
     "unit tests: process": "tests how the Mac starts and stops programs",
@@ -40,6 +42,7 @@ SCENARIOS = {
     "placing: in_the_other_look": PICTURE,
     "desk lamp: shadow_falls_where_it_should": PICTURE,
     "desk lamp: highlight_follows": PICTURE,
+    "cables: seen_but_not_picked": PICTURE,
     "grid: an_old_world": PICTURE,
     "grid: lines_on_a_turned_block": PICTURE,
     "grid: lines_from_the_wrist": PICTURE,
@@ -65,6 +68,10 @@ CHECKS = {
         r"least == 0 && most <= 2", r"failed == 0", r'\(closed \+ "/normals\.bin"',
     ])},
     "unit tests: touching": {"are quick to check": (SPEED, [r"milliseconds < 30"])},
+    "path tracer: lens": {
+        "a dot out of focus becomes an even disc": (CHIP, [NO_METAL, r"\| chip: f/"]),
+        "a sharp edge before a soft background has no halo": (CHIP, [NO_METAL, r"worstBesideEdge\(plainlyBlurred\(sharp, 6\), sharp\) > 0\.1$"]),
+    },
     "armed recording": {"a whole path that file": ("expects paths that begin with /, as on the Mac", [
         r"file: \['([^']+\\\\streamer\\\\recordings\\\\wave\.txt)', '\1', 'C:\\\\a world\\\\recordings\\\\wave\.txt'\]$",
     ])},
@@ -84,22 +91,11 @@ CHECKS = {
     },
     "worlds: those_of_no_world": {"... nor while one is about to be made": (JUST_THEN, [r"\['take-01', 'wave', 'demo'\]"])},
     "arm physics: shows_who_cannot": {"its load is written in red": PICTURE},
-    "arm physics: the_arm_is_sent_the_same": {"recording: the arm on screen stood where it was placed, to the last digit, though": (
-        TOO_SHORT, [r"^\(\(0\.0000, 0\.0000, -?0\.0000\), \(-?0\.000\d, -?0\.000\d, -?0\.000\d\)\)$"],
-    )},
-    "several arms: only_one_reaches_the_real_arm_by_recording": {": the motors were on": (TOO_SHORT, [r"^None$"])},
     "touches: off_until_asked": {
         "... and not while it is on": PICTURE,
         "the dot is where they touch, in the color of what holds": PICTURE,
     },
     "touches: colors_on_a_slope": {"the color says so as well": PICTURE},
-}
-
-KNOWN_FAULTS = {
-    "alone: build_limits": (
-        "a fault of the simulator, also in main: it closes only once it has cut a big part into pieces, which can take two minutes",
-        "TimeoutExpired",
-    ),
 }
 
 REPLACED = {
