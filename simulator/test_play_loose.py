@@ -11,7 +11,8 @@ from menu_state import (
     check_tidy, controls, difference, largest_difference, materials, menu_texts, number, numbers, things,
 )
 from menu_steps import (
-    DELETE_ARM, NEW_WORLD, OPEN_REAL_ARM_SECTION, PICK_ARM, WAIT_FOR_FILES, add_from_toolbox, play_recording, save_as,
+    DELETE_ARM, NEW_WORLD, OPEN_REAL_ARM_SECTION, PICK_ARM, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES,
+    WAIT_UNTIL_BALL_LET_GO, add_from_toolbox, play_recording, save_as,
 )
 from scene_files import TABLE_TOP_METRES, TABLE_XML, moved_parts, open_and_wait, places, write_scene
 from simulator_run import (
@@ -314,9 +315,9 @@ def shown_where_it_lies(check, root, port):
         "shot start", "key 5", "wait 0.8", "state wrist_placed",
         "key 1", "wait 0.8", "click-on Play physics", "wait 3", "state lies",
         "shot lies", "dragpart SO-101 0 0", "wait 1.2", "state clicked",
-        "slide Elbow 0.4", "slide Shoulder lift 0.5", "wait 4", "state posed",
-        "shot posed", "dragball 30 -30", "wait 1.5", "state dragged",
-        "wait 3", "state dragged_there",
+        "slide Elbow 0.4", "slide Shoulder lift 0.5", *WAIT_UNTIL_ARM_ARRIVES, "state posed",
+        "shot posed", "dragball 30 -30", "wait 0.3", WAIT_UNTIL_BALL_LET_GO, "state dragged",
+        *WAIT_UNTIL_ARM_ARRIVES, "state dragged_there",
         "key 5", "wait 0.8", "state wrist",
         "key 1", "wait 0.8", "click-on Reset", "wait 0.2", "state reset",
         "quit",

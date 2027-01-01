@@ -14,8 +14,8 @@ import traceback
 from camera import VIEW_ANGLES_DEGREES, camera_in_gripper_axes, check_looks_from, place_around_arm
 from menu_state import largest_difference, number, numbers
 from menu_steps import (
-    DELETE_ARM, LIGHT_LABELS, OPEN_REAL_ARM_SECTION, SWITCH_MOTORS_ON, WAIT_FOR_CAMERA, open_world, play_recording,
-    save_as,
+    DELETE_ARM, LIGHT_LABELS, OPEN_REAL_ARM_SECTION, SWITCH_MOTORS_ON, WAIT_FOR_CAMERA,
+    WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO, open_world, play_recording, save_as,
 )
 from pictures import png_pixels
 from simulator_run import (
@@ -119,6 +119,11 @@ class FrameLog:
     def changes(self, first: float, last: float) -> float:
         shown = [row[2] for row in self.between(first, last)]
         return sum(b != a and b > 0 for a, b in zip(shown, shown[1:])) / (last - first)
+
+    def seconds_the_arm_had(self, before: dict, after: dict) -> float:
+        most_for_one_picture, rounding = 1 / 30, 0.0001
+        first, last = (len(self.between(0, number(state, "time") + rounding)) for state in (before, after))
+        return sum(min(row[1] / 1000, most_for_one_picture) for row in self.rows[first - 2:last - 2])
 
 
 @contextlib.contextmanager
@@ -537,7 +542,7 @@ def target(check, root, port):
         "dragball 0 0", "state held",
         "shot held", "wait 1.2", "state let_go",
         "dragball 60 -90", "wait 0.4", "state dragging",
-        "wait 3", WAIT_UNTIL_TRACED, "state dragged",
+        WAIT_UNTIL_BALL_LET_GO, *WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_TRACED, "state dragged",
         "shot dragged", "wait 0.3", "quit",
     ], size)
     check.ran_clean(run)

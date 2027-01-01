@@ -8,9 +8,9 @@ from menu_state import (
     number, numbers, stop_buttons, things,
 )
 from menu_steps import (
-    ADD_BOX, ARM_LABELS, FOCUS_SCENE_NAME, FOCUS_SEARCH, LOW_LEGLESS_TABLE, OPEN_REAL_ARM_SECTION, PHYSICS_BAR_LABELS,
-    PICK_ARM, RAIL_LABELS, VIEW_PAGE_LABELS, WAIT_FOR_FILES, labels_with_rail, open_world, play_on_real_arm,
-    play_recording, set_table,
+    ADD_BOX, ARM_LABELS, FOCUS_SCENE_NAME, FOCUS_SEARCH, LOW_LEGLESS_TABLE, OPEN_REAL_ARM_SECTION,
+    PHYSICS_BAR_LABELS, PICK_ARM, RAIL_LABELS, VIEW_PAGE_LABELS, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES,
+    WAIT_UNTIL_BALL_LET_GO, labels_with_rail, open_world, play_on_real_arm, play_recording, set_table,
 )
 from pictures import png_pixels, png_size
 from simulator_run import (
@@ -22,23 +22,23 @@ import stream_angles
 
 def fold_home(check, root, port):
     folder = make_folder(root, "fold_home", {"wave": wave_samples(4)})
-    turned = ["slide Elbow 0.7", "wait 3.2", "slide Wrist roll 0", "wait 5"]
-    again = ["slide Elbow 0.5", "wait 4", "slide Wrist roll 0.2", "wait 4"]
+    turned = ["slide Elbow 0.7", *WAIT_UNTIL_ARM_ARRIVES, "slide Wrist roll 0", *WAIT_UNTIL_ARM_ARRIVES]
+    again = ["slide Elbow 0.5", *WAIT_UNTIL_ARM_ARRIVES, "slide Wrist roll 0.2", *WAIT_UNTIL_ARM_ARRIVES]
     record = "click-on Record the world"
     save = ["click-on Stop and save the world", "wait 0.5"]
     rest = "click-on Back to rest"
     run = simulate(folder, port, [
         *PICK_ARM, "untick Physics", record, "wait 0.3", *turned, "state turned",
         rest, "wait 0.3", "state folding",
-        "wait 11", "state folded",
+        *WAIT_UNTIL_ARM_ARRIVES, "state folded",
         *save, "state saved",
         *PICK_ARM, record, "wait 0.3", *again, "state again",
-        rest, "wait 11", "state folded_again",
+        rest, *WAIT_UNTIL_ARM_ARRIVES, "state folded_again",
         *save, "state saved_again",
         *ADD_BOX, *PICK_ARM, record, "wait 0.3", "slide Elbow 0.6", "wait 3.2", "slide Wrist roll 0.2", "wait 3",
         "state still_recorded",
         "close", "wait 0.5", "state asked",
-        "click-on Quit without saving", "wait 20",
+        "click-on Quit without saving", "wait 5", "state did_not_quit", "quit",
     ], STUDIO_STYLE, timeout=150)
     check.ran_clean(run)
     check(
@@ -79,7 +79,7 @@ def fold_home(check, root, port):
         ),
         (last, kept[-1]),
     )
-    check("... and then quits", run.code == 0 and run.seconds < 78, f"exit {run.code} after {run.seconds:.0f} s")
+    check("... and then quits", run.code == 0 and "did_not_quit" not in run.states, (run.code, list(run.states)))
     check.equal("all three were saved", run.recordings(), ["take-01", "take-02", "take-03", "wave"])
     for take in run.recordings()[:-1]:
         path = folder / "streamer" / "recordings" / f"{take}.txt"
@@ -115,10 +115,10 @@ def tabs(check, root, port):
         *OPEN_REAL_ARM_SECTION, "tick Move the real arm", "key tab", "key space", "wait 0.2", "state asked_hidden",
         "click-on Cancel", "key tab", "wait 0.1", "untick Move the real arm", "click-on Sliders", "wait 0.1",
         "state posing",
-        "dragball 60 -90", "wait 1.6", "state dropped",
+        "dragball 60 -90", "wait 0.3", WAIT_UNTIL_BALL_LET_GO, *WAIT_UNTIL_ARM_ARRIVES, "state dropped",
         "click-on View", "wait 0.1", "state posing_view",
         "click-on Home", "wait 0.1", "state posing_home",
-        "dragball -60 60", "wait 1.6", "state dropped_again",
+        "dragball -60 60", "wait 0.3", WAIT_UNTIL_BALL_LET_GO, *WAIT_UNTIL_ARM_ARRIVES, "state dropped_again",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)

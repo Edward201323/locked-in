@@ -6,7 +6,7 @@ import sys
 import scene_files
 import test_arms
 from menu_state import controls, largest_difference
-from menu_steps import OPEN_REAL_ARM_SECTION
+from menu_steps import OPEN_REAL_ARM_SECTION, WAIT_UNTIL_ARM_ARRIVES
 from scene_files import ARM_XML, TABLE_TOP_METRES, moved_parts, open_and_wait, part_xml, places, write_scene
 from simulator_run import REST_POSE, STREAMER, STUDIO_STYLE, chosen_scenarios, make_folder, run_in_turns, simulate
 from test_arms import ARM_PLACES, ONE, TWO, arms_xml, largest_joint_difference, poses_in_degrees
@@ -147,11 +147,12 @@ def is_ended_by_hand(check, root, port):
         "state stopped",
         "wait 1", "state stopped_later",
         "click-on Reset", "wait 0.2", *PLAY, "click-on Grab", WAIT_UNTIL_HELD, "state held",
-        "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.62", "wait 2.5", "state carried",
+        "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.62", *WAIT_UNTIL_ARM_ARRIVES,
+        "state carried",
         "shot carried", "click-on Let go", WAIT_UNTIL_LET_GO, "wait 0.8", "state down",
         "click-on Reset", "wait 0.3", "state undone",
         *PLAY, "click-on Grab a thing", "wait 0.1", "click-on Grab b", WAIT_UNTIL_HELD, "state from_the_arm",
-        "slide Gripper 0.9", "wait 1.5", "state opened_by_hand",
+        "slide Gripper 0.9", *WAIT_UNTIL_ARM_ARRIVES, "state opened_by_hand",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -294,7 +295,7 @@ def nothing_of_it_reaches_the_real_arm(check, root, port):
         "untick Move the real arm",
     ]
     record = [
-        "click-on Record the world", "wait 1", "slide Elbow 0.9", "wait 1", "state recording",
+        "click-on Record the world", "wait 1", "slide Elbow 0.9", *WAIT_UNTIL_ARM_ARRIVES, "state recording",
         "key space", "wait 0.6",
     ]
 
