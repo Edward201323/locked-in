@@ -529,7 +529,7 @@ def keeps_the_grip(check, root, port):
 
     run = simulate(folder, port, [
         *open_and_wait("kept"), "click-on SO-101", "wait 0.1", "click-on Record the world", "wait 0.5",
-        "slide Shoulder pan 0.6", *WAIT_UNTIL_ARM_ARRIVES, "click-on Stop and save the world", "wait 0.4",
+        "slide Shoulder pan 0.6", *WAIT_UNTIL_ARM_ARRIVES, "wait 1", "click-on Stop and save the world", "wait 0.4",
         "state recorded",
         "click-on Reset", "wait 0.2", "click-on Workspace", "wait 0.1", "click-on take-01", "click-on Run again",
         "wait-for recorded_world run_again 10", "wait-for physics playing 5", "wait-for physics paused 20", "wait 0.1",
