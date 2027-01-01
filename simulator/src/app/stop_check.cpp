@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <utility>
 
+#include <pthread/qos.h>
+
 #include "piece_work.h"
 
 const char* const kNoRealGripWords = "How the real gripper holds a thing was never measured.";
@@ -52,6 +54,7 @@ void StopCheck::follow(double now) {
     isBegun_ = true;
     const FindStop find = beginRealArmTrial(script_, {question_->file, question_->around, editor_.robot(), editor_.takeIdsForWorld()}, arm_);
     work_.start("", [this, find](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
+        pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
         const RealArmTrial trial = find(cancelled);
         return [this, trial] {
             if (isBegun_) answer_ = trial;

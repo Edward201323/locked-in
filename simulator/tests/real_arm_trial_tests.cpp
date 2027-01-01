@@ -11,6 +11,8 @@
 #include <sstream>
 #include <thread>
 
+#include <pthread/qos.h>
+
 #include "app/real_arm_trial.h"
 #include "scene_with_arm.h"
 
@@ -88,7 +90,10 @@ SceneLayout withBox(Vec3 size, double x, double y, bool isAnchored) {
 
 RealArmTrial tried(const std::string& file, const SceneLayout& around, const std::string& script = TEST_WOULD_STOP) {
     const std::atomic<bool> goesOn{false};
-    return beginRealArmTrial(script, {file, around, around.arm()->robot, 1000}, scene().arm)(goesOn);
+    const qos_class_t before = qos_class_self();
+    const RealArmTrial trial = beginRealArmTrial(script, {file, around, around.arm()->robot, 1000}, scene().arm)(goesOn);
+    CHECK_MSG(qos_class_self() == before, "the trial left its caller another priority, which slows down all that comes after it");
+    return trial;
 }
 
 std::string wordsOf(const RealArmTrial& trial) {
