@@ -44,6 +44,7 @@ class SaggingArm(test_play_on_arm.FakeBus):
         self.goal = told
 
 
+BESIDE_THE_REST_PLACE = [2099, 870, 3034, 2857, 3030]
 NOWHERE_NEAR = (3000, 2000, 2000, 1000, 2000)
 
 
@@ -371,6 +372,8 @@ def open_only_where_there_is_room():
     tries += [(arm, width, [[*at_rest, first], [*arm, jaw], [*arm, shut]], at) for arm, width, first, jaw, shut, at in around_a_thing]
     shut_on_the_way = [[2197, 2126, 2550, 2959, 2520, 2221]] * 2 + [[1915, 1500, 2931, 3075, 2546, 2221], [1915, 1500, 2931, 3075, 2546, 2494]]
     tries.append((None, None, [[*at_rest, 2221], *shut_on_the_way], None))
+    hardly_above = [2059, 2505, 2544, 904, 362]
+    tries.append((None, None, [[*at_rest, 3148], [*hardly_above, 3148], [*hardly_above, 3147]], None))
     tries += [moves_just_over_the_table(random.Random(seed), points) for seed in range(70)]
     judged = 0
     for arm, width, moves, stopped_at in tries:
@@ -395,7 +398,7 @@ def open_only_where_there_is_room():
 
 
 def try_loosening_and_tightening():
-    places = {"A": PLACE_A, "above B": ABOVE_B, "B": PLACE_B}
+    places = {"A": PLACE_A, "above B": ABOVE_B, "B": PLACE_B, "beside rest": BESIDE_THE_REST_PLACE}
     known = [("A", 2510), ("A", SHUT_ON_IT), ("above B", SHUT_ON_IT)]
     orders = [
         (way, moves, stopped_at)
@@ -403,6 +406,7 @@ def try_loosening_and_tightening():
         for moves, stopped_at in (
             ([*known, ("above B", 2505), ("above B", SHUT_ON_IT)], None),
             ([("A", 2501), ("A", 2490), ("above B", 2490), ("above B", SHUT_ON_IT)], None),
+            ([*known, ("beside rest", SHUT_ON_IT)], None),
             ([("A", 2501), ("A", 2490), ("above B", 2490)], None),
             ([("A", 2501), ("A", 2495), ("above B", 2495), ("above B", SHUT_ON_IT)], None),
             ([("A", 2505), ("above B", SHUT_ON_IT)], None),
@@ -433,6 +437,30 @@ def try_loosening_and_tightening():
         held += "still holds" in bus.output
     assert judged > 180 and held > 40, f"only {judged} of the orders could be judged, and only {held} held the thing at the end"
     print(f"{judged} orders of moving, loosening, tightening and stopping: the thing always stays where it has to be.")
+
+
+def come_home_with_a_wall_beside_the_gripper():
+    opened_wide = [[*ABOVE_B, 2221], [*PLACE_A, 3410]]
+    tries = [(slide, [[*ABOVE_B, 2221], [*PLACE_A, 3000]], 2450, None), (play, opened_wide, 2450, None), (play, [[*ABOVE_B, 3410]], 2582, None)]
+    for seed in range(60):
+        pick = random.Random(seed)
+        place, jaw, moves = ABOVE_B, 2221, []
+        for _ in range(pick.randint(1, 5)):
+            if pick.random() < 0.5:
+                place = pick.choice([PLACE_A, ABOVE_B, PLACE_B])
+            else:
+                jaw = pick.choice([2221, 2440, 3000, 3410])
+            moves.append([*place, jaw])
+        stopped_at = pick.choice([None, pick.uniform(1, len(moves) * SECONDS_PER_MOVE)])
+        tries.append((pick.choice([play, slide]), moves, pick.randint(2240, 3300), stopped_at))
+    was_in_the_way = 0
+    for way, moves, wall, stopped_at in tries:
+        bus = way(moves, bus_kind=test_play_on_arm.FakeBus, wall=(JAW, wall), ctrl_c_at=[stopped_at] if stopped_at else [])
+        off = test_play_on_arm.off_rest(bus)
+        assert off <= play_on_arm.SETTLE_TICKS, f"{way.__name__} {moves}, the gripper can't open beyond {wall}, stopped at {stopped_at}: {off} ticks off rest"
+        was_in_the_way += max(pose[JAW] for pose in bus.sent) > wall + 70
+    assert was_in_the_way > 15, f"the wall was in the way only {was_in_the_way} times"
+    print(f"With a wall beside the gripper it still comes home, {was_in_the_way} times after it ran into it.")
 
 
 def strays_from(way_there, way_home):
@@ -740,6 +768,7 @@ def main():
     try_everything_at_once()
     open_only_where_there_is_room()
     try_loosening_and_tightening()
+    come_home_with_a_wall_beside_the_gripper()
     try_every_short_order()
     print("\nAll checks of the way home passed.")
 

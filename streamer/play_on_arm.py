@@ -639,10 +639,10 @@ def in_steps(start: list[int], path: list[list[int]], max_step: int) -> list[lis
     return steps
 
 
-def widest_clear(pose: list[int], jaw: int, calibration: dict, zeros: dict[str, float]) -> int:
+def widest_clear(pose: list[int], jaw: int, start: list[int], calibration: dict, zeros: dict[str, float]) -> int:
     widest = pose[JAW]
     for wider in [*range(widest + JAW_SWEEP_TICKS, jaw, JAW_SWEEP_TICKS), jaw]:
-        if too_low(with_jaw(pose, wider), pose, calibration, zeros):
+        if too_low(with_jaw(pose, wider), start, calibration, zeros):
             break
         widest = max(widest, wider)
     return widest
@@ -697,7 +697,9 @@ class WayHome:
             measured = self.driver.read()
             grip.follow(self.driver.goal or measured, measured)
         shut = to_ticks([0] * len(JOINTS), self.driver.calibration)[JAW]
-        if farthest(measured[:JAW], self.home[:JAW]) <= SHORTCUT_TICKS:
+        holds_something = grip.is_shut and grip.width > shut + JAW_MOVED_TICKS
+        was_taken_elsewhere = holds_something and farthest(grip.taken_from()[0][:JAW], self.home[:JAW]) > SHORTCUT_TICKS
+        if farthest(measured[:JAW], self.home[:JAW]) <= SHORTCUT_TICKS and not was_taken_elsewhere:
             self.stages += [self.arrive]
         elif not grip.has_shut:
             if grip.began_to_shut():
@@ -705,7 +707,7 @@ class WayHome:
             else:
                 way = [self.go_straight] if self.straight else [self.retrace_all]
             self.stages += [*way, self.arrive]
-        elif grip.is_shut and grip.width > shut + JAW_MOVED_TICKS:
+        elif holds_something:
             self.note_where_it_was_taken(grip)
             print("The gripper still holds something. Putting it back where it was taken...", flush=True)
             self.stages += [self.put_back, self.back_off, self.go_straight, self.arrive]
@@ -730,7 +732,7 @@ class WayHome:
         goal = self.driver.goal or measured
         pose = [g if abs(g - m) <= WAITING_LAG_TICKS else m for g, m in zip(goal, measured)]
         longest_lag = WAITING_LAG_TICKS if self.driver.patient else MAX_LAG_TICKS
-        return with_jaw(pose, max(goal[JAW], measured[JAW] - longest_lag + SETTLE_TICKS))
+        return with_jaw(pose, min(max(goal[JAW], measured[JAW] - longest_lag + SETTLE_TICKS), measured[JAW] + SETTLE_TICKS))
 
     @contextlib.contextmanager
     def patiently(self):
@@ -756,7 +758,12 @@ class WayHome:
 
     def retrace_with_the_jaw_open(self) -> None:
         jaw, known = self.start()[JAW], (self.driver.calibration, self.driver.zeros)
-        self.retrace(0, lambda place: widest_clear(with_jaw(self.track[place], min(self.track[place][JAW], jaw)), jaw, *known))
+
+        def jaw_at(place: int) -> int:
+            there = with_jaw(self.track[place], min(self.track[place][JAW], jaw))
+            return widest_clear(there, jaw, there, *known)
+
+        self.retrace(0, jaw_at)
 
     def retrace(self, end: int, jaw_at: Callable[[int], int] | None = None) -> list[int]:
         driver, track = self.driver, self.track
@@ -772,7 +779,7 @@ class WayHome:
 
         def aim(place: int) -> list[int]:
             aims = [position if held else goal for goal, position, held in zip(track[place], measured, is_held)]
-            return with_jaw(aims, jaw_at(place)) if jaw_at else aims
+            return with_jaw(aims, jaw_at(place) if jaw_at else min(aims[JAW], measured[JAW]))
 
         def let_go_of_passed(place: int) -> None:
             for k, held in enumerate(is_held):
@@ -803,9 +810,10 @@ class WayHome:
         grip, measured = self.driver.grip, self.driver.measured[JAW]
         width, least = (measured, measured + JAW_MOVED_TICKS) if grip.began_to_shut() else (grip.width, self.least_opening or 0)
         opened = with_jaw(pose, min(end_of_jaw, max(pose[JAW], least)))
-        opened = lifted(opened, with_jaw(pose, measured), *known)
+        start = with_jaw(pose, measured)
+        opened = lifted(opened, start, *known)
         jaw = min(end_of_jaw, self.opening or max(opened[JAW], width + LET_GO_TICKS))
-        wide_open = with_jaw(opened, widest_clear(opened, jaw, *known))
+        wide_open = with_jaw(opened, widest_clear(opened, jaw, start, *known))
         self.back_away([with_jaw(opened, pose[JAW]), opened, wide_open])
 
     def back_off(self) -> None:
