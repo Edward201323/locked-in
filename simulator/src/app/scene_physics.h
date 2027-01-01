@@ -172,6 +172,7 @@ private:
     struct HeldAtStart {
         std::vector<double> joints, motorGoals;
         MadeBy madeBy = MadeBy::Unknown;
+        bool isLeft = false;
     };
     std::map<int, HeldAtStart> heldAtStart_;
     ArmLead armLead_;

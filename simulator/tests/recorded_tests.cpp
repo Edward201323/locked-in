@@ -578,6 +578,47 @@ void testWhoseLeadIsRecorded(const std::string& folder) {
     }
 }
 
+void testWhoseFirstPoseIsRecorded(const std::string& folder) {
+    test("recorded: a take that begins where a recording or Grab aims the motors has nothing for the real arm, also if a slider moves the arm next");
+    const SceneWithArm& from = start();
+    const std::string file = folder + "/first-pose.txt";
+    const int turning = from.arm.jointMaps[0].modelJoint;
+    for (const MadeBy maker : {MadeBy::Recording, MadeBy::Grab, MadeBy::Sliders}) {
+        SceneLayout layout = from.layout;
+        Part& arm = *layout.find(layout.arm()->id);
+        arm.joints = swinging(0.5, 0.7);
+        arm.motorGoals = arm.joints;
+        for (double& goal : arm.motorGoals) goal -= 0.015;
+        arm.jointsMadeBy = maker;
+        const auto mayMoveRealArm = [&](const std::vector<double>& turnsBefore, const std::vector<double>& turnsMeanwhile) {
+            ScenePhysics physics;
+            std::string error;
+            physics.leadArm({arm.joints, false, maker});
+            physics.play(layout);
+            while (!physics.isOn()) physics.prepare(layout);
+            const auto slide = [&](double turn) {
+                std::vector<double> joints = arm.joints;
+                joints[turning] += turn;
+                physics.jobs.leadFrom(arm, joints);
+                physics.letTimePass(1.0 / 60);
+            };
+            for (const double turn : turnsBefore) slide(turn);
+            CHECK(physics.record(file, layout, {}, error));
+            for (const double turn : turnsMeanwhile) slide(turn);
+            physics.finishRecording();
+            CHECK(addSamplesOfTiedArm(file, from.arm, error) && error.empty());
+            return RecordedWorld::mayMoveRealArm(file);
+        };
+        const bool isBySliders = maker == MadeBy::Sliders;
+        for (const double first : {0.0, 0.00002, 0.00007}) {
+            CHECK_MSG(mayMoveRealArm({}, {first, 0.01, 0.1, 0.2}) == isBySliders, std::to_string(first));
+            CHECK_MSG(mayMoveRealArm({first}, {first, 0.01, 0.1, 0.2}) == isBySliders, std::to_string(first));
+        }
+        CHECK(mayMoveRealArm({0.01, 0.1}, {0.2, 0.3}));
+        CHECK(mayMoveRealArm({0.01, 0.1, 0.01}, {0.0, 0.1}));
+    }
+}
+
 void testWhoMadeWhatIsKept() {
     test("recorded: what a recording led the arm to stays the recording's in Keep, also if a hand or the sliders led it while physics stood still");
     const SceneLayout& layout = start().layout;
@@ -768,6 +809,7 @@ void testRecordedWorlds(const std::string& scratch) {
     testRecordingsFromBefore(folder);
     testOddRecordings(folder);
     testWhoseLeadIsRecorded(folder);
+    testWhoseFirstPoseIsRecorded(folder);
     testWhoMadeWhatIsKept();
     testKeepInEveryOrder();
     testEvenMovesForTheRealArm(folder);

@@ -384,6 +384,27 @@ def knows_the_pose_it_begins_at(check, root, port):
         check.equal(f"{name}: a slider moved only after the recording began, so it is for the real arm only if the first pose is too", file.exists() and play_on_arm.may_move_arm(file), name in ("by-sliders", "older-at-rest"))
 
 
+def keeps_off_it_if_a_slider_waits_for_the_recording(check, root, port):
+    folder = make_folder(root, "waits", {})
+    arms = {maker: posed_arm(f' joints_by="{maker}"') for maker in ("recording", "grab", "sliders")}
+    for name, arm in arms.items(): write_scene(folder, name, [], usual=(arm, LARGE_TABLE_XML))
+    slide = ["click-on SO-101", "wait 0.1", "slide Shoulder pan 0.6"]
+    run = simulate(folder, port, [
+        "wait 0.2", *(step for name in arms for step in (
+            *open_world(name), *ON_SCREEN_ONLY, *PLAY, *SLOWLY, "click-on Pause physics", "wait 0.1", *slide, "wait 0.1",
+            *RECORD_WORLD, *WAIT_UNTIL_ARM_ARRIVES, *STOP_AND_SAVE, *RECORD_WORLD, "wait 0.5", *STOP_AND_SAVE, "click-on Reset", "wait 0.2",
+        )), "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    for name in arms:
+        files = [recording_file(folder, take, name) for take in ("take-01", "take-02")]
+        check.equal(f"{name}: both recordings are there", [file.exists() for file in files], [True, True])
+        check.equal(
+            f"{name}: the slider moves the arm only once it is recorded, so the first take is for the real arm only if the first pose is too, and the second one is",
+            [file.exists() and play_on_arm.may_move_arm(file) for file in files], [name == "sliders", True],
+        )
+
+
 def keeps_off_it_after_a_slider_came_back(check, root, port):
     folder = make_folder(root, "came-back", {})
     arm = add_job(robot_xml(ONE, 0.0, 0.0, anchored=True), "sliders").replace("/>", ' joints="0 -1.2 1.05 1.2 1.7692993877991494 0 0.25" motor_goals="0 -1.215 1.035 1.19 1.7692993877991494 0 0.25" joints_by="grab"/>')
@@ -786,7 +807,7 @@ def every_action_while(doing: str, is_paused: bool):
 SCENARIOS = [
     brings_it_there, says_why_not, turns_and_ends_by_itself, turns_on_from_the_checked_turn, slips_and_does_not_stay, stays_off_the_real_arm, ends_with_what_else_is_done,
     keeps_off_it_after_keep, keeps_off_it_after_a_recording, keeps_off_it_when_the_pose_comes_back, keeps_off_it_where_a_recording_was_kept,
-    asks_for_a_slider_in_older_worlds, knows_the_pose_it_begins_at, keeps_off_it_after_a_slider_came_back,
+    asks_for_a_slider_in_older_worlds, knows_the_pose_it_begins_at, keeps_off_it_if_a_slider_waits_for_the_recording, keeps_off_it_after_a_slider_came_back,
     keeps_off_it_after_following_the_arm, keeps_off_it_where_screen_playback_stopped,
     keeps_off_it_after_keep_while_following, knows_whose_samples_come, keeps_off_it_after_a_typed_pose, *(every_two_actions_from(first) for first in (*Posed().ways_on(), "undo")),
     another_arm_is_chosen, sees_what_moves, sees_the_tied_arm_leave, sees_the_tied_arm_come, is_seen,

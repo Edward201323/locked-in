@@ -283,12 +283,13 @@ ArmLead ScenePhysics::leadOf(int part, const SceneRobot& robot) const {
     if (!lead.isMeasured) lead.stepsUntilNext = isLedEachStep(part) ? 1 : stepsOfPicture_;
     const auto held = heldAtStart_.find(part);
     if (lead.isMeasured || held == heldAtStart_.end() || jobs.isPlaying(part)) return lead;
-    const auto& [joints, motorGoals, madeBy] = held->second;
+    const auto& [joints, motorGoals, madeBy, isLeft] = held->second;
     const bool isLedByAnother = isHandOrSliders(lead.madeBy) && !isHandOrSliders(madeBy) && !jobs.isMovedBySliders(part);
     if (isLedByAnother) return lead;
     for (size_t i = 0; i < lead.joints.size(); ++i) {
         if (isSameAngle(lead.joints[i], joints[i])) lead.joints[i] = motorGoals[i];
     }
+    if (!isLeft && areSameAngles(lead.joints, motorGoals)) lead.madeBy = worseOf(lead.madeBy, madeBy);
     return lead;
 }
 
@@ -517,6 +518,7 @@ void ScenePhysics::goOn(double seconds) {
             robot.madeBy = makerOfMoves(part, lead, !robot.leadAsPlaced);
             if (recorder_) recorder_->told(part, lead, makerToRecord(part, lead, !robot.leadAsPlaced));
             robot.arm.beforeStep(world, lead);
+            if (const auto held = heldAtStart_.find(part); held != heldAtStart_.end() && !areSameAngles(lead.joints, held->second.motorGoals)) held->second.isLeft = true;
         }
         if (recorder_) recorder_->stepIsDone();
         if (again_) ++again_->step;
