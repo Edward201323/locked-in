@@ -8,6 +8,7 @@ using namespace metal;
 #define METAL_DEVICE device
 #define METAL_CONSTANT constant
 #define SHARED_CONSTANT constant
+#define VIEW_IS_BENT(view) BENT_VIEW
 #else
 #include <cmath>
 #include <cstdint>
@@ -17,6 +18,7 @@ using namespace metal;
 #define METAL_DEVICE
 #define METAL_CONSTANT
 #define SHARED_CONSTANT inline constexpr
+#define VIEW_IS_BENT(view) (view).isBent
 #endif
 
 namespace pathtracer {

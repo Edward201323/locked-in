@@ -28,6 +28,9 @@ const char* const kUsage = R"(Usage: simulator [options]
   --view AZIMUTH ELEVATION where the camera starts, in degrees around and above the arm (default -55 17)
   --style NAME             how the scene is drawn; the styles in this build are listed below
   --light NAME             what lights the scene, as the View page picks it; listed below as well
+  --wrist-camera NAME      the camera that the wrist view shows, as the View page picks it: Plain view, or the name in
+                           one of the files of --wrist-cameras
+  --wrist-cameras FOLDER   where the files of the wrist cameras are (default simulator/wrist_cameras)
   --hide-menu              start with the menu hidden, as the Tab key hides it
   --grid                   start with a 10 cm grid on the table, as the G key switches on
   --object KIND X Y        put a thing next to the arm, X and Y in metres from its base: box (red plastic, 4 cm) or
@@ -211,6 +214,8 @@ const OptionRule kOptionRules[] = {
     {"--frame-log", 1, [](Options& o, char** v) { o.frameLogPath = v[0]; }},
     {"--style", 1, [](Options& o, char** v) { o.style = v[0]; }, problemWithStyle},
     {"--light", 1, [](Options& o, char** v) { o.lightRigIndex = studio::lightRigNamed(v[0]); }, problemWithLight},
+    {"--wrist-camera", 1, [](Options& o, char** v) { o.wristCamera = v[0]; }},
+    {"--wrist-cameras", 1, [](Options& o, char** v) { o.wristCamerasDir = v[0]; }},
     {"--hide-menu", 0, [](Options& o, char**) { o.menuHidden = true; }},
     {"--grid", 0, [](Options& o, char**) { o.tableGrid = true; }},
     {"--bench", 1, [](Options& o, char** v) { o.benchFrames = std::atoi(v[0]); }},
@@ -278,6 +283,7 @@ void useBundledFilesWhereDefaultsAreMissing(Options& options) {
     useBundledIfMissing(options.normals, "normals.bin");
     useBundledIfMissing(options.roomPhoto, "assets/small_empty_room_1_white_2k.hdr");
     useBundledIfMissing(options.defaultWorlds, "default_worlds");
+    useBundledIfMissing(options.wristCamerasDir, "wrist_cameras");
 }
 
 std::filesystem::path projectDir(const Options& options) {
