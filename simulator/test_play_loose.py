@@ -11,8 +11,8 @@ from menu_state import (
     check_tidy, controls, difference, largest_difference, materials, menu_texts, number, numbers, things,
 )
 from menu_steps import (
-    DELETE_ARM, NEW_WORLD, OPEN_REAL_ARM_SECTION, PICK_ARM, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES,
-    WAIT_UNTIL_BALL_LET_GO, add_from_toolbox, play_recording, save_as,
+    DELETE_ARM, NEW_WORLD, OPEN_REAL_ARM_SECTION, PICK_ARM, WAIT_FOR_ARM_SCRIPT, WAIT_FOR_FILES,
+    WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO, add_from_toolbox, play_recording, save_as,
 )
 from scene_files import TABLE_TOP_METRES, TABLE_XML, moved_parts, open_and_wait, places, write_scene
 from simulator_run import (
@@ -365,7 +365,7 @@ def held_while_it_shows_the_real_arm(check, root, port):
     folder = make_folder(root, "follows", {})
     write_scene(folder, "in the air", [], usual=(robot_xml(up=0.08, anchored=False), TABLE_XML))
     pick = ["click-on SO-101", "wait 0.1"]
-    follow = [*OPEN_REAL_ARM_SECTION, "click-on Follow live arm", "wait-for source Live 3"]
+    follow = [*OPEN_REAL_ARM_SECTION, "click-on Follow live arm", WAIT_FOR_ARM_SCRIPT]
     run = simulate(folder, port, [
         *open_and_wait("in the air"), *ON_SCREEN_ONLY, *pick, "state start",
         "click-on Play physics", "wait 1.5", "state fell",

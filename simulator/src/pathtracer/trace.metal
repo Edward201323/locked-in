@@ -217,7 +217,7 @@ kernel void measureTileNoise(uint2 inTile [[thread_position_in_threadgroup]],
         const float mean = luminance(average.xyz);
         const float variance =
             count < 2.0f ? kPracticallyInfinite : max(average.w - mean * mean, 0.0f) / (count - 1.0f);
-        squaredNoise = variance * square(filmSlopeOutOf255(mean));
+        squaredNoise = squaredNoiseOnFilmOutOf255(variance, mean, shot.exposure);
         pixelCount = 1.0f;
     }
     squaredNoiseAndPixelsOfSimdGroup[simdGroup] = float2(simd_sum(squaredNoise), simd_sum(pixelCount));

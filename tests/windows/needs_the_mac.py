@@ -10,12 +10,13 @@ GROUPS = {
     "traced view": "needs the graphics chip for almost every check",
     "calibration": "needs LeRobot and a Mac's terminal (termios)",
     "turns": "tests tests/turn.sh, which only runs on the Mac",
+    "speed of touching": WHY["speed"],
 }
 
 CHIP = "runs on the graphics chip"
 NO_METAL = r"\| there is no Metal on Windows$"
 PARTS = {
-    "path tracer": [("metal", [CHIP]), ("job", [CHIP])],
+    "path tracer": [("metal", [CHIP]), ("job", [CHIP]), ("wrist blur", [CHIP])],
 }
 
 PICTURE = "looks at a picture"
@@ -73,6 +74,8 @@ SCENARIOS = {
     "wrist camera: films_show_no_mix_of_two_arms": "makes a video",
     "wrist camera: pictures_taken_before_the_lens_is_ready": TRACED,
     "wrist camera: other_views_go_on_without_the_lens": TRACED,
+    "wrist camera: a_ball_out_of_focus_is_as_wide_as_the_file_says": TRACED,
+    "wrist camera: only_what_moves_smears_in_any_order": TRACED,
 }
 
 CHECKS = {
@@ -93,7 +96,6 @@ CHECKS = {
     "unit tests: normal store": {"a store can be replaced while others read it": (FILES_OF_THE_MAC, [
         r"least == 0 && most <= 2", r"failed == 0", r'\(closed \+ "/normals\.bin"',
     ])},
-    "unit tests: touching": {"are quick to check": (SPEED, [r"milliseconds < 30"])},
     "path tracer: lens": {
         "a dot out of focus becomes an even disc": (CHIP, [NO_METAL, r"\| chip: f/"]),
         "a sharp edge before a soft background has no halo": (CHIP, [

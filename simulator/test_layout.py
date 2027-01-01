@@ -14,7 +14,7 @@ from menu_state import (
 from menu_steps import (
     ADD_BOX, FOCUS_SCENE_NAME, FOCUS_TOOLBOX_SEARCH, GRID_LABEL, JOINT_LABELS, NEW_WORLD, OPEN_REAL_ARM_SECTION,
     PICK_ARM, REAL_ARM_LABELS, SWITCH_MOTORS_ON, WAIT_FOR_CAMERA, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES,
-    play_on_real_arm, play_recording, save_as, type_in,
+    WAIT_UNTIL_ARM_SCRIPT_ENDS, play_on_real_arm, play_recording, save_as, type_in,
 )
 from scene_files import ARM_XML, TABLE_TOP_METRES, moved_parts, open_and_wait, places, write_scene
 from simulator_run import (
@@ -942,11 +942,11 @@ def two_clicks_are_for_one_button(check, root, port):
         f"#!{sys.executable}\n"
         + PRETEND_SERVOS.format(streamer=str(STREAMER))
     )
-    begin = ["wait 0.3", *SWITCH_MOTORS_ON, "wait-for have_ranges 1 10", "wait 0.3"]
+    begin = ["wait 0.3", *SWITCH_MOTORS_ON, "wait 0.3"]
     twice = lambda at: [f"click {at[0]:.0f} {at[1]:.0f}"] * 2
     where = simulate(folder, port, [
         *begin, "state on",
-        "click-on Stop: back to rest", "wait-for source None 30", "state off",
+        "click-on Stop: back to rest", WAIT_UNTIL_ARM_SCRIPT_ENDS, "state off",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(where)
@@ -954,7 +954,7 @@ def two_clicks_are_for_one_button(check, root, port):
     at = ((stop.left + stop.right) / 2, (stop.top + stop.bottom) / 2)
     run = simulate(folder, port, [
         *begin, *twice(at), "wait 0.3", "state stopping",
-        "wait-for source None 30", "state stopped",
+        WAIT_UNTIL_ARM_SCRIPT_ENDS, "state stopped",
         "untick Move the real arm", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -1028,9 +1028,9 @@ def saves_the_arm_as_shown(check, root, port):
         "wait 0.3", "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.8", "slide Elbow 0.4",
         *WAIT_UNTIL_ARM_ARRIVES,
         "state placed",
-        *save_as("mine"), *SWITCH_MOTORS_ON, "wait-for have_ranges 1 10", "wait 0.3", "slide Shoulder pan 0.3",
+        *save_as("mine"), *SWITCH_MOTORS_ON, "wait 0.3", "slide Shoulder pan 0.3",
         "wait 3", "state driven",
-        "click-on Stop: back to rest", "wait-for source None 30", "untick Move the real arm", "wait 0.3", "state ended",
+        "click-on Stop: back to rest", WAIT_UNTIL_ARM_SCRIPT_ENDS, "untick Move the real arm", "wait 0.3", "state ended",
         "key cmd-s", "wait 0.1", WAIT_FOR_FILES, "state saved",
         "click-on World", "click-on other", "click-on Open", "wait 0.1", WAIT_FOR_FILES, "click-on mine",
         "click-on Open", "wait 0.1", WAIT_FOR_FILES, "state opened",
@@ -1096,7 +1096,7 @@ def always_within_reach(check, root, port):
 def records_beside_the_real_arm(check, root, port):
     folder = make_folder(root, "beside-real-arm", {})
     run = simulate(folder, port, [
-        "wait 0.3", *SWITCH_MOTORS_ON, "wait-for have_ranges 1 10", "wait 0.3", "click-on Record the world", "wait 0.6",
+        "wait 0.3", *SWITCH_MOTORS_ON, "wait 0.3", "click-on Record the world", "wait 0.6",
         "slide Shoulder pan 0.6", "wait 1", "state driven",
         "key space", "wait 0.2", "state space",
         "wait-for source None 30", "wait 0.2", "state at_rest",
@@ -1147,7 +1147,7 @@ def pauses_only_physics(check, root, port):
     folder = make_folder(root, "pause-physics", {})
     run = simulate(folder, port, [
         "wait 0.3", "click-on Play physics", "wait 0.3", "state plain",
-        *SWITCH_MOTORS_ON, "wait-for have_ranges 1 10", "wait 0.3", "state powered",
+        *SWITCH_MOTORS_ON, "wait 0.3", "state powered",
         "click-on Pause physics", "wait 0.2", "state paused",
         "slide Shoulder pan 0.8", "wait 1.5", "state moved",
         "quit",
@@ -1174,7 +1174,7 @@ def pauses_only_physics(check, root, port):
     )
     folder = make_world(root, "pause-no-physics", {ONE: ("sliders",), TWO: ("recording", "left")})
     off = simulate(folder, free_port(), [
-        *open_and_wait("arms"), "untick Physics", *SWITCH_MOTORS_ON, "wait-for have_ranges 1 10", "wait 0.3",
+        *open_and_wait("arms"), "untick Physics", *SWITCH_MOTORS_ON, "wait 0.3",
         "click-on Play physics", "wait 0.3", "state plays",
         "quit",
     ], STUDIO_STYLE)
@@ -1794,7 +1794,7 @@ def says_which_and_what(check, root, port):
 
     folder = make_world(root, "whose", {ONE: ("sliders",), TWO: ("sliders",)})
     run = simulate(folder, port, [
-        *open_and_wait("arms"), *SWITCH_MOTORS_ON, "wait-for have_ranges 1 10", "wait 0.3", f"click-on {TWO}",
+        *open_and_wait("arms"), *SWITCH_MOTORS_ON, "wait 0.3", f"click-on {TWO}",
         "wait 0.2", "state other",
         "quit",
     ], STUDIO_STYLE)
@@ -1849,7 +1849,7 @@ def says_which_and_what(check, root, port):
 
 def no_is_no_with_the_motors_on(check, root, port):
     begin = [
-        *open_and_wait("mine"), *ADD_BOX, "wait 0.2", *SWITCH_MOTORS_ON, "wait-for have_ranges 1 10",
+        *open_and_wait("mine"), *ADD_BOX, "wait 0.2", *SWITCH_MOTORS_ON,
         "slide Shoulder pan 0.9", "wait 2", "close", "wait 0.1",
     ]
     asks = [*begin, "close", "wait 0.1", "state asked", "click-on Save and quit", "wait 0.1", "state waits"]

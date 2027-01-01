@@ -4097,12 +4097,12 @@ void testStopByForce() {
     test("process: stop waits two seconds for a program that ignores Ctrl-C, then ends it by force");
     std::string error;
     ChildProcess child;
-    CHECK(child.start(shell("trap '' INT; exec sleep 30"), error));
-    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    CHECK(child.start(shell("trap '' INT; echo ready; exec sleep 30"), error));
+    CHECK(waitUntil([&]() { return child.pollRunning() && child.lastLine() == "ready"; }, 3));
     const auto start = std::chrono::steady_clock::now();
     child.stop();
     const double took = secondsSince(start);
-    CHECK_MSG(took > 1.8 && took < 3.0, "took " + number(took) + " s");
+    CHECK_MSG(took >= 2.0 && took < 2.5, "took " + number(took) + " s");
     CHECK(!child.pollRunning());
     CHECK(child.exitCode() == 128 + SIGKILL);
 }
@@ -4267,6 +4267,7 @@ int main(int argc, char** argv) {
         {"session", [&] { testSession(scratch); }},
     };
     const std::vector<std::string> askedNames(argv + 1, argv + argc);
+    if (askedNames == std::vector<std::string>{"--speed"}) testSpeedOfTouching();
     for (const auto& suite : suites) {
         const auto isAsked = [&](const std::string& word) { return contains(suite.first, word); };
         if (askedNames.empty() || std::any_of(askedNames.begin(), askedNames.end(), isAsked)) suite.second();

@@ -32,6 +32,7 @@
 #include "overlay.h"
 #include "part_handles.h"
 #include "part_in_view.h"
+#include "playing.h"
 #include "recording_list.h"
 #include "refresh_clock.h"
 #include "scene_editor.h"
@@ -149,8 +150,8 @@ bool tracingEnded(const Progress* progress) {
            state == Progress::State::Failed;
 }
 
-bool screenshotDue(const Options& options, const FrameStats& stats, double now) {
-    if (options.screenshotPath.empty() || stats.frames < 3) return false;
+bool screenshotDue(const Options& options, const FrameStats& stats, const TestScript& testScript, double now) {
+    if (options.screenshotPath.empty() || stats.frames < 3 || testScript.hasStepsLeft()) return false;
     return now - stats.startedAt >= options.screenshotAfterSeconds;
 }
 
@@ -271,6 +272,7 @@ private:
     void moveArmsAsWanted(const Frame& frame);
     void followPhysics(Frame& frame);
 
+    unsigned numberOfCamera();
     SceneView prepareSceneSeenFrom(const Viewpoint& from, const Frame& frame);
     void renderPicture(Frame& frame, const Viewpoint& from, const SceneView& scene);
     void takePictureOfView(const Frame& frame, const SceneView& scene, const PixelRect& place);
@@ -344,6 +346,18 @@ private:
     bool quitRequested_ = false;
     bool otherStylesPrepared_ = false;
     bool savingByKey_ = false;
+    struct CameraInUse {
+        bool isOnWrist = false;
+        int arm = 0;
+        unsigned world = 0, jump = 0;
+        std::string name;
+
+        bool operator==(const CameraInUse& other) const {
+            return isOnWrist == other.isOnWrist && arm == other.arm && world == other.world && jump == other.jump && name == other.name;
+        }
+    };
+    CameraInUse cameraInUse_;
+    unsigned cameraNumber_ = 0;
     std::vector<Mat4> linkPoses_;
     std::vector<Mat4> linkPosesInRoom_;
     int placedArmShown_;
@@ -393,7 +407,7 @@ RunningWindow::RunningWindow(const Options& options, const Arm& arm, const MeshF
       placedArmShown_(idOfPlacedArm()),
       armCable_(options.armCableFiles),
       sectionBefore_(menu_.section),
-      stateSources_{sceneControls_, window, interactive, ui, armWithoutPhysics_, receiver, session_, target_,
+      stateSources_{sceneControls_, window, interactive, ui, armWithoutPhysics_, lastSample_, receiver, session_, target_,
                     menu_, recordings_, input, stats_, tracedViews_, sceneItems_, linkPosesInRoom_},
       testScript_(options.testInput,
                   {ui, input, armWithoutPhysics_, menu_.recordingScroll.notches, quitRequested_, sceneControls_, stateSources_}) {
@@ -462,7 +476,7 @@ int RunningWindow::run() {
         ++stats_.frames;
         testScript_.saveRequestedShot(renderer_, frame.pixels.width, frame.pixels.height);
         const double now = glfwGetTime();
-        if (screenshotDue(options_, stats_, now) && tracingEnded(renderer_.progress())) {
+        if (screenshotDue(options_, stats_, testScript_, now) && tracingEnded(renderer_.progress())) {
             screenshotSaved = saveScreenshot(options_.screenshotPath, renderer_, frame.pixels.width, frame.pixels.height);
             break;
         }
@@ -566,7 +580,7 @@ void RunningWindow::choosePlaceInView(bool isInView, const Pointer& pointer, con
 }
 
 void RunningWindow::takeNewSample(const Frame& frame) {
-    if (!interactive_ || screenshotDue(options_, stats_, frame.start)) return;
+    if (!interactive_ || screenshotDue(options_, stats_, testScript_, frame.start)) return;
     if (receiver_.drain(lastSample_) == 0) return;
     setPose(arm_, lastSample_.measured, armWithoutPhysics_);
     armWithoutPhysics_.madeBy = session_.makerOf(lastSample_);
@@ -623,9 +637,17 @@ void RunningWindow::followPhysics(Frame& frame) {
     camera_.glideHomeWhenArmLeaves();
 }
 
+unsigned RunningWindow::numberOfCamera() {
+    const CameraInUse now{camera_.looksFromWrist(), hand_.chosen() ? hand_.chosen()->id : 0, editor_.worldsShown(), physics_.timesJumped(), camera_.wristCamera.name};
+    if (!(now == cameraInUse_)) ++cameraNumber_;
+    cameraInUse_ = now;
+    return cameraNumber_;
+}
+
 SceneView RunningWindow::prepareSceneSeenFrom(const Viewpoint& from, const Frame& frame) {
     touches_.now = touches_.wanted ? physics_.touchesSeenFrom(from.eye) : std::vector<PartTouch>{};
-    const SceneView scene{from.eye, from.target, from.verticalFovRadians, lightRigIndex_, from.up, layout_.lampAt, from.lens, physics_.worldSeconds()};
+    const SceneView scene{from.eye, from.target, from.verticalFovRadians, lightRigIndex_, from.up, layout_.lampAt, from.lens, physics_.worldSeconds(),
+                          physics_.secondsNotPaused(), numberOfCamera(), somethingPlays(session_, physics_)};
     updateTargetMarker(target_, frame.targetGrab.hovered, sceneItems_.targetMarker);
     followLayout(layout_, physics_, renderer_.meshes(), sceneItems_);
     listDrawItems(sceneItems_, target_.shown && !frame.ballIsInWristView, linkPosesInRoom_, drawItems_);

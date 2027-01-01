@@ -47,6 +47,7 @@ enum BufferIndex {
     kPlacementsBeforeBuffer,
     kThingsBeforeBuffer,
     kBlurBuffer = kSpacingBuffer,
+    kSensorBuffer = kSpacingBuffer,
 };
 
 enum RayTestBufferIndex { kRaysBuffer = 0, kRayAnswersBuffer = 1 };
@@ -106,6 +107,7 @@ struct Shot {
     uint tilesAcross;
     int usesBlueNoise;
     uint log2OfRandomSequenceLength;
+    float exposure;
 };
 
 struct PixelSums {
@@ -127,6 +129,7 @@ struct SamplePlan {
     uint areasAcross, areasDown;
     float allowedNoiseOutOf255;
     uint maxSamplesPerPixel;
+    float exposure;
 };
 
 struct Area {
