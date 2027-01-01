@@ -7,7 +7,7 @@
 
 namespace {
 
-const double kRestsSeconds = 0.15;
+const double kRestsSeconds = 0.15, kSeenMetres = 0.005;
 
 Vec3 middleOf(const Mat4& at) { return {at.at(0, 3), at.at(1, 3), at.at(2, 3)}; }
 
@@ -29,6 +29,8 @@ std::string whyNotThere(const GrabPlace& place, const std::string& thing, const 
             return "That is out of reach for " + arm + ".";
         case Why::NoRoomForGripper:
             return arm + " has no room there" + (other.empty() ? "." : ": " + other + " is in the way.");
+        case Why::NothingCarriesIt:
+            return thing + " would not stay there.";
         case Why::NoWay:
             return arm + " finds no way there: something is in the way.";
         case Why::NotThatTurn:
@@ -107,13 +109,19 @@ void PlaceChooser::show(const SceneLayout& layout, const GrabPlace& seen, bool i
     const Part* const thing = layout.find(choosing_->thing);
     if (!thing) return choosing_->place.reset();
     const std::string why = whyNotThere(seen, thing->name, nameOf(layout, choosing_->arm), nameOf(layout, physics_.partOfBody(seen.body)));
+    if (isChecked) {
+        const auto isAsShown = [&](Vec3 at) { return length(seen.thing.position - at) < kSeenMetres; };
+        if (!isAsShown(choosing_->seen.thing.position) && !(choosing_->shownAt && isAsShown(*choosing_->shownAt))) choosing_->isClicked = false;
+        choosing_->shownAt = seen.thing.position;
+    }
     choosing_->seen = seen;
-    choosing_->place = ChosenPlace{standingAt(seen.thing, *thing, layout.floorZ), why.empty(), isChecked, why};
+    choosing_->place = ChosenPlace{standingAt(seen.thing, *thing, layout.floorZ), why.empty(), isChecked, why, seen.besideMetres};
 }
 
 void PlaceChooser::look(const SceneLayout& layout) {
     ++looks_;
     choosing_->place.reset();
+    if (pointsElsewhere()) choosing_->shownAt.reset();
     choosing_->lookedAt = choosing_->pointedAt;
     choosing_->allAround = surroundings();
     if (choosing_->turnsToMake) {

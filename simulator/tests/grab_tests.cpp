@@ -529,7 +529,8 @@ Part usualThing(PartShape shape, Vec3 size) {
 }
 
 struct HeldByTheArm {
-    explicit HeldByTheArm(const Part& thing, const std::vector<Part>& more = {}) : layout(sceneWith(thing, more)), collision(startScene().arm, startScene().meshes, layout) {
+    explicit HeldByTheArm(const Part& thing, const std::vector<Part>& more = {}) : HeldByTheArm(sceneWith(thing, more)) {}
+    explicit HeldByTheArm(const SceneLayout& scenery) : layout(scenery), collision(startScene().arm, startScene().meshes, layout) {
         const SceneWithArm& scene = startScene();
         const std::vector<double> folded = modelJointsFor(scene.arm, kFoldedPose);
         collision.ignoreContactsAlreadyIn(forwardKinematics(scene.arm.robot, folded));
@@ -1105,10 +1106,218 @@ void testPuttingDownWideThings() {
         const auto& [beside, wide, high, x, y] = kCans[k];
         return putUnderAShelf(beside, 0.001 * wide, 0.001 * high, 0.001 * x, 0.001 * y);
     });
+    const auto isKept = [](const PutDown& seen) { return !seen.said.empty(); };
+    CHECK(std::count_if(under.begin(), under.end(), isKept) <= 1);
     for (size_t i = 0; i < under.size(); ++i) {
+        if (isKept(under[i])) continue;
         const bool standsIfItShould = kCans[i].beside.highMetres > kLow.highMetres || under[i].leanDegrees < kMostLeanDegrees;
         CHECK_MSG(isLeftAlone(under[i]) && standsIfItShould, "can " + std::to_string(i) + ": " + under[i].said + (under[i].stillTouches ? " touches something," : "") + " still pushed " + std::to_string(under[i].stillPushedDegrees) + " degrees, tip above " + std::to_string(under[i].tipAboveMetres) + ", leans " + std::to_string(under[i].leanDegrees));
     }
+}
+
+struct LetGo {
+    std::string what, said;
+    bool wasHeld = false, isRefused = false, holdsOn = false, saysItStayed = false;
+    double droppedMetres = 1, awayMetres = 1, leanDegrees = 90, besideMetres = 1, saidBesideMetres = 0;
+    Vec3 endedAt;
+};
+
+LetGo letGoOf(HeldByTheArm& arm, const Part& thing, const std::function<std::string()>& begin) {
+    LetGo seen;
+    seen.wasHeld = arm.isHeld && arm.grab().doing() == Grab::Doing::Holding;
+    if (!seen.wasHeld) return seen;
+    const Vec3 hung = placeOf(arm.thingAt());
+    std::optional<double> lowest;
+    std::optional<physics::Pose> goal;
+    seen.said = begin();
+    if (seen.said.empty()) {
+        goal = arm.grab().chosenPlace();
+        arm.waitForTheArm([&] {
+            if (!lowest && arm.grab().doing() == Grab::Doing::Opening) lowest = lowestPointOf(thing, arm.thingAt());
+        });
+        seen.said = arm.grab().whatWentWrong();
+    }
+    seen.saysItStayed = arm.grab().hasStayed();
+    seen.saidBesideMetres = arm.grab().besideMetres();
+    letTimePass(arm.physics, 1);
+    seen.isRefused = !lowest;
+    seen.holdsOn = arm.grab().doing() == Grab::Doing::Holding;
+    seen.endedAt = placeOf(arm.thingAt());
+    seen.leanDegrees = degreesFromUpright(arm.thingAt());
+    seen.besideMetres = std::hypot(seen.endedAt.x - hung.x, seen.endedAt.y - hung.y);
+    if (lowest) seen.droppedMetres = *lowest - lowestPointOf(thing, arm.thingAt());
+    if (goal) seen.awayMetres = length(seen.endedAt - goal->position);
+    return seen;
+}
+
+LetGo letGoHere(HeldByTheArm& arm, const Part& thing) { return letGoOf(arm, thing, [&] { return arm.physics.letGo(kArmId); }); }
+
+std::string whatIsWrongWith(const LetGo& seen) {
+    const double kMostDroppedMetres = 0.005, kThereMetres = 0.01, kMostBesideMetres = 0.065;
+    if (!seen.wasHeld) return "wasn't held";
+    if (seen.isRefused) return seen.said.empty() ? "is refused without a word" : seen.holdsOn ? "" : "is refused, but not held any more";
+    if (seen.droppedMetres > kMostDroppedMetres) return "fell " + millimetres(seen.droppedMetres) + " mm after the gripper opened";
+    if (!seen.saysItStayed) return "";
+    if (seen.awayMetres > kThereMetres) return "is said to be put down, " + millimetres(seen.awayMetres) + " mm away from there";
+    if (seen.besideMetres > kMostBesideMetres) return "is put down " + millimetres(seen.besideMetres) + " mm beside";
+    const bool isSaidBeside = std::fabs(seen.saidBesideMetres - seen.besideMetres) < kThereMetres;
+    return isSaidBeside ? "" : "is put down " + millimetres(seen.besideMetres) + " mm beside, and said to be " + millimetres(seen.saidBesideMetres);
+}
+
+LetGo letGoAQuarterFurther(HeldByTheArm& arm, const Part& thing) {
+    if (!arm.isHeld) return {};
+    const double lay = arm.layout.floorZ + thing.upMetres + thing.sizeMetres.z / 2, kLiftMetres = 0.1;
+    liftAsWithTheBall(arm.physics, arm.collision, lay + kLiftMetres - heightOfThing(arm.physics), 3);
+    turnAQuarter(arm.physics);
+    letTimePass(arm.physics, 1);
+    return letGoHere(arm, thing);
+}
+
+LetGo letGoAQuarterFurther(const Part& thing, const std::vector<Part>& there) {
+    HeldByTheArm arm(thing, there);
+    return letGoAQuarterFurther(arm, thing);
+}
+
+Part standingThere(PartShape shape, Vec3 size, Vec3 at, bool isAnchored, int number = 1) {
+    Part part = usualThing(shape, size);
+    part.id = kThingId + number;
+    part.xMetres = at.x;
+    part.yMetres = at.y;
+    part.isAnchored = isAnchored;
+    return part;
+}
+
+SceneLayout besideAnAbyss(const Part& thing) {
+    const double kDeepMetres = 0.5, kFarMetres = 1;
+    SceneLayout layout = sceneWith(thing);
+    layout.floorZ -= kDeepMetres;
+    for (Part& part : layout.parts) {
+        if (part.shape != PartShape::Table) part.upMetres += kDeepMetres;
+        if (part.shape != PartShape::Table) continue;
+        part.sizeMetres.z += kDeepMetres;
+        part.yMetres += std::copysign(part.sizeMetres.y / 2 + kFarMetres, thing.yMetres);
+        part.sizeMetres.y += 2 * kFarMetres;
+    }
+    return layout;
+}
+
+void testPuttingDownWhereItStays() {
+    test("grab: over anything that would not carry it, a thing is put down beside or kept in the gripper, and never falls");
+    const double kOnTheTableMetres = 0.002, kMostLeanDegrees = 5;
+    Part block = usualThing(PartShape::Box, {0.03, 0.03, 0.03}), ball = usualThing(PartShape::Ball, {0.03, 0.03, 0.03});
+    block.xMetres = ball.xMetres = 0.2;
+    block.yMetres = ball.yMetres = -0.08;
+    const Vec3 to = aQuarterTurnFrom(block);
+    const double onTheTable = startScene().layout.floorZ + block.upMetres + block.sizeMetres.z / 2;
+    Part slope = standingThere(PartShape::Box, {0.06, 0.06, 0.03}, to, true), secondBall = standingThere(PartShape::Ball, {0.04, 0.04, 0.04}, to, false);
+    slope.turnDegrees.y = 40;
+    const Vec3 kOffCentre{0.019, 0, 0};
+    struct Range {
+        double least, most;
+    };
+    const Range kBeside{0.009, 0.065}, kRightThere{0, 0.006};
+    struct Below {
+        std::string what;
+        Part thing;
+        std::vector<Part> parts;
+        Range beside;
+        bool endsOnTheTable;
+    };
+    const Below kBelow[] = {
+        {"a block over a steep slope", block, {slope}, kBeside, true},
+        {"a ball over a steep slope", ball, {slope}, kBeside, true},
+        {"a ball over a ball", ball, {secondBall}, kBeside, true},
+        {"a block over a ball", block, {secondBall}, kBeside, true},
+        {"a cup over a ball", [&] { Part cup = block; cup.shape = PartShape::Cup; cup.sizeMetres = {0.036, 0.036, 0.04}; return cup; }(), {secondBall}, kBeside, true},
+        {"a block over the rim of a wide post", block, {standingThere(PartShape::Box, {0.03, 0.03, 0.05}, to + kOffCentre, true)}, kBeside, false},
+        {"a block over a thin post", block, {standingThere(PartShape::Cylinder, {0.006, 0.006, 0.05}, to, true)}, kBeside, true},
+        {"a block over one end of a loose bar that lies on a post", block, {standingThere(PartShape::Box, {0.02, 0.02, 0.03}, to + Vec3{0.03, 0, 0}, true), [&] {
+            Part bar = standingThere(PartShape::Box, {0.1, 0.03, 0.006}, to + Vec3{0.03, 0, 0}, false, 2);
+            bar.upMetres += 0.03;
+            return bar;
+        }()}, kBeside, false},
+        {"a block beside a wall", block, {standingThere(PartShape::Box, {0.01, 0.1, 0.05}, to + Vec3{0.024, 0, 0}, true)}, {0, 0.015}, true},
+        {"a block over a block", block, {standingThere(PartShape::Box, {0.04, 0.04, 0.04}, to, false)}, kRightThere, false},
+        {"a block over a free table", block, {}, kRightThere, true},
+    };
+    const std::vector<LetGo> all = inThreads<LetGo>(std::size(kBelow), [&](size_t k) { return letGoAQuarterFurther(kBelow[k].thing, kBelow[k].parts); });
+    for (size_t k = 0; k < all.size(); ++k) {
+        const LetGo& seen = all[k];
+        const std::string what = kBelow[k].what + ": " + seen.said + " ";
+        CHECK_MSG(whatIsWrongWith(seen).empty(), what + whatIsWrongWith(seen));
+        CHECK_MSG(!seen.isRefused && seen.saysItStayed, what + "isn't put down, though there is room beside");
+        CHECK_MSG(seen.saidBesideMetres >= kBelow[k].beside.least && seen.saidBesideMetres <= kBelow[k].beside.most, what + "is put down " + millimetres(seen.saidBesideMetres) + " mm beside");
+        const bool isOnTheTable = std::fabs(seen.endedAt.z - onTheTable - (kBelow[k].thing.sizeMetres.z - block.sizeMetres.z) / 2) < kOnTheTableMetres;
+        if (kBelow[k].endsOnTheTable) CHECK_MSG(isOnTheTable, what + "ends " + millimetres(seen.endedAt.z - onTheTable) + " mm above the table");
+        if (kBelow[k].thing.shape != PartShape::Ball) CHECK_MSG(seen.leanDegrees < kMostLeanDegrees, what + "leans " + number(seen.leanDegrees) + " degrees");
+    }
+
+    test("grab: a ball that is let go over a cup lies in the cup, and the cup still stands");
+    {
+        const Part cup = standingThere(PartShape::Cup, {0.09, 0.09, 0.05}, to, false);
+        HeldByTheArm arm(ball, {cup});
+        const LetGo seen = letGoAQuarterFurther(arm, ball);
+        const Mat4 cupAt = arm.physics.moved().at(cup.id);
+        CHECK_MSG(whatIsWrongWith(seen).empty() && !seen.isRefused, seen.said + " " + whatIsWrongWith(seen));
+        CHECK(std::hypot(seen.endedAt.x - placeOf(cupAt).x, seen.endedAt.y - placeOf(cupAt).y) < cup.sizeMetres.x / 2 && degreesFromUpright(cupAt) < kMostLeanDegrees);
+    }
+
+    test("grab: with nothing below, the arm says why it doesn't let go, and holds on");
+    {
+        HeldByTheArm arm(besideAnAbyss(block));
+        const LetGo seen = letGoAQuarterFurther(arm, block);
+        CHECK_MSG(seen.wasHeld && seen.isRefused && seen.holdsOn && !seen.said.empty(), seen.said + " ended " + millimetres(seen.endedAt.z));
+    }
+
+    test("grab: where what was to carry it is gone or something stands there by now, the arm says so and holds on");
+    const Part under = standingThere(PartShape::Box, {0.04, 0.04, 0.05}, to, false), plate = standingThere(PartShape::Box, {0.04, 0.04, 0.012}, to, true);
+    const auto placeIn = [&](const std::vector<Part>& there) {
+        HeldByTheArm arm(block, there);
+        const double top = startScene().layout.floorZ + block.upMetres + (there.empty() ? 0 : there.front().sizeMetres.z);
+        return *arm.physics.lookAtPlace(kArmId, {{to.x, to.y, top}, std::nullopt}, false);
+    };
+    for (const bool isGone : {true, false}) {
+        const GrabPlace place = placeIn(isGone ? std::vector<Part>{under} : std::vector<Part>{});
+        CHECK(place.why == GrabPlace::Why::Nothing);
+        HeldByTheArm arm(block, isGone ? std::vector<Part>{} : std::vector<Part>{plate});
+        const LetGo seen = letGoOf(arm, block, [&] {
+            arm.physics.putAt(kArmId, place);
+            return std::string();
+        });
+        CHECK_MSG(seen.isRefused && seen.holdsOn && !seen.said.empty(), std::string(isGone ? "gone: " : "stands there: ") + seen.said);
+    }
+
+    test("grab: over a random heap, a thing is put down where it stays or kept in the gripper, and never falls");
+    const std::vector<LetGo> random = inThreads<LetGo>(120, [](size_t i) {
+        std::mt19937 random(3000 + static_cast<unsigned>(i));
+        const Trial trial = possibleTrial(3000 + static_cast<unsigned>(i));
+        const Vec3 to = aQuarterTurnFrom(trial.thing);
+        std::vector<Part> heap;
+        for (int k = 1 + random() % 4; k > 0; --k) {
+            Part part = randomThing(random);
+            part.id = kThingId + k;
+            part.isAnchored = random() % 2;
+            part.xMetres = to.x + between(random, -0.05, 0.05);
+            part.yMetres = to.y + between(random, -0.05, 0.05);
+            if (part.isAnchored) part.turnDegrees = {between(random, -60, 60), between(random, -60, 60), between(random, -180, 180)};
+            const bool isInTheWay = touchesTheFoldedArm(part) || std::hypot(part.xMetres - trial.thing.xMetres, part.yMetres - trial.thing.yMetres) < 0.15;
+            const bool isInAnother = std::any_of(heap.begin(), heap.end(), [&](const Part& other) { return std::hypot(part.xMetres - other.xMetres, part.yMetres - other.yMetres) < (length(part.sizeMetres) + length(other.sizeMetres)) / 2; });
+            if (!isInTheWay && !isInAnother) heap.push_back(part);
+        }
+        LetGo seen = letGoAQuarterFurther(trial.thing, heap);
+        seen.what = trial.what + " over " + std::to_string(heap.size());
+        return seen;
+    });
+    int held = 0, down = 0, refused = 0, moved = 0;
+    for (const LetGo& seen : random) {
+        if (!seen.wasHeld) continue;
+        ++held;
+        ++(seen.isRefused ? refused : seen.saysItStayed ? down : moved);
+        CHECK_MSG(whatIsWrongWith(seen).empty(), seen.what + " " + whatIsWrongWith(seen));
+    }
+    const std::string counts = std::to_string(held) + " held, " + std::to_string(down) + " put down, " + std::to_string(refused) + " refused, " + std::to_string(moved) + " did not stay";
+    std::printf("Over random heaps: %s.\n", counts.c_str());
+    CHECK_MSG(held >= 80 && down * 100 >= held * 75 && moved * 100 <= held * 3, counts);
 }
 
 struct Taken {
@@ -1511,6 +1720,7 @@ void testGrab() {
 
     testGrabOfCups();
     testPuttingDownWideThings();
+    testPuttingDownWhereItStays();
     testTakingThingsToChosenPlaces();
     testPuttingSmallThingsBack();
     testPlacesAtTheEdgeOfReach();

@@ -14,7 +14,6 @@ namespace {
 const double kStep = physics::World::kStepSeconds;
 
 const double kStillFingerXInGripperMetres = -0.0079;
-const double kTipsZInGripperMetres = -0.1055;
 const double kTipsOffTableMetres = 0.0025;
 const double kHoldsBelowTopMetres[] = {0.025, 0.015};
 const double kHoldsRoundBelowMiddleMetres = 0.006;
@@ -621,32 +620,6 @@ std::string Grab::take(const GrabScene& scene, const std::vector<double>& joints
     return planTake(scene, now);
 }
 
-std::optional<double> Grab::metresDownToTouch(const GrabScene& scene, const Held& held, Vec3 from, Vec3 across, std::vector<double> joints) const {
-    const double kDeepestMetres = 0.7, kEveryMetres = 0.0025;
-    const int kRounds = 12;
-    for (double down = 0; down < kDeepestMetres; down += kEveryMetres) {
-        if (!turnTo(scene, joints, from - kUp * down, across, kRounds) || !isWithinLimits(joints)) return std::nullopt;
-        const Pieces thing = moved(held.thing, gripperAt(scene, joints) * inverseOf(held.hand));
-        const bool thingTouches = gapBetween(thing, held.others, kEveryMetres) < kEveryMetres;
-        if (thingTouches || gapBetween(armPieces(scene, linksAt(scene, joints)), held.others, kFreeBesideThingMetres) < kFreeBesideThingMetres) return down;
-    }
-    return std::nullopt;
-}
-
-void Grab::beginPuttingDown(const std::vector<double>& now, const std::vector<double>& told, std::vector<std::vector<double>> way, Vec3 from,
-                            Vec3 across, double down) {
-    const double jaw = told[jaw_];
-    beginFrom(now, told);
-    wasStopped_ = false;
-    wanted_[jaw_] = jaw;
-    const std::vector<double> over = way.back();
-    for (std::vector<double>& pose : way) pose[jaw_] = jaw;
-    add(Doing::TurningDown, way);
-    goesTo_.reset();
-    isPlaceChosen_ = false;
-    lowerFrom(from, over, across, down, jaw);
-}
-
 void Grab::lowerFrom(Vec3 from, const std::vector<double>& over, Vec3 across, double down, double jaw) {
     const double kSlowMetres = 0.004, kPastTouchMetres = 0.02, kSlowMetresPerSecond = 0.015;
     const double fast = std::max(0.0, down - kSlowMetres);
@@ -654,38 +627,6 @@ void Grab::lowerFrom(Vec3 from, const std::vector<double>& over, Vec3 across, do
     const Line slowly{from - kUp * fast, from - kUp * (down + kPastTouchMetres), across};
     begin({Doing::PuttingDown, over, slowly, jaw, length(slowly.to - slowly.from) / kSlowMetresPerSecond, true});
     grasp_.down = {from, slowly.to, across};
-}
-
-std::string Grab::letGo(const GrabScene& scene, const std::vector<double>& joints) {
-    const double kHeightStepMetres = 0.02;
-    const int kHeights = 15, kTurns = 12;
-    std::vector<double> now = whereArmHangs(scene, joints);
-    now[jaw_] = jawAngle(scene);
-    const std::vector<int> bodies = loadOf(scene).bodies;
-    const Pieces thing = piecesOf(scene, bodies, true), others = piecesOf(scene, bodies, false);
-    const physics::Pose hand = gripperAt(scene, now), thingAt = scene.world.pose(scene.thing);
-    const Vec3 inHand = (inverseOf(hand) * thingAt).position;
-    const double heading = headingOf(hand);
-    Lifts lifts;
-    for (int turn = 0; turn < kTurns; ++turn) {
-        const double angle = heading + zeroThenOutwards(turn) * 2 * M_PI / kTurns;
-        const Vec3 across{std::cos(angle), std::sin(angle), 0};
-        for (int height = 0; height < kHeights; ++height) {
-            const double higher = zeroThenOutwards(height) * kHeightStepMetres;
-            const Vec3 from = thingAt.position + kUp * higher - pointingDown(across) * inHand;
-            const std::vector<std::vector<double>> poses = posesFor(scene, from, across, now);
-            if (poses.empty()) continue;
-            std::vector<double> over = poses.front();
-            over[jaw_] = now[jaw_];
-            const std::optional<double> down = metresDownToTouch(scene, {thing, others, hand}, from, across, over);
-            if (!down) continue;
-            const auto way = wayTo(scene, now, over, {others, thing, kFreeBesideThingMetres}, true, lifts);
-            if (!way) continue;
-            beginPuttingDown(now, joints, *way, from, across, *down);
-            return "";
-        }
-    }
-    return "can't be put down here. Take it to where the gripper can point down.";
 }
 
 double Grab::jawAngle(const GrabScene& scene) const { return angleOf(scene, jaw_); }
@@ -707,20 +648,28 @@ bool Grab::isPressedByFingers(const GrabScene& scene) const {
     return pressed.byJawNewtons > kLeastNewtons && pressed.byHandNewtons > kLeastNewtons;
 }
 
-bool Grab::isOnSomething(const GrabScene& scene) const {
+bool Grab::isCarriedFromBelow(const GrabScene& scene) const {
     const std::vector<int> bodies = loadOf(scene).bodies;
-    const auto isCarriedAlong = [&](int body) { return isOfArm(scene, body) || std::find(bodies.begin(), bodies.end(), body) != bodies.end(); };
+    const auto isLoad = [&](int body) { return std::find(bodies.begin(), bodies.end(), body) != bodies.end(); };
+    const auto isCarriedAlong = [&](int body) { return isOfArm(scene, body) || isLoad(body); };
     const int jawBody = scene.arm.bodyOfLink[arm_.robot.joints[jaw_].child], handBody = scene.arm.bodyOfLink[arm_.gripperLink];
-    const auto isFinger = [&](int body) { return body == jawBody || body == handBody; };
-    const double lowest = -farthest(piecesOf(scene, bodies, true), kUp * -1);
-    double newtons = 0;
+    const Pieces load = piecesOf(scene, bodies, true);
+    const double lowest = -farthest(load, kUp * -1);
+    double byThing = 0, byFingers = 0;
     for (const physics::PressedPoint& point : scene.world.pressedPoints()) {
-        if (isCarriedAlong(point.bodyA) && isCarriedAlong(point.bodyB)) continue;
-        const bool isByThing = point.bodyA == scene.thing || point.bodyB == scene.thing;
-        const bool isByLowerFinger = (isFinger(point.bodyA) || isFinger(point.bodyB)) && point.point.z < lowest;
-        if (isByThing || isByLowerFinger) newtons += point.normalNewtons;
+        if (isCarriedAlong(point.bodyA) == isCarriedAlong(point.bodyB)) continue;
+        const int own = isCarriedAlong(point.bodyA) ? point.bodyA : point.bodyB;
+        const double upwards = (own == point.bodyB ? point.normal.z : -point.normal.z) * point.normalNewtons;
+        if (isLoad(own)) byThing += upwards;
+        if ((own == jawBody || own == handBody) && point.point.z < lowest) byFingers += upwards;
     }
-    return newtons > kLeastNewtons;
+    if (byThing > kLeastNewtons) return true;
+    return byFingers > kLeastNewtons && gapBetween(load, piecesOf(scene, bodies, false), kMayDropMetres) < kMayDropMetres;
+}
+
+bool Grab::isAsLowAsPlanned(const GrabScene& scene) const {
+    const double kNearMetres = 0.006;
+    return std::fabs(scene.world.pose(scene.thing).position.z - opensAt_.z) < kNearMetres;
 }
 
 bool Grab::isHeldFromBelow(const GrabScene& scene) const {
@@ -829,7 +778,7 @@ void Grab::step(const GrabScene& scene) {
     lead_ = wanted_;
     for (const IkJoint& joint : mayBeTold_) lead_[joint.jointIndex] = std::clamp(wanted_[joint.jointIndex] + sag_[joint.jointIndex], joint.lower, joint.upper);
 
-    if (leg.endsAtTouch && isOnSomething(scene)) return legIsDone(scene);
+    if (leg.endsAtTouch && isCarriedFromBelow(scene)) return legIsDone(scene);
     if (leg.endsWhenFree) {
         const double kComesOffSeconds = 0.1;
         waited_ = isHeldFromBelow(scene) ? 0 : waited_ + kStep;
@@ -865,7 +814,7 @@ double Grab::metresUpInReach(const GrabScene& scene, std::vector<double> joints,
 }
 
 bool Grab::isWhereItWasPut(const GrabScene& scene) const {
-    const double kAwayMetres = 0.01, kStillUpright = 0.94;
+    const double kAwayMetres = 0.01, kStillUpright = std::cos(8 * kRadiansPerDegree);
     const physics::Pose now = scene.world.pose(scene.thing);
     const Vec3 up = physics::intoAxesOf(mat3Of(now.turn), kUp), upBefore = physics::intoAxesOf(mat3Of(goesTo_->turn), kUp);
     return length(now.position - goesTo_->position) < kAwayMetres && (isRound(piecesOf(scene, true)) || dot(up, upBefore) > kStillUpright);
@@ -928,12 +877,10 @@ void Grab::legIsDone(const GrabScene& scene) {
             return;
         }
         case Doing::Carrying:
-            return beginLowering(scene);
         case Doing::TurningDown:
+            return goesTo_ ? beginLowering(scene, done) : standStill(scene);
         case Doing::PuttingDown:
-            if (!goesTo_) goesTo_ = scene.world.pose(scene.thing);
-            beginOpening(scene);
-            return;
+            return isCarriedFromBelow(scene) && isAsLowAsPlanned(scene) ? beginOpening(scene) : goOnHolding(scene);
         case Doing::Opening: {
             const double kMostFurtherUp = 0.04;
             const WayUp wayUp = wayUpFrom(piecesOf(scene, true), gripperAt(scene, wanted_).position);
@@ -949,6 +896,7 @@ void Grab::legIsDone(const GrabScene& scene) {
         case Doing::Leaving:
             doing_ = Doing::Nothing;
             hasStayed_ = !goesTo_ || isWhereItWasPut(scene);
+            awayMetres_ = goesTo_ ? length(scene.world.pose(scene.thing).position - goesTo_->position) : 0;
             if (!triesAgain()) return;
             if (const std::string why = planTake(scene, wanted_); !why.empty()) whatWentWrong_ = why;
             return;

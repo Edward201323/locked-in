@@ -401,7 +401,14 @@ std::string ScenePhysics::letGo(int robot) {
     const auto grabbing = grabs_.find(robot);
     if (grabbing == grabs_.end()) return "is not held.";
     const std::optional<GrabScene> scene = grabScene(robot, grabbing->second.thing);
-    return scene ? grabbing->second.grab.letGo(*scene, leadOf(robot, run_->robots.at(robot)).joints) : "is not held.";
+    if (!scene) return "is not held.";
+    const std::vector<double> joints = leadOf(robot, run_->robots.at(robot)).joints;
+    GrabPlace place = grabbing->second.grab.lookRightBelow(*scene, joints);
+    refuseToStandOnRobots(place, run_->ownerOfBody);
+    if (place.why == GrabPlace::Why::NothingCarriesIt) return "can't stay here: nothing below would carry it. Take it to a free spot.";
+    if (place.why != GrabPlace::Why::Nothing) return "can't be put down here. Take it to where the gripper can point down.";
+    grabbing->second.grab.putAt(*scene, joints, place, Grab::Doing::TurningDown);
+    return "";
 }
 
 std::optional<physics::Pose> ScenePhysics::thingInGripper(int robot) const {

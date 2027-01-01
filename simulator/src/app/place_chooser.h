@@ -13,6 +13,7 @@ struct ChosenPlace {
     bool isFree = false;
     bool isChecked = false;
     std::string whyNot;
+    double besideMetres = 0;
 };
 
 class PlaceChooser {
@@ -45,7 +46,7 @@ private:
         std::optional<double> heading;
         int turnsToMake = 0;
         std::optional<double> turnsFrom;
-        std::optional<Vec3> mouseAt, pointedAt, lookedAt;
+        std::optional<Vec3> mouseAt, pointedAt, lookedAt, shownAt;
         GrabPlace seen;
         std::optional<ChosenPlace> place;
         Surroundings allAround;
