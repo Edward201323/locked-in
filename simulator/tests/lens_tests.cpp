@@ -238,6 +238,32 @@ void testFocusAnywhere() {
     });
 }
 
+void testFocusInPhotoRoom() {
+    test("lens: with the photo of the room, it focuses on the wall that the photo shows, not on the grey paper", [] {
+        const double kFromCameraToWindowWall = 1.245 * 1.557, kFromCameraToBackWall = 1.59 * 1.557;
+        const Vec3 eye{0.09, 0, 0.5};
+        const auto depthToward = [&](Vec3 direction) {
+            return depthToFocusOn(*photoRoom(), viewOf(eye, eye + direction, kFovRadians, kPixels, kPixels), {});
+        };
+        CHECK_NEAR(depthToward({1, 0, 0}), kFromCameraToWindowWall, 0.001, "window wall: ");
+        CHECK_NEAR(depthToward({-1, 0, 0}), kFromCameraToBackWall, 0.001, "back wall: ");
+    });
+}
+
+void testFocusOnThingBeyondPhotoRoom() {
+    test("lens: a thing that reaches through a wall of the photo room is seen before it, so it is what is in focus", [] {
+        const double kCentreX = -2.9, kRadius = 0.3, kEyeX = 0.09, kToWall = 1.59 * 1.557;
+        const double kToThing = kEyeX - kCentreX - kRadius;
+        CHECK(kToThing > kToWall + 0.1);
+        World world = *photoRoom();
+        world.place(world.add(ball(static_cast<float>(kRadius), 48).shape()), translation({kCentreX, 0, 0.5}), kBlack);
+        world.finish();
+        const View view = viewOf({kEyeX, 0, 0.5}, {kEyeX - 1, 0, 0.5}, kFovRadians, kPixels, kPixels);
+        CHECK_NEAR(depthToFocusOn(world, view, {}), kToThing, 0.005, "in the middle: ");
+        CHECK_NEAR(depthToFocusOn(world, view, {{kCentreX + kRadius, 0, 0.5}}), kToThing, 0.005, "wanted: ");
+    });
+}
+
 }
 
 void testLens() {
@@ -246,4 +272,6 @@ void testLens() {
     testNoHaloAroundWhatIsInFocus();
     testFocus();
     testFocusAnywhere();
+    testFocusInPhotoRoom();
+    testFocusOnThingBeyondPhotoRoom();
 }

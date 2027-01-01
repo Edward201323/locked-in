@@ -24,6 +24,7 @@
 #include "pathtracer/world.h"
 #include "shapes.h"
 #include "stl.h"
+#include "styles/studio/light_rig.h"
 
 using namespace pathtracer;
 
@@ -444,6 +445,24 @@ inline std::shared_ptr<World> emptyStudio(float skyBrightness) {
     addPaperFloor(*world, 0.385f);
     lightRoomEvenly(*world, skyBrightness);
     return world;
+}
+
+inline const double kFloorOfPhotoRoom = -0.7324;
+
+inline std::shared_ptr<const World> photoRoomWith(std::vector<DrawItem> things, MeshList& meshes) {
+    Mesh around;
+    around.low = {-0.4, -0.5, kFloorOfPhotoRoom};
+    around.high = {0.58, 0.5, 0};
+    DrawItem room;
+    room.meshIndex = meshes.add(around);
+    room.role = Role::Platform;
+    things.push_back(room);
+    return StudioSet().arrange(things, meshes, studio::lightRigNamed("Room"));
+}
+
+inline std::shared_ptr<const World> photoRoom() {
+    MeshList meshes;
+    return photoRoomWith({}, meshes);
 }
 
 inline Softbox studioSoftbox() { return softboxAt({0.8, -0.3, 1.0}, 0.25, 0.2, {30, 30, 30}, 0.8, 0.2); }

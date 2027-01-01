@@ -2,6 +2,7 @@ import math
 import re
 import shutil
 import subprocess
+from itertools import combinations
 
 import cv2
 
@@ -1098,11 +1099,8 @@ def light(check, root, port):
             ),
             "",
         )
-    check(
-        "Daylight and Desk lamp are not the same",
-        apart(*presets[1:]) > 5,
-        f"{apart(*presets[1:]):.1f} levels apart on average",
-    )
+    for one, two in combinations(presets[1:], 2):
+        check(f"{one} and {two} are not the same", apart(one, two) > 5, f"{apart(one, two):.1f} levels apart on average")
     differing = sum(one != two for one, two in zip(view["start"], view["back"]))
     check(
         "back in the Studio light every pixel is as it was",
@@ -1110,34 +1108,35 @@ def light(check, root, port):
         f"{differing} rows differ",
     )
 
-    run = simulate(folder, port, [
-        "wait 0.3", "click-on View", pick("Desk lamp"), "state picked",
-        "click-on Home", *ADD_BOX, *save_as("dim"), "state saved",
-        "click-on View", pick("Daylight"), "wait 0.1", "state changed",
-        *open_world("dim"), "state opened",
-        *NEW_WORLD, "state new",
-        "quit",
-    ], STUDIO_STYLE)
-    check.ran_clean(run)
-    check(
-        "another light is nothing to save or to undo",
-        (
-            (run["picked"]["scene_unsaved"], run["picked"]["undo_steps"]) == ("0", "0")
-            and (run["changed"]["scene_unsaved"], run["changed"]["undo_steps"]) == ("0", run["saved"]["undo_steps"])
-        ),
-        (run["picked"]["scene_unsaved"], run["changed"]["scene_unsaved"]),
-    )
-    check(
-        "a world says in which light it was saved",
-        'light="Desk lamp"' in (folder / "scenes" / "dim" / "scene.xml").read_text(),
-        "",
-    )
-    check(
-        "... so opened it is seen in that",
-        (run["changed"]["light"], run["opened"]["scene"], run["opened"]["light"]) == ("Daylight", "dim", "Desk lamp"),
-        (run["opened"]["scene"], run["opened"]["light"]),
-    )
-    check.equal("... and a new one in the light that is on", run["new"]["light"], "Desk lamp")
+    for saved, world in (("Desk lamp", "dim"), ("Room", "in_room")):
+        run = simulate(folder, port, [
+            "wait 0.3", "click-on View", pick(saved), "state picked",
+            "click-on Home", *ADD_BOX, *save_as(world), "state saved",
+            "click-on View", pick("Daylight"), "wait 0.1", "state changed",
+            *open_world(world), "state opened",
+            *NEW_WORLD, "state new",
+            "quit",
+        ], STUDIO_STYLE)
+        check.ran_clean(run)
+        check(
+            "another light is nothing to save or to undo",
+            (
+                (run["picked"]["scene_unsaved"], run["picked"]["undo_steps"]) == ("0", "0")
+                and (run["changed"]["scene_unsaved"], run["changed"]["undo_steps"]) == ("0", run["saved"]["undo_steps"])
+            ),
+            (run["picked"]["scene_unsaved"], run["changed"]["scene_unsaved"]),
+        )
+        check(
+            "a world says in which light it was saved",
+            f'light="{saved}"' in (folder / "scenes" / world / "scene.xml").read_text(),
+            "",
+        )
+        check(
+            "... so opened it is seen in that",
+            (run["changed"]["light"], run["opened"]["scene"], run["opened"]["light"]) == ("Daylight", world, saved),
+            (run["opened"]["scene"], run["opened"]["light"]),
+        )
+        check.equal("... and a new one in the light that is on", run["new"]["light"], saved)
 
     for name in presets:
         run = simulate(folder, port, ["wait 0.3", "state s", "quit"], STUDIO_STYLE + ["--light", name])

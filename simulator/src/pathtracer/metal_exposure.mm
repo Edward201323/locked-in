@@ -249,7 +249,7 @@ void MetalExposure::Implementation::bindSampleSums(id<MTLComputeCommandEncoder> 
 void MetalExposure::Implementation::bindScene(id<MTLComputeCommandEncoder> encoder, const Shot& shot) const {
     bindSampleSums(encoder, shot);
     [encoder setBytes:&view length:sizeof view atIndex:kViewBuffer];
-    [encoder setBytes:&world->room length:sizeof(Room) atIndex:kRoomBuffer];
+    Chip::instance().bindRoom(encoder, world->room);
     [encoder setBuffer:Chip::instance().coatReflectance() offset:0 atIndex:kCoatReflectanceBuffer];
     [encoder setAccelerationStructure:things.structure atBufferIndex:kThingsBuffer];
     [encoder setBuffer:things.placements offset:0 atIndex:kPlacementsBuffer];

@@ -73,6 +73,12 @@ struct Room {
     float wallLampBrightness;
     float3 wallLight;
     int lightRigIndex;
+    int hasPhoto;
+    int photoTexelsAcross[3];
+    METAL_DEVICE const uint* photoTexels;
+    float3 photoLow, photoHigh;
+    float2 photoWindowLow, photoWindowHigh;
+    float photoBrightness;
 };
 
 struct View {

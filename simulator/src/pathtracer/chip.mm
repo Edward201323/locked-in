@@ -6,6 +6,7 @@
 
 #include "film.h"
 #include "reflection.h"
+#include "room_photo.h"
 #include "shader_source.h"
 
 namespace pathtracer {
@@ -123,6 +124,9 @@ Chip::Chip() {
     residency.label = @"The arm's shapes";
     shapesInMemory_ = [device_ newResidencySetWithDescriptor:residency error:&error];
     [queue_ addResidencySet:shapesInMemory_];
+    residency.label = @"The photo of the room";
+    photoInMemory_ = [device_ newResidencySetWithDescriptor:residency error:&error];
+    [queue_ addResidencySet:photoInMemory_];
     coatReflectance_ = newBufferWith(device_, coatReflectanceTable());
 }
 
@@ -320,6 +324,23 @@ Chip::ThingsOnChip Chip::arrange(const World& world) {
     [encoder endEncoding];
     [things.buildCommands commit];
     return things;
+}
+
+void Chip::bindRoom(id<MTLComputeCommandEncoder> encoder, const Room& room) {
+    Room onChip = room;
+    if (room.hasPhoto) {
+        const std::lock_guard<std::mutex> lock(photoMutex_);
+        if (!photoTexels_) {
+            photoTexels_ = [device_ newBufferWithBytes:room.photoTexels
+                                                length:photoTexelCountOf(room) * sizeof(uint)
+                                               options:MTLResourceStorageModeShared];
+            [photoInMemory_ addAllocation:photoTexels_];
+            [photoInMemory_ commit];
+            [photoInMemory_ requestResidency];
+        }
+        onChip.photoTexels = reinterpret_cast<const uint*>(photoTexels_.gpuAddress);
+    }
+    [encoder setBytes:&onChip length:sizeof onChip atIndex:kRoomBuffer];
 }
 
 }
