@@ -493,6 +493,7 @@ void ScenePhysics::beginUnlessOn(const SceneLayout& placed) {
     }
     for (auto& [part, robot] : run_->robots) {
         const ArmLead lead = leadOf(part, robot);
+        noteWhatIsLed(part, lead);
         const auto held = heldAtStart_.find(part);
         const bool isHeldAsPlaced = held != heldAtStart_.end() && !lead.isMeasured && lead.joints == held->second.motorGoals;
         robot.madeBy = makerOfMoves(part, lead, !robot.leadAsPlaced);
@@ -522,7 +523,7 @@ void ScenePhysics::goOn(double seconds) {
             const ArmLead lead = leadOf(part, robot);
             noteWhatIsLed(part, lead);
             const MadeBy maker = makerOfMoves(part, lead, !robot.leadAsPlaced);
-            const bool isToldAnew = lead.isMeasured || lead.joints != std::exchange(robot.toldBefore, lead.joints);
+            const bool isToldAnew = std::exchange(robot.toldBefore, lead.joints) != lead.joints || lead.isMeasured;
             if (isToldAnew || !isHandOrSliders(maker)) robot.madeBy = maker;
             if (recorder_) recorder_->told(part, lead, isHandOrSliders(robot.madeBy) ? makerToRecord(part, lead, !robot.leadAsPlaced) : robot.madeBy);
             robot.arm.beforeStep(world, lead);
