@@ -47,6 +47,7 @@ void addLight(Room& room, int lightRigIndex, const std::optional<Vec3>& lampAt) 
                         softbox.spot.shareOfPower, softbox.spot.sigmaOverHalfSize, softbox.isRound);
         ++room.softboxCount;
     }
+    room.paperColor = toFloat(rig.paperColor);
     const Vec3 horizon = studio::domeRadiance(rig, {1, 0, 0});
     const Vec3 overhead = studio::domeRadiance(rig, {0, 0, 1});
     room.skyColor = toFloat(horizon) / static_cast<float>(horizon.z);
@@ -58,7 +59,6 @@ void addPaperAroundTable(Room& room, const DrawItem& table, const Mesh& tableMes
     const Vec3 low = transformPoint(table.model, tableMesh.low);
     const Vec3 high = transformPoint(table.model, tableMesh.high);
     room.hasPaper = true;
-    room.paperColor = toFloat(studio::kPaperColor);
     const Vec3 halfSize = (high - low) * 0.5;
     room.tableCentreMetres = toFloat((low + high) * 0.5).xy;
     room.tableHalfSizeMetres = toFloat(halfSize).xy;
