@@ -4,6 +4,7 @@ import concurrent.futures
 import contextlib
 import dataclasses
 import io
+import itertools
 import json
 import math
 import pathlib
@@ -40,7 +41,7 @@ class DatedClock(Clock):
 
 
 class TableBus(FakeBus):
-    def __init__(self, clock, secret=(0, 0, 0), table_mm=0.0, uneven_mm=0.0, things=(), gives_way=0.0, volts=None, mode=0, catches=None, moved_while_checking=False, seed=1, start=REST, **more):
+    def __init__(self, clock, secret=(0, 0, 0), table_mm=0.0, uneven_mm=0.0, things=(), gives_way=0.0, volts=None, mode=0, catches=None, moved_while_checking=False, cable=None, cable_from=None, seed=1, start=REST, **more):
         super().__init__(clock, start, **more)
         self.zeros = tap_table.Zeros(CAL, JOINT_MAP, WIDE)
         self.secret = np.array([0, *secret, 0, 0], float)
@@ -48,6 +49,8 @@ class TableBus(FakeBus):
         self.moved_while_checking = moved_while_checking
         self.catches, self.caught = catches, False
         self.bumps = np.random.default_rng(seed).normal(size=(40, 40)) * uneven_mm
+        self.cable, self.cable_from, self.is_there_a_cable = cable, cable_from, False
+        self.goes_where_it_is = []
         self.pushed_mm = 0.0
         self.lies_at = self.zeros.shape.lowest_points(self.zeros.pose_of(start) + self.secret)[0]
 
@@ -74,6 +77,11 @@ class TableBus(FakeBus):
             self.caught = self.caught or abs(self.position[0] - spot_ticks) < 20 and self.position[joint] > lowest_tick + 20
             if self.caught:
                 self.position[joint] = max(self.position[joint], lowest_tick)
+        if self.cable:
+            joint, direction, tick = self.cable
+            self.is_there_a_cable = self.is_there_a_cable or play_on_arm.farthest(self.position, self.cable_from) < 30
+            if self.is_there_a_cable and direction * (self.position[joint] - tick) > 0:
+                self.position[joint] = tick
         if not self.stiff or min(self.tip_above_table(self.position), 50) > 0.05:
             return
         pushed = max(0.0, -self.tip_above_table(self.goal))
@@ -87,6 +95,11 @@ class TableBus(FakeBus):
             there = [a + share * (b - a) for a, b in zip(before, self.position)]
             free, blocked = (share, blocked) if self.tip_above_table(there) >= lowest else (free, share)
         self.position = [a + free * (b - a) for a, b in zip(before, self.position)]
+
+    def sync_write(self, name, values, normalize=True, num_retry=0):
+        sent = len(self.sent)
+        super().sync_write(name, values, normalize, num_retry)
+        self.goes_where_it_is += [self.goal == self.readings[-1][1]] * (len(self.sent) - sent)
 
     def sync_read(self, name, normalize=True, num_retry=0):
         answer = super().sync_read(name, normalize, num_retry)
@@ -128,7 +141,7 @@ def run(name, only_one=False, ctrl_c_at=(), simulator_says=FREE, answer="yes", u
         bus.saved = [json.loads(file.read_text()) for file in taps.glob("*.json")] if taps.exists() else []
     bus.said, bus.found = output.getvalue(), zeros.found.off[:3]
     readings = {tuple(ticks) for _, ticks in bus.readings}
-    moves = [(before, goal) for before, goal in zip(bus.sent, bus.sent[1:]) if tuple(goal) not in readings]
+    moves = [(before, goal) for before, goal, is_where_it_is in zip(bus.sent, bus.sent[1:], bus.goes_where_it_is[1:]) if not is_where_it_is]
     fastest = max((speed_of(play_on_arm.farthest(*move)) for move in moves), default=0)
     assert fastest <= MOST_DEGREES_PER_SECOND, f"{name}: {fastest:.0f} degrees per second"
     if bus.sent:
@@ -246,23 +259,48 @@ def stop_when_a_joint_or_the_supply_fails():
     stopped("Servos silent for good", "unplug its power supply", silent=(9, 1e9), stays_stiff=True)
 
 
-def go_back_up_from_wherever_it_is():
-    zeros = tap_table.Zeros(CAL, JOINT_MAP, WIDE)
+def get_home_from_any_cable():
     draw = np.random.default_rng(3)
+    zeros = tap_table.Zeros(CAL, JOINT_MAP, WIDE)
+    ready = zeros.ticks_of(zeros.way_down(tap_table.READY, np.array([tap_table.READY_MM]))[0])
+    hung = 0
+    for joint, leg, spot in itertools.product(range(4), range(3), SPOTS):
+        tap = tap_table.plan_tap(zeros, spot)
+        way = [play_on_arm.glide_path(ready, tap.hover, 25), tap.approach, tap.down][leg]
+        begins, ends = way[0][joint], way[-1][joint]
+        cable = (joint, np.sign(ends - begins), round(begins + draw.uniform(0.1, 0.9) * (ends - begins)))
+        if abs(ends - cable[2]) < 70 or any(cable[1] * (pose[joint] - cable[2]) > 0 for pose in (REST, ready, way[0])):
+            continue
+        with unittest.mock.patch.object(tap_table, "SPOTS", [spot]), unittest.mock.patch.object(tap_table, "CHECK_SPOTS", []):
+            bus = run(f"A cable that stops {JOINTS[joint]} at {cable[2]} on the way to {spot}", cable=cable, cable_from=ready, only_one=True)
+        hung += bus.code
+        assert is_home(bus), "it must get home"
+    assert hung >= 4, "some cables must have stopped it"
+
+
+def get_home_from_deep_in_the_table():
+    draw = np.random.default_rng(5)
     for spot in SPOTS:
-        way_down = [zeros.ticks_of(pose) for pose in zeros.way_down(spot, np.arange(tap_table.TRAVEL_MM, -40, -1.0))]
-        for most_degrees_off in (6, 6, 6, 6, 9, 9, 9, 9):
-            most_off = round(most_degrees_off * play_on_arm.TICKS_PER_DEGREE)
-            goal = draw.integers(50, len(way_down))
-            here = [int(ticks + off) for ticks, off in zip(way_down[goal], draw.integers(-most_off, most_off + 1, len(JOINTS)))]
-            walker = tap_table.Walker(unittest.mock.Mock(measured=here), zeros.heights, REST, play_on_arm.StopRequests())
-            walker.track += way_down[: goal + 1]
-            walker.tap_begins = 1
-            walker.rest_then_go_on_from_here()
-            joins = max((place for place, pose in enumerate(walker.track) if pose in way_down), default=0)
-            lowest = zeros.heights(*walker.track[joins:]).min()
-            assert lowest > zeros.heights(here, way_down[0]).min() - 0.5, f"{spot}: on its way home it must not press farther into the table"
-            assert walker.track[-1] == here
+        clock = DatedClock()
+        bus = TableBus(clock)
+        ready = bus.zeros.ticks_of(bus.zeros.way_down(tap_table.READY, np.array([tap_table.READY_MM]))[0])
+        way_down = [bus.zeros.ticks_of(pose) for pose in bus.zeros.way_down(spot, np.arange(tap_table.TRAVEL_MM, -40, -0.25))]
+        with pretending(clock):
+            driver = tap_table.CarefulDriver(bus, CAL, play_on_arm.StopRequests())
+            play_on_arm.switch_motors_on(bus, driver.read(), driver.stop)
+            walker = tap_table.Walker(driver, REST, driver.stop)
+            for end in (ready, way_down[0]):
+                walker.glide(end)
+            for pose in way_down:
+                walker.go(pose)
+                if play_on_arm.farthest(driver.measured, pose) > draw.uniform(2, 6) * play_on_arm.TICKS_PER_DEGREE:
+                    break
+            bus.pushed_mm = 0
+            walker.rest_then_go_back_through_where_it_was()
+            walker.back_to_rest(lost_contact=False)
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        assert bus.pushed_mm < 1, f"{spot}: on its way home a goal lay {bus.pushed_mm:.1f} mm in the table"
+        assert play_on_arm.farthest(driver.measured, REST) <= HOME_IS_WITHIN_TICKS
 
 
 def rest_a_joint_that_hung_though_it_hangs_less_now():
@@ -271,8 +309,8 @@ def rest_a_joint_that_hung_though_it_hangs_less_now():
     here = [goal[0], goal[1], goal[2], goal[3] - play_on_arm.WAITING_LAG_TICKS - 1, *goal[4:]]
     driver = unittest.mock.Mock(measured=here)
     driver.read.return_value = [*here[:3], here[3] + 1, *here[4:]]
-    walker = tap_table.Walker(driver, zeros.heights, REST, play_on_arm.StopRequests())
-    walker.track.append(goal)
+    walker = tap_table.Walker(driver, REST, play_on_arm.StopRequests())
+    walker.go(goal)
     walker.back_to_rest(lost_contact=False)
     assert driver.rest_motors.called
 
@@ -405,7 +443,8 @@ SCENARIOS = (
     tap_only_once,
     stop_at_a_wrong_table,
     stop_when_a_joint_or_the_supply_fails,
-    go_back_up_from_wherever_it_is,
+    get_home_from_any_cable,
+    get_home_from_deep_in_the_table,
     rest_a_joint_that_hung_though_it_hangs_less_now,
     notice_servos_that_let_go_while_it_thinks,
     stay_away_from_the_base_while_unsure,
