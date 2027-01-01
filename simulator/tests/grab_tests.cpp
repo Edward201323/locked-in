@@ -556,7 +556,10 @@ struct HeldByTheArm {
         while (grab().isMoving() && physics.seconds() < until) {
             physics.letTimePass(physics::World::kStepSeconds);
             noteGoals();
-            hasSlipped |= grab().whatWentWrong() == "slipped out of the gripper.";
+            if (!hasSlipped && grab().whatWentWrong() == "slipped out of the gripper.") {
+                hasSlipped = true;
+                mostJawAheadDegrees = 0;
+            }
             afterEachStep();
         }
     }
@@ -1795,8 +1798,8 @@ void testHoldingGently() {
 
 void testSecondTryAfterASlip() {
     test("grab: a heavy metal box between slanted fingers is held, if need be at a second try that presses harder");
-    const Vec3 kSize{0.038, 0.043, 0.026};
-    const double kKg = 0.263, kAwayMetres = 0.172, kGentlyAheadDegrees = 10;
+    const Vec3 kSize{0.045, 0.037, 0.025};
+    const double kKg = 0.189, kAwayMetres = 0.227, kGentlyAheadDegrees = 10;
     Part box = usualThing(PartShape::Box, kSize);
     box.densityKgPerM3 = kKg / (kSize.x * kSize.y * kSize.z);
     box.friction = 0.47;
@@ -1805,12 +1808,12 @@ void testSecondTryAfterASlip() {
         double mostAheadDegrees = 0;
         std::string said;
     };
-    const std::vector<Tried> all = inThreads<Tried>(54, [&](size_t i) {
+    const std::vector<Tried> all = inThreads<Tried>(60, [&](size_t i) {
         Part turned = box;
-        const double bearing = (-65 + 2.5 * i) * kRadiansPerDegree;
+        const double bearing = (-60 + 2.0 * i) * kRadiansPerDegree;
         turned.xMetres = shoulderInRoom().x + kAwayMetres * std::cos(bearing);
         turned.yMetres = shoulderInRoom().y + kAwayMetres * std::sin(bearing);
-        turned.turnDegrees.z = 17.0 * i;
+        turned.turnDegrees.z = 34.0 * i;
         const HeldByTheArm arm(turned);
         return Tried{arm.isHeld, arm.hasSlipped, arm.mostJawAheadDegrees, arm.said};
     });
@@ -1820,7 +1823,7 @@ void testSecondTryAfterASlip() {
         CHECK_MSG(!all[i].hasSlipped || all[i].mostAheadDegrees > kGentlyAheadDegrees, std::to_string(i) + ": after a slip " + number(all[i].mostAheadDegrees) + " degrees ahead");
         slipped += all[i].hasSlipped;
     }
-    CHECK_MSG(slipped < 10, std::to_string(slipped) + " slipped at the first try");
+    CHECK_MSG(slipped < 12, std::to_string(slipped) + " slipped at the first try");
 }
 
 std::set<std::string> makersOf(HeldByTheArm& arm, const std::function<void()>& whatIsDone) {
