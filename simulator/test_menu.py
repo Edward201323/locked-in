@@ -14,7 +14,7 @@ from menu_tests_pages import (
 )
 from menu_tests_real_arm import (
     build_with_motors, close_while_driving, drive_the_arm, leaving_with_motors, live_arm, play_on_the_arm,
-    play_on_the_arm_to_the_end, pose_on_screen, real_arm_is_off_at_first,
+    play_on_the_arm_to_the_end, pose_on_screen, real_arm_is_off_at_first, stop_before_play_on_arm_has_loaded,
 )
 from menu_tests_recordings import (
     as_the_real_arm, as_the_real_arm_beside_the_motors, build_and_recordings, long_list, playback_on_screen, record_by_hand,
@@ -94,6 +94,7 @@ SCENARIOS = [
     close_while_driving,
     play_on_the_arm,
     play_on_the_arm_to_the_end,
+    stop_before_play_on_arm_has_loaded,
     live_arm,
     command_line,
     rendering,

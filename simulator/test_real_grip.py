@@ -310,7 +310,7 @@ def plays_as_the_real_arm(check, root, port, name: str, parts: list, more: list[
 
 def as_the_real_arm_it_puts_back_what_it_holds(check, root, port):
     turn = math.degrees(math.atan2(TAKEN_FROM[1], TAKEN_FROM[0] - arm_opens.SHOULDER_X))
-    run = plays_as_the_real_arm(check, root, port, "holds", [box_xml("box", (BOX_SIDE_METRES,) * 3, TAKEN_FROM, turn=(0, 0, turn))], [])
+    run = plays_as_the_real_arm(check, root, port, "holds a box", [box_xml("box", (BOX_SIDE_METRES,) * 3, TAKEN_FROM, turn=(0, 0, turn))], [])
     box = {name: places(state)["box"] for name, state in run.states.items()}
     highest = max(place.z for place in box.values())
     check("the box is lifted", highest - box["start"].z > 0.04, (box["start"], highest))

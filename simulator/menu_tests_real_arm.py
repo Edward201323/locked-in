@@ -592,6 +592,20 @@ def play_on_the_arm_to_the_end(check, root, port):
     )
 
 
+def stop_before_play_on_arm_has_loaded(check, root, port):
+    folder = make_folder(root, "arm_slow_to_load", {"wave": wave_samples(5)})
+    script = folder / "streamer" / "play_on_arm.py"
+    script.write_text(script.read_text().replace("\n", "\nimport time; time.sleep(60)\n", 1))
+    run = simulate(folder, port, [
+        *play_on_real_arm(), "wait 0.5", "state loading", "click-on Stop: back to rest", "wait-for source None 20", "state stopped", "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    check.equal("it is still loading", (run["loading"]["source"], run["loading"]["play_total"]), ("ArmPlayback", "0"))
+    stopped = run["stopped"]
+    check("Stop ends it at once, and it says that the arm was not moved", stopped["status"].startswith("Stopped before the motors went on. The arm was not moved."), stopped["status"])
+    check.equal("... which is not a warning", stopped["status_is_warning"], "0")
+
+
 def live_arm(check, root, port):
     folder = make_folder(root, "live", {"wave": wave_samples(4)})
     run = simulate(folder, port, [

@@ -1,3 +1,4 @@
+import concurrent.futures
 import math
 import pathlib
 import re
@@ -752,10 +753,10 @@ def build_and_recordings(check, root, port):
     check("the arm got down to where the sliders sent it", largest_difference(low, goal) < 0.02, (low, goal))
     write_recording(folder / "streamer" / "recordings" / "low.txt", [(n / 100, low) for n in range(1500)])
     run = simulate(folder, port, [
-        *small, *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("low"), "click-on Play physics",
-        "wait 0.1", "state asked_small",
+        *small, *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("low"), "wait-for looks_for_stop 0 60",
+        "click-on Play physics", "wait 0.1", "state asked_small",
         "click-on Cancel", "click-on table", *type_in("Part width", "60"), *type_in("Part depth", "60"), *PICK_ARM,
-        "click-on Play physics", "wait 0.1", "state asked_wide",
+        "wait 0.5", "wait-for looks_for_stop 0 60", "click-on Play physics", "wait 0.1", "state asked_wide",
         "click-on Cancel", "untick Move the real arm", "untick Physics", "click-on Play physics", "wait 2.5",
         "state plays_wide",
         "click-on World", "wait 0.1", "state on_world",
@@ -763,15 +764,21 @@ def build_and_recordings(check, root, port):
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
+    usual_question = re.escape(
+        "This switches the real arm's motors on, and the arm goes stiff. If it is not folded at rest it folds itself "
+        "there first. Keep your hands clear. Then it plays low."
+    )
     check(
         "beside a small table a low recording asks as ever",
-        run["asked_small"]["status"].startswith("This switches the real arm's motors on"),
+        re.fullmatch(usual_question, run["asked_small"]["status"]),
         run["asked_small"]["status"],
     )
     check(
-        "with a wide table the question says that the arm goes into it",
-        re.match(
-            r"In this recording the arm goes \d+\.\d cm into the table of this world\. This switches",
+        "with a wide table the question says that the arm goes into it, and then where the table would stop the real arm",
+        re.fullmatch(
+            r"In this recording the arm goes \d+\.\d cm into the table of this world\. "
+            r"The real arm would stop on its way to the start: [a-z ]+ is \d+ degrees behind its goal\. "
+            r"How the real gripper holds a thing was never measured\. " + usual_question,
             run["asked_wide"]["status"],
         ),
         run["asked_wide"]["status"],
@@ -816,7 +823,10 @@ def as_the_real_arm(check, root, port):
     check.ran_clean(run)
     shown = lambda state: test_rehearse.in_degrees([float(word) for word in state["arm_poses"].removeprefix("SO-101:").split()])
     start = play_on_arm.to_ticks(numbers(run["loops"], "chosen_pose"), test_play_on_arm.CAL)
-    goals = [test_rehearse.in_degrees(test_play_on_arm.angles(start)), *test_rehearse.told_by_the_real_program(flick, start, test_rehearse.PromptBus)]
+    # It says what Ctrl-C does, which only a main thread may, and takes the output of its whole process.
+    with concurrent.futures.ProcessPoolExecutor(1) as alone:
+        told = alone.submit(test_rehearse.told_by_the_real_program, flick, start, test_rehearse.PromptBus).result()
+    goals = [test_rehearse.in_degrees(test_play_on_arm.angles(start)), *told]
     check.near("it lasts as long as the real arm takes, with its way there and back", number(run["early"], "jobs_total"), (len(goals) - 1) / 60, 0.02)
     moments = ["early", "before_the_flick", "flick_1", "flick_2", "flick_3", "after_the_flick"]
     off = {name: test_rehearse.farthest(shown(run[name]), goals[round(number(run[name], "jobs_at") * 60)]) for name in moments}
