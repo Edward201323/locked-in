@@ -35,6 +35,7 @@ from play_on_arm import (
     in_position_mode,
     release,
     rest_pose,
+    side,
     supply_summary,
     switch_motors_on,
     to_angles,
@@ -93,6 +94,8 @@ GIVES_WAY_MM = 4.5
 GIVES_WAY_IN_ALL_MM = 8
 SLOW_RISE_STEPS = 90
 RISE_TIMES_FASTER = 2
+HUNG_TICKS = round(5 * TICKS_PER_DEGREE)
+MOST_TICKS_SPRUNG_BACK = round((MOST_DEGREES_BEHIND_ON_THE_WAY + 1) * TICKS_PER_DEGREE)
 MOST_SDS_OFF = 2.5
 TAPS_TO_BE_SURER = 6
 MOST_DEGREES_OFF_THEN = 3
@@ -232,6 +235,20 @@ def plan_tap(zeros: Zeros, spot: Spot) -> Tap:
     return Tap(spot, approach[0], approach, between(top, bottom, TAP_MM_PER_SECOND), unsure)
 
 
+def without_pulling_again(way: list[list[int]], goal: list[int]) -> list[list[int]]:
+    held = [list(pose) for pose in way]
+    for joint, here in enumerate(way[-1]):
+        if abs(goal[joint] - here) < HUNG_TICKS:
+            continue
+        beyond = [side(goal[joint], here) * (pose[joint] - here) for pose in way]
+        begins = max((place for place, ticks in enumerate(beyond) if ticks < -SHORTCUT_TICKS), default=0)
+        if beyond[begins] <= 0 and max(beyond[begins:]) <= MOST_TICKS_SPRUNG_BACK:
+            for place in range(begins, len(way)):
+                if beyond[place] > 0:
+                    held[place][joint] = here
+    return held
+
+
 class Walker:
     def __init__(self, driver: CarefulDriver, home: list[int], stop: StopRequests) -> None:
         self.driver, self.stop = driver, stop
@@ -260,11 +277,11 @@ class Walker:
 
     def rest_then_go_back_through_where_it_was(self) -> None:
         self.driver.rest_motors()
-        here = self.driver.measured
-        first_near_here = next((place for place, pose in enumerate(self.was_at) if farthest(pose, here) <= SHORTCUT_TICKS), len(self.was_at))
+        here, goal = self.driver.measured, self.track[-1]
         self.track = self.was_at[:1]
-        for before, after in itertools.pairwise([*self.was_at[: first_near_here + 1], here]):
+        for before, after in itertools.pairwise([*self.was_at, here]):
             self.track += glide_path(before, after, TRAVEL_DEGREES_PER_SECOND)
+        self.track = without_pulling_again(self.track, goal)
         self.was_at = list(self.track)
 
     def back_to_rest(self, lost_contact: bool) -> None:

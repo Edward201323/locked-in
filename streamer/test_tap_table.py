@@ -318,12 +318,43 @@ def rest_a_joint_that_hung_though_it_hangs_less_now():
 def go_home_without_pulling_a_cable_tight_again():
     zeros = tap_table.Zeros(CAL, JOINT_MAP, WIDE)
     ready = zeros.ticks_of(zeros.way_down(tap_table.READY, np.array([tap_table.READY_MM]))[0])
-    pulled = [[ready[0] + ticks, *ready[1:]] for ticks in (*range(0, 200, 4), *range(200, 184, -4))]
-    driver = unittest.mock.Mock(measured=pulled[-1])
-    walker = tap_table.Walker(driver, ready, play_on_arm.StopRequests())
-    walker.track, walker.was_at = list(pulled), list(pulled)
-    walker.rest_then_go_back_through_where_it_was()
-    assert max(pose[0] for pose in walker.track) <= pulled[-1][0] and walker.track[0] == ready
+    draw = np.random.default_rng(8)
+    for caught, other, side in itertools.product(range(5), range(5), (-1, 1)):
+        if caught == other:
+            continue
+        way_out, pose = [ready], list(ready)
+        slack, turns_on, sprang_back = (int(ticks) for ticks in draw.integers((120, 30, 4), (200, 200, 100)))
+        for joint, ticks, direction in ((caught, slack, side), (other, turns_on, 1), (caught, sprang_back, -side)):
+            for _ in range(0, ticks, 4):
+                pose[joint] += 4 * direction
+                way_out.append(list(pose))
+        here = way_out[-1]
+        walker = tap_table.Walker(unittest.mock.Mock(measured=here), ready, play_on_arm.StopRequests())
+        walker.track, walker.was_at = [*way_out[:-1], [ticks + 100 * side * (joint == caught) for joint, ticks in enumerate(here)]], way_out
+        walker.rest_then_go_back_through_where_it_was()
+        farthest = max(side * (pose[caught] - here[caught]) for pose in walker.track)
+        assert farthest <= 0, f"{JOINTS[caught]} pulls {farthest} ticks at what holds it, while {JOINTS[other]} goes back"
+        assert walker.track[0] == ready and len(walker.track) == len(walker.was_at)
+        assert max(play_on_arm.farthest(*poses) for poses in itertools.pairwise(walker.track)) <= 8
+
+
+def go_back_just_as_it_came_where_nothing_holds_it():
+    zeros = tap_table.Zeros(CAL, JOINT_MAP, WIDE)
+    ready = zeros.ticks_of(zeros.way_down(tap_table.READY, np.array([tap_table.READY_MM]))[0])
+    for joint, other in itertools.permutations(range(5), 2):
+        for swings, degrees_behind in (((80, -80), 3), ((80, -160, 120, -20), 8)):
+            way_out, pose = [ready], list(ready)
+            for swing in swings:
+                for moved, ticks in ((joint, swing), (other, 60)):
+                    for _ in range(0, abs(ticks), 4):
+                        pose[moved] += 4 if ticks > 0 else -4
+                        way_out.append(list(pose))
+            goal = [ticks + round(degrees_behind * 4096 / 360) * (each == joint) for each, ticks in enumerate(pose)]
+            walker = tap_table.Walker(unittest.mock.Mock(measured=way_out[-1]), ready, play_on_arm.StopRequests())
+            walker.track, walker.was_at = [*way_out[:-1], goal], list(way_out)
+            walker.rest_then_go_back_through_where_it_was()
+            free = way_out if degrees_behind == 3 else way_out[: (80 + 60 + 160) // 4]
+            assert all(pose in walker.track for pose in free), f"{JOINTS[joint]} goes back another way than it came"
 
 
 def notice_servos_that_let_go_while_it_thinks():
@@ -458,6 +489,7 @@ SCENARIOS = (
     get_home_from_deep_in_the_table,
     rest_a_joint_that_hung_though_it_hangs_less_now,
     go_home_without_pulling_a_cable_tight_again,
+    go_back_just_as_it_came_where_nothing_holds_it,
     notice_servos_that_let_go_while_it_thinks,
     stay_away_from_the_base_while_unsure,
     go_home_after_a_fault_in_the_program,
