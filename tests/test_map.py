@@ -119,7 +119,8 @@ def bodies_of(owner: str, code: dict[str, str]) -> list[str]:
                 if depth == 0:
                     bodies.append(text[begin.end():brace.start()])
                     break
-            for base in set(re.findall(r"[A-Z]\w+", begin[1])) - {owner}: bodies += bodies_of(base, code)
+            bases = re.findall(r"\b[A-Z]\w+\b(?!::)", re.sub(r"<.*>", "", begin[1]))
+            for base in set(bases) - {owner}: bodies += bodies_of(base, code)
     return bodies
 
 
