@@ -754,7 +754,7 @@ def hand_over(check, root, port):
         "click-on brings", "click-on Rename", "wait 0.1", "state picked",
         *OPEN_REAL_ARM_SECTION, "tick Move the real arm", "wait 0.1", "click-on Play physics", "wait 0.2",
         "click-on Switch the motors on and play", "wait 0.8", "state refused",
-        "wait-for source None 5", "untick Move the real arm", "wait 0.1", "state start",
+        "untick Move the real arm", "wait 0.1", "state start",
         "click-on Play physics", "wait 11.6", "state middle",
         "shot middle", "wait 16.5", "state end",
         "shot end", "click-on Keep", "wait 0.1", "state kept",

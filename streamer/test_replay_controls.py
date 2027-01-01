@@ -55,7 +55,8 @@ def main() -> int:
             return got
 
         def until_first_pose() -> bool:
-            while replay.poll() is None:
+            until = time.perf_counter() + 30
+            while replay.poll() is None and time.perf_counter() < until:
                 try:
                     return bool(sock.recv(1024, socket.MSG_PEEK))
                 except TimeoutError:

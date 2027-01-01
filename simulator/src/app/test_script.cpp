@@ -22,6 +22,7 @@ const double kSecondsPerOptionDrag = 2.0;
 const double kDragMovesSeconds = 1.2;
 const double kDragTotalSeconds = 1.3;
 const double kSecondsBetweenStateChecks = 0.03;
+const double kLongestWaitForShapesSeconds = 60;
 
 struct StepRun {
     const ScriptHandles& handles;
@@ -439,7 +440,9 @@ void TestScript::checkAwaitedState(double frameStart) {
 void TestScript::runDueStep(double frameStart, double sinceStart, std::vector<Shortcut>& shortcuts) {
     const bool waiting = !scripted_.awaitedStateLine.empty();
     const bool knowsWhatTouches = handles_.controls.editor.robot()->solidsAreReady();
-    if (stepsDone_ >= steps_.size() || sinceStart < scripted_.nextStepAtSinceStart || waiting || !knowsWhatTouches) return;
+    if (stepsDone_ >= steps_.size() || sinceStart < scripted_.nextStepAtSinceStart || waiting) return;
+    if (!knowsWhatTouches && sinceStart < kLongestWaitForShapesSeconds) return;
+    if (!knowsWhatTouches) fail("waited in vain for the shapes of the arm");
     const Step& step = steps_[stepsDone_];
     ++stepsDone_;
     scripted_.nextStepAtSinceStart = sinceStart + kSecondsBetweenSteps;

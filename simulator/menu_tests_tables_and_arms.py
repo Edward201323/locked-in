@@ -213,7 +213,8 @@ def build_stop_keys(check, root, port):
     fails.write_text(
         f"#!{sys.executable}\n"
         "import pathlib, sys, time\n"
-        f"while not pathlib.Path({str(folder / 'states' / 'running.txt')!r}).exists(): time.sleep(0.05)\n"
+        "began = time.monotonic()\n"
+        f"while not pathlib.Path({str(folder / 'states' / 'running.txt')!r}).exists() and time.monotonic() < began + 60: time.sleep(0.05)\n"
         "print('Joint elbow_flex did not answer.', file=sys.stderr)\n"
         "sys.exit(1)\n"
     )

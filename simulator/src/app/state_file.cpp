@@ -430,12 +430,13 @@ void writeGrab(std::ostream& out, const StateSources& from) {
     out << "grab_why_not=" << from.controls.grabber.whyNot(from.menu.moveRealArm, from.menu.physicsWanted) << "\n";
 }
 
-bool realArmIsWhereTheSlidersAre(const ArmSession& session, const Pose& measured) {
+bool realArmIsWhereTheSlidersAre(const ArmSession& session, const Sample& lastSample) {
     const double kNearEnough = 0.003;
-    if (session.source != Source::DriveArm || !session.slidersUsable()) return false;
+    const bool isMeasuredNow = session.source == Source::DriveArm && session.isSentByRunningScript(lastSample);
+    if (!isMeasuredNow || !session.slidersUsable()) return false;
     const Sliders& sliders = session.sliders;
     for (int k = 0; k < kJointCount; ++k) {
-        if (std::abs(std::clamp(sliders.goal[k], sliders.low[k], sliders.high[k]) - measured[k]) > kNearEnough) return false;
+        if (std::abs(std::clamp(sliders.goal[k], sliders.low[k], sliders.high[k]) - lastSample.measured[k]) > kNearEnough) return false;
     }
     return true;
 }
@@ -452,7 +453,7 @@ void writeStats(std::ostream& out, const StateSources& from) {
     writePose(out, "last_sample", from.armWithoutPhysics.pose);
     out << "last_sample_made_by=" << wordFor(from.armWithoutPhysics.madeBy) << "\n";
     out << "arm_script_sends=" << from.session.isSentByRunningScript(from.lastSample) << "\n";
-    out << "real_arm_at_goal=" << realArmIsWhereTheSlidersAre(from.session, from.armWithoutPhysics.pose) << "\n";
+    out << "real_arm_at_goal=" << realArmIsWhereTheSlidersAre(from.session, from.lastSample) << "\n";
     out << "frames=" << from.stats.frames << "\n";
     out << "window=" << window.width << " " << window.height << "\n";
     out << "filming=" << from.controls.captures.video.filming() << "\n";

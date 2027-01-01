@@ -1137,7 +1137,7 @@ def the_one_that_is_checked_is_played(check, root, port):
         run = simulate(folder, port, [
             "wait 0.3", *open_world(other), *OPEN_REAL_ARM_SECTION, *give(other), "click-on Cancel",
             *open_world(world)[:-2], "click-on Do not save", "wait 0.1", WAIT_FOR_FILES, *PICK_ARM, *give(world),
-            "click-on Switch the motors on and play", "wait-for source ArmPlayback 5", "wait 3", "click-on World",
+            "click-on Switch the motors on and play", WAIT_FOR_ARM_SCRIPT, "wait 3", "click-on World",
             f"click-on {other}", "click-on Open", "click-on New", "wait 0.1", "state plays",
             "wait-for source None 40", "wait 0.1", "state end",
             "quit",

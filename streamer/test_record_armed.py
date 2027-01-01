@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+import contextlib
 import math
 import pathlib
 import signal
@@ -157,15 +158,23 @@ def main() -> int:
                 pass
         return count
 
+    def forget_the_recorder_before() -> None:
+        sock.setblocking(False)
+        with contextlib.suppress(BlockingIOError):
+            while sock.recv(1024): pass
+        sock.settimeout(0.05)
+
     def until_it_sends(recorder_: subprocess.Popen) -> None:
-        while recorder_.poll() is None:
+        until = time.perf_counter() + 30
+        while recorder_.poll() is None and time.perf_counter() < until:
             if arriving(0.01): return
-        check("the recorder sends the arm", False, f"it ended with {recorder_.returncode}")
+        check("the recorder sends the arm", False, f"nothing came, and it ended with {recorder_.poll()}")
 
     with tempfile.TemporaryDirectory() as folder:
         for check_one in (
             check_armed, check_go_while_the_arm_is_read, check_stopped_before_go, check_whoever_was_to_say_go_is_gone, check_not_armed,
         ):
+            forget_the_recorder_before()
             check_one(folder, start, arriving, until_it_sends)
 
     check_which_file_is_recorded()

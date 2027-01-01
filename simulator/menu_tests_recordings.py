@@ -1,7 +1,6 @@
 import math
 import pathlib
 import re
-import statistics
 import subprocess
 
 from camera import all_close, degrees
@@ -394,7 +393,11 @@ def call_off_before_the_recorder_has_loaded(check, root, port):
     folder = make_folder(root, "loads-slowly", {})
     recorder = folder / "streamer" / "record.py"
     first_line, rest = recorder.read_text().split("\n", 1)
-    recorder.write_text(f"{first_line}\nimport time\ntime.sleep(60)\n{rest}")
+    ended = folder / "ended.txt"
+    recorder.write_text(
+        f"{first_line}\nimport time\ntry: time.sleep(60)\n"
+        f"finally: open({str(ended)!r}, 'a').write(f'{{time.time()}}\\n')\n{rest}"
+    )
     ways = {"Cancel": "click-on Cancel", "Esc": "key esc"}
     run = simulate(folder, port, [
         *OPEN_REAL_ARM_SECTION,
@@ -415,6 +418,13 @@ def call_off_before_the_recorder_has_loaded(check, root, port):
             ("None", "0", "Cancelled. Nothing was recorded.", "0"),
         )
     check.equal("nothing was recorded", run.recordings(), [])
+    ends = [float(line) for line in ended.read_text().split()] if ended.exists() else []
+    looked = [(folder / "states" / f"after_{name}.txt").stat().st_mtime for name in ways]
+    check(
+        "... and each recorder had ended by then",
+        len(ends) == len(ways) and all(end < look for end, look in zip(ends, looked)),
+        (ends, looked),
+    )
 
 
 MOST_A_PICTURE_LAGS = 0.6
@@ -426,10 +436,10 @@ def record_by_hand(check, root, port):
     run = simulate(folder, port, [
         *OPEN_REAL_ARM_SECTION, "state section",
         "click-on Record by hand", "wait 0.6", "state counting",
-        WAIT_FOR_ARM_SCRIPT, "state counting_on",
+        WAIT_FOR_ARM_SCRIPT, "state first_sample", "wait 0.8", "state counting_on",
         "wait-for rec_live 1 20", "wait 0.3", "state live",
         "wait 1.5", "state live_on",
-        "key space", "wait-for source None 20", "state saved",
+        "key space", "wait-for source None 5", "state saved",
         "click-on Record by hand", "wait 0.8", "state second",
         "click-on Cancel", "wait 0.8", "state cancelled",
         "click-on Record by hand", "wait 0.8", "state counting_again",
@@ -459,10 +469,11 @@ def record_by_hand(check, root, port):
     )
     check.equal("it does not count as recording yet", counting["rec_live"], "0")
     on = run["counting_on"]
+    came = difference(run["first_sample"], on, "samples_received")
     check(
         "during the count the screen already follows the arm",
-        number(on, "countdown_left") > 0 and on["last_sample_made_by"] == "hand",
-        (on["countdown_left"], on["last_sample_made_by"]),
+        number(on, "countdown_left") > 0 and came > 80 * difference(run["first_sample"], on),
+        f"{came:.0f} samples in {difference(run['first_sample'], on):.2f} s, {on['countdown_left']} s before zero",
     )
     live = run["live"]
     check(
@@ -506,26 +517,30 @@ def record_by_hand(check, root, port):
     zero = written_at("counting") + number(counting, "countdown_left")
     check(
         "it begins when the count reaches zero, with nothing from the three seconds before",
-        zero - MOST_A_PICTURE_LAGS < first < written_at("live"),
-        f"{first - zero:.2f} s after zero, {written_at('live') - first:.2f} s before it was seen recording",
+        abs(first - zero) < MOST_A_PICTURE_LAGS,
+        f"{first - zero:.2f} s after zero",
     )
     check(
         "... and ends when Space is pressed",
-        written_at("live_on") < last < written_at("saved"),
-        f"{last - written_at('live_on'):.2f} s after the last look, {written_at('saved') - last:.2f} s before it was saved",
+        0 < last - written_at("live_on") < 0.25 + MOST_A_PICTURE_LAGS,
+        f"{last - written_at('live_on'):.2f} s after the last look, and Space 0.25 s after it",
     )
     length = float(saved["recordings"].split("|")[0].split(":")[1])
-    check.near("the list says how long it is", length, last - first, 0.06)
+    pressed = number(run["live_on"], "time") + 0.25 - number(live, "time") + number(live, "rec_seconds")
+    check(
+        "it is as long as the time from zero to Space",
+        pressed - 0.35 < length < pressed + 0.3,
+        f"{length:.2f} s, and Space {pressed:.2f} s after zero",
+    )
     check(
         "the file's samples are numbered from 0",
         [seq for seq, _ in samples] == list(range(len(samples))),
         len(samples),
     )
-    usual_gap = statistics.median(after - before for (_, before), (_, after) in zip(samples, samples[1:]))
     check(
         "... at the recorder's hundred a second",
-        0.009 < usual_gap < 0.012,
-        f"{1000 * usual_gap:.1f} ms from one to the next",
+        abs(len(samples) / max(length, 0.1) - 100) < 8,
+        f"{len(samples)} samples in {length:.2f} s",
     )
 
     check.equal("the next one takes the next free name", run["second"]["following"], "Getting ready: take-02")

@@ -10,7 +10,7 @@ from menu_state import (
 from menu_steps import (
     ADD_BOX, ARM_LABELS, FOCUS_SCENE_NAME, FOCUS_SEARCH, LOW_LEGLESS_TABLE, OPEN_REAL_ARM_SECTION, PHYSICS_BAR_LABELS,
     PICK_ARM, RAIL_LABELS, VIEW_PAGE_LABELS, WAIT_FOR_ARM_SCRIPT, WAIT_FOR_ARM_SLIDERS, WAIT_FOR_FILES,
-    WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO, labels_with_rail, open_world, play_on_real_arm, play_recording,
+    WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO, WAIT_UNTIL_REAL_ARM_RESTS, labels_with_rail, open_world, play_on_real_arm, play_recording,
     set_table,
 )
 from pictures import png_pixels, png_size
@@ -231,7 +231,9 @@ def tabs(check, root, port):
     folder = make_folder(root, "tabs-motors", {"wave": wave_samples(8)})
     run = simulate(folder, port, [
         *play_on_real_arm(), "wait 2.5", "key tab", "wait 0.2", "state playing",
-        "click-on Stop: back to rest", "wait 0.3", "state stopping", "wait 10", "state stopped", "quit"], STUDIO_STYLE)
+        "click-on Stop: back to rest", "wait 0.3", "state stopping",
+        *WAIT_UNTIL_REAL_ARM_RESTS, "state stopped", "quit",
+    ], STUDIO_STYLE)
     check.ran_clean(run)
     playing = run["playing"]
     check(

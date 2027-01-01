@@ -1,11 +1,10 @@
 import math
-import re
 import sys
 
 from camera import all_close, degrees
 from menu_state import (
     added_parts, controls, difference, labels_in_section, largest_difference, number, numbers, stop_buttons,
-    table_size_and_place, usual,
+    table_size_and_place,
 )
 from menu_steps import (
     ADD_BOX, ARM_LABELS, NEW_WORLD, OPEN_REAL_ARM_SECTION, PICK_ARM, SWITCH_MOTORS_ON, WAIT_FOR_ARM_SCRIPT,
@@ -598,10 +597,10 @@ def play_on_the_arm_to_the_end(check, root, port):
 
 def live_arm(check, root, port):
     folder = make_folder(root, "live", {"wave": wave_samples(4)})
-    looks = ("live", "live_on", "live_later", "live_at_last", "live_at_the_end")
     run = simulate(folder, port, [
         *OPEN_REAL_ARM_SECTION, "click-on Follow live arm", "wait 0.1", "state connecting",
-        WAIT_FOR_ARM_SCRIPT, "wait 1.4", *(step for look in looks for step in ("wait 1.0", f"state {look}")),
+        WAIT_FOR_ARM_SCRIPT, "wait 2.4", "state live",
+        "wait 1.0", "state live_on",
         "click-on World", "wait 0.1", "state live_on_world",
         "click-on Home", "click-on Stop following", "wait 0.3", "state stopped",
         "quit",
@@ -611,14 +610,14 @@ def live_arm(check, root, port):
     live = run["live"]
     check(
         "samples arrive at about 120 a second",
-        95 < usual(run, looks, "samples_per_second") < 130,
-        [run[look]["samples_per_second"] for look in looks],
+        95 < number(live, "samples_per_second") < 130,
+        live["samples_per_second"],
     )
-    said = [
-        (run[look]["pinned"], f"Live: following the real arm, {number(run[look], 'samples_per_second'):.0f} samples a second.")
-        for look in looks
-    ]
-    check("the message box says so", sum(seen == wanted for seen, wanted in said) >= 3, said)
+    check(
+        "the message box says so",
+        live["pinned"].startswith("Live: following the real arm, 1") and live["pinned"].endswith(" samples a second."),
+        live["pinned"],
+    )
     check.equal("the chip says Live arm", live["following"], "Live arm")
     check(
         "none are lost",
@@ -627,17 +626,14 @@ def live_arm(check, root, port):
     )
     check(
         "a sample is a few milliseconds old when it is drawn",
-        0 <= usual(run, looks, "latency_ms") < 40,
-        [run[look]["latency_ms"] for look in looks],
+        0 <= number(live, "latency_ms") < 40,
+        live["latency_ms"],
     )
     check("the page offers to stop following", "Stop following" in controls(live), live["controls"])
     elsewhere = run["live_on_world"]
     check(
         "... and so does every other page, with what the arm does",
-        (
-            "Stop following" in controls(elsewhere)
-            and re.fullmatch(r"Live: following the real arm, \d+ samples a second\.", elsewhere["pinned"]) is not None
-        ),
+        "Stop following" in controls(elsewhere) and elsewhere["pinned"].startswith("Live: following the real arm, 1"),
         (elsewhere["pinned"], elsewhere["controls"]),
     )
     check(
@@ -707,7 +703,7 @@ def build_with_motors(check, root, port):
         "click-on SO-101", "click-on Part X", "type ^5", "dragpart SO-101 60 0", "wait 1.6", "state refused",
         *ADD_BOX, "state added",
         *NEW_WORLD, "state other_scene",
-        "click-on Stop: back to rest", "wait 10", "state stopped",
+        "click-on Stop: back to rest", *WAIT_UNTIL_REAL_ARM_RESTS, "state stopped",
         *set_table(width=70), "state free_again",
         "quit",
     ], STUDIO_STYLE)

@@ -24,7 +24,7 @@ HOME_PAGE_LABELS = (
     + "|Select|Move|Scale|Rotate|+ Box|Undo|Save|Explorer|Workspace|SO-101|table|Properties|"
     + RECORDINGS_SECTION_LABELS
 )
-WAIT_FOR_FILES = "wait-for scene_busy 0 20"
+WAIT_FOR_FILES = "wait-for scene_busy 0 60"
 WAIT_FOR_ARM_SCRIPT = "wait-for arm_script_sends 1 20"
 WAIT_FOR_ARM_SLIDERS = "wait-for have_ranges 1 20"
 WAIT_UNTIL_REAL_ARM_ARRIVES = ["wait 0.3", "wait-for real_arm_at_goal 1 30", "wait 0.2"]

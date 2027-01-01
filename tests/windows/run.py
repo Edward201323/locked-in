@@ -51,7 +51,7 @@ LEAST_FREE_BYTES, SECONDS_BETWEEN_STARTS = 3 * 2 ** 30, 0.05
 running_now = set()
 one_starts_at_a_time = threading.Lock()
 # These measure real time themselves, and fail beside the others.
-TIMED = ["physics: pieces", "menu: command_line", "unit tests: session"]
+TIMED = ["physics: pieces", "menu: command_line", "menu: played_from_command_line", "menu: live_arm", "menu: record_by_hand", "unit tests: session"]
 PARTS_OF_PROGRAMS = {"unit tests": "unit_tests.cpp", "physics": "physics_tests.cpp"}
 SAID_AT_THE_END = {"forward kinematics": "kinematics agree to within", "inverse kinematics": "when other starting shapes are tried"}
 
