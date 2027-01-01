@@ -3,6 +3,7 @@
 #include <memory>
 #include <optional>
 
+#include "camera_lens.h"
 #include "math3d.h"
 
 enum class Role {
@@ -53,4 +54,5 @@ struct SceneView {
     int lightRigIndex = 0;
     Vec3 up{0, 0, 1};
     std::optional<Vec3> lampAt = std::nullopt;
+    std::optional<CameraLens> lens = std::nullopt;
 };

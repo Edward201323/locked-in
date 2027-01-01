@@ -25,6 +25,27 @@ View viewOf(Vec3 eye, Vec3 target, double verticalFovRadians, int width, int hei
     return view;
 }
 
+View viewOf(const SceneView& scene, int width, int height) {
+    View view = viewOf(scene.eye, scene.target, scene.verticalFovRadians, width, height, scene.up);
+    if (!scene.lens) return view;
+    const CameraLens& lens = *scene.lens;
+    view.isBent = 1;
+    view.right = normalize(view.right) * static_cast<float>(lens.width / (2 * lens.focalX));
+    view.up = normalize(view.up) * static_cast<float>(lens.height / (2 * lens.focalY));
+    view.middleOfLens = vec2(static_cast<float>(lens.middleX / lens.width), static_cast<float>(lens.middleY / lens.height));
+    const double corner = cornerRadius(lens), cornerCosine = std::cos(std::atan(slopeAt(lens, corner)));
+    view.cornerRadiusSquared = static_cast<float>(corner * corner);
+    view.cornerCosine = static_cast<float>(cornerCosine);
+    view.sinePerRadius[0] = view.radiusPerSine[0] = 1;
+    for (int i = 1; i <= kLensSteps; ++i) {
+        const double share = static_cast<double>(i) / kLensSteps, radius = corner * std::sqrt(share);
+        const double angle = std::acos(1 - (1 - cornerCosine) * share);
+        view.sinePerRadius[i] = static_cast<float>(std::sin(std::atan(slopeAt(lens, radius))) / radius);
+        view.radiusPerSine[i] = static_cast<float>(radiusAt(lens, std::tan(angle)) / std::sin(angle));
+    }
+    return view;
+}
+
 Exposure::Exposure(std::shared_ptr<const World> world, const View& view, const Settings& settings)
     : world_(std::move(world)),
       view_(view),

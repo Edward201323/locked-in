@@ -5,6 +5,7 @@
 #include <memory>
 #include <vector>
 
+#include "../scene.h"
 #include "engine.h"
 
 namespace pathtracer {
@@ -52,5 +53,6 @@ private:
 };
 
 View viewOf(Vec3 eye, Vec3 target, double verticalFovRadians, int width, int height, Vec3 up = {0, 0, 1});
+View viewOf(const SceneView& scene, int width, int height);
 
 }

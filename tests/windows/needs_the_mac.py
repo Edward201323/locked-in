@@ -62,6 +62,17 @@ SCENARIOS = {
     "grid: lines_from_the_wrist": PICTURE,
     "letting go: is_seen": PICTURE,
     "recordings: as_a_video": "makes a video",
+    "wrist camera: in_any_order": PICTURE,
+    "wrist camera: points_of_the_example": PICTURE,
+    "wrist camera: points_of_a_lens_off_centre": PICTURE,
+    "wrist camera: points_of_a_barrel": PICTURE,
+    "wrist camera: points_before_the_picture_is_finished": TRACED,
+    "wrist camera: points_from_an_arm_that_stands_loose": PICTURE,
+    "wrist camera: the_ball_of_the_gripper": PICTURE,
+    "wrist camera: two_arms_leave_no_trail": TRACED,
+    "wrist camera: films_show_no_mix_of_two_arms": "makes a video",
+    "wrist camera: pictures_taken_before_the_lens_is_ready": TRACED,
+    "wrist camera: other_views_go_on_without_the_lens": TRACED,
 }
 
 CHECKS = {
@@ -90,6 +101,7 @@ CHECKS = {
             NO_METAL, (r"worstBesideEdge\(plainlyBlurred\(sharp, 6\), sharp\) > 0\.1$", 1),
         ]),
     },
+    "path tracer: wrist camera": {"the processor and the chip draw a dot": (CHIP, [NO_METAL, r"chip: nothing is there", r"\| chip: "])},
     "armed recording": {"a whole path that file": ("expects paths that begin with /, as on the Mac", [
         r"file: \['([^']+\\\\streamer\\\\recordings\\\\wave\.txt)', '\1', 'C:\\\\a world\\\\recordings\\\\wave\.txt'\]$",
     ])},

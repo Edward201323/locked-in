@@ -323,6 +323,7 @@ def grips_and_lets_slip(check, root, port):
                 motor_loads(run["lifted"])[GRIPPER] > 99.5,
                 motor_loads(run["lifted"]),
             )
+            low, high = (with_gripper(pose, 0.6) for pose in (low, high))
             by_hand = simulate(folder, port, [
                 *open_and_wait("box"), *ON_SCREEN_ONLY, "click-on View", "wait 0.1", "click-on Show touches",
                 "wait 0.1", "click-on Home", "wait 0.1", *PICK_ARM, "click-on Play physics", "wait 0.1",
@@ -349,7 +350,7 @@ def grips_and_lets_slip(check, root, port):
                 "... and grips it with all it has",
                 (
                     motor_loads(shut)[GRIPPER] > 99.5
-                    and 0.05 < pose_in_degrees(shut)[GRIPPER] < pose_in_degrees(around)[GRIPPER] - 0.02
+                    and 0.05 < pose_in_degrees(shut)[GRIPPER] < OPEN_GRIPPER - 0.02
                 ),
                 (motor_loads(shut), pose_in_degrees(shut)),
             )

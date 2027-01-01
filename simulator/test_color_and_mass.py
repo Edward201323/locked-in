@@ -13,7 +13,7 @@ from simulator_run import (
 )
 from test_openables import DOOR, DRAWER, LID, SCROLL_MENU_TO_TOP, WIDE_TABLE_XML, opening_xml
 from test_play import L_BOXES, L_SIZE, write_stl
-from test_play_loose import FOLDED_JOINTS, menu_notes, robot_xml
+from test_play_loose import menu_notes, robot_xml
 from test_touches import SHOW_TOUCHES, touches_of
 
 BLACK_PLASTIC_REFLECTS, WHITE_PLASTIC_REFLECTS = 0.05, 0.70
@@ -21,12 +21,13 @@ RED, BLUE = [0.01, 0.75, 0.85], [0.58, 0.65, 0.80]
 ONE, OTHER = "SO-101", "SO-101-2"
 MASS_FIELD = "Mass in grams"
 BARE_TABLE = WIDE_TABLE_XML.replace('painted="true"', 'painted="false"')
+SECOND_ARM_JOINTS = "0.02762 -1.776303 1.556909 1.408927 1.769299 0 0.103199"
 TWO_ARMS = (
     robot_xml(anchored=True),
-    robot_xml(OTHER, 0.50, 0.0, turn=(0, 0, 180.0), joints=FOLDED_JOINTS, anchored=True),
+    robot_xml(OTHER, 0.50, 0.0, turn=(0, 0, 180.0), joints=SECOND_ARM_JOINTS, anchored=True),
     BARE_TABLE,
 )
-REACH_POSE = "pose 0 0 0 70 0 0.35"
+REACH_POSE = "pose 0 3.5 0 73.2 0 0.35"
 LOOK_KEYS = {"home": ["key 1", WAIT_FOR_CAMERA], "wrist": ["key 5", "wait 0.6"]}
 
 

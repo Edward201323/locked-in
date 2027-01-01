@@ -24,9 +24,8 @@ std::optional<float> depthSeenAt(const World& world, const View& view, float3 po
     const float3 way = point - view.eye;
     const float depth = dot(way, view.forward);
     if (depth < kNearestFocusMetres) return std::nullopt;
-    const float across = dot(way, view.right) / (dot(view.right, view.right) * depth);
-    const float upwards = dot(way, view.up) / (dot(view.up, view.up) * depth);
-    if (abs(across) > 1 || abs(upwards) > 1) return std::nullopt;
+    const float2 place = placeInPicture(view, way, depth);
+    if (place.x < 0 || place.y < 0 || place.x > 1 || place.y > 1) return std::nullopt;
     const float distance = length(way), seen = distanceSeen(world, {view.eye, normalize(way)});
     if (seen < distance - kMayBeCoveredByMetres) return std::nullopt;
     return depth * min(seen / distance, 1.0f);
