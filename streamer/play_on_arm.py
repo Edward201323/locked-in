@@ -382,6 +382,7 @@ class PatientDriver(Driver):
         self.stop = None
         self.zeros = zeros_now()
         self.grip = Grip()
+        self.stuck_opening = []
 
     def read(self) -> list[int]:
         self.measured = super().read()
@@ -412,6 +413,8 @@ class PatientDriver(Driver):
 
     def send(self, pose: list[int]) -> None:
         self.goal = pose
+        if len(self.stuck_opening) > 1:
+            pose = with_jaw(pose, min(pose[JAW], max(self.stuck_opening)))
         try:
             self.send_once(pose)
             self.grip.follow(pose, self.measured)
@@ -437,6 +440,8 @@ class PatientDriver(Driver):
                 self.send_once(pose)
                 self.grip.follow(pose, self.measured)
         except Exception as error:
+            if isinstance(error, Blocked) and pose[JAW] - self.measured[JAW] > WAITING_LAG_TICKS:
+                self.stuck_opening.append(self.measured[JAW] + SETTLE_TICKS)
             if self.log:
                 write_log_line(self.log, f"FAILED with {type(error).__name__}: {error} | {self.describe()}")
             raise
@@ -698,8 +703,9 @@ class WayHome:
             grip.follow(self.driver.goal or measured, measured)
         shut = to_ticks([0] * len(JOINTS), self.driver.calibration)[JAW]
         holds_something = grip.is_shut and grip.width > shut + JAW_MOVED_TICKS
-        was_taken_elsewhere = holds_something and farthest(grip.taken_from()[0][:JAW], self.home[:JAW]) > SHORTCUT_TICKS
-        if farthest(measured[:JAW], self.home[:JAW]) <= SHORTCUT_TICKS and not was_taken_elsewhere:
+        is_beside_rest = farthest(measured[:JAW], self.home[:JAW]) <= SHORTCUT_TICKS
+        was_taken_elsewhere = grip.is_shut and farthest(grip.taken_from()[0][:JAW], self.home[:JAW]) > SHORTCUT_TICKS
+        if is_beside_rest and not (was_taken_elsewhere and self.squeezes_something()):
             self.stages += [self.arrive]
         elif not grip.has_shut:
             if grip.began_to_shut():
@@ -707,12 +713,17 @@ class WayHome:
             else:
                 way = [self.go_straight] if self.straight else [self.retrace_all]
             self.stages += [*way, self.arrive]
-        elif holds_something:
+        elif holds_something or is_beside_rest:
             self.note_where_it_was_taken(grip)
             print("The gripper still holds something. Putting it back where it was taken...", flush=True)
             self.stages += [self.put_back, self.back_off, self.go_straight, self.arrive]
         else:
             self.stages += [self.back_off, self.go_straight, self.arrive]
+
+    def squeezes_something(self) -> bool:
+        jaw = self.driver.read()[JAW]
+        time.sleep(0.1)
+        return min(jaw, self.driver.read()[JAW]) > self.driver.goal[JAW] + SETTLE_TICKS
 
     def note_where_it_was_taken(self, grip: Grip) -> None:
         goal, self.taken_from = grip.taken_from()
@@ -732,7 +743,7 @@ class WayHome:
         goal = self.driver.goal or measured
         pose = [g if abs(g - m) <= WAITING_LAG_TICKS else m for g, m in zip(goal, measured)]
         longest_lag = WAITING_LAG_TICKS if self.driver.patient else MAX_LAG_TICKS
-        return with_jaw(pose, min(max(goal[JAW], measured[JAW] - longest_lag + SETTLE_TICKS), measured[JAW] + SETTLE_TICKS))
+        return with_jaw(pose, max(goal[JAW], measured[JAW] - longest_lag + SETTLE_TICKS))
 
     @contextlib.contextmanager
     def patiently(self):
@@ -779,7 +790,7 @@ class WayHome:
 
         def aim(place: int) -> list[int]:
             aims = [position if held else goal for goal, position, held in zip(track[place], measured, is_held)]
-            return with_jaw(aims, jaw_at(place) if jaw_at else min(aims[JAW], measured[JAW]))
+            return with_jaw(aims, jaw_at(place)) if jaw_at else aims
 
         def let_go_of_passed(place: int) -> None:
             for k, held in enumerate(is_held):

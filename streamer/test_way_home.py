@@ -308,7 +308,7 @@ def try_everything_at_once():
         stopped_at, silent_from = any_time(), any_time()
         trouble = pick.choice([{}, {"ctrl_c_at": [stopped_at]}])
         trouble |= pick.choice([{}, {"silent": (silent_from, silent_from + pick.choice([0.1, 0.35]))}])
-        wrong_readings = [(any_time(), pick.choice(play_on_arm.JOINTS), pick.choice([-8, 8])) for _ in range(pick.choice([0, 0, 1, 3]))]
+        wrong_readings = [(any_time(), pick.choice(play_on_arm.JOINTS), pick.choice([-30, -8, 8, 30])) for _ in range(pick.choice([0, 0, 1, 3]))]
         arm = type("Arm", (AnythingGoesWrong,), {"thing_at": tuple(taken), "width": width, "wrong_readings": wrong_readings})
         way = pick.choice([play, slide])
         bus = way(moves, seconds, bus_kind=arm, **trouble)
@@ -399,7 +399,7 @@ def open_only_where_there_is_room():
 
 def try_loosening_and_tightening():
     places = {"A": PLACE_A, "above B": ABOVE_B, "B": PLACE_B, "beside rest": BESIDE_THE_REST_PLACE}
-    known = [("A", 2510), ("A", SHUT_ON_IT), ("above B", SHUT_ON_IT)]
+    known = [("above B", 2510), ("A", 2510), ("A", SHUT_ON_IT), ("above B", SHUT_ON_IT)]
     orders = [
         (way, moves, stopped_at)
         for way in (play, slide)
@@ -662,7 +662,24 @@ def believe_no_single_reading():
         for way in (play, slide):
             bus = way([*CARRIED_UP, [*ABOVE_B, 2505], [*ABOVE_B, SHUT_ON_IT]], bus_kind=arm)
             check_the_thing_stays(bus, f"{way.__name__}, a reading {off} ticks off while it holds loosely")
-    print("One wrong reading of the gripper doesn't make it drop the thing.")
+    low = [2059, 2155, 2511, 1803, 4028]
+    for fiftieths, off in itertools.product(range(20), (-30, 30)):
+        at = 20.1 + fiftieths / 50
+        arm = type("Arm", (AnythingGoesWrong,), {"thing_at": tuple(low), "width": 2300, "wrong_readings": [(at, "gripper", off)]})
+        bus = play([[*REST[:JAW], 2314], [*low, 2314], [*low, 2240], [*ABOVE_B, 2240]], 4.0, bus_kind=arm)
+        check_the_thing_stays(bus, f"a reading {off} ticks off at {at:.2f} s, as it lets go")
+    print("One wrong reading of the gripper doesn't make it drop the thing, or take it again.")
+
+
+def stay_at_rest_with_an_empty_gripper():
+    for way, shut in itertools.product((play, slide), (2100, 2221, SHUT_ON_IT)):
+        moves = [[*PLACE_A, OPEN], [*PLACE_A, shut], [*REST[:JAW], shut]]
+        bus = way(moves, bus_kind=test_play_on_arm.FakeBus)
+        arrived = next(at for at, pose in bus.readings if at > 8 and play_on_arm.farthest(pose[:JAW], REST[:JAW]) < 20)
+        strayed = max(play_on_arm.farthest(pose[:JAW], REST[:JAW]) for at, pose in bus.readings if at > arrived)
+        assert strayed <= 20, f"{way.__name__}, shut to {shut}: the arm leaves rest again by {strayed} ticks"
+        assert test_play_on_arm.off_rest(bus) <= play_on_arm.SETTLE_TICKS
+    print("An empty gripper that comes back to rest stays there.")
 
 
 def let_go_when_stopped_as_it_begins_to_shut():
@@ -769,6 +786,7 @@ def main():
     open_only_where_there_is_room()
     try_loosening_and_tightening()
     come_home_with_a_wall_beside_the_gripper()
+    stay_at_rest_with_an_empty_gripper()
     try_every_short_order()
     print("\nAll checks of the way home passed.")
 
