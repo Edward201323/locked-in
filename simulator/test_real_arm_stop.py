@@ -15,7 +15,7 @@ from menu_steps import (
 )
 from scene_files import ARM_XML, open_and_wait, part_xml, places, write_scene
 from simulator_run import (
-    STREAMER, STUDIO_STYLE, chosen_scenarios, make_folder, move_recordings_to_world, run_in_turns, simulate,
+    STREAMER, STUDIO_STYLE, Run, chosen_scenarios, make_folder, move_recordings_to_world, run_in_turns, simulate,
 )
 from test_openables import WIDE_TABLE_XML
 from test_play_arm import (
@@ -34,10 +34,14 @@ INTO_IT = samples_through_poses((2.0, AHEAD), (2.0, BEHIND_THE_POST), (1.0, BEHI
 PAST_IT = samples_through_poses((2.0, AHEAD), (2.0, AWAY_FROM_THE_POST), (1.0, AWAY_FROM_THE_POST))
 MOVES_THE_REAL_ARM = ("play_on_arm.py", "drive_arm.py")
 NEVER_ANSWERS_FOR_PAST_IT = """#!{python}
+import runpy, sys
+if "past it" in sys.argv[1]: sys.stdin.read()
+sys.path[0] = {streamer!r}
+runpy.run_path({streamer!r} + "/would_stop.py", run_name="__main__")
+"""
+TELLS_WHEN_IT_BEGINS = """#!{python}
 import os, pathlib, runpy, sys
-if "past it" in sys.argv[1]:
-    (pathlib.Path(__file__).parent / f"begun {{os.getpid()}}").touch()
-    sys.stdin.read()
+(pathlib.Path(__file__).parent / f"tried {{os.getpid()}}").touch()
 sys.path[0] = {streamer!r}
 runpy.run_path({streamer!r} + "/would_stop.py", run_name="__main__")
 """
@@ -119,12 +123,12 @@ def the_question_before_the_motors_tells_it(check, root, port):
     check.ran_clean(run)
     into_it, past_it = run["asked_into_it"], run["asked_past_it"]
     check.equal("Play asks as ever", (into_it["page"], past_it["page"]), ("ConfirmArmPlayback",) * 2)
-    check("the question begins with the stop", STOPS_AT.fullmatch(into_it["stop_words"]) and into_it["status"].startswith(into_it["stop_words"] + " ") and "switches the real arm's motors on" in into_it["status"] and "not known yet" not in into_it["status"] + past_it["status"], into_it["status"])
+    check("the question begins with the stop", STOPS_AT.fullmatch(into_it["stop_words"]) and into_it["status"].startswith(into_it["stop_words"] + " ") and "switches the real arm's motors on" in into_it["status"] and "not known" not in into_it["status"] + past_it["status"], into_it["status"])
     check("... and is as ever without one", past_it["status"].startswith("This switches the real arm's motors on"), past_it["status"])
     check_the_real_arm_is_left_alone(check, run)
 
 
-def recorded_with_sliders(check, root, port, name: str, thing: str, part: str, *poses) -> dict:
+def recorded_with_sliders(check, root, port, name: str, thing: str, part: str, *poses) -> Run:
     folder = make_world(root, name, [part], {"past it": PAST_IT})
     begin = [*open_and_wait(name), *PICK_ARM, "click-on Sliders", "wait 0.1"]
     ready = simulate(folder, port, [*begin, "state ready", "quit"], STUDIO_STYLE)["ready"]
@@ -137,7 +141,7 @@ def recorded_with_sliders(check, root, port, name: str, thing: str, part: str, *
     ], STUDIO_STYLE, timeout=150)
     check.ran_clean(run)
     check_the_real_arm_is_left_alone(check, run)
-    return run["answered"]
+    return run
 
 
 def the_question_does_not_wait_for_the_answer(check, root, port):
@@ -149,17 +153,22 @@ def the_question_does_not_wait_for_the_answer(check, root, port):
     ], STUDIO_STYLE)
     check.ran_clean(run)
     asked = run["asked"]
-    check("the question comes at once, and says that a stop is not ruled out yet", asked["page"] == "ConfirmArmPlayback" and "not known yet" in asked["status"], asked["status"])
+    check("the question comes at once, and says that a stop is not ruled out yet", asked["page"] == "ConfirmArmPlayback" and "not known" in asked["status"], asked["status"])
     check_the_real_arm_is_left_alone(check, run)
 
 
 def sliders_drag_the_arm_into_a_post(check, root, port):
-    answered = recorded_with_sliders(check, root, port, "by sliders", "post", POST_XML, AHEAD, BEHIND_THE_POST)
+    recorded = recorded_with_sliders(check, root, port, "by sliders", "post", POST_XML, AHEAD, BEHIND_THE_POST)
+    answered = recorded["answered"]
     check("a recording made with the sliders warns too", answered["stop_check"] == "stops" and "shoulder pan" in answered["stop_words"], answered["stop_words"])
+    nowhere = dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(recorded.folder / "no such folder"))
+    run = simulate(recorded.folder, port, [*open_and_wait("by sliders"), *PICK_ARM, *play_recording("take-01"), *GET_THE_ANSWER, "state tried", "quit"], STUDIO_STYLE, environment=nowhere)
+    check.ran_clean(run)
+    check("if its world can't be read, it says that it was not checked", "was not checked" in said_in_menu(run["tried"]), said_in_menu(run["tried"]))
 
 
 def sliders_drag_the_jaw_shut_on_a_block(check, root, port):
-    answered = recorded_with_sliders(check, root, port, "by jaw", "block", BLOCK_XML, ABOVE_THE_BLOCK, AROUND_THE_BLOCK, with_gripper(AROUND_THE_BLOCK, SHUT_GRIPPER))
+    answered = recorded_with_sliders(check, root, port, "by jaw", "block", BLOCK_XML, ABOVE_THE_BLOCK, AROUND_THE_BLOCK, with_gripper(AROUND_THE_BLOCK, SHUT_GRIPPER))["answered"]
     check("the gripper is named", answered["stop_check"] == "stops" and "gripper" in answered["stop_words"], answered["stop_words"])
 
 
@@ -170,34 +179,67 @@ def nobody_waits_for_an_old_trial(check, root, port):
     looks = range(6)
     run = simulate(folder, port, [
         *open_and_wait("hurry"), *PICK_ARM, *held, "state waits",
-        "click-on into it", *(step for n in looks for step in (f"state look_{n}", "wait 0.05")), *GET_THE_ANSWER, "state answered",
+        "click-on into it", *(step for n in looks for step in (f"state look_{n}", "wait 0.05")), "wait-for stop_check stops 20", "state answered",
         *held, "state last", "quit",
     ], STUDIO_STYLE)
     ended_after = time.time() - (folder / "states" / "last.txt").stat().st_mtime
     check.ran_clean(run)
-    begun = [file.name for file in (folder / "streamer").glob("begun *")]
-    check("the trial of the recording picked before was still running, twice", len(begun) == 2 and run["waits"]["looks_for_stop"] == run["last"]["looks_for_stop"] == "1", begun)
+    check.equal("the trial of the recording picked before had not ended", (run["waits"]["looks_for_stop"], run["last"]["looks_for_stop"]), ("1", "1"))
     wrong = [run[f"look_{n}"]["stop_check"] for n in looks if run[f"look_{n}"]["stop_check"] not in ("none", "stops")]
     check("the recording picked next never gets its answer", not wrong, wrong)
     check.equal("... and gets its own", run["answered"]["stop_check"], "stops")
     check("quitting does not wait for a trial", ended_after < 15, f"{ended_after:.1f} s")
 
 
+def a_replayed_world_does_not_borrow_the_answer(check, root, port):
+    folder = make_world(root, "borrowed", [POST_XML], {"into it": INTO_IT, "past it": PAST_IT})
+    run = simulate(folder, port, [
+        *open_and_wait("borrowed"), *PICK_ARM, *play_recording("past it"), "click-on Record the world",
+        "wait-for physics playing 20", "wait 1", "key space", "wait 0.6", "click-on Reset", "wait 0.1",
+        *PICK_ARM, *play_recording("into it"), *GET_THE_ANSWER, "state warns",
+        "click-on Workspace", "click-on take-01", "click-on Replay", "wait-for recorded_world replay 10",
+        "click-on SO-101", "wait 0.1", "state replayed", "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    shows_past_it = "past it" in said_in_menu(run["replayed"])
+    check("the warning is there for the picked recording", "would stop here" in said_in_menu(run["warns"]), said_in_menu(run["warns"]))
+    check("... and not in a replay where the arm plays another one", shows_past_it and "would stop here" not in said_in_menu(run["replayed"]), said_in_menu(run["replayed"]))
+
+
+def once_there_is(state: pathlib.Path, do) -> None:
+    def watch():
+        while not state.exists(): time.sleep(0.05)
+        do()
+
+    threading.Thread(target=watch, daemon=True).start()
+
+
 def a_changed_file_is_tried_again(check, root, port):
     folder = make_world(root, "changed", [POST_XML], {"into it": INTO_IT, "past it": PAST_IT})
     recordings = folder / "scenes" / "changed" / "recordings"
-
-    def change_it_once_it_is_known():
-        while not (folder / "states" / "before.txt").exists(): time.sleep(0.05)
-        os.replace(recordings / "past it.txt", recordings / "into it.txt")
-
-    threading.Thread(target=change_it_once_it_is_known, daemon=True).start()
+    once_there_is(folder / "states" / "before.txt", lambda: os.replace(recordings / "past it.txt", recordings / "into it.txt"))
     run = simulate(folder, port, [
         *open_and_wait("changed"), *PICK_ARM, *play_recording("into it"), *GET_THE_ANSWER, "state before",
         "wait-for stop_check plays 60", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
     check.equal("it stopped before the file was another one", run["before"]["stop_check"], "stops")
+
+
+def nothing_is_tried_while_the_motors_are_on(check, root, port):
+    folder = make_world(root, "motors on", [POST_XML], {"into it": INTO_IT, "past it": PAST_IT})
+    (folder / "streamer" / "would_stop.py").write_text(TELLS_WHEN_IT_BEGINS.format(python=sys.executable, streamer=str(STREAMER)))
+    recordings = folder / "scenes" / "motors on" / "recordings"
+    once_there_is(folder / "states" / "on.txt", lambda: os.replace(recordings / "into it.txt", recordings / "past it.txt"))
+    run = simulate(folder, port, [
+        *open_and_wait("motors on"), *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("past it"), *GET_THE_ANSWER,
+        "click-on Play physics", "click-on Switch the motors on and play", "wait-for motors_on 1 20", "state on", "wait-for looks_for_stop 1 20",
+        "wait 2", "state still_on", "click-on Stop: back to rest", "wait-for motors_on 0 60", "wait-for stop_check stops 60", "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    begun = sorted(file.stat().st_mtime for file in (folder / "streamer").glob("tried *"))
+    check.equal("the motors were on all the while", (run["on"]["motors_on"], run["still_on"]["motors_on"]), ("1", "1"))
+    check("the changed recording is tried only once they are off", len(begun) == 2 and begun[1] > (folder / "states" / "still_on.txt").stat().st_mtime, begun)
 
 
 def what_could_not_be_tried_is_no_good_news(check, root, port):
@@ -285,7 +327,9 @@ SCENARIOS = [
     sliders_drag_the_arm_into_a_post,
     sliders_drag_the_jaw_shut_on_a_block,
     nobody_waits_for_an_old_trial,
+    a_replayed_world_does_not_borrow_the_answer,
     a_changed_file_is_tried_again,
+    nothing_is_tried_while_the_motors_are_on,
     what_could_not_be_tried_is_no_good_news,
     in_every_order_1, in_every_order_2, in_every_order_3, in_every_order_4,
 ]

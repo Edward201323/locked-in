@@ -1,5 +1,6 @@
 #include "real_arm_trial_tests.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -141,7 +142,7 @@ void testArmPushedAgainstAPost(const std::string& folder) {
 
 void testTheWorldInTheRecording(const std::string& folder) {
     test("real arm trial: the things and the other arm are those in the recording, each at its time");
-    const long kSamplesBegin = 240, kOtherTurns = kSamplesBegin + 2 * 240;
+    const long kSecond = std::lround(physics::World::kStepsPerSecond), kSamplesBegin = kSecond, kOtherTurns = kSamplesBegin + 2 * kSecond;
     SceneLayout layout = withBox({0.04, 0.04, 0.3}, 0.2, 0.12, true);
     Part other = *layout.arm();
     other.id = 55;
@@ -155,7 +156,7 @@ void testTheWorldInTheRecording(const std::string& folder) {
     std::string error;
     WorldRecorder recorder;
     CHECK_MSG(recorder.begin(folder + "/its world", {layout, {}}, error), error);
-    for (long step = 0; step < kSamplesBegin + 5 * 240; ++step) {
+    for (long step = 0; step < kSamplesBegin + 5 * kSecond; ++step) {
         recorder.told(other.id, {step < kOtherTurns ? stands : turned, false, MadeBy::Recording}, MadeBy::Recording);
         if (step >= kSamplesBegin) recorder.told(layout.arm()->id, {stands, false, MadeBy::Hand}, MadeBy::Hand);
         recorder.stepIsDone();
@@ -165,9 +166,11 @@ void testTheWorldInTheRecording(const std::string& folder) {
     CHECK_MSG(trial.stop && trial.stop->why.rfind("shoulder pan is ", 0) == 0, wordsOf(trial));
     if (!trial.stop) return;
     const RecordedWorld& world = *trial.stop->world;
-    const size_t itsPlace = world.scene.layout.parts.size() - 1;
-    CHECK(world.scene.layout.parts[itsPlace].name == "other");
-    const auto turnAt = [&](double seconds) { return world.parts[itsPlace].joints.between(seconds * 240)[0]; };
+    const std::vector<Part>& parts = world.scene.layout.parts;
+    const size_t itsPlace = std::find_if(parts.begin(), parts.end(), [](const Part& part) { return part.name == "other"; }) - parts.begin();
+    CHECK(itsPlace < parts.size());
+    if (itsPlace == parts.size()) return;
+    const auto turnAt = [&](double seconds) { return world.parts[itsPlace].joints.between(seconds * physics::World::kStepsPerSecond)[0]; };
     CHECK_NEAR(turnAt(1.9), stands[0], 0.03);
     CHECK_NEAR(turnAt(3), turned[0], 0.03);
 }
@@ -188,9 +191,9 @@ void testCancelAndTrouble(const std::string& folder) {
         cancelled = true;
     });
     const RealArmTrial trial = find(cancelled);
+    find = nullptr;
     const auto endedAt = std::chrono::steady_clock::now();
     canceller.join();
-    find = nullptr;
     CHECK(std::filesystem::exists(begun) && std::filesystem::exists(left));
     CHECK_MSG(endedAt >= cancelledAt && endedAt - cancelledAt < std::chrono::seconds(10) && !trial.stop, wordsOf(trial));
     const RealArmTrial ofNothing = tried(folder + "/empty.txt", scene().layout);

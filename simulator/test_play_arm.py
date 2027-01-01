@@ -790,10 +790,9 @@ def without_it_nothing_reaches_the_real_arm(check, root, port):
                 + body
             )
         return folder
+    all_started = lambda folder: (folder / "started").read_text().split() if (folder / "started").exists() else []
     reaches_no_arm = "would_stop.py"
-    started = lambda folder: [
-        script for script in ((folder / "started").read_text().split() if (folder / "started").exists() else []) if script != reaches_no_arm
-    ]
+    started = lambda folder: [script for script in all_started(folder) if script != reaches_no_arm]
     logs = lambda folder: [log.name for log in (folder / "streamer").glob("*.log") if log.stat().st_size]
     drive = SWITCH_MOTORS_ON[:-2]
     choose = [*OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("wave")]
@@ -873,6 +872,8 @@ def without_it_nothing_reaches_the_real_arm(check, root, port):
             controls(tried),
         )
         check.equal(f"{way}: no script was started", started(folder), [])
+        check.equal(f"{way}: ... and without the arm no stop is looked for", tried["looks_for_stop"], "0")
+        check(f"{way}: ... not even for a moment", all_started(folder).count(reaches_no_arm) <= ("recording" in way and way != "a recording of the world"), all_started(folder))
         check.equal(f"{way}: ... so no motor heard anything", logs(folder), [])
         check(
             f"{way}: nothing runs, and nothing asks to switch motors on",

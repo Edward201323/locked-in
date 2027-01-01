@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -27,11 +28,11 @@ private:
     struct Question {
         std::string file;
         std::filesystem::file_time_type writtenAt;
+        std::uintmax_t bytes = 0;
         bool hasItsOwnWorld = false;
         SceneLayout around;
     };
     void forget();
-    bool isSameFile(const std::string& file, std::filesystem::file_time_type writtenAt) const;
 
     const Arm& arm_;
     const ArmSession& session_;
@@ -40,7 +41,6 @@ private:
     std::optional<Question> question_;
     std::optional<double> askedAt_;
     bool isBegun_ = false;
-    int questionNumber_ = 0;
     std::optional<RealArmTrial> answer_;
     BackgroundWork work_;  // Stays last: it waits for the work, which uses the members above.
 };

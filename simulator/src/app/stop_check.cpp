@@ -17,34 +17,34 @@ std::string inWords(const StopOfRealArm& stop) {
 StopCheck::StopCheck(const Arm& arm, const ArmSession& session, SceneEditor& editor, const std::string& streamerDir)
     : arm_(arm), session_(session), editor_(editor), script_(streamerDir + "/would_stop.py") {}
 
-bool StopCheck::isSameFile(const std::string& file, std::filesystem::file_time_type writtenAt) const {
-    return question_ && question_->file == file && question_->writtenAt == writtenAt;
-}
-
 void StopCheck::forget() {
     question_.reset();
     askedAt_.reset();
     isBegun_ = false;
-    ++questionNumber_;
     answer_.reset();
     work_.cancel();
 }
 
 void StopCheck::ask(const std::string& file) {
-    if (editor_.isBorrowed()) return;
     std::error_code missing;
     const auto writtenAt = std::filesystem::last_write_time(file, missing);
+    const auto bytes = missing ? 0 : std::filesystem::file_size(file, missing);
     if (missing) return forget();
-    const bool isSame = isSameFile(file, writtenAt);
+    const bool isSame = question_ && question_->file == file && question_->writtenAt == writtenAt && question_->bytes == bytes;
+    if (editor_.isBorrowed()) {
+        if (!isSame && question_ && question_->file == file) forget();
+        return;
+    }
     if (isSame && (question_->hasItsOwnWorld || question_->around == editor_.layout())) return;
     const bool hasItsOwnWorld = !isSame && RecordedWorld::isIn(file);
     forget();
-    question_ = Question{file, writtenAt, hasItsOwnWorld, editor_.layout()};
+    question_ = Question{file, writtenAt, bytes, hasItsOwnWorld, editor_.layout()};
 }
 
 void StopCheck::follow(double now) {
     const double kStaysTheSameSeconds = 0.4;
-    work_.finishIfDone();
+    const std::string trouble = work_.finishIfDone();
+    if (!trouble.empty() && isBegun_) answer_ = RealArmTrial{std::nullopt, trouble};
     if (question_ && !editor_.isBorrowed() && !editor_.layout().arm()) forget();
     if (!question_ || isBegun_) return;
     if (!askedAt_) askedAt_ = now;
@@ -53,10 +53,10 @@ void StopCheck::follow(double now) {
     if (mustWait) return;
     isBegun_ = true;
     const FindStop find = beginRealArmTrial(script_, {question_->file, question_->around, editor_.robot(), editor_.takeIdsForWorld()}, arm_);
-    work_.start("", [this, find, number = questionNumber_](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
+    work_.start("", [this, find](const std::atomic<bool>& cancelled) -> BackgroundWork::Finish {
         const RealArmTrial trial = find(cancelled);
-        return [this, trial, number] {
-            if (number == questionNumber_) answer_ = trial;
+        return [this, trial] {
+            if (isBegun_) answer_ = trial;
         };
     });
 }
