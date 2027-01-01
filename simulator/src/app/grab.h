@@ -53,7 +53,7 @@ private:
         std::optional<Line> line;
         double jaw = 0;
         double seconds = 0;
-        bool endsAtTouch = false;
+        bool endsAtTouch = false, endsWhenFree = false;
     };
     struct Grasp {
         Line down;
@@ -140,6 +140,7 @@ private:
     Pressed pressedNow(const GrabScene& scene) const;
     bool isPressedByFingers(const GrabScene& scene) const;
     bool isOnSomething(const GrabScene& scene) const;
+    bool isHeldFromBelow(const GrabScene& scene) const;
     bool hangsFree(const GrabScene& scene) const;
     bool isCarried(const GrabScene& scene) const;
     Vec3 thingSeenFromGripper(const GrabScene& scene) const;

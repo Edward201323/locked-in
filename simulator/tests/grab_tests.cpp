@@ -614,14 +614,13 @@ Vec3 aQuarterTurnFrom(const Part& thing) {
     return {shoulder.x - sign * (thing.yMetres - shoulder.y), shoulder.y + sign * (thing.xMetres - shoulder.x), 0};
 }
 
-PutDown putDownAQuarterFurther(const Part& thing, const std::vector<Part>& there) {
-    const double kLiftMetres = 0.1;
+PutDown putDownAQuarterFurther(const Part& thing, const std::vector<Part>& there, double liftMetres = 0.1) {
     HeldByTheArm arm(thing, there);
     PutDown seen;
     seen.said = arm.said;
     if (!arm.isHeld) return seen;
     const double lay = startScene().layout.floorZ + startScene().layout.arm()->upMetres + thing.sizeMetres.z / 2;
-    liftAsWithTheBall(arm.physics, arm.collision, lay + kLiftMetres - heightOfThing(arm.physics), 3);
+    liftAsWithTheBall(arm.physics, arm.collision, lay + liftMetres - heightOfThing(arm.physics), 3);
     turnAQuarter(arm.physics);
     letTimePass(arm.physics, 1);
     return putDown(arm);
@@ -655,7 +654,7 @@ PutDown putBesideABlock(double wideMetres, double x, double y) {
 }
 
 struct Shelf {
-    double wideMetres, highMetres, gapMetres;
+    double wideMetres, highMetres, gapMetres, roofMetres = 0;
 };
 
 PutDown putUnderAShelf(const Shelf& size, double wideMetres, double highMetres, double x, double y) {
@@ -673,7 +672,15 @@ PutDown putUnderAShelf(const Shelf& size, double wideMetres, double highMetres, 
     shelf.upMetres += foot.sizeMetres.z;
     shelf.xMetres = foot.xMetres = to.x;
     shelf.isAnchored = foot.isAnchored = true;
-    return putDownAQuarterFurther(can, {shelf, foot});
+    if (size.roofMetres == 0) return putDownAQuarterFurther(can, {shelf, foot});
+    const double kLiftMetres = 0.045;
+    Part roof = usualThing(PartShape::Box, {0.054, 0.054, 0.008});
+    roof.id = kThingId + 3;
+    roof.xMetres = to.x;
+    roof.yMetres = to.y;
+    roof.upMetres += size.roofMetres;
+    roof.isAnchored = true;
+    return putDownAQuarterFurther(can, {shelf, foot, roof}, kLiftMetres);
 }
 
 const Vec3 kWhiteCup{0.038, 0.038, 0.036}, kWideCup{0.1, 0.1, 0.07}, kSmallBin{0.13, 0.13, 0.05}, kLargeBin{0.16, 0.16, 0.06};
@@ -1065,8 +1072,8 @@ void testPuttingDownWideThings() {
     const auto downGently = std::count_if(beside.begin(), beside.end(), isPutDown);
     CHECK_MSG(downGently >= 11, std::to_string(downGently) + " of 12");
 
-    test("grab: where a shelf stops the gripper, the arm touches and pushes nothing any more after it let go");
-    const Shelf kLow{0.058, 0.023, 0.007}, kHigh{0.066, 0.043, 0.007}, kHighest{0.067, 0.051, 0.008};
+    test("grab: where a shelf stops the gripper, also under a low roof, the arm touches and pushes nothing any more after it let go");
+    const Shelf kLow{0.058, 0.023, 0.007}, kHigh{0.066, 0.043, 0.007}, kHighest{0.067, 0.051, 0.008}, kUnderARoof{0.058, 0.032, 0.006, 0.243};
     struct Can {
         Shelf beside;
         double wide, high, x, y;
@@ -1074,7 +1081,8 @@ void testPuttingDownWideThings() {
     const Can kCans[] = {{kLow, 12.7, 13.7, 141.7, -145.2}, {kLow, 13.6, 15.6, 103.5, -131.8}, {kLow, 20.4, 16.9, 208.5, -116.3}, {kLow, 20.4, 18.3, 188.7, -83.6},
                          {kLow, 22.5, 12.9, 133.8, -122.3}, {kLow, 15.5, 15.2, 133.3, -132.9}, {kLow, 17.1, 17.5, 170.6, -72.7}, {kLow, 20.3, 20.9, 169.0, -92.8},
                          {kHigh, 15.0, 15.1, 154.0, -94.4}, {kHigh, 13.4, 10.1, 169.7, -84.5}, {kHigh, 14.5, 12.5, 207.7, -118.2}, {kHigh, 11.1, 11.7, 162.1, -151.7},
-                         {kHighest, 11.6, 14.9, 168.1, -96.5}, {kHighest, 11.5, 16.0, 205.4, -106.9}, {kHighest, 9.9, 15.0, 125.4, -164.3}, {kHighest, 11.5, 16.2, 182.4, -112.8}};
+                         {kHighest, 11.6, 14.9, 168.1, -96.5}, {kHighest, 11.5, 16.0, 205.4, -106.9}, {kHighest, 9.9, 15.0, 125.4, -164.3}, {kHighest, 11.5, 16.2, 182.4, -112.8},
+                         {kUnderARoof, 15.7, 12.1, 206.2, -101.1}, {kUnderARoof, 9.4, 16.5, 185.0, -93.6}, {kUnderARoof, 15.1, 11.6, 143.2, -105.1}, {kUnderARoof, 16.6, 11.1, 182.7, -72.9}};
     const std::vector<PutDown> under = inThreads<PutDown>(std::size(kCans), [&](size_t k) {
         const auto& [beside, wide, high, x, y] = kCans[k];
         return putUnderAShelf(beside, 0.001 * wide, 0.001 * high, 0.001 * x, 0.001 * y);

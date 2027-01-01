@@ -732,6 +732,18 @@ bool Grab::isOnSomething(const GrabScene& scene) const {
     return newtons > kLeastNewtons;
 }
 
+bool Grab::isHeldFromBelow(const GrabScene& scene) const {
+    bool isHeld = false;
+    for (const physics::PressedPoint& point : scene.world.pressedPoints()) {
+        const bool isArmA = isOfArm(scene, point.bodyA), isArmB = isOfArm(scene, point.bodyB);
+        if (isArmA == isArmB || point.bodyA == scene.arm.base || point.bodyB == scene.arm.base) continue;
+        const double upwards = isArmB ? point.normal.z : -point.normal.z;
+        if (upwards < 0) return false;
+        isHeld = true;
+    }
+    return isHeld;
+}
+
 bool Grab::hangsFree(const GrabScene& scene) const {
     const double kClearMetres = 0.0003;
     const std::vector<int> bodies = loadOf(scene).bodies;
@@ -746,7 +758,7 @@ void Grab::learnSag(const GrabScene& scene, const std::vector<double>& before) {
     const double kSeconds = 0.15, kSlowRadiansPerSecond = 16 * kRadiansPerDegree;
     if (doing_ == Doing::Closing || doing_ == Doing::Opening) return;
     if (doing_ == Doing::Leaving) {
-        const bool isStillBesideTheThing = legs_.size() > 1;
+        const bool isStillBesideTheThing = legs_.size() > 2;
         if (isStillBesideTheThing) return;
         for (const IkJoint& joint : chain_) sag_[joint.jointIndex] += (freeSag_[joint.jointIndex] - sag_[joint.jointIndex]) * kStep / kSeconds;
         return;
@@ -823,6 +835,13 @@ void Grab::step(const GrabScene& scene) {
     for (const IkJoint& joint : mayBeTold_) lead_[joint.jointIndex] = std::clamp(wanted_[joint.jointIndex] + sag_[joint.jointIndex], joint.lower, joint.upper);
 
     if (leg.endsAtTouch && isOnSomething(scene)) return legIsDone(scene);
+    if (leg.endsWhenFree) {
+        const double kComesOffSeconds = 0.1;
+        waited_ = isHeldFromBelow(scene) ? 0 : waited_ + kStep;
+        const bool wasNeverHeld = waited_ == legSeconds_;
+        if (wasNeverHeld || waited_ > kComesOffSeconds || legSeconds_ > leg.seconds + kLongestWaitSeconds) legIsDone(scene);
+        return;
+    }
     if (legSeconds_ < leg.seconds) return;
     waited_ += kStep;
     const double kJawStill = 1 * kRadiansPerDegree, kJawWaits = 0.15;
@@ -893,14 +912,14 @@ void Grab::legIsDone(const GrabScene& scene) {
             beginOpening(scene);
             return;
         case Doing::Opening: {
-            const double kAside = 0.004, kLeastUp = 0.04;
-            const double from = gripperAt(scene, wanted_).position.z;
-            const double really = gripperAt(scene, whereArmHangs(scene, wanted_)).position.z;
-            const double overThing = farthest(piecesOf(scene, true), kUp) - (from + kTipsZInGripperMetres) + kAboveThingMetres[0];
-            const double up = std::max(overThing, really - from + kLeastUp);
-            Line aside = lineFromHere(grasp_.down.across * -kAside);
+            const double kAside = 0.004, kLeastUp = 0.02, kMostFurtherUp = 0.04;
+            const double overThing = farthest(piecesOf(scene, true), kUp) - (gripperAt(scene, wanted_).position.z + kTipsZInGripperMetres) + kAboveThingMetres[0];
+            const Line aside = lineFromHere(grasp_.down.across * -kAside);
+            const Line up{aside.to, aside.to + kUp * std::max(kLeastUp, overThing), aside.across};
+            const Line further{up.to, up.to + kUp * kMostFurtherUp, aside.across};
             begin({Doing::Leaving, wanted_, aside, jawNow, secondsAlong(kAside)});
-            begin({Doing::Leaving, wanted_, Line{aside.to, aside.to + kUp * up, aside.across}, jawNow, secondsAlong(up)});
+            begin({Doing::Leaving, wanted_, up, jawNow, secondsAlong(overThing)});
+            begin({Doing::Leaving, wanted_, further, jawNow, secondsAlong(kMostFurtherUp), false, true});
             return;
         }
         case Doing::Leaving:
