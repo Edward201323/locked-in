@@ -256,6 +256,7 @@ void ScenePhysics::letTimePass(double realSeconds) {
         replay_->isPlaying = replay_->seconds < replay_->recorded->seconds();
         return;
     }
+    if (!run_ && !isWaiting()) noteWhatIsLedWithoutPhysics();
     if (recorder_ && !run_ && !isWaiting()) recordWithoutPhysics(playsArmsOnly() ? seconds * timeSpeed : seconds);
     if (isPlaying()) goOn(seconds * timeSpeed);
     if (!playsArmsOnly()) return;
@@ -495,7 +496,10 @@ void ScenePhysics::goOn(double seconds) {
     });
     run_->seconds += seconds;
     for (auto& [part, left] : leftByGrab_) {
-        if (const auto robot = run_->robots.find(part); robot != run_->robots.end()) left.stands = robot->second.arm.jointsShown(run_->playback);
+        const auto robot = run_->robots.find(part);
+        if (robot == run_->robots.end()) continue;
+        left.stands = robot->second.arm.jointsShown(run_->playback);
+        left.isFollower = !robot->second.leadAsPlaced;
     }
     const bool wasTold = again_ && again_->step >= again_->recorded->steps;
     if (wasTold && again_->step - again_->recorded->steps < kLongestPictureSteps) run_->isPlaying = false;
@@ -540,6 +544,15 @@ void ScenePhysics::noteWhatIsLed(int part, const std::vector<double>& lead) {
     }
     const auto left = leftByGrab_.find(part);
     if (left != leftByGrab_.end() && !areSameAngles(lead, left->second.lead) && !areSameAngles(lead, left->second.stands)) leftByGrab_.erase(left);
+}
+
+void ScenePhysics::noteWhatIsLedWithoutPhysics() {
+    const std::map<int, LeftByGrab> allLeft = leftByGrab_;
+    for (const auto& [part, left] : allLeft) {
+        std::optional<std::vector<double>> lead = jobs.jointsOf(part);
+        if (!lead && left.isFollower) lead = armLead_.joints;
+        if (lead) noteWhatIsLed(part, *lead);
+    }
 }
 
 MadeBy ScenePhysics::makerOfLead(int part, const SceneRobot& robot) const {

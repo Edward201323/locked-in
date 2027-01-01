@@ -1071,6 +1071,16 @@ void testWhoMovedTheArm() {
         leadKept(aside);
     }) == Makers{"sliders"});
 
+    HeldByTheArm wasAside(inFrontOfTheArm(usualThing(PartShape::Box, {0.03, 0.03, 0.03})));
+    wasAside.physics.followerIsLedBy = MadeBy::Sliders;
+    const std::vector<double> stood = *wasAside.physics.armJoints();
+    wasAside.physics.reset();
+    for (const std::vector<double>& joints : {stood, aside, stood}) {
+        wasAside.physics.leadArm({joints, false});
+        letTimePass(wasAside.physics, 0.1);
+    }
+    CHECK(makersOf(wasAside, [&] { letTimePass(wasAside.physics, 0.5); }) == Makers{"sliders"});
+
     for (int steps = 0; steps < 6; ++steps) {
         HeldByTheArm opening(inFrontOfTheArm(usualThing(PartShape::Box, {0.03, 0.03, 0.03})));
         CHECK(opening.isHeld && opening.physics.letGo(kArmId).empty());

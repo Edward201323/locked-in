@@ -137,6 +137,7 @@ private:
     void recordWithoutPhysics(double seconds);
     MadeBy makerOfLead(int part, const SceneRobot& robot) const;
     void noteWhatIsLed(int part, const std::vector<double>& lead);
+    void noteWhatIsLedWithoutPhysics();
     MadeBy makerWithoutPhysics(int part, const std::vector<double>& lead);
     std::vector<double> jointsAtStart(int part, const std::vector<double>& usual) const;
     Mat4 placeOfBody(int body) const;
@@ -159,6 +160,7 @@ private:
     std::map<int, Grabbing> grabs_;
     struct LeftByGrab {
         std::vector<double> lead, stands;
+        bool isFollower = false;
     };
     std::map<int, LeftByGrab> leftByGrab_;
     struct HeldAtStart {

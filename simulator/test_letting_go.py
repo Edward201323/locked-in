@@ -206,7 +206,7 @@ def turns_on_from_the_checked_turn(check, root, port):
     ], STUDIO_STYLE)
     check.ran_clean(run)
     checked, turned = ChosenPlace(run["checked"]), ChosenPlace(run["turned"])
-    check("R turns on from the turn that the full check has found", checked.looks == "free" and abs(math.remainder(turned.turn - checked.turn - 90, 360)) < 1, (checked, turned))
+    check("R turns on from the turn that the full check has found", checked.looks == "free" and abs(checked.turn - 60) < 1 and abs(math.remainder(turned.turn - checked.turn - 90, 360)) < 1, (checked, turned))
 
 
 def slips_and_does_not_stay(check, root, port):
@@ -360,7 +360,8 @@ def sees_what_moves(check, root, port, name="leaves", moving=TWO, comes=False, p
     covered, free = ("after", "before") if comes else ("before", "after")
     check.equal("a place that another arm covers is red", ChosenPlace(run[covered]).looks, "red")
     check.equal("... and green while that arm is away, with the mouse at rest all the time", ChosenPlace(run[free]).looks, "free")
-    check.equal("the thing is still held, also after a click on red", (run["end"]["grab"], run["end"]["grab_at_work"]), ("holding", "0"))
+    end = run["end"]
+    check.equal("the thing is still held, and a click on red changes nothing", (end["grab"], end["grab_at_work"], ChosenPlace(end).looks.removeprefix("looks_")), ("holding", "0", "red" if comes else "free"))
 
 
 def sees_the_tied_arm_leave(check, root, port): sees_what_moves(check, root, port, "tied-leaves", moving=ONE)
