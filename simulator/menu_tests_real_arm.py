@@ -604,7 +604,7 @@ def stop_before_play_on_arm_has_loaded(check, root, port):
         *play_on_real_arm(), "wait 0.5", "state loading", "click-on Stop: back to rest", "wait-for source None 20", "state stopped", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
-    check.equal("it is still loading", (run["loading"]["source"], run["loading"]["arm_script_sends"]), ("ArmPlayback", "0"))
+    check.equal("it is still loading", (run["loading"]["source"], run["loading"]["arm_script_sends"], run["loading"]["play_total"]), ("ArmPlayback", "0", "0"))
     stopped = run["stopped"]
     check("Stop ends it at once, and it says that the arm was not moved", stopped["status"].startswith("Stopped before the motors went on. The arm was not moved."), stopped["status"])
     check.equal("... which is not a warning", stopped["status_is_warning"], "0")

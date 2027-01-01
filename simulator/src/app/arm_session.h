@@ -33,6 +33,7 @@ struct Sliders {
 };
 
 struct MotorRun {
+    bool mayBeOn = false;
     bool mayHaveMoved = false;
     bool areReleased = false;
     bool backAtRest = false;

@@ -419,7 +419,7 @@ bool ArmSession::readDataLine(const std::string& line, double frameStart) {
     if (kind == "POSE") {
         for (double& value : sliders.goal) in >> value;
         sliders.ready = true;
-        if (motorsOn()) motors.mayHaveMoved = true;
+        if (motorsOn()) motors.mayBeOn = true;
         const Pose restPose = sliders.goal;
         screenArm.arm = {restPose, {}};
         screenArm.restPose = restPose;
@@ -475,7 +475,7 @@ void ArmSession::readMotorMessage(const std::string& line) {
     }
 
     if (message == MotorMessage::MotorsGoOn || message == MotorMessage::MotorsSwitched) motors.mayHaveMoved = true;
-    if (message == MotorMessage::NotMoved) motors.mayHaveMoved = false;
+    if (message == MotorMessage::NotMoved) motors.mayBeOn = motors.mayHaveMoved = false;
     if (message == MotorMessage::MotorsMayBeOn) addSentence(motors.notReleased, line);
     if (message == MotorMessage::BackAtRest) motors.backAtRest = true;
     if (message == MotorMessage::GoingToRest) forgetPlaybackLength();
@@ -512,11 +512,13 @@ Notice ArmSession::motorRunNotice(bool failed) const {
     if (motors.backAtRest && motors.problem.empty()) return {"Stopped early. " + atRest, !areOff};
     if (motors.backAtRest) return {motors.problem + " " + atRest, true};
     const bool wasStopped = returnToRest == ReturnToRest::RealArmReturning;
-    if (!motors.mayHaveMoved && motors.problem.empty() && wasStopped) {
+    const bool isUnknown = motors.mayBeOn && !motors.mayHaveMoved && !motors.areReleased;
+    if (!isUnknown && !motors.mayHaveMoved && motors.problem.empty() && wasStopped) {
         return {"Stopped before the motors went on. The arm was not moved." + mayBeStiff, !mayBeStiff.empty()};
     }
-    const std::string& reason = motors.problem.empty() ? armScript.lastLine() : motors.problem;
+    const std::string reason = motors.problem.empty() ? "The arm's program ended without saying why." : motors.problem;
     if (motors.mayHaveMoved) return {reason + " The arm did NOT get back to rest." + mayBeStiff, true};
+    if (isUnknown) return {reason + " It is not known whether the arm's motors are on." + mayBeStiff, true};
     const bool saysSoItself = reason.find("arm was not moved") != std::string::npos;
     return {reason + (saysSoItself ? "" : " The arm was not moved.") + mayBeStiff, true};
 }

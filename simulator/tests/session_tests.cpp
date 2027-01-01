@@ -357,7 +357,7 @@ void testWhatTheEndOfARunSays(const std::string& folder, const ArmAndScene& with
         {"interrupted while it plays", play, kPlaying, true, kInterrupted, 1, true, {notAtRest}, {notMoved, motorsOff}},
         {"interrupted while it folds", play, folding, true, kInterrupted, 1, true, {notAtRest}, {notMoved, motorsOff}},
         {"killed while it plays", play, kPlaying, true, "", 137, true, {notAtRest}, {notMoved, motorsOff}},
-        {"killed while the motors report", play, "SUPPLY 4.9 4.6\n", true, "", 137, true, {notAtRest}, {notMoved, motorsOff}},
+        {"killed while the motors report", play, "SUPPLY 4.9 4.6\n", true, "", 137, true, {"ended without saying why", notAtRest}, {notMoved, motorsOff, "SUPPLY"}},
         {"the sliders' script killed", drive, follows, true, "", 137, true, {notAtRest}, {notMoved, motorsOff}},
         {"no arm", play, "Recording: wave\n", false, noArm, 1, true, {"No USB serial port found", notMoved}, {notAtRest, motorsOff}},
         {"no arm, and stopped", play, "Recording: wave\n", true, noArm, 1, true, {"No USB serial port found", notMoved}, {notAtRest, motorsOff}},
@@ -379,7 +379,9 @@ void testWhatTheEndOfARunSays(const std::string& folder, const ArmAndScene& with
         {"stopped, but it is broken anyway", play, "", true, crash, 1, true, {"ValueError: broken", notMoved}, {notAtRest, motorsOff}},
         {"stopped right after a real problem", play, "", true, noArm + kInterrupted, 1, true, {"No USB serial port found", notMoved}, {notAtRest, "KeyboardInterrupt"}},
         {"stopped after Playing, but before the motors are on", play, kPlaying, true, "Cancelled; the arm was not moved.\n" + kReleased, 1, false, {notMoved}, {notAtRest}},
-        {"the sliders' script killed as the motors go on", drive, "RANGES -1 1 -1 1 -1 1 -1 1 -1 1 0 1\nPOSE 0 0 0 0 0 0\n", true, "", 137, true, {notAtRest}, {notMoved, motorsOff}},
+        {"the sliders' script killed as the motors go on", drive, "RANGES -1 1 -1 1 -1 1 -1 1 -1 1 0 1\nPOSE 0 0 0 0 0 0\n", true, "", 137, true, {"It is not known whether the arm's motors are on."}, {notAtRest, notMoved, motorsOff, "Stopped before", "POSE"}},
+        {"the servos fall silent as the sliders' motors go on", drive, "POSE 0 0 0 0 0 0\n", false, "The servos are not answering, so the arm cannot be driven back to rest.\n" + kNotReleased, 1, true, {"not answering", "It is not known whether the arm's motors are on.", "off on: gripper."}, {notAtRest, notMoved, motorsOff}},
+        {"the sliders' motors are let go as they go on", drive, "POSE 0 0 0 0 0 0\n", false, "The servos are not answering, so the arm cannot be driven back to rest.\n" + kReleased, 1, true, {"not answering", notMoved}, {notAtRest}},
     };
     std::vector<std::unique_ptr<PretendRun>> runs;
     for (const Case& each : cases) runs.push_back(std::make_unique<PretendRun>(folder, with, collision, each.kind, each.first, each.then, each.exitCode));
