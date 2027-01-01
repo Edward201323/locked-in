@@ -129,6 +129,7 @@ void moveForBench(const Arm& arm, size_t benchFrames, ViewCamera& camera, ArmOnS
 ArmOnScreen armInPose(const Arm& arm, const Pose& pose) {
     ArmOnScreen onScreen;
     setPose(arm, pose, onScreen);
+    onScreen.madeBy = MadeBy::Sliders;
     return onScreen;
 }
 
@@ -264,6 +265,7 @@ private:
     Frame beginFrame();
     void useMouseAndKeysInView(Frame& frame);
     void placeOrPickInView(const Frame& frame, CanBePicked usable, const ViewOfScene& view);
+    void choosePlaceInView(bool isInView, const Pointer& pointer, const ViewOfScene& view);
     void takeNewSample(const Frame& frame);
     void moveTarget(Frame& frame);
     void moveArmsAsWanted(const Frame& frame);
@@ -328,7 +330,7 @@ private:
     MenuState menu_;
     ScenePhysics physics_;
     TouchesShown touches_;
-    SeeThrough seeThrough_;
+    SeeThrough seeThrough_, markedPlaces_;
     TippingNews tippingNews_;
     SceneEditor editor_;
     ArmInHand hand_;
@@ -346,6 +348,7 @@ private:
     std::vector<Mat4> linkPosesInRoom_;
     int placedArmShown_;
     std::vector<double> placedJointsShown_;
+    MadeBy placedMakerShown_ = MadeBy::Sliders;
     ArmCable armCable_;
     Section sectionBefore_;
     NewsBefore newsBefore_;
@@ -541,11 +544,13 @@ void RunningWindow::useMouseAndKeysInView(Frame& frame) {
 
 void RunningWindow::placeOrPickInView(const Frame& frame, CanBePicked usable, const ViewOfScene& view) {
     const Pointer& pointer = frame.pointer;
-    const bool mayPlace = scenePageIsShown(menu_) && std::exchange(sectionBefore_, menu_.section) == menu_.section;
+    const bool mayPlace = scenePageIsShown(menu_) && !isQuestion(currentTask(menu_, session_)) && std::exchange(sectionBefore_, menu_.section) == menu_.section;
     if (!mayPlace || editor_.cannotChange()) editor_.letGoOfPartToPlace();
+    if (!mayPlace || editor_.partToPlace()) grabber_.giveUpChoosing();
+    const bool isInView = usable == CanBePicked::All && !frame.pointerOnMenu && pointer.x < frame.view.width;
+    if (grabber_.choosing().isOn()) return choosePlaceInView(isInView, pointer, view);
     if (editor_.partToPlace() && !pointerHistory_.turningCamera) {
-        const bool isInView = usable == CanBePicked::All && !frame.pointerOnMenu && pointer.x < frame.view.width;
-        pointPartToPlace(editor_, isInView, pointer, view);
+        editor_.pointPartToPlaceAt(isInView ? pointedAtInRoom(pointer, view) : std::nullopt);
     }
     const bool isPlacing = editor_.partToPlace().has_value();
     const bool partClicked = pressOrReleaseInView(menu_.inHand, usable, pointer, view, editor_);
@@ -553,11 +558,18 @@ void RunningWindow::placeOrPickInView(const Frame& frame, CanBePicked usable, co
     if (partClicked && isPlacing) sayWhatWasAdded(editor_, toast_, frame.start);
 }
 
+void RunningWindow::choosePlaceInView(bool isInView, const Pointer& pointer, const ViewOfScene& view) {
+    if (!pointerHistory_.turningCamera) {
+        grabber_.pointAt(isInView ? pointedAtInRoom(pointer, view, grabber_.choosing().armAndThing()) : std::nullopt);
+    }
+    if (isClickedInView(menu_.inHand, pointer, view) && isInView) grabber_.putWhereItPoints();
+}
+
 void RunningWindow::takeNewSample(const Frame& frame) {
-    const bool armHeldForScreenshot = screenshotDue(options_, stats_, frame.start);
-    const bool newSampleArrived = interactive_ && !armHeldForScreenshot && receiver_.drain(lastSample_) > 0;
-    if (!newSampleArrived) return;
+    if (!interactive_ || screenshotDue(options_, stats_, frame.start)) return;
+    if (receiver_.drain(lastSample_) == 0) return;
     setPose(arm_, lastSample_.measured, armWithoutPhysics_);
+    armWithoutPhysics_.madeBy = session_.makerOf(lastSample_);
     stats_.sampleDrawn(lastSample_);
 }
 
@@ -596,10 +608,10 @@ void RunningWindow::moveArmsAsWanted(const Frame& frame) {
 
 void RunningWindow::followPhysics(Frame& frame) {
     if (session_.source != Source::None) physics_.jobs.leaveFollowerToSession();
-    physics_.leadArm({armWithoutPhysics_.modelJoints, session_.followsRealArm()});
+    physics_.leadArm({armWithoutPhysics_.modelJoints, session_.followsRealArm(), armWithoutPhysics_.madeBy});
     physics_.prepare(layout_);
     physics_.followClock(frame.start);
-    grabber_.follow();
+    grabber_.follow(frame.start);
     const std::optional<std::vector<double>> physicalJoints = physics_.armJoints();
     armOnScreen_ = physicalJoints ? armWith(arm_, *physicalJoints) : armWithoutPhysics_;
     linkPoses_ = forwardKinematics(arm_.robot, armOnScreen_.modelJoints);
@@ -675,14 +687,24 @@ void RunningWindow::finishPicturesBeingDrawn() {
 
 void RunningWindow::drawPartToPlace(const Frame& frame, const SceneView& scene) {
     const std::optional<PartToPlace>& held = editor_.partToPlace();
+    using Looks = SeeThrough::Looks;
+    const std::optional<ChosenPlace>& chosen = grabber_.choosing().place();
+    const Looks looks = !chosen || !chosen->isFree ? Looks::DoesNotFit : chosen->isChecked ? Looks::Fits : Looks::MayFit;
     if (held && held->pointedAt && !camera_.looksFromWrist()) {
-        seeThrough_.show(*held, sceneItems_, armOnScreen_.modelJoints, renderer_.meshes());
+        seeThrough_.show({held->part}, held->fits() ? Looks::Fits : Looks::DoesNotFit, sceneItems_, armOnScreen_.modelJoints, renderer_.meshes());
+    } else if (chosen && !camera_.looksFromWrist()) {
+        seeThrough_.show({chosen->thing}, looks, sceneItems_, armOnScreen_.modelJoints, renderer_.meshes());
     } else if (frame.ballIsInWristView) {
         seeThrough_.showBall(sceneItems_.targetMarker);
     } else {
         seeThrough_.showNothing();
     }
-    seeThrough_.draw(picturePlaceOf(frame), scene, drawItems_, renderer_.meshes());
+    const std::vector<Part> marked = camera_.looksFromWrist() ? std::vector<Part>{} : grabber_.marked();
+    if (marked.empty()) markedPlaces_.showNothing();
+    if (!marked.empty()) markedPlaces_.show(marked, Looks::Fits, sceneItems_, armOnScreen_.modelJoints, renderer_.meshes());
+    for (SeeThrough* const each : {&markedPlaces_, &seeThrough_}) {
+        each->draw(picturePlaceOf(frame), scene, drawItems_, renderer_.meshes());
+    }
 }
 
 void RunningWindow::followSession(const Frame& frame) {
@@ -697,6 +719,7 @@ void RunningWindow::followSession(const Frame& frame) {
 
 void RunningWindow::updateSceneAndFiles(const Frame& frame) {
     handleMenuKeys(frame.keys, menu_, session_, recordings_, sceneControls_, ui_);
+    if (frame.keys.enter) grabber_.putRightHere();
     if (frame.keys.enter && editor_.putPartToPlaceOnFreePlace()) sayWhatWasAdded(editor_, toast_, frame.start);
     if (frame.keys.save && !isQuestion(currentTask(menu_, session_))) {
         saveScene(menu_, sceneControls_);
@@ -745,7 +768,7 @@ void RunningWindow::drawMarksInView(const Frame& frame, const MenuFrame& menuFra
     const bool isPickShown = scenePageIsShown(menu_) && editor_.selected();
     drawTouches(ui_, touches_.now, isPickShown ? editor_.selected()->id : 0, camera_, frame.view);
     drawOverlay(ui_, menuFrame, menu_, session_, sceneControls_, frame.renderProgress, target_, tip, wristWords(layout_, hand_.chosen()));
-    const bool partMarksWanted = scenePageIsShown(menu_) && !camera_.looksFromWrist() && !editor_.partToPlace();
+    const bool partMarksWanted = scenePageIsShown(menu_) && !camera_.looksFromWrist() && !editor_.partToPlace() && !grabber_.choosing().isOn();
     if (partMarksWanted) drawPartMarks(ui_, editor_, viewOfScene(frame.view), frame.pointer, menu_.inHand);
     const bool lampMarksWanted = lampCanBeMovedFrom(menu_) && !camera_.looksFromWrist();
     if (lampMarksWanted) drawLampHandles(ui_, menu_.inHand, frame.pointer, editor_, viewOfScene(frame.view));
@@ -804,10 +827,13 @@ void RunningWindow::standAsPlaced() {
     const Part* const placed = editor_.ownLayout().arm();
     const std::vector<double> joints = placed ? placed->joints : std::vector<double>{};
     const bool isOther = std::exchange(placedArmShown_, idOfPlacedArm()) != idOfPlacedArm();
-    const bool isPosed = std::exchange(placedJointsShown_, joints) != joints;
+    const MadeBy maker = joints.empty() ? MadeBy::Sliders : placed->jointsMadeBy;
+    const bool isByOther = std::exchange(placedMakerShown_, maker) != maker;
+    const bool isPosed = std::exchange(placedJointsShown_, joints) != joints || isByOther;
     if ((!isOther && !isPosed) || session_.source != Source::None) return;
     if (joints.empty()) setPose(arm_, poseAtStart_, armWithoutPhysics_);
     if (!joints.empty()) armWithoutPhysics_ = armWith(arm_, joints);
+    armWithoutPhysics_.madeBy = maker;
 }
 
 void RunningWindow::placeArmThatCameBack() {

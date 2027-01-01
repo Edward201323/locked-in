@@ -414,6 +414,18 @@ void writeGrab(std::ostream& out, const StateSources& from) {
     out << "grab=" << wordsFor(grabbing ? grabbing->grab.doing() : Grab::Doing::Nothing) << "\n";
     out << "grab_thing=" << (thing ? thing->name : "") << "\n";
     out << "grab_at_work=" << from.controls.grabber.isAtWork() << "\n";
+    const PlaceChooser& choosing = from.controls.grabber.choosing();
+    out << "letting_go=";
+    if (choosing.isOn() && !choosing.place()) out << "hidden";
+    if (choosing.place()) {
+        const ChosenPlace& place = *choosing.place();
+        out << (place.isChecked ? "" : "looks_") << (place.isFree ? "free" : "red") << ":" << Centimetres{{place.thing.xMetres, place.thing.yMetres, place.thing.upMetres}}
+            << ":" << place.thing.turnDegrees.z << ":" << place.whyNot;
+    }
+    out << "\nplace_is_checked=" << (choosing.isOn() && (!choosing.place() || choosing.place()->isChecked)) << "\nmarked_place=";
+    const char* between = "";
+    for (const Part& marked : from.controls.grabber.marked()) out << std::exchange(between, ";") << Centimetres{{marked.xMetres, marked.yMetres, marked.upMetres}};
+    out << "\n";
     out << "grab_why_not=" << from.controls.grabber.whyNot(from.menu.moveRealArm, from.menu.physicsWanted) << "\n";
 }
 
@@ -427,6 +439,7 @@ void writeStats(std::ostream& out, const StateSources& from) {
     out << "branch=" << builtFromBranch() << "\n";
     out << "latency_ms=" << from.stats.readings.latencyMs << "\n";
     writePose(out, "last_sample", from.armWithoutPhysics.pose);
+    out << "last_sample_made_by=" << wordFor(from.armWithoutPhysics.madeBy) << "\n";
     out << "frames=" << from.stats.frames << "\n";
     out << "window=" << window.width << " " << window.height << "\n";
     out << "filming=" << from.controls.captures.video.filming() << "\n";

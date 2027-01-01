@@ -9,6 +9,7 @@
 namespace {
 
 const Color kFits{0.16f, 0.80f, 0.33f, 0.62f};
+const Color kMayFit{0.16f, 0.80f, 0.33f, 0.30f};
 const Color kDoesNotFit{0.95f, 0.22f, 0.17f, 0.62f};
 const double kBallSize = 0.6;
 const float kBallCovers = 0.75f;
@@ -43,20 +44,21 @@ void main() {
 
 }
 
-void SeeThrough::show(const PartToPlace& held, const SceneItems& scene, const std::vector<double>& followerJoints, MeshList& meshes) {
+void SeeThrough::show(std::vector<Part> parts, Looks looks, const SceneItems& scene, const std::vector<double>& followerJoints, MeshList& meshes) {
     static const ScenePhysics kNoPhysics;
-    Part part = held.part;
-    if (part.followsArm) part.joints = followerJoints;
-    part.followsArm = false;
+    for (Part& part : parts) {
+        if (part.followsArm) part.joints = followerJoints;
+        part.followsArm = false;
+    }
     SceneLayout alone;
-    alone.parts = {part};
+    alone.parts = std::move(parts);
     alone.floorZ = scene.shown.floorZ;
     if (shown_.armParts.empty()) shown_.armParts = scene.armParts;
     shown_.cables = scene.cables;
     followLayout(alone, kNoPhysics, meshes, shown_);
     listDrawItems(shown_, false, {}, items_);
     items_.pop_back();
-    color_ = held.fits() ? kFits : kDoesNotFit;
+    color_ = looks == Looks::Fits ? kFits : looks == Looks::MayFit ? kMayFit : kDoesNotFit;
 }
 
 void SeeThrough::showBall(const DrawItem& marker) {

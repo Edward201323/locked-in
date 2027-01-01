@@ -52,6 +52,10 @@ def format_sample(seq: int, t: float, values: list[float]) -> str:
     return f"{seq} {t:.6f} " + " ".join(f"{v:.5f}" for v in values)
 
 
+def for_simulator(sample: str) -> bytes:
+    return f"{sample} {os.environ.get('SO101_SESSION', '')}".strip().encode()
+
+
 def parse_sample(text: str) -> tuple[int, float, list[float]]:
     fields = text.split()
     if len(fields) < 2 + len(JOINTS):
@@ -220,7 +224,7 @@ def live(args: argparse.Namespace) -> int:
             read_ms = (now - read_started) * 1000
             values = [math.radians(reading[joint]) for joint in JOINTS[:5]] + [reading["gripper"] / 100]
 
-            sock.sendto(format_sample(sent, sample_time, values).encode(), target)
+            sock.sendto(for_simulator(format_sample(sent, sample_time, values)), target)
             if waiting_for_go and (waiting_for_go.poll() or waiting_for_go.closed):
                 if waiting_for_go.closed:
                     break
@@ -393,7 +397,7 @@ class Playback:
         print(f"AT {min(self.times[self.index], self.duration):.2f} {self.duration:.2f} {state}", flush=True)
 
     def send_pose(self) -> None:
-        self.socket.sendto(format_sample(self.sent, time.time(), self.poses[self.index]).encode(), self.simulator_address)
+        self.socket.sendto(for_simulator(format_sample(self.sent, time.time(), self.poses[self.index])), self.simulator_address)
         self.sent += 1
 
     def advance(self) -> bool:

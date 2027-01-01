@@ -15,6 +15,7 @@ from test_play_arm import ON_SCREEN_ONLY, PRETEND_SERVOS, pose_in_degrees
 
 WAIT_UNTIL_HELD = "wait-for grab holding 25"
 WAIT_UNTIL_LET_GO = "wait-for grab_at_work 0 25"
+LET_GO_HERE = ["click-on Let go", "wait 0.1", "key enter", "wait-for grab_at_work 1 5"]
 PLAY = ["click-on Play physics", "wait-for physics playing 20"]
 
 
@@ -25,7 +26,7 @@ def each_by_the_button(check, root, port, name: str):
         steps += [
             f"click-on {which}", "wait 0.1", f"state before{n}",
             "click-on Grab", WAIT_UNTIL_HELD, "wait 0.5", f"state held{n}",
-            f"shot held{n}", "click-on Let go", WAIT_UNTIL_LET_GO, "wait 0.5", f"state down{n}",
+            f"shot held{n}", *LET_GO_HERE, WAIT_UNTIL_LET_GO, "wait 0.5", f"state down{n}",
         ]
     run = simulate(make_folder(root, "grab-" + name.replace(" ", "-"), {}), port, [*steps, "quit"], STUDIO_STYLE)
     check.ran_clean(run)
@@ -83,10 +84,12 @@ def says_no(check, root, port):
         block_xml("right", 0.16, 0.182),
         block_xml("behind", 0.129, 0.151),
         block_xml("before", 0.191, 0.151),
+        block_xml("heavy", 0.12, 0.0, 0.05, material="Metal"),
+        block_xml("icy", 0.12, -0.11, 0.045, material="Ice"),
     ])
     asked = [
         step
-        for which in ("wide", "far", "middle")
+        for which in ("wide", "far", "middle", "heavy", "icy")
         for step in (f"click-on {which}", "wait 0.1", "click-on Grab", "wait 0.6", f"state {which}")
     ]
     run = simulate(folder, port, [
@@ -102,6 +105,8 @@ def says_no(check, root, port):
         ("wide", "wide is too wide: the gripper takes up to 6 cm."),
         ("far", "far is out of reach of a gripper that points down."),
         ("middle", "middle has no room beside it for the gripper."),
+        ("heavy", "heavy is too heavy for this grip."),
+        ("icy", "icy is too slippery to hold."),
     ):
         state = run[which]
         check.equal(f"{which}: it says why not", state["status"], words)
@@ -128,7 +133,7 @@ def says_no(check, root, port):
     check.equal(
         "the arm has a button too, which lists what is loose and no more",
         offered,
-        ["wide", "far", "left", "middle", "right", "behind", "before"],
+        ["wide", "far", "left", "middle", "right", "behind", "before", "heavy", "icy"],
     )
     state_after(check, run)
 
@@ -149,7 +154,7 @@ def is_ended_by_hand(check, root, port):
         "click-on Reset", "wait 0.2", *PLAY, "click-on Grab", WAIT_UNTIL_HELD, "state held",
         "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.62", *WAIT_UNTIL_ARM_ARRIVES,
         "state carried",
-        "shot carried", "click-on Let go", WAIT_UNTIL_LET_GO, "wait 0.8", "state down",
+        "shot carried", *LET_GO_HERE, WAIT_UNTIL_LET_GO, "wait 0.8", "state down",
         "click-on Reset", "wait 0.3", "state undone",
         *PLAY, "click-on Grab a thing", "wait 0.1", "click-on Grab b", WAIT_UNTIL_HELD, "state from_the_arm",
         "slide Gripper 0.9", *WAIT_UNTIL_ARM_ARRIVES, "state opened_by_hand",
@@ -243,7 +248,7 @@ def the_chosen_arm(check, root, port):
     run = simulate(folder, port, [
         *opened, f"click-on {TWO}", "wait 0.1", "click-on mine", "wait 0.1", "state start",
         *PLAY, "click-on Grab", WAIT_UNTIL_HELD, "state held",
-        "shot held", "click-on Let go", WAIT_UNTIL_LET_GO, "wait 0.5", "state down",
+        "shot held", *LET_GO_HERE, WAIT_UNTIL_LET_GO, "wait 0.5", "state down",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -379,7 +384,7 @@ def only_while_physics_plays(check, root, port):
         "click-on Play physics", WAIT_UNTIL_HELD, "wait 0.3", "click-on Pause physics", "wait 0.1", "state held",
         "click-on Let go", "wait 0.8", "state still_held",
         "click-on Select", "click-on SO-101", "wait 0.1", "click-on Let go", "wait 0.8", "state still_held_by_the_arm",
-        "click-on Play physics", "wait 0.2", "click-on Let go", WAIT_UNTIL_LET_GO, "wait 0.3", "state down",
+        "click-on Play physics", "wait 0.2", *LET_GO_HERE, WAIT_UNTIL_LET_GO, "wait 0.3", "state down",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -433,7 +438,7 @@ def says_what_the_arm_does(check, root, port):
     }
     folder, opened = begin_world(root, "words", [block_xml("a", 0.18, 0.0)])
     seen = [step for doing in on_its_way for step in (
-        f"wait-for grab {doing} 25", "wait 0.05", f"state {doing}", *(["click-on Let go"] if doing == "holding" else []),
+        f"wait-for grab {doing} 25", "wait 0.05", f"state {doing}", *(LET_GO_HERE if doing == "holding" else []),
     )]
     run = simulate(folder, port, [
         *opened, "click-on a", "wait 0.1", *PLAY, "state start", "click-on Grab", *seen,
@@ -450,7 +455,11 @@ def says_what_the_arm_does(check, root, port):
     )
     check.equal("at the end it says where the thing is", run["end"]["status"], "a is put down.")
 
-    folder, opened = begin_world(root, "slips", [block_xml("a", 0.2, 0.0, 0.045, material="Metal")])
+    under_both = [
+        part_xml(f"bar {side}", "box", (0.06, 0.02, 0.02), (0.2, side * 0.08, TABLE_TOP_METRES + 0.031), anchored=True) for side in (-1, 1)
+    ]
+    long_block = part_xml("a", "box", (0.03, 0.18, 0.03), (0.2, 0.0, TABLE_TOP_METRES))
+    folder, opened = begin_world(root, "slips", [long_block, *under_both])
     run = simulate(folder, port, [
         *opened, "click-on a", "wait 0.1", *PLAY, "click-on Grab",
         "wait-for grab lifting 25", "wait-for grab opening 25", "wait 0.05", "state again",

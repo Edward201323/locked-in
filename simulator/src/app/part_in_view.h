@@ -11,7 +11,8 @@
 enum class CanBePicked { Nothing, OnlyTheLamp, All };
 bool pressOrReleaseInView(ToolInHand& inHand, CanBePicked usable, const Pointer& pointer, const ViewOfScene& view,
                           SceneEditor& editor);
-void pointPartToPlace(SceneEditor& editor, bool isInView, const Pointer& pointer, const ViewOfScene& view);
+std::optional<Vec3> pointedAtInRoom(const Pointer& pointer, const ViewOfScene& view, const std::vector<int>& seenThrough = {});
+bool isClickedInView(ToolInHand& inHand, const Pointer& pointer, const ViewOfScene& view);
 void dragWithTool(ToolInHand& inHand, const Pointer& pointer, const ViewCamera& camera, ViewSize view,
                   SceneEditor& editor);
 

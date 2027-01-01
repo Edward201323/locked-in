@@ -309,7 +309,7 @@ double firstSpeedOfJump(double sign, double degreesPerSecondBefore) {
     return sign * way.goalOnTheWayTo(target + sign * 2 * kRadiansPerDegree, 1).speed / kRadiansPerDegree;
 }
 
-struct Stops {
+struct Pauses {
     double degreesPerSecond = 48;
     int stepsPerTarget = 1, stepsOfRamp = 0;
     std::vector<int> stepsOfPauses;
@@ -317,7 +317,7 @@ struct Stops {
     bool turnsBack = false;
 };
 
-double fastestThroughStops(const Stops& stops) {
+double fastestThroughStops(const Pauses& stops) {
     ArmLedBy arm(std::vector<double>(armFiles().arm.robot.joints.size(), 0.0));
     const int pan = armFiles().arm.jointMaps[0].modelJoint, hinge = arm.scene.hinge(0);
     double target = 0, fastest = 0, way = 1;
@@ -374,7 +374,7 @@ void testLedStraight() {
     test("led: after pauses in what leads it, an arm goes on without hurrying to catch up");
     Random pauses(5);
     for (int i = 0; i < 200; ++i) {
-        Stops stops;
+        Pauses stops;
         stops.stepsPerTarget = i % 2 == 0 ? 1 : 1 + static_cast<int>(5 * pauses.next());
         stops.stepsOfRamp = pauses.next() < 0.5 ? 0 : 24;
         stops.turnsBack = pauses.next() < 0.3;

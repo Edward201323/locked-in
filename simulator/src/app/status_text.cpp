@@ -213,7 +213,7 @@ Notice pinnedMessage(const MenuState& menu, const ArmSession& session, const Sce
     return {};
 }
 
-Notice mostImportantNotice(const MenuState& menu, const ArmSession& session, const SceneEditor& editor) {
+Notice mostImportantNotice(const MenuState& menu, const ArmSession& session, const SceneEditor& editor, const Grabber& grabber) {
     const Notice& pinned = menu.pinned;
     const Task task = currentTask(menu, session);
     if (isQuestion(task) || (session.motorsOn() && session.closeRequested)) return pinned;
@@ -222,6 +222,7 @@ Notice mostImportantNotice(const MenuState& menu, const ArmSession& session, con
     if (onScenePage) {
         const std::optional<Notice> news = scenePageNews(menu, editor);
         if (news && news->isWarning) return *news;
+        if (const std::optional<Notice> hint = grabber.hintWhileChoosing(); hint && !editor.isBusy()) return *hint;
         if (news && !armWarns) {
             const std::string overlaps = editor.isBusy() ? "" : whatOverlaps(editor);
             return overlaps.empty() ? *news : Notice{news->text + " " + overlaps, true};
@@ -271,7 +272,7 @@ void followMessages(MenuState& menu, const ArmSession& session, const SceneContr
     if (session.source != Source::None) menu.lastHadSourceAt = frameStart;
     menu.pinned = pinnedMessage(menu, session, editor, readings, armIntoTableMetres, frameStart);
     menu.pinnedOfWorld = controls.player.news();
-    Notice status = mostImportantNotice(menu, session, editor);
+    Notice status = mostImportantNotice(menu, session, editor, controls.grabber);
     const bool armGoesThroughTable = controls.physics.playsArmsOnly() && isWorthSaying(armIntoTableMetres);
     if (armGoesThroughTable && !status.isWarning) {
         status = {"Here the arm is " + centimetres(armIntoTableMetres, 1) + " cm inside the table of this world.", true};

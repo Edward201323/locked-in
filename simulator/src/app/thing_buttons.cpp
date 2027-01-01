@@ -168,13 +168,16 @@ void drawThingButtons(Ui& ui, const ViewOfScene& view, MenuState& menu, SceneCon
     const std::optional<ScreenRect> thing = rectOnScreen(*part, menu, controls.editor, view);
     if (row.buttons.empty() || !fitsInView(row, view.size.width)) return;
     const ScreenRect bottomRight{view.size.width * 1.0, view.size.height * 1.0, view.size.width * 1.0, view.size.height * 1.0};
-    const ScreenRect place = placeFor(row.width, kThingButtonHeight + 2 * kEdge, thing.value_or(bottomRight), ball, view.size);
+    ScreenRect place = placeFor(row.width, kThingButtonHeight + 2 * kEdge, thing.value_or(bottomRight), ball, view.size);
+    const bool isChoosing = controls.grabber.choosing().isOn();
+    const size_t shown = isChoosing ? 1 : row.buttons.size();
+    if (isChoosing) place.right = place.left + 2 * kEdge + row.widths[0];
     menu.buttonsAtThing = place;
     menu.thingOnScreen = thing;
     ui.panel(place.left, place.top, place.right - place.left, place.bottom - place.top, theme::rail, 8);
     double left = place.left + kEdge;
     const ThingButton* pressed = nullptr;
-    for (size_t i = 0; i < row.buttons.size(); ++i) {
+    for (size_t i = 0; i < shown; ++i) {
         if (isPressed(ui, row.buttons[i], left, place.top + kEdge, row.widths[i])) pressed = &row.buttons[i];
         left += row.widths[i] + kBetween;
     }

@@ -91,7 +91,10 @@ add_executable(simulator
   src/app/recorded_world.cpp
   src/app/world_player.cpp
   src/app/grab.cpp
+  src/app/grab_placing.cpp
+  src/app/grab_shapes.cpp
   src/app/grabber.cpp
+  src/app/place_chooser.cpp
   src/app/arm_model.cpp
   src/app/arm_sections.cpp
   src/app/arm_session.cpp
@@ -242,12 +245,15 @@ add_executable(simulator_tests
   src/app/arm_jobs.cpp
   src/app/recorded_world.cpp
   src/app/grab.cpp
+  src/app/grab_placing.cpp
+  src/app/grab_shapes.cpp
   src/app/arm_model.cpp
   src/app/arm_session.cpp
   src/app/arm_session_motion.cpp
   src/app/led_arm.cpp
   src/app/part_touches.cpp
   src/app/piece_work.cpp
+  src/app/place_chooser.cpp
   src/app/recording_check.cpp
   src/app/recording_list.cpp
   src/app/scene_list.cpp

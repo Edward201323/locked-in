@@ -1,12 +1,14 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "../process.h"
 #include "../simulated_arm.h"
+#include "../udp.h"
 #include "arm_collision.h"
 #include "arm_model.h"
 #include "captures.h"
@@ -14,6 +16,8 @@
 #include "recording_list.h"
 
 enum class Source { None, LiveArm, PlayOnScreen, RecordByHand, RecordWithSliders, PoseOnScreen, DriveArm, PlayOnArm };
+MadeBy makerFor(Source source);
+
 enum class ReturnToRest { NotAsked, RealArmReturning, ScreenArmReturning, ScriptToldToQuit };
 enum class RecordingPhase { NotRecording, CountingDown, WaitingForFirstSample, Recording };
 
@@ -92,6 +96,7 @@ public:
     double recordingIntoTableMetres(const std::string& file) const;
 
     void start(Source kind, const std::string& recordingPath = "");
+    MadeBy makerOf(const Sample& sample) const;
     void stop();
 
     bool mayQuitNow() const;
@@ -153,6 +158,7 @@ private:
 
     const Arm& arm_;
     ArmCollision& collision_;
+    std::map<long long, MadeBy> makerOfSession_;
     const PosePenetrationMetres posePenetration_;
     const std::string scriptsDir_;
     const std::string port_;

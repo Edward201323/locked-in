@@ -381,7 +381,7 @@ def stop_keys(check, root, port):
     def press_on(page: str, key: str) -> list[str]:
         go = [] if page == "Home" else [f"click-on {page}", "wait 0.1"]
         return [
-            "click-on Play physics", "click-on Switch the motors on and play", "wait 1.5", *go, f"state {page}_before",
+            "click-on Play physics", "click-on Switch the motors on and play", "wait-for play_total 7.99 20", "wait 0.3", *go, f"state {page}_before",
             f"key {key}", "wait 0.1", f"state {page}",
         ]
 

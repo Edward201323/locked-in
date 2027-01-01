@@ -27,10 +27,11 @@ Pose poseFromDegrees(Pose pose) {
 void setPose(const Arm& arm, const Pose& pose, ArmOnScreen& armOnScreen) {
     armOnScreen.pose = pose;
     armOnScreen.modelJoints = modelJointsFor(arm, pose);
+    armOnScreen.madeBy = MadeBy::Unknown;
 }
 
 ArmOnScreen armWith(const Arm& arm, const std::vector<double>& modelJoints) {
-    ArmOnScreen armOnScreen{{}, modelJoints};
+    ArmOnScreen armOnScreen{{}, modelJoints, MadeBy::Unknown};
     for (int k = 0; k < kJointCount; ++k) armOnScreen.pose[k] = poseValueFor(arm, k, modelJoints);
     return armOnScreen;
 }

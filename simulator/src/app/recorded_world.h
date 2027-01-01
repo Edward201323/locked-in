@@ -14,9 +14,6 @@
 #include "arm_jobs.h"
 #include "led_arm.h"
 
-enum class MadeBy { Nothing, Hand, Sliders, Grab, Recording };
-const char* wordFor(MadeBy maker);
-
 class Track {
 public:
     void add(long step, std::vector<double> values);
@@ -69,9 +66,9 @@ public:
     void beginsWithPlay();
 
     void startsAt(int partId, const std::vector<double>& joints);
+    int follower() const { return follower_; }
     void followerIsMadeBy(MadeBy maker);
     void told(int partId, const ArmLead& lead, MadeBy maker);
-    void followerIsLed(const ArmLead& lead, MadeBy maker);
     void isAt(int partId, const physics::Pose& pose);
     void isOpen(int partId, const physics::Pose& pose, double share);
     void hasJoints(int partId, const std::vector<double>& joints);

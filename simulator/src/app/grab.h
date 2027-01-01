@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <cmath>
 #include <deque>
 #include <functional>
 #include <optional>
@@ -17,15 +19,34 @@ struct GrabScene {
     int thing = -1;
 };
 
+struct PlaceWish {
+    Vec3 at;
+    std::optional<double> heading;
+};
+
+struct GrabPlace {
+    enum class Why { Nothing, DoesNotFit, OnTheArm, OutOfReach, NoRoomForGripper, NoWay, NotThatTurn };
+    physics::Pose thing;
+    Vec3 across;
+    Why why = Why::Nothing;
+    int body = -1;
+    std::vector<std::vector<double>> way;
+
+    double heading() const { return std::atan2(across.y, across.x); }
+};
+
 class Grab {
 public:
-    enum class Doing { Nothing, GoingThere, ComingDown, Closing, Lifting, Holding, TurningDown, PuttingDown, Opening, Leaving };
+    enum class Doing { Nothing, GoingThere, ComingDown, Closing, Lifting, Holding, Carrying, TurningDown, PuttingDown, Opening, Leaving };
     using SelfDepth = std::function<double(const std::vector<Mat4>& links)>;
 
     Grab(const Arm& arm, const ArmPieces& pieces, SelfDepth selfDepth);
 
     std::string take(const GrabScene& scene, const std::vector<double>& joints);
     std::string letGo(const GrabScene& scene, const std::vector<double>& joints);
+    GrabPlace lookAtPlace(const GrabScene& scene, const std::vector<double>& joints, const PlaceWish& wish, bool isQuick) const;
+    void putAt(const GrabScene& scene, const std::vector<double>& joints, const GrabPlace& place);
+    void measureSelfDepthWith(SelfDepth selfDepth) { selfDepth_ = std::move(selfDepth); }
     void step(const GrabScene& scene);
     void stop(const GrabScene& scene);
 
@@ -35,12 +56,18 @@ public:
     const std::string& whatWentWrong() const { return whatWentWrong_; }
     bool triesAgain() const { return !whatWentWrong_.empty() && tries_ < kMostTries; }
     bool wasStopped() const { return wasStopped_; }
+    bool hasStayed() const { return hasStayed_; }
+    physics::Pose thingInGripper(const GrabScene& scene) const;
+    std::optional<physics::Pose> chosenPlace() const { return isMoving() && isPlaceChosen_ ? goesTo_ : std::nullopt; }
 
     static constexpr double kWidestMetres = 0.06;
 
 private:
     static constexpr int kMostTries = 2;
+    static constexpr double kAsideMetres = 0.004;
+    static constexpr double kAnyTiltDegrees = 180, kTiltsWhileCarrying[] = {0, 30, 60}, kLiftsWhileCarrying[] = {0, -25, 25, 45};
     using Pieces = std::vector<physics::Placed>;
+    using Lifts = std::array<std::optional<bool>, 9 + std::size(kTiltsWhileCarrying) * std::size(kLiftsWhileCarrying)>;
     struct Line {
         Vec3 from, to, across;
         Vec3 at(double share) const { return from + (to - from) * share; }
@@ -51,18 +78,36 @@ private:
         std::optional<Line> line;
         double jaw = 0;
         double seconds = 0;
-        bool endsAtTouch = false;
+        bool endsAtTouch = false, endsWhenFree = false;
     };
     struct Grasp {
         Line down;
-        double jaw = 0;
+        double jaw = 0, shut = 0;
         Vec3 thingAt;
         std::vector<double> above;
+        std::vector<std::vector<double>> way;
+        bool isTight = false;
+    };
+    struct Grip {
+        Vec3 across;
+        double left = 0, right = 0, middleAlong = 0, tips = 0, nextWall = 0;
     };
     struct Reach {
         Grasp grasp;
         std::vector<double> there;
+        Grip grip;
+        double beside;
         double seconds;
+    };
+    struct Load {
+        double kg = 0;
+        Vec3 centre;
+        double friction = 0;
+        std::vector<int> bodies;
+    };
+    struct Squeeze {
+        double jaw = 0;
+        double leanRadians = 0;
     };
     struct Held {
         const Pieces& thing;
@@ -73,26 +118,37 @@ private:
         const Pieces& others;
         const Pieces& thing;
         double metres;
+        const Pieces* ofBase = nullptr;
+        double mostTiltDegrees = kAnyTiltDegrees;
     };
+    struct Hanging;
 
     std::string planTake(const GrabScene& scene, const std::vector<double>& joints);
-    std::vector<Reach> reachesFor(const GrabScene& scene, const std::vector<double>& joints, const Pieces& thing, bool& fitsBetween) const;
+    std::vector<Grip> aroundOutside(const Pieces& thing, const std::vector<Vec3>& directions, double belowTop) const;
+    std::vector<Grip> byWall(const Pieces& thing, const std::vector<Vec3>& directions) const;
+    std::vector<Reach> reachesFor(const GrabScene& scene, const std::vector<double>& joints, const Pieces& thing, const std::vector<Grip>& grips) const;
+    Load loadOf(const GrabScene& scene) const;
+    Squeeze squeezeAt(const GrabScene& scene, const Reach& reach, const Pieces& thing) const;
+    std::string whyItWouldSlip(const GrabScene& scene, const Reach& reach, double top, const Load& load, double leanRadians, bool& isTight) const;
     std::string findGrasp(const GrabScene& scene, const std::vector<double>& joints, Grasp& found) const;
-    bool fitJaw(const GrabScene& scene, const std::vector<double>& joints, const Pieces& thing, double& jaw) const;
+    bool fitJaw(const GrabScene& scene, const std::vector<double>& joints, const Pieces& thing, const Grip& grip, double& jaw) const;
     std::optional<std::vector<std::vector<double>>> wayTo(const GrabScene& scene, const std::vector<double>& from,
-                                                          const std::vector<double>& to, const Free& free, bool holdsThing) const;
+                                                          const std::vector<double>& to, const Free& free, bool holdsThing, Lifts& lifts) const;
     bool isFree(const GrabScene& scene, const std::vector<double>& joints, const Free& free) const;
     bool isLineFree(const GrabScene& scene, const Line& line, double jaw, std::vector<double> joints, const Free& free) const;
 
     std::vector<Mat4> linksAt(const GrabScene& scene, const std::vector<double>& joints) const;
     physics::Pose gripperAt(const GrabScene& scene, const std::vector<double>& joints) const;
-    Pieces armPieces(const GrabScene& scene, const std::vector<Mat4>& links, bool onlyJaw = false) const;
+    Pieces armPieces(const GrabScene& scene, const std::vector<Mat4>& links, int onlyLink = -1) const;
+    Pieces piecesBehindGripper(const GrabScene& scene, const std::vector<Mat4>& links) const;
+    int jawLink() const { return arm_.robot.joints[jaw_].child; }
     Pieces piecesOf(const GrabScene& scene, bool ofThing) const;
+    Pieces piecesOf(const GrabScene& scene, const std::vector<int>& bodies, bool areWanted) const;
     bool isOfArm(const GrabScene& scene, int body) const;
 
     bool turnTo(const GrabScene& scene, std::vector<double>& joints, Vec3 at, Vec3 across, int rounds) const;
     std::vector<std::vector<double>> posesFor(const GrabScene& scene, Vec3 at, Vec3 across, const std::vector<double>& near) const;
-    bool isWithinLimits(const std::vector<double>& joints) const;
+    bool isWithinLimits(const std::vector<double>& joints, double leastDegrees = 1) const;
     double secondsBetween(const std::vector<double>& from, const std::vector<double>& to) const;
 
     std::vector<double> whereArmHangs(const GrabScene& scene, const std::vector<double>& told) const;
@@ -101,40 +157,62 @@ private:
     void beginPuttingDown(const std::vector<double>& now, const std::vector<double>& told, std::vector<std::vector<double>> way, Vec3 from,
                           Vec3 across, double down);
 
+    void lowerFrom(Vec3 from, const std::vector<double>& over, Vec3 across, double down, double jaw);
+
+    Hanging hangingNow(const GrabScene& scene, const std::vector<double>& told) const;
+    Vec3 whereToOpen(const Hanging& held, const physics::Pose& standing, const physics::Mat3& leaning) const;
+    GrabPlace standsAt(const GrabScene& scene, const Hanging& held, Vec3 pointedAt, double angle, bool& fits) const;
+    struct WayUp {
+        double least = 0, wanted = 0;
+    };
+    WayUp wayUpFrom(const Pieces& thing, Vec3 hand) const;
+    double metresUpInReach(const GrabScene& scene, std::vector<double> joints, Vec3 from, Vec3 across, double most) const;
+    bool canLeave(const GrabScene& scene, const Hanging& held, std::vector<double> joints, Vec3 at, Vec3 across, const Pieces& standing) const;
+    bool isThingFreeAbove(const Hanging& held, const Pieces& leaning, double height) const;
+    void findWay(const GrabScene& scene, const Hanging& held, double higher, bool isQuick, Lifts& lifts, GrabPlace& place) const;
+    void standStill(const GrabScene& scene);
+    void beginLowering(const GrabScene& scene);
+    bool isWhereItWasPut(const GrabScene& scene) const;
+
     void begin(Leg leg);
+    void beginOpening(const GrabScene& scene);
     void legIsDone(const GrabScene& scene);
     void tryAgainOrGiveUp(const GrabScene& scene, const std::string& why);
     void learnSag(const GrabScene& scene, const std::vector<double>& before);
     bool isWhereItShould(const GrabScene& scene) const;
     struct Pressed {
-        double byJawNewtons = 0, byHandNewtons = 0, byOthersNewtons = 0;
+        double byJawNewtons = 0, byHandNewtons = 0;
     };
     Pressed pressedNow(const GrabScene& scene) const;
     bool isPressedByFingers(const GrabScene& scene) const;
     bool isOnSomething(const GrabScene& scene) const;
+    bool isHeldFromBelow(const GrabScene& scene) const;
+    bool hangsFree(const GrabScene& scene) const;
     bool isCarried(const GrabScene& scene) const;
-    Vec3 thingSeenFromGripper(const GrabScene& scene) const;
     void noticeWhetherItIsHeld(const GrabScene& scene);
     double jawAngle(const GrabScene& scene) const;
     void add(Doing doing, const std::vector<std::vector<double>>& way);
 
     const Arm& arm_;
     const ArmPieces& pieces_;
-    const SelfDepth selfDepth_;
-    std::vector<IkJoint> chain_;
+    SelfDepth selfDepth_;
+    std::vector<IkJoint> chain_, mayBeTold_;
     int jaw_ = -1;
     IkJoint jawLimits_;
 
     Doing doing_ = Doing::Nothing;
     std::string whatWentWrong_;
     std::deque<Leg> legs_;
-    std::vector<double> lead_, wanted_, began_, sag_;
-    double legSeconds_ = 0, waited_ = 0, otherwiseSeconds_ = 0;
+    std::vector<double> lead_, wanted_, began_, sag_, freeSag_;
+    double legSeconds_ = 0, waited_ = 0, otherwiseSeconds_ = 0, settlesFor_ = 0;
     bool wasStopped_ = false;
+    physics::Mat3 standing_;
+    std::optional<physics::Pose> goesTo_;
+    bool isPlaceChosen_ = false, hasStayed_ = true;
     Vec3 heldAt_;
     double thingWasAt_ = 0;
     Grasp grasp_;
-    int tries_ = 0;
+    int tries_ = 0, corrections_ = 0;
 };
 
 const char* wordsFor(Grab::Doing doing);

@@ -283,7 +283,19 @@ def check_what_may_move_the_arm():
         "by both": marked + "#w made_by 0 3 hand\n#w made_by 9 3 sliders\n",
         "beside another arm that Grab moved": marked + "#w made_by 0 3 hand\n#w made_by 0 4 grab\n",
     }
+    by_simulator = marked.replace("v1\n", "v1\n# made with the simulator: what its arm was told\n") + "#w made_by 0 3 sliders\n"
+    scene = lambda words: by_simulator.replace("#w tied", f'#w scene     <part name="SO-101" follows_arm="true"{words}/>\n#w tied')
+    posed, noted = ' joints="0 0 0 0 0 0 0"', ' joints_by="sliders"'
+    allowed |= {
+        "from before the notes, from rest": scene(""),
+        "from before the notes, from rest and with Play": scene("") + "#w start 0 3 0 0 0 0 0 0 0\n#w begins 0 0 1\n",
+        "from a pose of the sliders": scene(posed + noted),
+        "from a pose of the sliders while it plays": scene(noted) + "#w start 0 3 0 0 0 0 0 0 0\n",
+        "from before the notes, in the session with the sliders": scene(posed).replace("simulator:", "simulator's sliders:"),
+    }
     refused = {
+        "from before the notes, from a pose": scene(posed),
+        "from before the notes, while it played": scene("") + "#w start 0 3 0 0 0 0 0 0 0\n",
         "by Grab": marked + "#w made_by 0 3 grab\n",
         "by Grab later on": marked + "#w made_by 0 3 hand\n#w made_by 700 3 grab\n",
         "by a recording": marked + "#w made_by 0 3 recording\n",
@@ -303,6 +315,12 @@ def check_what_may_move_the_arm():
                 assert play_on_arm.may_move_arm(
                     path
                 ) == expected, f"made {name}: {'refused' if expected else 'would have moved the arm'}"
+        odd = (pathlib.Path(__file__).resolve().parent / "recordings_for_the_gates.txt").read_text()
+        for case in odd.split("===\n"):
+            (expected, name), text = case.split("\n", 1)[0].split(": ", 1), case.split("\n", 1)[1]
+            for ending in ("\n", "\r\n"):
+                path.write_bytes(text.replace("\n", ending).encode())
+                assert play_on_arm.may_move_arm(path) == (expected == "allowed"), f"{name} should be {expected}"
         path.write_text(refused["by Grab"])
         opened, play_on_arm.open_bus = [], lambda *how, **more: opened.append(how)
         arguments, sys.argv = sys.argv, ["play_on_arm.py", str(path)]

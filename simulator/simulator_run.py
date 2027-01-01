@@ -362,13 +362,13 @@ def run_in_turns(turns: list, suite: str) -> int:
 
 
 @contextlib.contextmanager
-def streaming(port, values):
+def streaming(port, values, until: pathlib.Path | None = None):
     over = threading.Event()
 
     def send():
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             for seq in itertools.count():
-                if over.wait(0.01):
+                if over.wait(0.01) or (until and until.exists()):
                     return
                 sock.sendto(stream_angles.format_sample(seq, time.time(), values).encode(), ("127.0.0.1", port))
 
