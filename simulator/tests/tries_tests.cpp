@@ -7,6 +7,7 @@
 #include <future>
 #include <thread>
 
+#include "app/background_work.h"
 #include "app/tries_answer.h"
 #include "app/world_trial.h"
 #include "kinematics.h"
@@ -182,7 +183,7 @@ void testWords() {
     CHECK_MSG(contains(put, "when you pressed T in 40 to 60 of 100") && contains(put, "elsewhere in 30") && contains(put, "dropped in 13") && contains(put, "never lifted in 7"), put);
     TriesAnswer aside = answerWith(TriedMove::Kind::PutDown, {{100, good}});
     aside.besideMetres = 0.032;
-    CHECK_MSG(contains(inWords(aside), "Stood 3 cm beside where you pointed"), inWords(aside));
+    CHECK_MSG(contains(inWords(aside), "3 cm beside where you pointed"), inWords(aside));
 
     // The chance that luck alone does it is 2 / 2^n when all n worlds that changed changed the same way.
     const auto compared = [&](int better, int worse) {
@@ -244,6 +245,9 @@ void testNamesOfFailures() {
     std::set<std::string> beside;
     for (int way = 0; way < 8; ++way) beside.insert(seen({0.016 * std::cos(way * M_PI / 4), 0.016 * std::sin(way * M_PI / 4)}).how);
     CHECK(beside.count("a finger landed on block"));
+    PlayedMove thrown = right;
+    thrown.isInGripper = false;
+    CHECK(outcomeOf(move, right, thrown).how == "block slipped out of the gripper");
     ErrorsOfArm deep;
     deep.offDegrees[kJointCount - 1] = -25;
     CHECK_MSG(seen({}, deep).is != Is::AsWanted, "the jaw is 25 degrees less open than it thinks");
@@ -355,6 +359,13 @@ void testPuttingDown() {
     GrabToTry ontoABall = grabOf(with({block(kBlock, "block", 0.18, 0.02), ball}), kBlock);
     ontoABall.place = PlaceWish{{x, y, 0.06 + grab.start.floorZ}, std::nullopt};
     const TriesAnswer beside = answerOf(planOf(ontoABall));
+    const PlannedMove plan = planOf(ontoABall)(kGoesOn);
+    CHECK_MSG(plan.move.has_value(), plan.whyNot);
+    if (!plan.move) return;
+    const PlayedMove seen = played(*plan.move, {}, scene().arm, Keep::Ends, kGoesOn);
+    const Vec3 stood = seen.world->placeAt(seen.world->indexOf(kBlock), seen.world->steps).position;
+    const double stoodBeside = std::hypot(stood.x - x, stood.y - y);
+    CHECK_MSG(std::fabs(stoodBeside - beside.besideMetres) < 0.01, number(stoodBeside) + " " + number(beside.besideMetres));
     CHECK_MSG(beside.besideMetres > 0.02 && contains(inWords(beside), std::to_string(std::lround(beside.besideMetres * 100)) + " cm beside"), beside.whyNot + number(beside.besideMetres));
 }
 
@@ -458,6 +469,23 @@ void testCancelling() {
     CHECK_MSG(played >= 10 && played < 10 + kThreads, std::to_string(played));
     const PlayedMove seen = ::played(*planOf(grabOf(layout, kBlock))(kGoesOn).move, {}, scene().arm, Keep::Ends, cancelled);
     CHECK_MSG(!seen.wasTouched, "a move under way ends too");
+
+    std::atomic<bool> hasBegun{false}, wasCancelled{false};
+    {
+        BackgroundWork work;
+        work.start("", [&](const std::atomic<bool>& isOver) -> BackgroundWork::Finish {
+            hasBegun = true;
+            wasCancelled = waitUntil([&] { return isOver.load(); }, 60);
+            return [] {};
+        });
+        waitUntil([&] { return hasBegun.load(); }, 60);
+    }
+    CHECK_MSG(wasCancelled, "quitting calls off what is at work");
+
+    SceneLayout asRealArm = layout;
+    asRealArm.find(asRealArm.arm()->id)->job = {ArmJob::Kind::Recording, "wave", false, true};
+    const PlannedMove refused = planned(scene().arm, asRealArm, {}, [](const std::string&) { return std::string(); }, kGoesOn);
+    CHECK_MSG(!refused.move && contains(refused.whyNot, "as the real arm"), refused.whyNot);
 }
 
 }

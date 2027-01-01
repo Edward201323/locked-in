@@ -61,6 +61,7 @@ private:
         std::vector<std::string> files = {};
         // Empty once it turns out that the real arm could not play it.
         std::string playsAsRealArm = {};
+        bool isOnlyForRealArm = false;
         bool isReadByRealArm = false;
         std::string world = {};
         SceneLayout asAsked = {};

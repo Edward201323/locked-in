@@ -126,9 +126,13 @@ public:
         seen_.wasTouched |= isByJaw || isByHand;
         seen_.wasPinched |= isByJaw && isByHand && step >= move_.closes;
         if (step == move_.closes) seen_.wasPushedAside = std::hypot(place().x - began_.x, place().y - began_.y) > kAsideMetres;
-        if (step + 1 == move_.isHeld) seen_.liftedMetres = place().z - began_.z;
-        if (step < move_.isHeld || (isByJaw && isByFinger)) inGripperAt_ = step;
-        if (step < move_.opens && step - inGripperAt_ > stepsIn(kLooseSeconds)) seen_.wasHeldUntilOpened = false;
+        if (isByJaw && isByFinger) inGripperAt_ = step;
+        const bool isInGripper = inGripperAt_ && step - *inGripperAt_ <= stepsIn(kLooseSeconds);
+        if (step + 1 == move_.isHeld) {
+            seen_.liftedMetres = place().z - began_.z;
+            seen_.isInGripper = isInGripper;
+        }
+        if (step >= move_.isHeld && step < move_.opens && !isInGripper) seen_.wasHeldUntilOpened = false;
     }
 
 private:
@@ -140,7 +144,7 @@ private:
     const ArmInWorld& hand_;
     const int body_, jaw_, fixedFinger_;
     const Vec3 began_;
-    long inGripperAt_ = 0;
+    std::optional<long> inGripperAt_;
 };
 
 physics::Pose poseAtStart(const Part& part, const SceneLayout& layout) { return physics::poseOf(worldFromPart(part, layout.floorZ)); }
@@ -210,7 +214,7 @@ Miss missOf(const PlayedMove& right, const PlayedMove& tried, size_t i) {
 
 Outcome outcomeOfGrab(const TriedMove& move, const PlayedMove& right, const PlayedMove& tried) {
     const std::string& thing = move.start.find(move.thing)->name;
-    if (tried.liftedMetres > right.liftedMetres / 2) return {};
+    if (tried.isInGripper && tried.liftedMetres > right.liftedMetres / 2) return {};
     const std::string how = !tried.wasTouched ? "the gripper missed " + thing
                             : tried.wasLandedOn ? "a finger landed on " + thing
                             : tried.wasPinched  ? thing + " slipped out of the gripper"
@@ -239,7 +243,11 @@ std::string withoutDegrees(const std::string& why) { return std::regex_replace(w
 PlannedMove planned(const Arm& arm, const GrabToTry& grab, const std::atomic<bool>& cancelled) { return GrabPlan(arm, grab, cancelled).made(); }
 
 PlannedMove planned(const Arm& arm, SceneLayout start, const std::vector<double>& followerJoints, const RecordingPaths& pathOf, const std::atomic<bool>& cancelled) {
-    for (Part& part : start.parts) part.job.loops = part.job.asRealArm = false;
+    for (Part& part : start.parts) {
+        if (part.robot && part.job.kind == ArmJob::Kind::Recording && playsAsRealArm(part.job))
+            return {std::nullopt, part.name + " shall play as the real arm. Here only the arm that follows the real one can, and only when no other arm plays."};
+        part.job.loops = part.job.asRealArm = false;
+    }
     ArmJobs jobs;
     const std::vector<std::string> without = jobs.beginUnlessOn(start, followerJoints, arm, pathOf);
     if (!without.empty()) return {std::nullopt, "The recording of " + without[0] + " is not there."};

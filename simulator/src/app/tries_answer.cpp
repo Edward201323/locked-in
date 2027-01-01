@@ -112,8 +112,8 @@ std::string inWords(const TriesAnswer& answer) {
     if (answer.kind == Kind::Grab) return "Held in " + held;
     if (answer.kind == Kind::Recording) return "Ended as it should in " + held;
     const long beside = std::lround(answer.besideMetres * 100);
-    const std::string where = beside < 1 ? "where you pointed when you pressed T in " : std::to_string(beside) + " cm beside where you pointed when you pressed T, as the arm would do it, in ";
-    return "Stood " + where + held + " It landed elsewhere in " + std::to_string(answer.count(Is::Elsewhere)) + ", was dropped in " +
+    const std::string spot = beside < 1 ? "where you pointed when you pressed T in " : "on the spot that the arm would take, " + std::to_string(beside) + " cm beside where you pointed when you pressed T, in ";
+    return "Stood " + spot + held + " It landed elsewhere in " + std::to_string(answer.count(Is::Elsewhere)) + ", was dropped in " +
            std::to_string(answer.count(Is::Dropped)) + " and never lifted in " + std::to_string(answer.count(Is::Failed)) + ".";
 }
 

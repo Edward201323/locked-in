@@ -64,7 +64,7 @@ void WorldTries::tryPlace() {
 
 void WorldTries::tryJob(const Part& robot, const RecordingList& recordings) {
     if (!whyNot().empty()) return;
-    const SceneLayout layout = editor_.layout();
+    SceneLayout layout = editor_.layout();
     std::map<std::string, std::string> paths;
     for (const Part& part : layout.parts) {
         if (part.job.kind == ArmJob::Kind::Recording) paths[NameOfMoves(part.job.recording).recording] = recordings.pathToPlay(NameOfMoves(part.job.recording).recording);
@@ -74,10 +74,12 @@ void WorldTries::tryJob(const Part& robot, const RecordingList& recordings) {
     const auto isPlaying = [](const Part& part) { return part.robot && part.job.kind == ArmJob::Kind::Recording; };
     const bool isOnlyOne = std::count_if(layout.parts.begin(), layout.parts.end(), isPlaying) == 1;
     const bool mayBeForRealArm = isOnlyOne && robot.followsArm && NameOfMoves(robot.job.recording).arm.empty();
+    const bool isOnlyForRealArm = mayBeForRealArm && playsAsRealArm(robot.job);
+    if (mayBeForRealArm) layout.find(robot.id)->job.asRealArm = false;
     const auto plan = [this, layout, joints = physics_.armJointsWithoutPhysics(), paths](const std::atomic<bool>& cancelled) {
         return planned(arm_, layout, joints, [&](const std::string& name) { return paths.at(name); }, cancelled);
     };
-    ask({{robot.id}, 0, Kind::Recording, "Play " + robot.job.recording, plan, files, mayBeForRealArm ? files[0] : ""});
+    ask({{robot.id}, 0, Kind::Recording, "Play " + robot.job.recording, plan, files, mayBeForRealArm ? files[0] : "", isOnlyForRealArm});
 }
 
 void WorldTries::tryRecording(const std::string& name, const std::string& file) {
@@ -152,7 +154,9 @@ void WorldTries::findOutIfForRealArm() {
         return [this, isForRealArm, done] {
             if (!question_ || done != done_ || question_->isReadByRealArm) return;
             question_->isReadByRealArm = true;
-            if (!isForRealArm) question_->playsAsRealArm.clear();
+            if (isForRealArm) return;
+            question_->playsAsRealArm.clear();
+            if (question_->isOnlyForRealArm) question_->plan = [](const std::atomic<bool>&) { return PlannedMove{std::nullopt, "The real arm can't play it."}; };
         };
     });
 }

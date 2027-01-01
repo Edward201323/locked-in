@@ -83,6 +83,7 @@ def tries_a_recording(check, root, port):
     folder = make_world(root, "recording", [BLOCK_XML], RECORDINGS)
     run = simulate(folder, port, [
         *open_and_wait("recording"), *PICK_ARM, *play_recording("push"), "state untouched", *TRY_RECORDING, *GET_THE_ANSWER, "state as_job",
+        "click-on As the real arm", "wait 0.1", "state ticked", *TRY_RECORDING, *GET_THE_ANSWER, "state as_real_arm", "click-on As the real arm", "wait 0.1",
         "click-on Workspace", "click-on push", "wait 0.1", "state other_place", *TRY_RECORDING, *GET_THE_ANSWER, "state in_list",
         "click-on wave", "wait 0.1", "state other_recording", *TRY_RECORDING, *GET_THE_ANSWER, "state wave", "quit",
     ], STUDIO_STYLE, timeout=120)
@@ -90,6 +91,8 @@ def tries_a_recording(check, root, port):
     check_the_answer(check, "as the job of the arm", run["as_job"], "Ended as it should in")
     check_the_answer(check, "among the recordings", run["in_list"], "Ended as it should in")
     check.equal("both ask the same", run["in_list"]["tries_words"], run["as_job"]["tries_words"])
+    check_the_answer(check, "with As the real arm ticked", run["as_real_arm"], "Ended as it should in")
+    check.equal("ticked or not, it is played as the real arm would", (run["ticked"]["tries"], run["as_real_arm"]["tries_words"]), ("none", run["as_job"]["tries_words"]))
     check("it says what as it should means", "what it moves ends within 10 mm" in said_in_menu(run["in_list"]), said_in_menu(run["in_list"]))
     for name in ("other_place", "other_recording"):
         check(f"{name}: no answer stands beside what it is not about", not RANGE.search(said_in_menu(run[name])), said_in_menu(run[name]))
@@ -124,6 +127,7 @@ def says_where_the_real_arm_would_stop(check, root, port):
     check.ran_clean(run)
     for name in ("as_job", "in_list"):
         check(f"{name}: a recording that the real arm would stop is not tried 100 times", run[name]["tries"] == "not_tried" and "The real arm would stop here after" in run[name]["tries_words"], run[name]["tries_words"])
+        check("... and the menu says so beside it", "It was not tried." in said_in_menu(run[name]), said_in_menu(run[name]))
     check_it_promises_nothing(check, run)
 
 
@@ -182,7 +186,8 @@ def forgets_what_lay_elsewhere(check, root, port):
     ], STUDIO_STYLE)
     check.ran_clean(run)
     check.equal("the answer stays while the block lies still", run["playing"]["tries_words"], run["asked"]["tries_words"])
-    check("before the other block moved there was an answer", run["asked_before"]["tries"] == "answered", run["asked_before"]["tries"])
+    for name in ("asked_before", "asked"):
+        check.equal(f"{name}: there was an answer", run[name]["tries"], "answered")
     for name in ("other_moved", "held", "back"):
         check(f"{name}: something is not where it was when it was asked, so no answer stands there", run[name]["tries"] == "none" and not RANGE.search(said_in_menu(run[name])), run[name]["tries_words"])
     check("where it lies now it can be asked again", run["asked_there"]["tries"] == "answered", run["asked_there"]["tries_words"])
@@ -194,7 +199,7 @@ def tries_a_recorded_world(check, root, port):
     folder = make_world(root, "own", [BLOCK_XML], RECORDINGS)
     take = ["click-on Workspace", "click-on take-01", "wait 0.1"]
     run = simulate(folder, port, [
-        *open_and_wait("own"), *PICK_ARM, *play_recording("push"), "click-on Record the world", "wait 9", "click-on Stop and save the world",
+        *open_and_wait("own"), *PICK_ARM, *play_recording("push"), "click-on Record the world", "wait-for jobs_at 7.5 60", "wait 1", "click-on Stop and save the world",
         "wait 0.5", "click-on Reset", "wait 0.3", *take, *TRY_RECORDING, *GET_THE_ANSWER, "state asked",
         *PICK_BLOCK, "click-on Part X", "type ^15", "key enter", "wait 0.1", *take, *TRY_RECORDING, *GET_THE_ANSWER, "state block_elsewhere",
         "click-on Record the world", "wait 0.3", "click-on Show one that failed", "wait 2", "state recording", "click-on Stop and save the world", "wait 1", "state saved", *save_as("copy"), "wait 0.2", "state copied", "quit",
@@ -232,11 +237,14 @@ def stops_with_the_real_arm(check, root, port):
 def quits_while_it_tries(check, root, port):
     folder = make_world(root, "quit", [BLOCK_XML], RECORDINGS)
     run = simulate(folder, port, [
-        *open_and_wait("quit"), *PICK_ARM, *play_recording("push"), "click-on Try it in 100 slightly wrong worlds", "wait-for tries_going 1 5", "state last", "quit",
+        *open_and_wait("quit"), *PICK_ARM, *play_recording("push"), "click-on Try it in 100 slightly wrong worlds", "wait-for tries_going 1 20", "state last", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
     check.equal("it was still trying", run["last"]["tries_going"], "1")
     check_it_promises_nothing(check, run)
+    run = simulate(folder, port, [*open_and_wait("quit"), *PICK_BLOCK, "click-on Try to grab it", "wait-for tries_at_work 1 20", "state last", "quit"], STUDIO_STYLE)
+    check.ran_clean(run)
+    check.equal("it was still trying to grab", run["last"]["tries_going"], "1")
 
 
 Moment = collections.namedtuple("Moment", "moved asked shown playing")

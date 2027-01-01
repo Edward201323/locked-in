@@ -54,7 +54,7 @@ struct PlayedMove {
     std::string trouble;
     std::set<int> pressedButtons;
 
-    bool wasTouched = false, wasLandedOn = false, wasPushedAside = false, wasPinched = false, wasHeldUntilOpened = true;
+    bool wasTouched = false, wasLandedOn = false, wasPushedAside = false, wasPinched = false, isInGripper = false, wasHeldUntilOpened = true;
     double liftedMetres = 0;
 };
 enum class Keep { Ends, WholeWay };

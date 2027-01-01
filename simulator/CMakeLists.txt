@@ -265,6 +265,7 @@ add_executable(simulator_tests
   src/app/arm_model.cpp
   src/app/arm_session.cpp
   src/app/arm_session_motion.cpp
+  src/app/background_work.cpp
   src/app/led_arm.cpp
   src/app/part_touches.cpp
   src/app/piece_work.cpp
