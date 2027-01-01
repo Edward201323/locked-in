@@ -18,7 +18,7 @@ RAISED = [1700, 1650, 2250, 2300, 3500, 2700]
 LYING = [2046, 1500, 2500, 2800, 2010, 2045]
 SAGS_DEGREES = {LIFT: 40, ELBOW: -40, FLEX: -30}
 SAGS_DEGREES_PER_SECOND = 60
-MOST_DEGREES_JUMPED = 6.5
+MOST_DEGREES_AHEAD = 8
 AT_REST_DEGREES = 2
 FOREVER = 1e9
 
@@ -31,7 +31,7 @@ def failing(bus_kind, troubles, takes_hold_again):
             self.silent_until = {}
             self.fell_from = {}
             self.let_go_by_program = None
-            self.most_jumped = self.goals_without_torque = 0
+            self.most_ahead = self.goals_without_torque = 0
             self.misses = []
 
         def _advance(self):
@@ -80,10 +80,9 @@ def failing(bus_kind, troubles, takes_hold_again):
                 self.goals_without_torque += 1
                 return
             if takes_hold_again:
-                for joint in set(range(6)) - self.stiff:
-                    if not self.is_silent(joint):
-                        self.most_jumped = max(self.most_jumped, abs(values[JOINTS[joint]] - self.position[joint]) / TICKS_PER_DEGREE)
-                        self.stiff.add(joint)
+                self.stiff |= {joint for joint in range(6) if not self.is_silent(joint)}
+            ahead = [abs(values[JOINTS[joint]] - self.position[joint]) / TICKS_PER_DEGREE for joint in self.stiff]
+            self.most_ahead = max(self.most_ahead, *ahead)
             super().sync_write(name, values, normalize, num_retry)
 
         def disable_torque(self, joint, num_retry=0):
@@ -130,7 +129,7 @@ def degrees_from_rest(bus):
 
 def check_it_came_home(bus, what):
     assert degrees_from_rest(bus) <= AT_REST_DEGREES, f"{what}: let go {degrees_from_rest(bus):.0f} degrees from rest\n{bus.said}"
-    assert bus.most_jumped <= MOST_DEGREES_JUMPED, f"{what}: a motor that took hold again jumped {bus.most_jumped:.0f} degrees"
+    assert bus.most_ahead <= MOST_DEGREES_AHEAD, f"{what}: a goal lay {bus.most_ahead:.0f} degrees from where its joint stood"
 
 
 def keep_the_arm_up_when_one_motor_lets_go():
@@ -217,7 +216,9 @@ def play_nothing_with_a_motor_that_let_go():
 def still_give_up_when_something_is_in_the_way():
     bus = let_motors_fail("play", [(4, "let go", [ROLL])], wall=(ELBOW, 2400), wall_from=5.5)
     assert "Could not get back to rest: elbow_flex" in bus.said, bus.said
-    print("An elbow that something holds back still stops the arm when another motor let go.")
+    bus = let_motors_fail("play", [(6, "let go", [ELBOW], 0.3)], True, ctrl_c_at=[5.5], wall=(ELBOW, 2400), wall_from=6)
+    assert "Could not get back to rest: elbow_flex" in bus.said, bus.said
+    print("An elbow that something holds back still stops the arm, when another motor let go and when its own took hold again.")
 
 
 def try_random_troubles():
