@@ -4097,8 +4097,8 @@ void testStopByForce() {
     test("process: stop waits two seconds for a program that ignores Ctrl-C, then ends it by force");
     std::string error;
     ChildProcess child;
-    CHECK(child.start(shell("trap '' INT; exec sleep 30"), error));
-    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    CHECK(child.start(shell("trap '' INT; echo ready; exec sleep 30"), error));
+    CHECK(waitUntil([&]() { return child.pollRunning() && child.lastLine() == "ready"; }, 3));
     const auto start = std::chrono::steady_clock::now();
     child.stop();
     const double took = secondsSince(start);
