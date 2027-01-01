@@ -102,7 +102,9 @@ Shown finished(const Moment& moment, const CameraLens& lens, int samples = 32) {
 Shown finishedOnProcessor(const Moment& moment, const CameraLens& lens) {
     Exposure engine(moment.world, viewOfMoment(moment, lens), settingsOfFinished(32));
     while (engine.expose(16)) {}
-    return {moment.size.width, moment.size.height, 3, engine.developedRgb()};
+    Shown shown{moment.size.width, moment.size.height, 3, engine.developedRgb()};
+    for (size_t pixel = 0; pixel < shown.bytes.size(); pixel += 3) std::swap(shown.bytes[pixel], shown.bytes[pixel + 2]);
+    return shown;
 }
 
 void addBoard(World& world, double left, double right, double depth, double bottom, double top, float color) {
@@ -226,6 +228,8 @@ void testSameBrightness() {
             tookLimit += aim <= low || aim >= high;
             CHECK_NEAR(grey, std::clamp(aim, low, high), kAllowedForSmallThings, which + "its range reaches from " + number(low) + " to " + number(high) + ": ");
         }
+        const Moment moment{randomBoards(dice, 0.3), 0.1};
+        CHECK(finished(moment, lensWith(CameraExposure{3, 3 * (1 + 1e-9), kAimsAtGrey, 1})).bytes == finished(moment, lensWith(locked(3))).bytes);
         CHECK_MSG(tookLimit > 0 && tookLimit < 10, number(tookLimit) + " of 11 rooms were at an end of the range");
     });
 }
@@ -370,8 +374,10 @@ double likeEachOther(const Shown& a, const Shown& aClean, const Shown& b, const 
     double both = 0, ofA = 0, ofB = 0;
     for (int y = a.height / 4; y < a.height * 3 / 4; ++y) {
         for (int x = a.width / 4; x < a.width * 3 / 4; ++x) {
-            const double inA = a.at(x, y, 1) - aClean.at(x, y, 1), inB = b.at(x, y, 1) - bClean.at(x, y, 1);
-            both += inA * inB, ofA += inA * inA, ofB += inB * inB;
+            for (int color = 0; color < kColors; ++color) {
+                const double inA = a.at(x, y, color) - aClean.at(x, y, color), inB = b.at(x, y, color) - bClean.at(x, y, color);
+                both += inA * inB, ofA += inA * inA, ofB += inB * inB;
+            }
         }
     }
     return both / std::sqrt(ofA * ofB);
@@ -391,14 +397,16 @@ void testSameRunSameNoise() {
         const Shown without = finished(moment, clean);
         const auto sameAsPicture = [&](const Shown& other, const Shown& otherClean) { return likeEachOther(picture, without, other, otherClean); };
         const Shown onProcessor = finishedOnProcessor(moment, with(4)), cleanOnProcessor = finishedOnProcessor(moment, clean);
-        double both = 0, squared = 0;
-        for (int y = picture.height / 4; y < picture.height * 3 / 4; ++y) {
-            for (int x = picture.width / 4; x < picture.width * 3 / 4; ++x) {
-                const double ofChip = picture.at(x, y, 1) - without.at(x, y, 1);
-                both += ofChip * (onProcessor.at(x, y, 1) - cleanOnProcessor.at(x, y, 1)), squared += ofChip * ofChip;
+        for (int color = 0; color < kColors; ++color) {
+            double both = 0, squared = 0;
+            for (int y = picture.height / 4; y < picture.height * 3 / 4; ++y) {
+                for (int x = picture.width / 4; x < picture.width * 3 / 4; ++x) {
+                    const double ofChip = picture.at(x, y, color) - without.at(x, y, color);
+                    both += ofChip * (onProcessor.at(x, y, color) - cleanOnProcessor.at(x, y, color)), squared += ofChip * ofChip;
+                }
             }
+            CHECK_NEAR(both / squared, 1, 0.05, "the processor's noise against the chip's, colour " + number(color) + " ");
         }
-        CHECK_NEAR(both / squared, 1, 0.05, "the processor's noise against the chip's ");
         const auto movingAt = [&](const CameraLens& lens) {
             MovingView view;
             for (int picture = 6; picture > 0; --picture) view.show({room, moment.seconds - picture * kPictureSeconds}, lens);
@@ -434,6 +442,7 @@ void testStartsAnew() {
             CHECK_NEAR(laterInPause, stillDark, 0.5, "later in the pause ");
             const double goesOn = greyOf({dark, seconds += 0.25, heldAt + 0.25}, lens);
             CHECK_MSG(goesOn > stillDark + 10 && goesOn < kAimsAtGrey - 10, "a quarter of a second after the pause: " + number(goesOn));
+            CHECK_NEAR(greyOf({dark, seconds, heldAt + 0.2}, lens), goesOn, 0.5, "a clock that steps back ");
             CHECK_NEAR(greyOf({dark, seconds, heldAt + 0.25, 1}, lens), kAimsAtGrey, 1.5, "another camera ");
             CHECK_NEAR(greyOf({dark, seconds, heldAt + 0.25, 1}, lensWith(automatic(kSettles, 90))), 90, 1.5, "a camera with another aim ");
             const double lockedGrey = greyOf({dark, seconds, heldAt + 0.25, 1}, lensWith(locked()));

@@ -106,12 +106,15 @@ inline float3 onFilm(float3 light, uint x, uint y, int height) {
     return filmBrightnessPerChannel(light) * 255.0f + grain * 0.9f;
 }
 
-// Without the cases of their own for an exposure of 1, the chip rounds the pictures of all other views differently.
-inline float3 developPixel(float3 light, float3 bloom, uint x, uint y, int width, int height, METAL_CONSTANT const Sensor& sensor) {
-    const bool hasNoise = sensor.electronsAtWhite > 0.0f;
-    if (sensor.exposure == 1.0f && !hasNoise) return onFilm(withGlowAndDarkCorners(light, bloom, 1.0f, x, y, width, height), x, y, height);
-    const float3 exposed = withGlowAndDarkCorners(light, bloom, sensor.exposure, x, y, width, height);
-    return hasNoise ? seenBySensor(exposed, x, y, width, sensor) * 255.0f : onFilm(exposed, x, y, height);
+inline float3 developPixel(float3 light, float3 bloom, uint x, uint y, int width, int height) {
+    return onFilm(withGlowAndDarkCorners(light, bloom, 1.0f, x, y, width, height), x, y, height);
 }
+
+inline float3 developPixelOfSensor(float3 light, float3 bloom, uint x, uint y, int width, int height, METAL_CONSTANT const Sensor& sensor) {
+    const float3 exposed = withGlowAndDarkCorners(light, bloom, sensor.exposure, x, y, width, height);
+    return sensor.electronsAtWhite > 0.0f ? seenBySensor(exposed, x, y, width, sensor) * 255.0f : onFilm(exposed, x, y, height);
+}
+
+inline bool changesPicture(METAL_CONSTANT const Sensor& sensor) { return sensor.exposure != 1.0f || sensor.electronsAtWhite > 0.0f; }
 
 }

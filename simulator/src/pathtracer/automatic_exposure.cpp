@@ -69,7 +69,8 @@ std::optional<float> AutomaticExposure::forPicture(const View& view) {
         return std::nullopt;
     }
     const float kShareLeftWhenSettled = 0.1f;
-    const float seconds = 1e-6f * static_cast<float>(view.cameraMicroseconds - last_->cameraMicroseconds);
+    const int microseconds = static_cast<int>(view.cameraMicroseconds - last_->cameraMicroseconds);
+    const float seconds = 1e-6f * static_cast<float>(std::max(microseconds, 0));
     last_ = view;
     if (follows_) stops_ = wantedStops_ + (stops_ - wantedStops_) * std::pow(kShareLeftWhenSettled, seconds / view.automatic.settlesInSeconds);
     decideWhetherToFollow();

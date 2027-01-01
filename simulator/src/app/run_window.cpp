@@ -32,6 +32,7 @@
 #include "overlay.h"
 #include "part_handles.h"
 #include "part_in_view.h"
+#include "playing.h"
 #include "recording_list.h"
 #include "refresh_clock.h"
 #include "scene_editor.h"
@@ -646,7 +647,7 @@ unsigned RunningWindow::numberOfCamera() {
 SceneView RunningWindow::prepareSceneSeenFrom(const Viewpoint& from, const Frame& frame) {
     touches_.now = touches_.wanted ? physics_.touchesSeenFrom(from.eye) : std::vector<PartTouch>{};
     const SceneView scene{from.eye, from.target, from.verticalFovRadians, lightRigIndex_, from.up, layout_.lampAt, from.lens, physics_.worldSeconds(),
-                          physics_.secondsNotPaused(), numberOfCamera(), physics_.isOn() || playStateOf(session_, sceneControls_) == PlayState::Going};
+                          physics_.secondsNotPaused(), numberOfCamera(), somethingPlays(session_, physics_)};
     updateTargetMarker(target_, frame.targetGrab.hovered, sceneItems_.targetMarker);
     followLayout(layout_, physics_, renderer_.meshes(), sceneItems_);
     listDrawItems(sceneItems_, target_.shown && !frame.ballIsInWristView, linkPosesInRoom_, drawItems_);

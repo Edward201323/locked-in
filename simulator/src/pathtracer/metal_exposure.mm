@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "automatic_exposure.h"
+#include "film_curve.h"
 #include "picture_memory.h"
 
 namespace pathtracer {
@@ -28,7 +29,7 @@ struct Programs {
     id<MTLComputePipelineState> estimateNoiseOfAreas, rememberLight, measureNoiseOfOneSample;
     id<MTLComputePipelineState> planSamplesOfAreas, countBatchesWanted, listBatchesWanted;
     id<MTLComputePipelineState> splitLight, smoothLightATrous, joinLight, averageLight;
-    id<MTLComputePipelineState> averageNearCells, averageFarCells, developPrint;
+    id<MTLComputePipelineState> averageNearCells, averageFarCells, developPrint, developPrintOfSensor;
     id<MTLComputePipelineState> intersectAll;
 };
 
@@ -52,6 +53,7 @@ Programs loadPrograms(bool forBentView) {
     loaded.averageNearCells = chip.program(@"averageNearCells", forBentView);
     loaded.averageFarCells = chip.program(@"averageFarCells", forBentView);
     loaded.developPrint = chip.program(@"developPrint", forBentView);
+    loaded.developPrintOfSensor = chip.program(@"developPrintOfSensor", forBentView);
     loaded.intersectAll = chip.program(@"intersectAll", forBentView);
     return loaded;
 }
@@ -568,7 +570,7 @@ Chip::Work MetalExposure::Implementation::developing(const Sensor& sensor) const
         dispatch(encoder, programs(view.isBent).averageNearCells, MTLSizeMake(nearGrid.cells.x, nearGrid.cells.y, 1),
                  cellsPerGroup);
         dispatch(encoder, programs(view.isBent).averageFarCells, MTLSizeMake(farGrid.cells.x, farGrid.cells.y, 1), cellsPerGroup);
-        dispatchPerPixel(encoder, programs(view.isBent).developPrint);
+        dispatchPerPixel(encoder, changesPicture(sensor) ? programs(view.isBent).developPrintOfSensor : programs(view.isBent).developPrint);
     };
 }
 

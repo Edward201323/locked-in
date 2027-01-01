@@ -84,13 +84,15 @@ std::vector<unsigned char> develop(const Picture& picture, int threads, const Se
     const int nearCellPixels = nearBloomCellPixels(width, height);
     const DownscaledLight nearBloom(picture, nearCellPixels, threads);
     const DownscaledLight farBloom(picture, nearCellPixels * kNearCellsPerFarCell, threads);
+    const bool isOfSensor = changesPicture(sensor);
     inParallel(height, threads, [&](int y) {
         for (int x = 0; x < width; ++x) {
             const size_t pixel = static_cast<size_t>(y) * width + x;
             const float3 bloom =
                 0.5f * (nearBloom.interpolatedAt(x + 0.5f, y + 0.5f) + farBloom.interpolatedAt(x + 0.5f, y + 0.5f));
-            const float3 color =
-                developPixel(picture.light[pixel], bloom, static_cast<uint>(x), static_cast<uint>(y), width, height, sensor);
+            const float3 light = picture.light[pixel];
+            const uint column = static_cast<uint>(x), row = static_cast<uint>(y);
+            const float3 color = isOfSensor ? developPixelOfSensor(light, bloom, column, row, width, height, sensor) : developPixel(light, bloom, column, row, width, height);
             for (int channel = 0; channel < 3; ++channel) {
                 rgb[pixel * 3 + channel] = static_cast<unsigned char>(clamp(color[channel] + 0.5f, 0, 255));
             }

@@ -10,6 +10,7 @@
 #include <optional>
 
 #include "automatic_exposure.h"
+#include "film_curve.h"
 #include "motion_scaler.h"
 #include "picture_memory.h"
 
@@ -36,7 +37,7 @@ struct Programs {
     id<MTLComputePipelineState> gatherLamps, spreadReach, reach;
     id<MTLComputePipelineState> guide, reuseLight, smooth, compose;
     id<MTLComputePipelineState> reuseFineLamps, smoothFineLamps, addFineLamps, smoothSmallMetal, traceThinEdges;
-    id<MTLComputePipelineState> averageNearCells, averageFarCells, develop;
+    id<MTLComputePipelineState> averageNearCells, averageFarCells, develop, developOfSensor;
     id<MTLComputePipelineState> prepareBlur, widestBlurInTile, blur;
 
     std::string whyNoBlur;
@@ -828,7 +829,7 @@ Chip::Work PreviewPasses::printing(const Sensor& sensor) const {
         [encoder setBytes:&sensor length:sizeof sensor atIndex:kSensorBuffer];
         dispatch(encoder, programs_.averageNearCells, nearGrid.cells.x, nearGrid.cells.y);
         dispatch(encoder, programs_.averageFarCells, farGrid.cells.x, farGrid.cells.y);
-        dispatch(encoder, programs_.develop, size.x, size.y);
+        dispatch(encoder, changesPicture(sensor) ? programs_.developOfSensor : programs_.develop, size.x, size.y);
     };
 }
 
@@ -875,6 +876,7 @@ Programs loadPrograms(bool forBentView) {
     programs.averageNearCells = chip.program(@"previewAverageNearCells", forBentView);
     programs.averageFarCells = chip.program(@"averageFarCells", forBentView);
     programs.develop = chip.program(@"previewDevelop", forBentView);
+    programs.developOfSensor = chip.program(@"previewDevelopOfSensor", forBentView);
     return programs;
 }
 
