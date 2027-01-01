@@ -7,7 +7,7 @@ import pathlib
 import sys
 
 from menu_state import controls
-from menu_steps import PICK_ARM, WAIT_FOR_FILES, open_world
+from menu_steps import PICK_ARM, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, open_world
 from scene_files import TABLE_TOP_METRES, open_and_wait, part_xml, physics_seconds, places, write_scene
 from simulator_run import STUDIO_STYLE, chosen_scenarios, make_folder, move_recordings_to_world, run_in_turns, simulate, streaming
 from test_arms import FOLDED_JOINTS, LARGE_TABLE_XML, ONE, REST_POSE, TWO, add_job, arms_xml, robot_xml
@@ -114,8 +114,8 @@ def brings_it_there(check, root, port):
 def says_why_not(check, root, port):
     wall = part_xml("wall", "box", (0.02, 0.10, 0.26), (0.24, 0.10, TABLE_TOP_METRES), anchored=True)
     post = part_xml("post", "box", (0.04, 0.04, 0.06), (0.2, -0.1, TABLE_TOP_METRES), anchored=True)
-    left = part_xml("left", "box", (0.04, 0.04, 0.06), (0.1395, 0.102, TABLE_TOP_METRES), anchored=True)
-    right = part_xml("right", "box", (0.04, 0.04, 0.06), (0.2005, 0.138, TABLE_TOP_METRES), anchored=True)
+    left = part_xml("left", "box", (0.08, 0.04, 0.06), (0.17, 0.089, TABLE_TOP_METRES), anchored=True)
+    right = part_xml("right", "box", (0.08, 0.04, 0.06), (0.17, 0.151, TABLE_TOP_METRES), anchored=True)
     folder, opened = begin_world(root, "red", [block_xml("a", 0.18, 0.0), wall, post, left, right])
     red = {
         "too far": ((34, -18, TABLE_TOP_CM), "That is out of reach for SO-101."),
@@ -127,7 +127,7 @@ def says_why_not(check, root, port):
         *opened, *PLAY, *grab("a"), "click-on Let go",
         *(
             step for name, (place, _) in red.items()
-            for step in (*point_at(place, name), f"shot {name}", *CLICK, f"state {name} clicked")
+            for step in (*(LOOK_FROM_ABOVE if name == "between two things" else LOOK_FROM_HOME), *point_at(place, name), f"shot {name}", *CLICK, f"state {name} clicked")
         ),
         *POINT_AT_THE_SKY, *WAIT_UNTIL_CHECKED, "state nowhere",
         *point_at((23, -10, TABLE_TOP_CM), "touching the post"),
@@ -163,9 +163,9 @@ def turns_and_ends_by_itself(check, root, port):
         "key r", *WAIT_UNTIL_CHECKED, "state turned", "shot turned", "key r", *WAIT_UNTIL_CHECKED, "state turned twice",
         *["key r", *WAIT_UNTIL_CHECKED] * 3, "press-there", "wait-for grab carrying 5", WAIT_UNTIL_LET_GO, "wait 0.5", "state down",
         *grab("a"), "click-on Let go", *point_at(GREEN, "before moving"), "click-on SO-101", "wait 0.1",
-        "slide Shoulder pan 0.62", "wait 1", "state moved",
+        "slide Shoulder pan 0.62", *WAIT_UNTIL_ARM_ARRIVES, "state moved",
         "click-on a", "wait 0.1", "click-on Let go", *point_at(GREEN, "before opening"), "click-on SO-101", "wait 0.1",
-        "slide Gripper 0.98", "wait 1.5", "state opened",
+        "slide Gripper 0.98", *WAIT_UNTIL_ARM_ARRIVES, "state opened",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -204,11 +204,11 @@ def turns_on_from_the_checked_turn(check, root, port):
     long_block = part_xml("a", "box", (0.03, 0.08, 0.03), (0.18, 0.0, TABLE_TOP_METRES))
     folder, opened = begin_world(root, "checked", [long_block], usual=(robot_xml(ONE, 0.0, 0.0, anchored=True), LARGE_TABLE_XML))
     run = simulate(folder, port, [
-        *opened, *LOOK_FROM_ABOVE, *PLAY, *grab("a"), "click-on Let go", *point_at((14, 25, TABLE_TOP_CM), "checked"), "key r", *WAIT_UNTIL_CHECKED, "state turned", "quit",
+        *opened, *LOOK_FROM_ABOVE, *PLAY, *grab("a"), "click-on Let go", *point_at((11.4, 25.6, TABLE_TOP_CM), "checked"), "key r", *WAIT_UNTIL_CHECKED, "state turned", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
     checked, turned = ChosenPlace(run["checked"]), ChosenPlace(run["turned"])
-    check("R turns on from the turn that the full check has found", checked.looks == "free" and abs(checked.turn - 60) < 1 and abs(math.remainder(turned.turn - checked.turn - 90, 360)) < 1, (checked, turned))
+    check("R turns on from the turn that the full check has found", checked.looks == "free" and abs(checked.turn - 30) < 1 and abs(math.remainder(turned.turn - checked.turn - 90, 360)) < 1, (checked, turned))
 
 
 def slips_and_does_not_stay(check, root, port):
@@ -216,10 +216,10 @@ def slips_and_does_not_stay(check, root, port):
     folder, opened = begin_world(root, "slips", [block_xml("a", 0.18, 0.0), ball])
     onto_the_ball = (20, 10, TABLE_TOP_CM + 3)
     run = simulate(folder, port, [
-        *opened, *PLAY, *grab("a"), "click-on SO-101", "wait 0.1", "slide Shoulder lift 0.515", "wait 2",
+        *opened, *PLAY, *grab("a"), "click-on SO-101", "wait 0.1", "slide Shoulder lift 0.515", *WAIT_UNTIL_ARM_ARRIVES, "wait 1",
         "click-on a", "wait 0.1", "click-on Let go", *point_at(onto_the_ball, "before"),
-        "click-on SO-101", "wait 0.1", "slide Shoulder lift 0.57", "wait 1.5", "state pressed down",
-        "slide Shoulder lift 0.4", "wait 1.5", "click-on a", "wait 0.1",
+        "click-on SO-101", "wait 0.1", "slide Shoulder lift 0.57", *WAIT_UNTIL_ARM_ARRIVES, "wait 1", "state pressed down",
+        "slide Shoulder lift 0.4", *WAIT_UNTIL_ARM_ARRIVES, "wait 0.5", "click-on a", "wait 0.1",
         "click-on Let go", *point_at(onto_the_ball, "on the ball"), "press-there", "wait-for grab carrying 5",
         WAIT_UNTIL_LET_GO, "wait 0.3", "state rolled off",
         "quit",
@@ -248,7 +248,7 @@ def stays_off_the_real_arm(check, root, port):
         *opened, *PLAY, *grab("a"), "click-on Let go", *point_at(GREEN, "first"), "press-there", "wait-for grab carrying 5", "wait 1",
         "click-on Stop grabbing", "wait 0.5", "state stopped", *record, *PLAY,
         "click-on a", "wait 0.1", "click-on Let go", *point_at((17, -13, TABLE_TOP_CM), "again"), "press-there", "wait-for grab carrying 5", WAIT_UNTIL_LET_GO, "wait 0.5", "state delivered",
-        *record, *PLAY, "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.4", "wait 1", *record, "state end",
+        *record, *PLAY, "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.4", *WAIT_UNTIL_ARM_ARRIVES, *record, "state end",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -279,7 +279,7 @@ def keeps_off_it_after_keep(check, root, port):
     run = simulate(folder, port, [
         *opened, *PLAY, *grab("a"), *deliver((17, -13, TABLE_TOP_CM), "place"), "click-on Pause physics", "wait 0.1", "click-on Keep", "wait 0.4", "state kept",
         *RECORD_WORLD, "wait 0.7", *STOP_AND_SAVE, "click-on Reset", "wait 0.2",
-        *PLAY, "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.4", "wait 1", *RECORD_WORLD, "wait 0.7", *STOP_AND_SAVE, "state end", "quit",
+        *PLAY, "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.4", *WAIT_UNTIL_ARM_ARRIVES, *RECORD_WORLD, "wait 0.7", *STOP_AND_SAVE, "state end", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
     check.equal("the world is kept as it is after the delivery", run["kept"]["status"], "Kept. All starts from here now. Undo takes it back.")
@@ -302,7 +302,7 @@ def keeps_off_it_after_a_recording(check, root, port):
     check("where a recording has left the arm, there is nothing for the real arm", (seen, "recording" in made_by) == ([(False, False)], True), (seen, made_by))
 
 
-SLIDE_WITHOUT_PHYSICS = lambda pan: ["click-on SO-101", "wait 0.1", f"slide Shoulder pan {pan}", "wait 1.2"]
+SLIDE_WITHOUT_PHYSICS = lambda pan: ["click-on SO-101", "wait 0.1", f"slide Shoulder pan {pan}", *WAIT_UNTIL_ARM_ARRIVES]
 SHORT_RECORDING = [*RECORD_WORLD, "wait 0.7", *STOP_AND_SAVE, "click-on Reset", "wait 0.2"]
 SAVE_THE_WORLD = ["click-on Save", "wait 0.1", WAIT_FOR_FILES]
 
@@ -374,7 +374,7 @@ def knows_the_pose_it_begins_at(check, root, port):
     for name, arm in arms.items(): write_scene(folder, name, [], usual=(arm, LARGE_TABLE_XML))
     run = simulate(folder, port, [
         "wait 0.2", *(step for name in arms for step in (
-            *open_world(name), *ON_SCREEN_ONLY, *RECORD_WORLD, "wait 0.5", "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.4", "wait 1.2", *STOP_AND_SAVE, "click-on Reset", "wait 0.2",
+            *open_world(name), *ON_SCREEN_ONLY, *RECORD_WORLD, "wait 0.5", "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.4", *WAIT_UNTIL_ARM_ARRIVES, *STOP_AND_SAVE, "click-on Reset", "wait 0.2",
         )), "state end", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -389,7 +389,7 @@ def keeps_off_it_after_a_slider_came_back(check, root, port):
     arm = add_job(robot_xml(ONE, 0.0, 0.0, anchored=True), "sliders").replace("/>", ' joints="0 -1.2 1.05 1.2 1.7692993877991494 0 0.25" motor_goals="0 -1.215 1.035 1.19 1.7692993877991494 0 0.25" joints_by="grab"/>')
     write_scene(folder, "world", [], usual=(arm, LARGE_TABLE_XML))
     run = simulate(folder, port, [
-        *open_and_wait("world"), *ON_SCREEN_ONLY, "state begin", "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.45", "wait 0.05", "slide Shoulder pan 0.5", "wait 1", "state back",
+        *open_and_wait("world"), *ON_SCREEN_ONLY, "state begin", "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.45", "wait 0.05", "slide Shoulder pan 0.5", *WAIT_UNTIL_ARM_ARRIVES, "state back",
         "click-on Undo", "wait 0.3", "state undone", *SHORT_RECORDING, "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -533,7 +533,7 @@ def ends_with_what_else_is_done(check, root, port):
         *opened, *RECORD_WORLD, "wait 0.5", *STOP_AND_SAVE, "click-on Reset", "wait 0.2", *PLAY, *grab("a"),
         *choose("before the question"), *recording_page("take-01"), "click-on Delete recording", "wait 0.2", "state question",
         "key enter", "wait 0.5", "state deleted",
-        "click-on View", "click-on Home", "wait 0.2", *choose("before the wrist"), "click-on SO-101", "wait 0.1", "slide Wrist roll 0.64", "wait 1", "state wrist",
+        "click-on View", "click-on Home", "wait 0.2", *choose("before the wrist"), "click-on SO-101", "wait 0.1", "slide Wrist roll 0.64", *WAIT_UNTIL_ARM_ARRIVES, "state wrist",
         *choose("before the other"), "click-on b", "wait 0.1", "click-on Grab", "wait 0.1", "state refused", *point_at(RED, "red"),
         "key esc", "wait 0.1", "quit",
     ], STUDIO_STYLE)
@@ -671,7 +671,7 @@ class Moment:
 STEPS = {
     "grab": [
         "click-on Speed", "click-on 1×", *PLAY, "click-on a", "wait 0.1", "click-on Grab", WAIT_UNTIL_HELD,
-        "click-on SO-101", "wait 0.1", "slide Shoulder lift 0.25", "wait 1.5", "click-on a", "wait 0.1", *SLOWLY,
+        "click-on SO-101", "wait 0.1", "slide Shoulder lift 0.25", *WAIT_UNTIL_ARM_ARRIVES, "wait 0.5", "click-on a", "wait 0.1", *SLOWLY,
     ],
     "play": ["click-on Play physics"], "pause": ["click-on Pause physics"], "reset": ["click-on Reset", "wait 0.1"],
     "r": ["key r"], "esc": ["key esc", "wait 0.1", "click-on a"], "enter": ["key enter"], "stop": [

@@ -60,6 +60,7 @@ SCENARIOS = {
     "grid: an_old_world": PICTURE,
     "grid: lines_on_a_turned_block": PICTURE,
     "grid: lines_from_the_wrist": PICTURE,
+    "letting go: is_seen": PICTURE,
     "recordings: as_a_video": "makes a video",
 }
 
