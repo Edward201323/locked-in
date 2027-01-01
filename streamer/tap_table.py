@@ -285,7 +285,8 @@ class Walker:
             del self.track[end:], self.was_at[end:]
 
     def hold_still_until_freed(self, joint: str, ticks: int) -> None:
-        enter_pressed()
+        while enter_pressed():
+            pass
         print(
             f"\nSomething pulled {joint} back by {ticks / TICKS_PER_DEGREE:.0f} degrees, perhaps a cable or the table. The arm holds still there.\n"
             "Free what is caught, then press Enter, and the arm goes back to rest. Ctrl-C twice lets go at once: hold the arm first.",
@@ -300,6 +301,7 @@ class Walker:
 
     def rest_then_go_back_through_where_it_was(self) -> None:
         self.steps_until_it_hung = self.steps_until_it_hung or list(self.driver.trace)
+        self.pulled = self.pulled or pulled_back(self.steps_until_it_hung, self.driver.measured)
         self.driver.rest_motors()
         self.pulled = self.pulled or pulled_back(self.steps_until_it_hung, self.driver.measured)
         if self.pulled:
@@ -316,7 +318,8 @@ class Walker:
         driver.most_degrees_behind, driver.patient, driver.steps_behind = None, True, 0
         dropouts, times_stuck = int(lost_contact), 0
         is_sure_of_contact = False
-        is_stuck = farthest(driver.measured, self.track[-1]) > WAITING_LAG_TICKS or pulled_back(driver.trace, driver.measured) is not None
+        self.pulled = pulled_back(driver.trace, driver.measured)
+        is_stuck = self.pulled is not None or farthest(driver.measured, self.track[-1]) > WAITING_LAG_TICKS
         while True:
             try:
                 if not is_sure_of_contact:

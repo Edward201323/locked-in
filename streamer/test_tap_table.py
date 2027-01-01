@@ -7,11 +7,11 @@ import io
 import itertools
 import json
 import math
+import os
 import pathlib
 import random
 import re
 import signal
-import socket
 import subprocess
 import sys
 import tempfile
@@ -351,11 +351,11 @@ def hold_still_until_someone_frees_what_was_pulled_back():
         def someone_comes():
             nonlocal waits_at
             held.append(len(bus.sent))
-            if len(held) == 1:
+            if len(held) <= 2:
                 return True
-            if len(held) == 3:
+            if len(held) == 4:
                 waits_at = list(bus.position)
-            if len(held) > 3 and waits_at:
+            if len(held) > 4 and waits_at:
                 assert play_on_arm.farthest(bus.position, waits_at) <= 4 and play_on_arm.farthest(bus.goal, waits_at) <= 2
             if len(held) in (60, 75, 90, 105) and goes_silent:
                 bus.silent = (bus.clock.t, bus.clock.t + 0.3)
@@ -382,7 +382,7 @@ def hold_still_until_someone_frees_what_was_pulled_back():
             assert is_home(bus) and bus.code == 0, "it must ask for help, not go home by itself"
             continue
         asked.add((joint, lets_go))
-        goals = bus.sent[held[1] : held[-1]]
+        goals = bus.sent[held[3] : held[-1]]
         assert f"pulled {JOINTS[joint]} back" in bus.said
         assert len(goals) >= 190 and len(set(map(tuple, goals))) == 1, f"{JOINTS[joint]}: it must hold still until someone answers"
         assert is_home(bus) if not lets_go else play_on_arm.farthest(bus.released_at, lets_go_at[0]) <= 4
@@ -390,14 +390,33 @@ def hold_still_until_someone_frees_what_was_pulled_back():
 
 
 def ask_though_it_was_stopped_before_it_hung():
-    here, steps = pulled_back_by_a_cable(degrees_behind=4)
-    driver = unittest.mock.Mock(measured=here, trace=steps)
-    driver.read.return_value = here
+    for moves_while_silent in (0, 8):
+        here, steps = pulled_back_by_a_cable(degrees_behind=4)
+        driver = unittest.mock.Mock(measured=here, trace=steps)
+        driver.read.return_value = here
+
+        def rest():
+            if moves_while_silent and driver.measured == here:
+                driver.measured = [here[0] + moves_while_silent, *here[1:]]
+                raise ConnectionError
+
+        driver.rest_motors.side_effect = rest
+        walker = tap_table.Walker(driver, here, play_on_arm.StopRequests())
+        walker.go(steps[-1][1])
+        with unittest.mock.patch.object(tap_table, "enter_pressed", side_effect=[False, False, True]) as answer:
+            walker.back_to_rest(lost_contact=False)
+        assert answer.call_count == 3 and driver.rest_motors.called
+
+
+def ask_though_it_was_pulled_only_while_the_motors_rested():
+    here, steps = pulled_back_by_a_cable(degrees_behind=8)
+    driver = unittest.mock.Mock(measured=steps[-1][2], trace=steps)
+    driver.rest_motors.side_effect = lambda: setattr(driver, "measured", here)
     walker = tap_table.Walker(driver, here, play_on_arm.StopRequests())
     walker.go(steps[-1][1])
     with unittest.mock.patch.object(tap_table, "enter_pressed", side_effect=[False, False, True]) as answer:
-        walker.back_to_rest(lost_contact=False)
-    assert answer.call_count == 3 and driver.rest_motors.called
+        walker.rest_then_go_back_through_where_it_was()
+    assert answer.call_count == 3
 
 
 def keep_asking_after_a_long_silence():
@@ -407,9 +426,11 @@ def keep_asking_after_a_long_silence():
 
         def go_silent():
             driver.trace.append((0, here, here, 5))
+            driver.measured = here
             raise ConnectionError
 
-        driver.rest_motors.side_effect = go_silent if silent_while_it_rests else None
+        if silent_while_it_rests:
+            driver.measured, driver.rest_motors.side_effect = steps[-1][2], go_silent
         driver.send_once.side_effect = driver.wait_for_contact.side_effect = ConnectionError
         walker = tap_table.Walker(driver, here, play_on_arm.StopRequests())
         walker.track.append(steps[-1][1])
@@ -435,16 +456,18 @@ def pulled_back_by_a_cable(degrees_behind):
 
 
 def hear_enter_and_nothing_else():
-    for sent, closes, hears in ((b"", False, False), (b"\n", False, True), (b"x", False, False), (b"x", True, False), (b"", True, False)):
-        person, program = socket.socketpair()
-        with person, program, program.makefile("r") as terminal, unittest.mock.patch.object(sys, "stdin", terminal):
-            person.sendall(sent)
-            if closes:
-                person.shutdown(socket.SHUT_WR)
-            assert tap_table.enter_pressed() == hears, (sent, closes)
+    for typed, closes, hears in ((b"", False, False), (b"\n", False, True), (b"x", False, False), (b"x", True, False), (b"", True, False)):
+        program, person = os.pipe()
+        os.write(person, typed)
+        if closes:
+            os.close(person)
+        with open(program) as terminal, unittest.mock.patch.object(sys, "stdin", terminal):
+            assert tap_table.enter_pressed() == hears, (typed, closes)
             assert not tap_table.enter_pressed(), "one Enter is one answer"
-        with unittest.mock.patch.object(sys, "stdin", terminal):
+            terminal.close()
             assert not tap_table.enter_pressed(), "a terminal that is gone is no answer"
+        if not closes:
+            os.close(person)
 
 
 def tell_a_pull_from_a_turn():
@@ -595,6 +618,7 @@ SCENARIOS = (
     rest_a_joint_that_hung_though_it_hangs_less_now,
     hold_still_until_someone_frees_what_was_pulled_back,
     ask_though_it_was_stopped_before_it_hung,
+    ask_though_it_was_pulled_only_while_the_motors_rested,
     keep_asking_after_a_long_silence,
     hear_enter_and_nothing_else,
     tell_a_pull_from_a_turn,
