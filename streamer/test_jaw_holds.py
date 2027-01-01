@@ -32,6 +32,7 @@ class Box(ThingInReach):
     seconds_pressed_hard = longest_pressed_hard = 0
     noise_ticks = 0
     forced_degrees = 12
+    misread_at, misread_as = math.inf, 0
 
     def _advance(self):
         assert self.clock.t < 120, f"the arm waits for ever: {sys.stdout.getvalue()}"
@@ -58,6 +59,8 @@ class Box(ThingInReach):
         answer = super().sync_read(name, normalize, num_retry)
         if name == "Present_Position" and self.torque:
             answer[JOINTS[JAW]] += self.noise_ticks * (-1) ** len(self.readings)
+            if self.clock.t >= self.misread_at:
+                answer[JOINTS[JAW]], self.misread_at = self.misread_as, math.inf
         if name == "Torque_Enable" and not self.jaw_has_torque:
             answer[JOINTS[JAW]] = 0
         return answer
@@ -162,6 +165,13 @@ def stop_when_the_jaw_is_jammed():
         thing = box(trouble=is_forced_open, trouble_from=2.9, forced_degrees=6, noise_ticks=noise)
         check_it_stopped(way(carry(2130), 1.5, thing), [JAW], f"{way.__name__}, a jaw forced open by 6 degrees just after it shut", 5)
 
+    hardly_told_to_shut = BOX_30_MM - round(4.5 * TICKS_PER_DEGREE)
+    told_more_later = [[*PLACE_A, OPEN], *[[*PLACE_A, hardly_told_to_shut]] * 2, *carry()[2:]]
+    for way, noise in itertools.product(WAYS, (0, 1)):
+        thing = box(trouble=is_forced_open, trouble_from=CARRIED_FROM + 1, forced_degrees=3.75, noise_ticks=noise)
+        bus = way(told_more_later, bus_kind=thing)
+        check_it_stopped(bus, [JAW], f"{way.__name__}, a jaw forced open before it is told to press, {noise} ticks of noise", PUT_DOWN_AT - 1)
+
     def lags_and_is_forced_open(bus, was_at):
         bus.position[JAW] = max(bus.position[JAW], was_at[JAW] - 28 * TICKS_PER_DEGREE * bus.seconds_passed)
         bus.met_at = bus.met_at or (bus.taken_from and bus.clock.t)
@@ -227,7 +237,7 @@ def notice_a_motor_that_lets_go():
     for at in (5.1, 5.15, 5.2, 5.25, 5.3, 5.35):
         with on_pretend_servos(box(trouble=lets_go, trouble_from=at)):
             bus = test_play_on_arm.run("play", REST, samples)[0]
-        check_it_stopped(bus, [JAW], f"a motor that lets go at {at} s, as the jaw is told to press less", at + 0.4)
+        check_it_stopped(bus, [JAW], f"a motor that lets go at {at} s, as the jaw is told to press less", at + 0.3)
     for way in WAYS:
         bus = way(carry(), bus_kind=Box, reboot_at=CARRIED_FROM + 1)
         assert "servos restarted" in bus.output, bus.output
@@ -277,15 +287,20 @@ def stop_for_every_other_joint_as_before():
     for joint in range(JAW):
         def cannot_move(bus, was_at, joint=joint):
             bus.position[joint] = was_at[joint]
+            if bus.far_behind_since is None and abs(bus.goal[joint] - bus.position[joint]) > bus.far_behind:
+                bus.far_behind_since = bus.clock.t
 
         away = list(PLACE_A)
         away[joint] += 500 if joint != 2 else -500
-        for way in WAYS:
+        for way, far_behind, patience in ((play, 15, 0.25), (slide, 6, 1.5)):
             stops = []
             for shut in (round(gently), SHUT):
                 moves = [[*PLACE_A, OPEN], [*PLACE_A, shut], [*away, shut], [*away, OPEN]]
-                bus = way(moves, bus_kind=box(trouble=cannot_move, trouble_from=CARRIED_FROM + 0.3))
+                thing = box(trouble=cannot_move, trouble_from=CARRIED_FROM + 0.3, far_behind=far_behind * TICKS_PER_DEGREE, far_behind_since=None)
+                bus = way(moves, bus_kind=thing)
                 check_it_stopped(bus, [joint], f"{way.__name__}, jaw told {shut}", CARRIED_FROM + 3.5)
+                waited = bus.stopped_at - bus.far_behind_since
+                assert abs(waited - patience) <= 0.04, f"{way.__name__}, {JOINTS[joint]}: it waited {waited:.3f} s for a blocked joint"
                 stops.append(bus.stopped_at)
             assert abs(stops[0] - stops[1]) <= 0.1, f"{way.__name__}, {JOINTS[joint]}: a hard grip changed when it stops: {stops}"
     print("Each other joint stops the arm at the same moment, however hard the jaw is told to shut.")
@@ -311,11 +326,26 @@ def keep_hold_of_a_thing_that_turns():
         check_it_presses_gently(bus, f"{way.__name__}, a thing that gets narrower, then wider")
         bus = way(carry(2090), bus_kind=box(trouble=narrows, trouble_from=CARRIED_FROM + 1))
         check_it_presses_gently(bus, f"{way.__name__}, a thing that gets slowly narrower")
+        check_the_thing_stays(bus, f"{way.__name__}, a thing that gets slowly narrower")
         bus = way(carry(), bus_kind=box(width=2400, trouble=turns, trouble_from=CARRIED_FROM + 1))
         check_it_was_carried(bus, f"{way.__name__}, the thing turned to its narrow side")
         bus = way(carry(), bus_kind=box(width=2400, trouble=settles, trouble_from=CARRIED_FROM))
         check_it_was_carried(bus, f"{way.__name__}, the thing shifted a little, twice")
     print("When the thing turns in the jaw and gets narrower, the jaw follows and still holds it.")
+
+
+def believe_no_single_reading_of_the_jaw():
+    def notes_how_wide_it_gets(bus, was_at):
+        if bus.clock.t < PUT_DOWN_AT - 0.1:
+            bus.widest_while_held = max(bus.widest_while_held, bus.position[JAW])
+
+    for way, wrong in itertools.product(WAYS, (BOX_30_MM + 120, BOX_30_MM - 120, 3493, 4095, 0)):
+        what = f"{way.__name__}, one reading of {wrong}"
+        thing = box(misread_at=CARRIED_FROM + 2, misread_as=wrong, trouble=notes_how_wide_it_gets, trouble_from=CARRIED_FROM + 1, widest_while_held=0)
+        bus = way(carry(BOX_30_MM - 45), bus_kind=thing)
+        check_it_was_carried(bus, what)
+        assert bus.widest_while_held <= BOX_30_MM + 2, f"{what}: the jaw opened to {bus.widest_while_held:.0f} on the way"
+    print("One wrong reading of the jaw doesn't make it let go.")
 
 
 def lose_the_thing_on_the_way():
@@ -390,6 +420,7 @@ def main():
     stop_when_the_thing_is_fixed()
     stop_for_every_other_joint_as_before()
     keep_hold_of_a_thing_that_turns()
+    believe_no_single_reading_of_the_jaw()
     lose_the_thing_on_the_way()
     lose_contact_while_it_holds()
     do_not_fold_around_a_thing()
