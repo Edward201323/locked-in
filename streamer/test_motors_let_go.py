@@ -215,9 +215,9 @@ def play_nothing_with_a_motor_that_let_go():
         raised = min(pose[ELBOW] for pose in bus.sent)
         assert raised >= LYING[ELBOW] - 5, f"{script}: it left rest with a motor that had let go"
         beside_rest = [*RAISED[:ROLL], REST[ROLL], RAISED[JAW]]
-        for misses in (0, 1):
-            troubles = [(4.5, "let go", [ROLL]), *[(4.52, "miss")] * misses]
-            bus = let_motors_fail(script, troubles, start=LYING, poses=(beside_rest, beside_rest))
+        for misses, takes_hold_again in ((0, False), (1, False), (1, True)):
+            troubles = [(4.5, "let go", [ROLL]), *[(4.5, "miss")] * misses]
+            bus = let_motors_fail(script, troubles, takes_hold_again, LYING, poses=(beside_rest, beside_rest))
             assert "wrist_roll let go on the way to rest, so the arm goes no further." in bus.said and "Back at rest" not in bus.said, bus.said
         bus = let_motors_fail(script, [(5, "let go", [LIFT])], start=LYING, poses=(RAISED, REST))
         assert "Stopped: shoulder_lift" in bus.said, f"after folding first: {bus.said}"
@@ -242,7 +242,7 @@ def push_no_further_after_it_took_hold_again():
     for script, wall, first in (("play", 2400, 6.9), ("play", 2850, 7.95), ("slide", 2400, 7.85)):
         in_the_way = dict(wall=(ELBOW, wall), wall_stands=(5.5, FOREVER))
         without_a_loss = let_motors_fail(script, [], **in_the_way).most_ahead
-        for at, losses in itertools.product((first + k / 100 for k in range(16)), (1, 2, 5)):
+        for at, losses in itertools.product((first + k / 100 for k in range(0, 16, 2)), (1, 2, 5, 10)):
             bus = let_motors_fail(script, [(at + k / 60, "let go", [ELBOW]) for k in range(losses)], True, **in_the_way)
             most = without_a_loss + losses * ONE_MORE_STEP_DEGREES
             what = f"{script}, blocked at {wall}, let go {losses} times from {at:.2f} s on"
