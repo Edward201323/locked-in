@@ -59,7 +59,6 @@ MAX_SAG_WAIT_SECONDS = 1.0
 RETURN_TRIES = 3
 REST_MOTORS_SECONDS = 1.5
 SETTLE_TICKS = 6
-ROUNDING_TICKS = 2
 GENTLE_SQUEEZE_TICKS = WAITING_LAG_TICKS - SETTLE_TICKS
 MAX_ARRIVAL_SECONDS = 3.0
 MAKERS_ON_THE_ARM_ITSELF = {b"hand", b"sliders"}
@@ -453,8 +452,9 @@ class PatientDriver(Driver):
 
     def rest_motors(self) -> list[int]:
         here = self.read()
-        if here[JAW] - self.goal[JAW] > ROUNDING_TICKS:
-            here = with_jaw(here, max(self.goal[JAW], here[JAW] - GENTLE_SQUEEZE_TICKS))
+        is_going_home = self.stuck_opening is not None
+        if is_going_home and self.goal:
+            here = with_jaw(here, min(here[JAW], max(self.goal[JAW], here[JAW] - GENTLE_SQUEEZE_TICKS)))
         for _ in range(round(REST_MOTORS_SECONDS * CONTROL_HZ)):
             self.send_once(here)
         return here
