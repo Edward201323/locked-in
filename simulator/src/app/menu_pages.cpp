@@ -405,6 +405,7 @@ std::string wordsOf(const WristCamera& camera) {
 void drawWristCameraChoice(Column& column, MenuState& menu, SceneControls& controls) {
     const WristCameras& cameras = controls.wristCameras;
     if (cameras.all.size() < 2 && cameras.trouble.empty()) return;
+    column.y += kSectionGap;
     column.caption("Wrist camera");
     const WristCamera& chosen = controls.camera.wristCamera;
     if (column.ui.dropDown(column.left, column.y, column.width, "Wrist camera", wordsOf(chosen), menu.openList == OpenList::WristCamera)) {
@@ -421,7 +422,6 @@ void drawWristCameraChoice(Column& column, MenuState& menu, SceneControls& contr
     }
     if (!chosen.note.empty()) column.note(chosen.note);
     if (!cameras.trouble.empty()) column.note(cameras.trouble);
-    column.y += kSectionGap;
 }
 
 void drawWristChoice(Column& column, MenuState& menu, SceneControls& controls) {
@@ -468,8 +468,6 @@ void drawViewPage(Column& column, PageContext& context) {
     }
     column.y += kSectionGapAfterChoice;
 
-    drawWristCameraChoice(column, context.menu, sceneControls);
-
     column.caption("Save");
     drawPictureAndVideoButtons(column, sceneControls.captures);
     drawLensChoice(column, sceneControls);
@@ -477,6 +475,7 @@ void drawViewPage(Column& column, PageContext& context) {
     column.ui.toggle(column.left, column.y, column.width, "Show touches", sceneControls.touches.wanted);
     column.y += kToggleHeight;
     if (sceneControls.touches.wanted) drawTouchKey(column, sceneControls.physics.isOn());
+    drawWristCameraChoice(column, context.menu, sceneControls);
 }
 
 void drawKeysPage(Column& column, PageContext& context) {

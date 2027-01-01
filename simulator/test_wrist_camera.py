@@ -423,16 +423,18 @@ def two_arms_leave_no_trail(check, root, port):
             *open_and_wait("arms"), "untick Physics", f"click-on {ONE}", "key 5", "wait 2", "state one", *SAVE_PICTURE,
             "key 5", "wait 0.05", "key p", "wait 2", "state two", *SAVE_PICTURE,
             "key 5", "wait 0.05", "key p", "wait 2", *SAVE_PICTURE, "key 1", WAIT_FOR_CAMERA, "wait 0.5", "key 5", "wait 0.05",
-            "key p", "wait 2", "quit",
+            "key p", "wait 2", "click-on View", "wait 0.2", *pick_camera(PLAIN), "wait 2", *SAVE_PICTURE,
+            *pick_camera(EXAMPLE.name)[:-1], "key p", "wait 2", "quit",
         ], ["--style", "traced", "--size", 1280, 800, *start_with(EXAMPLE, folder)])
     check.ran_clean(run)
     blurred = [cv2.GaussianBlur(cv2.imread(str(path)).astype(float), (0, 0), 4) for path in saved_pictures(folder)]
-    check.equal("all pictures were saved", len(blurred), 6)
-    one, two_at_once, two, one_at_once, one_again, one_from_home = blurred
+    check.equal("all pictures were saved", len(blurred), 8)
+    one, two_at_once, two, one_at_once, one_again, one_from_home, _, one_after_plain = blurred
     apart = lambda a, b: float(np.percentile(np.abs(a - b).max(axis=2), 99))
     check("the two arms see different things", apart(one, two) > 40, apart(one, two))
     for name, early, late in (
         ("the second arm", two_at_once, two), ("the first again", one_at_once, one_again), ("from the home view", one_from_home, one),
+        ("from the plain camera", one_after_plain, one),
     ):
         check(f"{name}: right after the switch nothing of the view before is left", apart(early, late) < 12, apart(early, late))
 
