@@ -91,6 +91,15 @@ def carry_a_30_mm_box():
     print("A 30 mm box goes from A to B with the jaw told to shut all the way.")
 
 
+def carry_a_sponge():
+    for width, seconds in ((2591, 1.7), (2339, 1.1), (2477, 1.5)):
+        for way in WAYS:
+            bus = way(carry(), seconds, box(width=width, softness=0.92))
+            check_it_was_carried(bus, f"{way.__name__}, a sponge {width} wide, {seconds} s for each move")
+            check_it_presses_gently(bus, f"{way.__name__}, a sponge {width} wide, {seconds} s for each move")
+    print("A sponge that springs back in the jaw is carried too.")
+
+
 def carry_with_a_jaw_that_lags():
     for speed in (30, 35):
         def lags(bus, was_at):
@@ -370,6 +379,7 @@ def put_back_what_springs_back():
 
 def main():
     carry_a_30_mm_box()
+    carry_a_sponge()
     carry_with_a_jaw_that_lags()
     stop_when_the_jaw_is_jammed()
     stop_when_the_jaw_jams_after_a_bump()
