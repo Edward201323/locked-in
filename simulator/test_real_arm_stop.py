@@ -223,14 +223,13 @@ def a_changed_file_is_tried_again(check, root, port):
     folder = make_world(root, "changed", [POST_XML], {"into it": INTO_IT, "past it": PAST_IT})
     recordings = folder / "scenes" / "changed" / "recordings"
 
-    def replace_it_unseen():
+    def overwrite_it_unseen():
         old, other = recordings / "into it.txt", recordings / "past it.txt"
         before = old.stat()
-        other.write_bytes(other.read_bytes().ljust(before.st_size, b"\n")[:before.st_size])
-        os.utime(other, ns=(before.st_atime_ns, before.st_mtime_ns))
-        os.replace(other, old)
+        old.write_bytes(other.read_bytes().ljust(before.st_size, b"\n")[:before.st_size])
+        os.utime(old, ns=(before.st_atime_ns, before.st_mtime_ns))
 
-    once_there_is(folder / "states" / "before.txt", replace_it_unseen)
+    once_there_is(folder / "states" / "before.txt", overwrite_it_unseen)
     run = simulate(folder, port, [
         *open_and_wait("changed"), *PICK_ARM, *play_recording("into it"), *GET_THE_ANSWER, "state before",
         "wait-for stop_check plays 60", "quit",

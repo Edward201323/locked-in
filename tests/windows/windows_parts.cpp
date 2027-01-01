@@ -318,7 +318,7 @@ std::optional<FileStamp> stampOf(const std::string& path) {
     if (file == INVALID_HANDLE_VALUE) return std::nullopt;
     FILE_BASIC_INFO times{};
     BY_HANDLE_FILE_INFORMATION about{};
-    const bool isKnown = GetFileInformationByHandleEx(file, FileBasicInfo, &times, sizeof times) && GetFileInformationByHandle(file, &about);
+    const bool isKnown = GetFileType(file) == FILE_TYPE_DISK && GetFileInformationByHandleEx(file, FileBasicInfo, &times, sizeof times) && GetFileInformationByHandle(file, &about);
     CloseHandle(file);
     if (!isKnown) return std::nullopt;
     return FileStamp{static_cast<std::uint64_t>(about.nFileIndexHigh) << 32 | about.nFileIndexLow, times.ChangeTime.QuadPart};
