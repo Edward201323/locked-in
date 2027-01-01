@@ -53,7 +53,7 @@ file(GLOB STYLES CONFIGURE_DEPENDS "${CODE}/src/styles/studio/*.cpp" "${CODE}/sr
 set(SHARED_WITH_STUDIO ${STYLES})
 list(FILTER SHARED_WITH_STUDIO INCLUDE REGEX "/(geometry|light_rig|materials|screws)\\.cpp$")
 list(REMOVE_ITEM STYLES ${SHARED_WITH_STUDIO})
-add_library(pathtracer STATIC ${PATHTRACER} ${SHARED_WITH_STUDIO} no_metal.cpp)
+add_library(pathtracer STATIC ${PATHTRACER} ${SHARED_WITH_STUDIO} "${CODE}/src/camera_lens.cpp" no_metal.cpp)
 
 add_library(windows_parts OBJECT windows_parts.cpp "${PRETEND_GL}" on_windows.rc)
 target_compile_definitions(windows_parts PRIVATE PRETEND_PYTHON="${CMAKE_CURRENT_SOURCE_DIR}/pretend_python" PYTHON="${SO101_PYTHON}" PYTHON_PATH="${PYTHON_PATH}")
@@ -76,6 +76,7 @@ target_compile_definitions(simulator PRIVATE
   DEFAULT_FONT="${SIMULATOR}/assets/font.pgm"
   DEFAULT_NORMALS="${NORMALS_FILE}"
   DEFAULT_WORLDS="${SIMULATOR}/default_worlds"
+  DEFAULT_WRIST_CAMERAS="${SIMULATOR}/wrist_cameras"
   DEFAULT_ROOM_PHOTO="${SIMULATOR}/assets/small_empty_room_1_white_2k.hdr"
   DEFAULT_STREAMER_DIR="${STREAMER}"
   DEFAULT_PYTHON_DIR="${PYTHON_DIR}")
@@ -96,7 +97,7 @@ set(WHAT_TESTS_READ
   TEST_DRAWER_TIPPING="${SIMULATOR}/tests/drawer_tipping.py"
   TEST_PYTHON="${SO101_PYTHON}")
 # With the real streamer folder here, a test could move the real arm.
-set(NOTHING_REAL DEFAULT_URDF="" DEFAULT_JOINT_MAP="" DEFAULT_FONT="" DEFAULT_NORMALS="" DEFAULT_WORLDS="" DEFAULT_ROOM_PHOTO="" DEFAULT_STREAMER_DIR="/nowhere")
+set(NOTHING_REAL DEFAULT_URDF="" DEFAULT_JOINT_MAP="" DEFAULT_FONT="" DEFAULT_NORMALS="" DEFAULT_WORLDS="" DEFAULT_WRIST_CAMERAS="" DEFAULT_ROOM_PHOTO="" DEFAULT_STREAMER_DIR="/nowhere")
 foreach(tests simulator_tests physics_tests pathtracer_tests)
   sources_on_the_mac(${tests} SOURCES)
   add_executable(${tests} ${SOURCES})

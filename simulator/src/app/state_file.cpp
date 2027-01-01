@@ -192,6 +192,9 @@ void writeView(std::ostream& out, const StateSources& from) {
     writeViewpoint(out, "", from.controls.camera.viewpoint());
     out << "gliding=" << from.controls.camera.gliding() << "\n";
     out << "from_wrist=" << from.controls.camera.looksFromWrist() << "\n";
+    out << "wrist_camera=" << from.controls.camera.wristCamera.name << "\n";
+    const ViewRect picture = from.controls.camera.pictureIn(from.currentView());
+    out << "picture=" << picture.left << " " << picture.top << " " << picture.width << " " << picture.height << "\n";
 }
 
 const char* const kTestToolNames[] = {"select", "move", "scale", "rotate"};

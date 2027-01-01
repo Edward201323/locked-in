@@ -4,6 +4,7 @@
 
 #include "engine_tests.h"
 #include "job_tests.h"
+#include "camera_lens_tests.h"
 #include "lens_tests.h"
 #include "normals.h"
 #include "pathtracer/room_photo.h"
@@ -1583,6 +1584,7 @@ int main(int argc, char** argv) {
         testLight(meshes);
         testExposure();
         testLens();
+        testCameraLens();
         testPhotoRoom();
     }
     testEngines(meshes, broken);

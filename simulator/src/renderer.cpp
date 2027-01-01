@@ -33,9 +33,9 @@ bool Renderer::prepare(const std::string& name, std::string& error) {
     return true;
 }
 
-void Renderer::render(int width, int height, double seconds, const SceneView& scene,
+void Renderer::render(const PixelRect& place, PixelSize view, double seconds, const SceneView& scene,
                       const std::vector<DrawItem>& items) {
-    const Frame frame{width, height, seconds, frames_++, scene, items, meshes_, tracing_};
+    const Frame frame{place.width, place.height, seconds, frames_++, scene, items, meshes_, tracing_, place.left, place.bottom, view};
     Style* style = startedStyles_.at(name_).get();
     resetState();
     style->updatePicture(frame);
@@ -58,11 +58,12 @@ void Renderer::prepareOtherStyles(int width, int height, const SceneView& scene,
     }
 }
 
-std::vector<unsigned char> Renderer::readTopDownRgb(int width, int height) {
+std::vector<unsigned char> Renderer::readTopDownRgb(const PixelRect& place) {
+    const int width = place.width, height = place.height;
     std::vector<unsigned char> bottomUp(static_cast<size_t>(width) * height * 3);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadBuffer(GL_BACK);
-    glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, bottomUp.data());
+    glReadPixels(place.left, place.bottom, width, height, GL_RGB, GL_UNSIGNED_BYTE, bottomUp.data());
     std::vector<unsigned char> image(bottomUp.size());
     const size_t rowBytes = static_cast<size_t>(width) * 3;
     for (int y = 0; y < height; ++y) {
