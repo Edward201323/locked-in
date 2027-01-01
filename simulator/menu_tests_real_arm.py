@@ -615,8 +615,8 @@ def live_arm(check, root, port):
     )
     check(
         "the message box says so",
-        live["pinned"].startswith("Live: following the real arm, 1") and live["pinned"].endswith(" samples a second."),
-        live["pinned"],
+        live["pinned"] == f"Live: following the real arm, {number(live, 'samples_per_second'):.0f} samples a second.",
+        (live["pinned"], live["samples_per_second"]),
     )
     check.equal("the chip says Live arm", live["following"], "Live arm")
     check(

@@ -106,7 +106,7 @@ def played_from_command_line(check, root, port):
     check("the age of samples is summed up on exit", "Sample age when a frame picked it up" in run.out, run.out[-300:])
 
 
-AT_ONCE = "wait-for arm_script_sends 1 2"
+AT_ONCE = "wait-for arm_script_sends 1 1.5"
 
 
 def command_line(check, root, port):

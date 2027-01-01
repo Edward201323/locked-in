@@ -263,7 +263,7 @@ def simulate(folder: pathlib.Path, port: int, steps: list[str], args=(), timeout
         )
     begun_by_itself = [each for each in args if each in ("--play", "--live")]
     hasty = waits_that_trust_an_arm_script_to_be_quick([*begun_by_itself, *steps], run.states)
-    if hasty:
+    if hasty and run.code == 0:
         raise AssertionError(
             f"{'; '.join(hasty)}. On a busy computer the arm's script takes longer to begin. Wait for it with "
             "WAIT_FOR_ARM_SCRIPT or WAIT_FOR_ARM_SLIDERS from menu_steps.py, and after that as long as you like."
