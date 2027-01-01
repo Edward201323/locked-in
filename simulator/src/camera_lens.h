@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -20,6 +21,21 @@ struct CameraBlur {
     double shutterSeconds = 0;
 };
 
+struct CameraExposure {
+    double leastTimes = 1, mostTimes = 1;
+    double aimsAtGrey = 0;
+    double settlesInSeconds = 0;
+
+    bool isAutomatic() const { return mostTimes > leastTimes; }
+};
+
+struct CameraNoise {
+    double electronsAtWhite = 0;
+    double ownElectrons = 0;
+    double gain = 1;
+    uint32_t seed = 0;
+};
+
 struct CameraLens {
     enum class Model { Pinhole, Fisheye };
 
@@ -29,6 +45,8 @@ struct CameraLens {
     double middleX = 0, middleY = 0;
     std::array<double, 4> bending{};
     CameraBlur blur{};
+    CameraExposure exposure{};
+    CameraNoise noise{};
 };
 
 bool operator==(const CameraLens& a, const CameraLens& b);

@@ -46,6 +46,10 @@ PlayState playStateOf(const ArmSession& session, const SceneControls& controls) 
     return PlayState::Idle;
 }
 
+bool somethingPlays(const ArmSession& session, const ScenePhysics& physics) {
+    return physics.isOn() || physics.isGoing() || physics.isRecording() || (isPlayedBySession(session) && !session.playback.paused);
+}
+
 void beginJobs(SceneControls& controls, const RecordingList& recordings) {
     if (controls.physics.isOn()) return;
     const std::vector<std::string> without =

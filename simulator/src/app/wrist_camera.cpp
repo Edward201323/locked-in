@@ -34,7 +34,8 @@ std::string whatIsNotKnown(const tinyxml2::XMLElement& root) {
     std::set<std::string> seen;
     for (const tinyxml2::XMLElement* given = root.FirstChildElement(); given; given = given->NextSiblingElement()) {
         const std::string name = given->Name();
-        if (name != "note" && name != "picture" && name != "lens" && name != "place" && name != "aperture" && name != "shutter") return "<" + name + "> is not known here";
+        if (name != "note" && name != "picture" && name != "lens" && name != "place" && name != "aperture" && name != "shutter" &&
+            name != "exposure" && name != "noise") return "<" + name + "> is not known here";
         if (!seen.insert(name).second) return "<" + name + "> is there twice";
         if (given->FirstChildElement()) return std::string("<") + given->FirstChildElement()->Name() + "> in <" + name + "> is not known here";
         if (name == "note" && given->FirstAttribute()) return std::string(given->FirstAttribute()->Name()) + " in <note> is not known here";
@@ -132,6 +133,65 @@ bool readBlur(const tinyxml2::XMLElement& root, CameraBlur& blur, std::string& e
     return true;
 }
 
+bool isWithin(double value, double least, double most) { return value >= least && value <= most; }
+
+bool readExposure(const tinyxml2::XMLElement& root, CameraExposure& exposure, std::string& error) {
+    const tinyxml2::XMLElement* const element = root.FirstChildElement("exposure");
+    if (!element) return true;
+    const double kLeastTimes = 0.001, kMostTimes = 1000;
+    const char* const given = element->Attribute("mode");
+    const std::string mode = given ? given : "";
+    if (mode == "fixed") {
+        if (!readNumbers(element, "exposure", {{"times", &exposure.leastTimes}}, {"mode"}, error)) return false;
+        exposure.mostTimes = exposure.leastTimes;
+        if (isWithin(exposure.leastTimes, kLeastTimes, kMostTimes)) return true;
+        error = "times in <exposure> must be from 0.001 to 1000";
+        return false;
+    }
+    if (mode != "automatic") {
+        error = "the mode of the exposure must be fixed or automatic";
+        return false;
+    }
+    if (!readNumbers(element, "exposure",
+                     {{"least_times", &exposure.leastTimes}, {"most_times", &exposure.mostTimes}, {"aims_at_grey", &exposure.aimsAtGrey},
+                      {"settles_in_seconds", &exposure.settlesInSeconds}},
+                     {"mode"}, error)) {
+        return false;
+    }
+    if (!(exposure.leastTimes >= kLeastTimes && exposure.leastTimes < exposure.mostTimes && exposure.mostTimes <= kMostTimes)) {
+        error = "least_times must be below most_times, both from 0.001 to 1000";
+        return false;
+    }
+    if (!isWithin(exposure.aimsAtGrey, 1, 254)) {
+        error = "aims_at_grey must be from 1 to 254";
+        return false;
+    }
+    if (isWithin(exposure.settlesInSeconds, 0.01, 60)) return true;
+    error = "settles_in_seconds must be from 0.01 to 60";
+    return false;
+}
+
+bool readNoise(const tinyxml2::XMLElement& root, CameraNoise& noise, std::string& error) {
+    const tinyxml2::XMLElement* const element = root.FirstChildElement("noise");
+    if (!element) return true;
+    double seed = 0;
+    if (!readNumbers(element, "noise",
+                     {{"electrons_at_white", &noise.electronsAtWhite}, {"own_electrons", &noise.ownElectrons}, {"gain", &noise.gain}, {"seed", &seed}},
+                     {}, error)) {
+        return false;
+    }
+    if (!isWithin(noise.electronsAtWhite, 100, 1e6) || !isWithin(noise.ownElectrons, 0, 1000) || !isWithin(noise.gain, 1, 1000)) {
+        error = "<noise> needs electrons_at_white from 100 to 1000000, own_electrons from 0 to 1000 and gain from 1 to 1000";
+        return false;
+    }
+    if (!isWithin(seed, 0, 1e9) || seed != std::floor(seed)) {
+        error = "the seed of the noise must be a whole number from 0 to 1000000000";
+        return false;
+    }
+    noise.seed = static_cast<uint32_t>(seed);
+    return true;
+}
+
 bool readPlace(const tinyxml2::XMLElement& root, WristCamera& camera, std::string& error) {
     Vec3 &eye = camera.eyeMetres, &lookAt = camera.lookAtMetres, &up = camera.upInPicture;
     if (!readNumbers(root.FirstChildElement("place"), "place",
@@ -174,7 +234,8 @@ bool readWristCamera(const std::filesystem::path& path, WristCamera& camera, std
     const tinyxml2::XMLElement* const note = root->FirstChildElement("note");
     read.note = note && note->GetText() ? note->GetText() : "";
     CameraLens lens;
-    if (!readLens(*root, lens, error) || !readBlur(*root, lens.blur, error) || !readPlace(*root, read, error)) return false;
+    if (!readLens(*root, lens, error) || !readBlur(*root, lens.blur, error) || !readExposure(*root, lens.exposure, error) ||
+        !readNoise(*root, lens.noise, error) || !readPlace(*root, read, error)) return false;
     read.lens = lens;
     read.verticalFovDegrees = verticalFovInMiddle(lens) / kRadiansPerDegree;
     camera = read;
