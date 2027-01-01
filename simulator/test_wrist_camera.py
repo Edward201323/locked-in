@@ -3,17 +3,22 @@
 import itertools
 import math
 import pathlib
+import random
+import re
 import sys
 import xml.etree.ElementTree
 
 import cv2
 import numpy as np
 
-from camera import Eye, camera_in_gripper_axes, largest_difference
-from menu_state import number, numbers
-from menu_steps import WAIT_FOR_CAMERA
-from scene_files import FLOOR_METRES, open_and_wait, part_xml, write_scene
-from simulator_run import HERE, chosen_scenarios, make_folder, run_in_turns, simulate
+from camera import Eye, camera_in_gripper_axes, largest_difference, link_poses
+from menu_state import menu_texts, number, numbers
+from menu_steps import PICK_ARM, WAIT_FOR_CAMERA
+from scene_files import ARM_XML, FLOOR_METRES, TABLE_XML, open_and_wait, part_xml, write_scene
+from simulator_run import HERE, chosen_scenarios, free_port, make_folder, run_in_turns, simulate
+from test_arms import ONE, TWO, make_world
+from test_lens import TIP, every_order_of_three
+from test_play_loose import FOLDED_JOINTS, robot_xml
 from test_traced import WAIT_UNTIL_TRACED, environment_variables
 
 OWN_CAMERAS = HERE / "wrist_cameras"
@@ -161,16 +166,19 @@ def start_with(camera: Camera, folder: pathlib.Path) -> list:
     return ["--wrist-cameras", folder / "cameras", "--wrist-camera", camera.name]
 
 
-def world_with_points(root, name: str, port, camera: Camera, more=()) -> tuple:
+STAND_STILL = ["untick Physics", POSE]
+
+
+def world_with_points(root, name: str, port, camera: Camera, arm=ARM_XML, get_ready=STAND_STILL) -> tuple:
     folder = make_folder(root, name, {})
     camera.write(folder / "cameras")
-    write_scene(folder, "empty", [])
+    write_scene(folder, "empty", [], usual=(arm, TABLE_XML))
     before = simulate(folder, port, [
-        *open_and_wait("empty"), "untick Physics", POSE, "key 5", "wait 0.3", "state before", "quit",
+        *open_and_wait("empty"), *get_ready, "key 5", "wait 0.3", "state before", "quit",
     ], ["--style", "studio", *start_with(camera, folder)])
     in_camera = METRES_AWAY * np.array([camera.way_through(share) for share in GRID])
     places = in_room(before["before"], in_camera)
-    write_scene(folder, "points", [*(magenta_ball(f"p{n}", place) for n, place in enumerate(places)), *more])
+    write_scene(folder, "points", [magenta_ball(f"p{n}", place) for n, place in enumerate(places)], usual=(arm, TABLE_XML))
     return folder, before, places
 
 
@@ -263,8 +271,219 @@ def points_before_the_picture_is_finished(check, root, port):
         says_points_are_right(check, camera.name, off)
 
 
-TOGETHER = [points_of_the_example, points_of_a_lens_off_centre, points_of_a_barrel]
-ALONE_AS_THE_CHIP_FAILS = [points_before_the_picture_is_finished]
+def points_from_an_arm_that_stands_loose(check, root, port):
+    camera = CAMERAS_IN_THE_CLEAR[0]
+    let_it_settle = ["tick Physics", "click-on Play physics", "wait-for physics playing 20", "wait 1.5"]
+    folder, before, places = world_with_points(
+        root, "loose", port, camera, arm=robot_xml(anchored=False, joints=FOLDED_JOINTS), get_ready=[*let_it_settle, "click-on Pause physics", "wait 0.3"],
+    )
+    check.ran_clean(before)
+    run = simulate(folder, port, [
+        *open_and_wait("points"), "untick Physics", "key 5", "wait 0.3", "state stiff", "tick Physics", "click-on Play physics",
+        "wait-for physics playing 20", "wait 1.5", "click-on Pause physics", "wait 0.4", "state loose", *SAVE_PICTURE, "quit",
+    ], ["--style", "studio", "--size", 1800, 1000, *start_with(camera, folder)])
+    check.ran_clean(run)
+    sagged = 1000 * math.dist(numbers(run["stiff"], "eye"), numbers(run["loose"], "eye"))
+    check("physics moved the camera along with the arm", sagged > 0.3, f"{sagged:.2f} mm")
+    off = pixels_off(camera, in_camera_axes(run["loose"], places), saved_pictures(folder)[0])
+    says_points_are_right(check, "loose", off)
+
+
+def turned_to_see(camera: Camera, point: np.ndarray, share) -> Camera:
+    eye = np.array([camera.place[axis] for axis in "xyz"])
+    ahead = np.array([camera.place[f"look_{axis}"] for axis in "xyz"]) - eye
+    ahead /= np.linalg.norm(ahead)
+    down = -np.array([camera.place[f"up_{axis}"] for axis in "xyz"], float)
+    down -= ahead * (down @ ahead)
+    down /= np.linalg.norm(down)
+    axes = np.stack([np.cross(down, ahead), down, ahead], axis=1)
+    now, wanted = axes @ camera.way_through(share), (point - eye) / np.linalg.norm(point - eye)
+    turn = np.cross(now, wanted)
+    angle = math.atan2(np.linalg.norm(turn), now @ wanted)
+    axes = cv2.Rodrigues(turn / np.linalg.norm(turn) * angle)[0] @ axes
+    values = zip(
+        ("x", "y", "z", "look_x", "look_y", "look_z", "up_x", "up_y", "up_z"), (*eye, *(eye + axes[:, 2]), *-axes[:, 1]),
+    )
+    return camera.at({name: float(value) for name, value in values})
+
+
+def the_ball_of_the_gripper(check, root, port):
+    pose = "pose 0 0 0 70 0 0.9"
+    for n, share in enumerate(((0.5, 0.4), (0.9, 0.2), (0.12, 0.8))):
+        folder = make_folder(root, f"ball{n}", {})
+        EXAMPLE.write(folder / "cameras")
+        before = simulate(folder, port, ["untick Physics", pose, "wait 0.3", "state before", "quit"],
+                          ["--style", "studio", *start_with(EXAMPLE, folder)])
+        links = link_poses(before["before"])
+        tip = (np.linalg.inv(links["gripper_link"]) @ links[TIP])[:3, 3]
+        beside_it = {"x": float(tip[0]) + 0.1, "y": float(tip[1]), "z": float(tip[2]) - 0.09}
+        camera = turned_to_see(EXAMPLE.at({**EXAMPLE.place, **beside_it}), tip, share)
+        camera.write(folder / "cameras")
+        run = simulate(folder, port, [
+            "untick Physics", "click-on Workspace", *PICK_ARM, pose, "key 5", "wait 0.4", "state ball", "shot ball",
+            *SAVE_PICTURE, "quit",
+        ], ["--style", "studio", "--size", 1800, 1000, *start_with(camera, folder)])
+        check.ran_clean(run)
+        state, shown = run["ball"], cv2.imread(str(folder / "ball.png")).astype(int)
+        check.equal(f"{share}: the ball is there", state["ik_shown"], "1")
+        left, top, width, height = rect_of(state, shown)
+        wanted = np.array(share) * (width, height) + (left, top)
+        scale = shown.shape[1] / numbers(state, "window")[0]
+        said = np.array(numbers(state, "ik_ball_at")) * scale
+        check(f"{share}: the mouse finds it where the lens shows it", np.hypot(*(said - wanted)) < 1, (said, wanted))
+        without = cv2.imread(str(saved_pictures(folder)[0])).astype(int)
+        changed = np.abs(shown[top:top + height, left:left + width] - without).max(axis=2) > 12
+        x, y = np.array(share) * (width, height)
+        down, across = np.nonzero(changed[int(y) - 45:int(y) + 45, int(x) - 45:int(x) + 45])
+        check(f"{share}: it is drawn", len(across) > 100, len(across))
+        if not len(across): continue
+        middle = (across.min() + across.max() + 1) / 2 + int(x) - 45, (down.min() + down.max() + 1) / 2 + int(y) - 45
+        check(f"{share}: ... there too", math.dist(middle, (x, y)) < 2, (middle, (x, y)))
+
+
+PLAIN = "Plain view"
+SIZES = ((1000, 640), (900, 760))
+ORDERS = 20
+
+
+def label_of(camera: str) -> str: return f"{camera} (example)" if camera == EXAMPLE.name else camera
+
+
+def pick_camera(name: str) -> list: return ["click-on Wrist camera", "wait 0.1", f"click-on {label_of(name)}", "wait 0.1"]
+
+
+def in_any_order(check, root, port):
+    folder, cameras = make_folder(root, "orders", {}), (PLAIN, EXAMPLE.name, OFF_CENTRE.name)
+    for camera in (EXAMPLE, OFF_CENTRE.at(EXAMPLE.place)): camera.write(folder / "cameras")
+    begin = ["untick Physics", "pose 10 -20 40 60 10 0.6", "click-on View", "wait 0.2"]
+    save = ["wait-for gliding 0 5", "wait 0.25"]
+    args = ["--grid", "--object", "box", 0.25, 0.03, "--trace-samples", 2, "--wrist-cameras", folder / "cameras"]
+
+    def picture_of(config: tuple, number_of_picture) -> list:
+        traced = [WAIT_UNTIL_TRACED] if config[2] == "Traced" else []
+        return [*save, *traced, f"state {number_of_picture}", "key p", "wait 1.05"]
+
+    actions = ["wrist or home", "next camera", "studio or traced", "resize", "picture"]
+    order = every_order_of_three(len(actions), random.Random(ORDERS))
+    triples = {tuple(order[n:n + 3]) for n in range(len(order) - 2)}
+    check.equal("the script has every order of three", len(triples), len(actions) ** 3)
+    wrist, camera, style, size, taken, steps = False, 0, "Studio", 0, [], [*begin]
+    for action in (actions[n] for n in order):
+        if action == "wrist or home":
+            wrist = not wrist
+            steps += [f"key {5 if wrist else 1}"]
+        elif action == "next camera":
+            camera = (camera + 1) % len(cameras)
+            steps += pick_camera(cameras[camera])
+        elif action == "studio or traced":
+            style = "Traced" if style == "Studio" else "Studio"
+            steps.append(f"click-on Style: {style}")
+        elif action == "resize":
+            size = 1 - size
+            steps.append(f"resize {SIZES[size][0]} {SIZES[size][1]}")
+        else:
+            taken.append((cameras[camera] if wrist else "home", cameras[camera], style, size))
+            steps += picture_of(taken[-1], len(taken))
+    run = simulate(folder, port, [*steps, "quit"], ["--style", "studio", "--size", *SIZES[0], *args], timeout=300)
+    check.ran_clean(run)
+    pictures = saved_pictures(folder)
+    check.equal("there is a picture for each time", len(pictures), len(taken))
+
+    def taken_afresh(config: tuple) -> np.ndarray:
+        seen, _, style, size = config
+        own = make_folder(root, "fresh-" + "-".join(map(str, (seen.replace(" ", ""), style, size))), {})
+        camera = ["--wrist-camera", seen] if seen != "home" else []
+        fresh = simulate(own, free_port(), [*begin, *([] if seen == "home" else ["key 5"]), *picture_of(config, 0), "quit"],
+                         ["--style", style.lower(), "--size", *SIZES[size], *args, *camera])
+        check.ran_clean(fresh)
+        return cv2.imread(str(saved_pictures(own)[0]))
+
+    afresh, wrong = {}, []
+    for n, (config, path) in enumerate(zip(taken, pictures), 1):
+        seen, chosen, style, size = config
+        check.equal(f"picture {n}: the camera picked last is the one still picked", run[str(n)]["wrist_camera"], chosen)
+        if (seen, style, size) not in afresh: afresh[seen, style, size] = taken_afresh(config)
+        wanted, got = afresh[seen, style, size], cv2.imread(str(path))
+        if wanted.shape != got.shape or (wanted != got).any():
+            worst = "another size" if wanted.shape != got.shape else np.abs(wanted.astype(int) - got).max()
+            wrong.append((n, config, str(worst)))
+    check("each is, to the pixel, the picture that a program just started takes", not wrong, wrong[:4])
+    check("there were many kinds", len(afresh) > 8, len(afresh))
+
+
+def two_arms_leave_no_trail(check, root, port):
+    block = part_xml("block", "box", (0.05, 0.05, 0.05), (0.2, 0.0, 0.03), anchored=True)
+    folder = make_world(root, "two-arms", {ONE: ("",), TWO: ("",)}, things=[block])
+    EXAMPLE.write(folder / "cameras")
+    with environment_variables(SO101_FAIL_METAL="r1+"):
+        run = simulate(folder, port, [
+            *open_and_wait("arms"), "untick Physics", f"click-on {ONE}", "key 5", "wait 2", "state one", *SAVE_PICTURE,
+            "key 5", "wait 0.05", "key p", "wait 2", "state two", *SAVE_PICTURE,
+            "key 5", "wait 0.05", "key p", "wait 2", *SAVE_PICTURE, "key 1", WAIT_FOR_CAMERA, "wait 0.5", "key 5", "wait 0.05",
+            "key p", "wait 2", "quit",
+        ], ["--style", "traced", "--size", 1280, 800, *start_with(EXAMPLE, folder)])
+    check.ran_clean(run)
+    blurred = [cv2.GaussianBlur(cv2.imread(str(path)).astype(float), (0, 0), 4) for path in saved_pictures(folder)]
+    check.equal("all pictures were saved", len(blurred), 6)
+    one, two_at_once, two, one_at_once, one_again, one_from_home = blurred
+    apart = lambda a, b: float(np.percentile(np.abs(a - b).max(axis=2), 99))
+    check("the two arms see different things", apart(one, two) > 40, apart(one, two))
+    for name, early, late in (
+        ("the second arm", two_at_once, two), ("the first again", one_at_once, one_again), ("from the home view", one_from_home, one),
+    ):
+        check(f"{name}: right after the switch nothing of the view before is left", apart(early, late) < 12, apart(early, late))
+
+
+def words_on_screen(state: dict) -> str: return " ".join(" ".join(text.words for text in menu_texts(state)).split())
+
+
+def files_and_what_is_said(check, root, port):
+    folder = make_folder(root, "files", {})
+    EXAMPLE.write(folder / "cameras")
+    shipped = simulate(folder, port, [
+        "key 5", "wait 0.2", "click-on View", "wait 0.2", "state at_start", *pick_camera(EXAMPLE.name), "state picked",
+        *pick_camera(PLAIN), "state back", "quit",
+    ], ["--style", "studio"])
+    check.ran_clean(shipped)
+    at_start, picked, back = (shipped[name] for name in ("at_start", "picked", "back"))
+    check.equal("it starts with the view there was before", at_start["wrist_camera"], PLAIN)
+    view = [number(at_start, "view_width"), numbers(at_start, "window")[1]]
+    check.equal("... which fills the view", numbers(at_start, "picture"), [0, 0, *view])
+    check("the example is called one in the menu", f"{EXAMPLE.name} (example)" in words_on_screen(picked), words_on_screen(picked))
+    check("... with what is published, worked out and guessed", all(
+        word in words_on_screen(picked) for word in ("Published", "Worked out", "Guessed")
+    ), words_on_screen(picked))
+    check("... and in the view itself", "example camera" in picked["texts"] and "example camera" not in back["texts"])
+    check.equal("the plain view comes back", numbers(back, "picture"), [0, 0, *view])
+
+    good = (folder / "cameras" / f"{EXAMPLE.name}.xml").read_text()
+    broken = {
+        "no number": good.replace('fx="1170.54"', 'fx="wide"'), "a name that is not known": good.replace("<picture ", '<picture colour="1" '),
+        "no lens": good.replace("<lens ", "<glass "), "a middle outside": good.replace('cx="959.5"', 'cx="5000"'),
+        "a picture of no size": re.sub(r'width="[^"]+"', 'width="0"', good), "cut off": good[:200],
+        "another model": good.replace('"fisheye"', '"mirror"'), "a lens that folds back": good.replace('k1="-0.132518"', 'k1="-0.9"'),
+    }
+    for n, (what, text) in enumerate(broken.items()):
+        check(f"{what}: the test did break the file", text != good)
+        cameras = folder / f"broken{n}"
+        cameras.mkdir()
+        (cameras / "camera.xml").write_text(text)
+        run = simulate(folder, port, ["click-on View", "wait 0.2", "state said", "quit"], ["--style", "studio", "--wrist-cameras", cameras])
+        check.ran_clean(run)
+        check(f"{what}: the menu says that the file is left out", "camera.xml is left out" in words_on_screen(run["said"]),
+              words_on_screen(run["said"]))
+        check.equal(f"{what}: the plain view is there", run["said"]["wrist_camera"], PLAIN)
+    none = simulate(folder, port, ["click-on View", "wait 0.2", "state said", "quit"], ["--style", "studio", "--wrist-cameras", folder / "nowhere"])
+    check("without files there is nothing to choose", "Wrist camera" not in words_on_screen(none["said"]), words_on_screen(none["said"]))
+    unknown = simulate(folder, port, ["quit"], ["--wrist-camera", "My camera"])
+    check("a name that no file has is an error that lists the names", unknown.code == 1 and EXAMPLE.name in unknown.err, unknown.err)
+
+
+TOGETHER = [
+    in_any_order, points_of_the_example, points_of_a_lens_off_centre, points_of_a_barrel, points_from_an_arm_that_stands_loose,
+    the_ball_of_the_gripper, files_and_what_is_said,
+]
+ALONE_AS_THE_CHIP_FAILS = [points_before_the_picture_is_finished, two_arms_leave_no_trail]
 SCENARIOS = [*TOGETHER, *ALONE_AS_THE_CHIP_FAILS]
 
 

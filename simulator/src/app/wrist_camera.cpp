@@ -65,7 +65,8 @@ bool readLens(const tinyxml2::XMLElement& root, CameraLens& lens, std::string& e
         return false;
     }
     lens.model = named == "fisheye" ? CameraLens::Model::Fisheye : CameraLens::Model::Pinhole;
-    error = problemWith(lens);
+    const bool hasFisheyeNumber = lens.model == CameraLens::Model::Pinhole && lens.bending[3] != 0;
+    error = hasFisheyeNumber ? "k4 must be 0 for pinhole" : problemWith(lens);
     return error.empty();
 }
 

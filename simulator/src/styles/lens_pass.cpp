@@ -25,13 +25,15 @@ in vec2 vInPicture;
 uniform sampler2D uWide;
 uniform vec2 uMiddle, uHalfAtOneMetre, uEdge;
 uniform float uCornerRadiusSquared;
-uniform float uSlopePerRadius[129];
+uniform float uSinePerRadius[129];
 out vec4 color;
 void main() {
     vec2 unbent = (vInPicture - uMiddle) * vec2(2.0, -2.0) * uHalfAtOneMetre;
-    float place = clamp(dot(unbent, unbent) / uCornerRadiusSquared, 0.0, 1.0) * 128.0;
+    float radiusSquared = dot(unbent, unbent);
+    float place = clamp(radiusSquared / uCornerRadiusSquared, 0.0, 1.0) * 128.0;
     int before = min(int(place), 127);
-    vec2 slopes = unbent * mix(uSlopePerRadius[before], uSlopePerRadius[before + 1], place - float(before));
+    float sine = mix(uSinePerRadius[before], uSinePerRadius[before + 1], place - float(before));
+    vec2 slopes = unbent * sine / sqrt(1.0 - sine * sine * radiusSquared);
     color = texture(uWide, 0.5 + 0.5 * slopes / uEdge);
 }
 )";
@@ -101,7 +103,7 @@ bool LensPass::bendInto(const PixelRect& place, const SceneView& throughLens, st
     setPair(program_, "uHalfAtOneMetre", simd::length(view.right), simd::length(view.up));
     setPair(program_, "uEdge", edge_.right, edge_.up);
     setNumber(program_, "uCornerRadiusSquared", view.cornerRadiusSquared);
-    glUniform1fv(glGetUniformLocation(program_, "uSlopePerRadius"), pathtracer::kLensSteps + 1, view.slopePerRadius);
+    glUniform1fv(glGetUniformLocation(program_, "uSinePerRadius"), pathtracer::kLensSteps + 1, view.sinePerRadius);
     glBindVertexArray(emptyVertexArray_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     return true;

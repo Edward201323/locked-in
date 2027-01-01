@@ -33,16 +33,15 @@ View viewOf(const SceneView& scene, int width, int height) {
     view.right = normalize(view.right) * static_cast<float>(lens.width / (2 * lens.focalX));
     view.up = normalize(view.up) * static_cast<float>(lens.height / (2 * lens.focalY));
     view.middleOfLens = vec2(static_cast<float>(lens.middleX / lens.width), static_cast<float>(lens.middleY / lens.height));
-    const double corner = cornerRadius(lens);
-    const double cornerSine = std::sin(std::atan(slopeAt(lens, corner)));
+    const double corner = cornerRadius(lens), cornerCosine = std::cos(std::atan(slopeAt(lens, corner)));
     view.cornerRadiusSquared = static_cast<float>(corner * corner);
-    view.cornerSineSquared = static_cast<float>(cornerSine * cornerSine);
-    view.slopePerRadius[0] = view.radiusPerSlope[0] = 1;
+    view.cornerCosine = static_cast<float>(cornerCosine);
+    view.sinePerRadius[0] = view.radiusPerSine[0] = 1;
     for (int i = 1; i <= kLensSteps; ++i) {
-        const double share = std::sqrt(static_cast<double>(i) / kLensSteps);
-        const double radius = corner * share, slope = std::tan(std::asin(cornerSine * share));
-        view.slopePerRadius[i] = static_cast<float>(slopeAt(lens, radius) / radius);
-        view.radiusPerSlope[i] = static_cast<float>(radiusAt(lens, slope) / slope);
+        const double share = static_cast<double>(i) / kLensSteps, radius = corner * std::sqrt(share);
+        const double angle = std::acos(1 - (1 - cornerCosine) * share);
+        view.sinePerRadius[i] = static_cast<float>(std::sin(std::atan(slopeAt(lens, radius))) / radius);
+        view.radiusPerSine[i] = static_cast<float>(radiusAt(lens, std::tan(angle)) / std::sin(angle));
     }
     return view;
 }

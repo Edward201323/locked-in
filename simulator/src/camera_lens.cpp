@@ -7,7 +7,9 @@
 
 namespace {
 
-const double kWidestRadians = kWidestLensDegrees * kRadiansPerDegree;
+const int kSteps = 200;
+
+double angleOfStep(int step) { return kWidestLensDegrees * kRadiansPerDegree * step / kSteps; }
 
 double radiusAtAngle(const CameraLens& lens, double radians) {
     const double way = lens.model == CameraLens::Model::Fisheye ? radians : std::tan(radians);
@@ -18,19 +20,20 @@ double radiusAtAngle(const CameraLens& lens, double radians) {
 }
 
 double angleWhereItStopsGrowing(const CameraLens& lens) {
-    const int kSteps = 2000;
     double before = 0;
     for (int i = 1; i <= kSteps; ++i) {
-        const double radius = radiusAtAngle(lens, kWidestRadians * i / kSteps);
-        if (!(radius > before)) return kWidestRadians * (i - 1) / kSteps;
+        const double radius = radiusAtAngle(lens, angleOfStep(i));
+        if (!(radius > before)) return angleOfStep(i - 1);
         before = radius;
     }
-    return kWidestRadians;
+    return angleOfStep(kSteps);
 }
 
 double angleAt(const CameraLens& lens, double radius) {
-    double low = 0, high = kWidestRadians;
-    for (int i = 0; i < 60; ++i) {
+    int step = 1;
+    while (step < kSteps && radiusAtAngle(lens, angleOfStep(step)) < radius) ++step;
+    double low = angleOfStep(step - 1), high = angleOfStep(step);
+    for (int i = 0; i < 45; ++i) {
         const double middle = (low + high) / 2;
         (radiusAtAngle(lens, middle) < radius ? low : high) = middle;
     }
@@ -66,6 +69,8 @@ std::string problemWith(const CameraLens& lens) {
     if (!hasMiddleInside) return "the middle of the lens, cx and cy, must lie in the picture";
     const double widest = radiusAtAngle(lens, angleWhereItStopsGrowing(lens));
     if (!(widest > cornerRadius(lens))) return "with these numbers no light reaches the corners of the picture from less than 80 degrees off the middle";
+    const double kMostStretch = 3, corner = slopeAt(lens, cornerRadius(lens)), before = 0.999 * corner;
+    if (cornerRadius(lens) - radiusAt(lens, before) > kMostStretch * (corner - before)) return "with these numbers the corners are stretched more than a lens does";
     return "";
 }
 

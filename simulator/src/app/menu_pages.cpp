@@ -421,7 +421,7 @@ void drawWristCameraChoice(Column& column, MenuState& menu, SceneControls& contr
     }
     if (!chosen.note.empty()) column.note(chosen.note);
     if (!cameras.trouble.empty()) column.note(cameras.trouble);
-    column.y += kSectionGap - kGap;
+    column.y += kSectionGap;
 }
 
 void drawWristChoice(Column& column, MenuState& menu, SceneControls& controls) {
