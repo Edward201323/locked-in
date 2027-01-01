@@ -414,7 +414,7 @@ def keeps_off_it_after_following_the_arm(check, root, port):
     check("where a recording has left the arm, there is nothing for the real arm, though the screen followed the real one in between", seen == [(False, False)], seen)
 
 
-FOLLOW_THE_ARM = [*PICK_ARM, "click-on Real arm", "click-on Follow live arm", "wait-for source Live 5", "wait 0.5"]
+FOLLOW_THE_ARM = [*PICK_ARM, "click-on Real arm", "click-on Follow live arm", "wait-for source Live 5", "wait-for last_sample_made_by hand 10", "wait 0.3"]
 STOP_FOLLOWING = ["click-on Stop following", "wait-for source None 5", "wait 0.1"]
 RECORD_WHERE_IT_STANDS = ["click-on SO-101", "wait 0.1", "click-on Sliders", "wait 0.1", *SHORT_RECORDING]
 

@@ -433,6 +433,7 @@ void writeStats(std::ostream& out, const StateSources& from) {
     out << "branch=" << builtFromBranch() << "\n";
     out << "latency_ms=" << from.stats.readings.latencyMs << "\n";
     writePose(out, "last_sample", from.armWithoutPhysics.pose);
+    out << "last_sample_made_by=" << wordFor(from.armWithoutPhysics.madeBy) << "\n";
     out << "frames=" << from.stats.frames << "\n";
     out << "window=" << window.width << " " << window.height << "\n";
     out << "filming=" << from.controls.captures.video.filming() << "\n";
