@@ -15,7 +15,7 @@ const double kPressedInMetres = 0.001;
 const int kTurnsTried = 12;
 const double kSamePlaceMetres = 0.006;
 const double kBesideTriedMetres[] = {0.01, 0.02, 0.03, 0.045, 0.06};
-const double kPushedMetres = 0.003;
+const double kPushedMetres = 0.005;
 const double kMostBesideWishMetres = 0.06 + 1e-6;
 const int kWaysBesideTried = 8, kTrialsBeside = 2;
 

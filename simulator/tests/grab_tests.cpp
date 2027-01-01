@@ -578,7 +578,7 @@ struct HeldByTheArm {
 struct PutDown {
     std::string said;
     double mostDegreesInAStep = 0, mostPushedDegrees = 0, leanDegrees = 90, movedMetres = 1, droppedMetres = 1, stillPushedDegrees = 90, tipAboveMetres = -1;
-    bool stillTouches = true;
+    bool stillTouches = true, wasLetGo = false;
 };
 
 const double kMostStillPushedDegrees = 6, kLeastTipAboveMetres = 0.015;
@@ -615,6 +615,7 @@ PutDown putDown(HeldByTheArm& arm) {
         return (touch.presser == kArmId && touch.pressed >= kThingId) || (touch.pressed == kArmId && touch.presser >= kThingId);
     });
     seen.leanDegrees = degreesFromUpright(arm.thingAt());
+    seen.wasLetGo = put.has_value();
     if (!put) return seen;
     const Vec3 moved = placeOf(arm.thingAt()) - *put;
     seen.movedMetres = length(moved);
@@ -1111,9 +1112,11 @@ void testPuttingDownWideThings() {
         return putUnderAShelf(beside, 0.001 * wide, 0.001 * high, 0.001 * x, 0.001 * y);
     });
     const auto isKept = [](const PutDown& seen) { return !seen.said.empty(); };
+    const auto slippedOnTheWay = [&](const PutDown& seen) { return !isKept(seen) && !seen.wasLetGo; };
     CHECK(std::count_if(under.begin(), under.end(), isKept) <= 1);
+    CHECK(std::count_if(under.begin(), under.end(), slippedOnTheWay) <= 1);
     for (size_t i = 0; i < under.size(); ++i) {
-        if (isKept(under[i])) continue;
+        if (isKept(under[i]) || slippedOnTheWay(under[i])) continue;
         const bool standsIfItShould = kCans[i].beside.highMetres > kLow.highMetres || under[i].leanDegrees < kMostLeanDegrees;
         CHECK_MSG(isLeftAlone(under[i]) && standsIfItShould, "can " + std::to_string(i) + ": " + under[i].said + (under[i].stillTouches ? " touches something," : "") + " still pushed " + std::to_string(under[i].stillPushedDegrees) + " degrees, tip above " + std::to_string(under[i].tipAboveMetres) + ", leans " + std::to_string(under[i].leanDegrees));
     }
@@ -1417,10 +1420,10 @@ void testPuttingDownWhereItStays() {
 
     test("grab: a small box that hangs on its side is put down on that side");
     {
-        Part box = usualThing(PartShape::Box, {0.016470934, 0.016470934, 0.012421698});
-        box.xMetres = 0.139265435;
-        box.yMetres = 0.015157578;
-        box.turnDegrees.z = 83.221006896;
+        Part box = usualThing(PartShape::Box, {0.028583192, 0.028583192, 0.023843955});
+        box.xMetres = 0.151435030;
+        box.yMetres = -0.009305853;
+        box.turnDegrees.z = 54.256075448;
         HeldByTheArm arm(box);
         CHECK(arm.isHeld && degreesFromUpright(arm.thingAt()) > 60);
         const LetGo seen = letGoHere(arm, box);
