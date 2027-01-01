@@ -64,6 +64,8 @@ JAW_MOVED_TICKS = round(3 * TICKS_PER_DEGREE)
 JAW_CLOSES_AFTER = 0.5
 HOLD_TICKS = WAITING_LAG_TICKS - SETTLE_TICKS
 HOLD_STEPS = CONTROL_HZ // 6
+HOLD_SETTLES_STEPS = CONTROL_HZ // 4
+TORQUE_CHECK_STEPS = CONTROL_HZ // 4
 BACK_OFF_METRES, RISE_METRES = 0.07, 0.05
 BACK_OFF_METRES_PER_STEP = 0.0015
 UPPER_ARM_METRES, FOREARM_METRES = 0.1160, 0.1350
@@ -315,19 +317,34 @@ class JawOnThing:
     widest: int
     narrowest: int
     steps_held: int = 0
+    held_at: int = 0
+    is_jammed: bool = False
     latest: collections.deque[int] = dataclasses.field(default_factory=lambda: collections.deque(maxlen=HOLD_STEPS))
 
     def follow(self, jaw: int, goal: int) -> None:
         self.latest.append(jaw)
-        stands_still = len(self.latest) == HOLD_STEPS and max(self.latest) - min(self.latest) <= SETTLE_TICKS
-        was_opened = jaw > self.narrowest + JAW_MOVED_TICKS
         presses = jaw - goal > HOLD_TICKS
-        if was_opened and not presses:
-            self.widest = self.narrowest = jaw
+        if not presses:
+            if self.is_jammed or jaw > self.narrowest + JAW_MOVED_TICKS:
+                self.widest = self.narrowest = jaw
+            self.is_jammed, self.steps_held = False, 0
+        elif self.steps_held:
+            self.keep_holding(jaw)
+        elif not self.is_jammed and self.has_shut_on_something(jaw):
+            self.steps_held, self.held_at = 1, jaw
         self.widest, self.narrowest = max(self.widest, jaw), min(self.narrowest, jaw)
-        has_shut = jaw < self.widest - JAW_MOVED_TICKS and not was_opened
-        holds = presses and has_shut and (self.steps_held or stands_still)
-        self.steps_held = self.steps_held + 1 if holds else 0
+
+    def has_shut_on_something(self, jaw: int) -> bool:
+        stands_still = len(self.latest) == HOLD_STEPS and max(self.latest) - min(self.latest) <= SETTLE_TICKS
+        return stands_still and self.narrowest + JAW_MOVED_TICKS >= jaw and jaw < self.widest - JAW_MOVED_TICKS
+
+    def keep_holding(self, jaw: int) -> None:
+        self.steps_held += 1
+        if self.steps_held <= HOLD_SETTLES_STEPS:
+            self.held_at = self.narrowest = jaw
+        elif abs(jaw - self.held_at) > JAW_MOVED_TICKS:
+            slipped_out = max(self.latest) - jaw > JAW_MOVED_TICKS / 2
+            self.is_jammed, self.steps_held = not slipped_out, 0
 
 
 class PatientDriver(Driver):
@@ -355,13 +372,18 @@ class PatientDriver(Driver):
         )
 
     def gripping_gently(self, pose: list[int], may_hold: bool) -> list[int]:
+        if not may_hold:
+            self.jaw = None
+            return pose
         measured = self.measured[JAW]
         self.jaw = self.jaw or JawOnThing(measured, measured)
         self.jaw.follow(measured, pose[JAW])
-        if not may_hold or not self.jaw.steps_held:
+        if not self.jaw.steps_held:
             return pose
-        if self.jaw.steps_held % CONTROL_HZ == 1:
+        if self.jaw.steps_held % TORQUE_CHECK_STEPS == 1:
             torque = self.bus.sync_read("Torque_Enable", normalize=False, num_retry=PACKET_RETRIES)
+            if not all(torque[joint] for joint in JOINTS[:JAW]):
+                raise ServosRestarted
             if not torque[JOINTS[JAW]]:
                 raise Blocked(f"{JOINTS[JAW]} has let go by itself")
         return with_jaw(pose, measured - HOLD_TICKS)
