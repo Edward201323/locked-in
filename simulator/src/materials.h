@@ -26,7 +26,7 @@ struct PartMaterial {
     bool isOnlyForTables = false;
 };
 
-inline constexpr PartMaterial kPlastic{"Plastic", 620, 0.4, 0.3, 0.01, {}};
+inline constexpr PartMaterial kPlastic{"Plastic", 620, 0.4, 0.3, 0.01, {0.45, 0, Pattern::PrintLines, 0, {0.90, 0.90, 0.88}}};
 inline constexpr PartMaterial kWood{"Wood", 700, 0.45, 0.4, 0.01, {0.55, 0, Pattern::WoodGrain, 0, {0.78, 0.58, 0.38}}};
 inline constexpr PartMaterial kMetal{"Metal", 7850, 0.35, 0.5, 0.003, {0.3, 1, Pattern::Brushed, 0, {0.80, 0.80, 0.79}}};
 inline constexpr PartMaterial kRubber{"Rubber", 1100, 0.9, 0.75, 0.02, {0.95, 0, Pattern::None, 0, {0.17, 0.17, 0.18}}};

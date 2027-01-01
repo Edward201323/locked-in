@@ -679,7 +679,7 @@ def ball_from_the_wrist(check, root, port):
 def rendering(check, root, port):
     folder = make_folder(root, "rendering", {"wave": wave_samples(4)})
 
-    def picture(name, *pose, view=(-55, 17)):
+    def picture(name, *pose, view=(-55, 17), camera=None):
         path = folder / f"{name}.png"
         done = subprocess.run([
             str(SIMULATOR),
@@ -689,9 +689,7 @@ def rendering(check, root, port):
             "400",
             "--pose",
             *[str(v) for v in pose],
-            "--view",
-            str(view[0]),
-            str(view[1]),
+            *(["--camera", *map(str, camera)] if camera else ["--view", str(view[0]), str(view[1])]),
             "--after",
             "0.3",
             "--screenshot",
@@ -720,6 +718,20 @@ def rendering(check, root, port):
         "the same pose from the same place is drawn exactly the same, every pixel",
         differing(first, second)[0] == 0,
         differing(first, second),
+    )
+
+    screw = picture("screw", *up, camera=(0.05, -0.35, 0.12, 0.0645, 0, 0.121, 1.5))
+
+    def change_to_next_pixel(across, down):
+        green = [row[3 * across[0] + 1:3 * across[1] + 1:3] for row in screw[2][down[0]:down[1]]]
+        steps = [abs(a - b) for row in green for a, b in zip(row, row[1:])]
+        return sum(steps) / len(steps)
+
+    on_plastic, on_screw = change_to_next_pixel((32, 160), (50, 300)), change_to_next_pixel((275, 400), (115, 150))
+    check(
+        "from close up, the plastic of the arm shows its print lines, and the metal head of a screw does not get them",
+        on_plastic > 4 and on_screw < 14,
+        (on_plastic, on_screw),
     )
 
     def pixel(x, y):
@@ -901,6 +913,31 @@ def styles(check, root, port):
         "--style with a name there is none of says which there are",
         run.code == 2 and all(name in run.err for name in names),
         f"exit {run.code}: {run.err[-200:]}",
+    )
+
+
+def grid_on_plastic(check, root, port):
+    folder = make_folder(root, "grid_on_plastic", {})
+    (folder / "scenes" / "cube").mkdir(parents=True)
+    (folder / "scenes" / "cube" / "scene.xml").write_text(
+        '''<scene version="3" floor="-0.03" gravity="9.8">
+<view x="0.23" y="-0.36" z="0.07" heading="90" pitch="0" table_grid="false"/>
+<part name="box-1" shape="box" x="0.2" y="-0.2" up="0" turn_x="0" turn_y="0" turn_z="0" width="0.2" depth="0.2"
+ height="0.2" keep_proportions="false" painted="true" hue="0.1" strength="0.03" brightness="0.95" anchored="true"
+ density="620" friction="0.4" bounce="0.3" look="Plastic" grid="true"/>
+</scene>
+''')
+    run = simulate(folder, port, [
+        "wait 0.4", "click-on World", "wait 0.1", "click-on cube", "click-on Open", "wait 0.6",
+        "wait-for scene_busy 0 20", "wait 0.8", "shot cube", "wait 0.3", "quit",
+    ], [*STUDIO_STYLE, "--size", 1208, 800])
+    check.ran_clean(run)
+    rows = [row[3 * 60 + 1:3 * 740 + 1:3] for row in png_pixels(folder / "cube.png")[2][150:600]]
+    inked = sum(level < 115 for row in rows for level in row) / sum(len(row) for row in rows)
+    check(
+        "the grid on a plastic cube is thin lines of ink, also on a side that lies on one of its planes",
+        0.01 < inked < 0.1,
+        inked,
     )
 
 

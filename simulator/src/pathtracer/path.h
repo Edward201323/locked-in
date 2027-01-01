@@ -37,6 +37,7 @@ struct Path {
     bool skipsLampGlint;
     float2 lampLightFromAfar;
     float shareLeavingNearby;
+    float pixelWidthOverDistance;
 };
 
 inline bool hasSatinShine(METAL_THREAD const Surface& surface) {
@@ -68,6 +69,7 @@ inline Path startPath(Ray ray, Random random) {
     path.skipsLampGlint = false;
     path.lampLightFromAfar = vec2(0.0f, 0.0f);
     path.shareLeavingNearby = 0.0f;
+    path.pixelWidthOverDistance = 0.0f;
     return path;
 }
 
@@ -243,7 +245,8 @@ inline bool continuePathFrom(METAL_THREAD const Tracer& tracer, METAL_CONSTANT c
     Surface surface;
     if (hitsThing) {
         const bool isPreviewsMirrorImage = bounce > 0 && path.firstReflection != FirstReflection::Both;
-        surface = surfaceOf(found, *placement, room, toEye, isSeenSharply(path, bounce) && !isPreviewsMirrorImage);
+        surface = surfaceOf(found, *placement, room, toEye, isSeenSharply(path, bounce) && !isPreviewsMirrorImage, 0.0f,
+                            bounce == 0 ? path.pixelWidthOverDistance * found.distance : 0.0f);
     } else {
         if (room.hasPaper) distance = distanceToPaper(room, path.ray);
         const float3 position = path.ray.origin + path.ray.direction * min(distance, 1e6f);

@@ -156,6 +156,7 @@ void addPart(tinyxml2::XMLElement* scene, const Part& part, const MeshFileNames&
     element->SetAttribute("friction", part.friction);
     element->SetAttribute("bounce", part.bounce);
     element->SetAttribute("look", nameOf(part.look));
+    if (part.shape == PartShape::Table && part.look == kPlastic.look) element->SetAttribute("print_lines", true);
     if (isOpenable(part)) addOpening(element, part);
     if (isControl(part)) addControl(element, part);
 }
@@ -307,6 +308,13 @@ MaterialLook lookNamed(Attributes& attributes) {
     return {};
 }
 
+MaterialLook lookFrom(const tinyxml2::XMLElement& element, Attributes& attributes, const Part& part) {
+    const MaterialLook look = element.Attribute("look") ? lookNamed(attributes) : usualLookOf(part);
+    const bool hasPrintLines = element.Attribute("print_lines") && attributes.flag("print_lines");
+    const bool isSmoothTable = part.shape == PartShape::Table && !hasPrintLines;
+    return look == kPlastic.look && isSmoothTable ? kTableTop.look : look;
+}
+
 Vec3 sizeFrom(Attributes& attributes, const Part& part) {
     if (part.shape != PartShape::Table && !isOpenable(part) && !isControl(part)) return attributes.vector(kSizeNames, kAnySide);
     const auto side = [&](int axis) {
@@ -391,7 +399,7 @@ Part partFrom(const tinyxml2::XMLElement& element, size_t number, const Reading&
     part.densityKgPerM3 = attributes.number("density", kDensityKgPerM3);
     part.friction = attributes.number("friction", kFriction);
     part.bounce = attributes.number("bounce", kBounce);
-    part.look = element.Attribute("look") ? lookNamed(attributes) : usualLookOf(part);
+    part.look = lookFrom(element, attributes, part);
     if (isOpenable(part)) part.opening = openingFrom(attributes, part);
     if (isControl(part)) {
         part.opening = controlFrom(attributes);
