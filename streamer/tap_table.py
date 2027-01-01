@@ -133,7 +133,16 @@ class CarefulDriver(PatientDriver):
     def return_speed(self) -> float:
         return TRAVEL_DEGREES_PER_SECOND
 
+    def let_go_if_asked_twice(self) -> None:
+        if self.stop.presses >= 2:
+            raise KeyboardInterrupt
+
+    def joints_let_go(self) -> list[str]:
+        self.let_go_if_asked_twice()
+        return super().joints_let_go()
+
     def send_once(self, pose: list[int]) -> None:
+        self.let_go_if_asked_twice()
         super().send_once(pose)
         self.trace.append((round(time.perf_counter(), 4), list(pose), list(self.measured), self.volts))
         if self.most_degrees_behind is None:
@@ -297,7 +306,7 @@ class Walker:
 
     def back_to_rest(self, lost_contact: bool) -> None:
         driver = self.driver
-        driver.most_degrees_behind, driver.patient, driver.steps_behind = None, True, 0
+        driver.most_degrees_behind, driver.patient, driver.steps_behind, driver.goes_to_rest = None, True, 0, True
         dropouts, times_stuck = int(lost_contact), 0
         is_sure_of_contact = False
         self.pulled = pulled_back(driver.trace, driver.measured)

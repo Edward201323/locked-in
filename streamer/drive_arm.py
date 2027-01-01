@@ -150,7 +150,6 @@ def drive(bus, calibration: dict, goals: Goals, udp_port: int = PORT, log=None) 
         if not in_position_mode(bus):
             return 1
         driver = SliderDriver(bus, calibration, udp_port, log)
-        driver.stop = stop
         home = driver.read()
         driver.volts_before_start = driver.read_volts()
         if not at_rest(home, calibration):
@@ -169,6 +168,7 @@ def drive(bus, calibration: dict, goals: Goals, udp_port: int = PORT, log=None) 
 
         track, had_trouble = follow_goals(driver, goals, home, stop)
         print("Going back to rest...", flush=True)
+        driver.goes_to_rest = True
         retrace_home_patiently(driver, track, stop)
         driver.wait_for_arrival(home)
         print("Back at rest.", flush=True)

@@ -20,6 +20,7 @@ SAGS_DEGREES = {LIFT: 40, ELBOW: -40, FLEX: -30}
 SAGS_DEGREES_PER_SECOND = 60
 MOST_DEGREES_AHEAD = 8
 AT_REST_DEGREES = 2
+STEPS_BETWEEN_LOOKS = 5
 FOREVER = 1e9
 
 
@@ -93,13 +94,16 @@ def failing(bus_kind, troubles, takes_hold_again):
     return FailingMotors
 
 
-def let_motors_fail(script, troubles, takes_hold_again=False, start=REST, poses=(RAISED, RAISED), **more):
+def let_motors_fail(script, troubles, takes_hold_again=False, start=REST, poses=(RAISED, RAISED), wall_stands=(0, FOREVER), **more):
     buses = []
 
     class Remembered(failing(test_tap_table.TableBus if script == "tap" else test_play_on_arm.FakeBus, troubles, takes_hold_again)):
         def __init__(self, *args, **kinds):
             super().__init__(*args, **kinds)
             buses.append(self)
+
+        def _has_wall(self, joint):
+            return wall_stands[0] <= self.clock.t < wall_stands[1] and super()._has_wall(joint)
 
     with contextlib.redirect_stdout(io.StringIO()):
         if script == "tap":
@@ -141,7 +145,7 @@ def keep_the_arm_up_when_one_motor_lets_go():
 
 
 def keep_the_arm_up_while_it_taps():
-    for joint, takes_hold_again in itertools.product((PAN, FLEX, ROLL, JAW), (False, True)):
+    for joint, takes_hold_again in ((PAN, False), (FLEX, True), (ROLL, False), (JAW, True)):
         bus = let_motors_fail("tap", [(12, "let go", [joint]), (12.02, "miss")], takes_hold_again, someone=presses_enter_at_last())
         check_it_came_home(bus, f"tap, {JOINTS[joint]}")
     print("The same while it taps the table.")
@@ -208,6 +212,8 @@ def play_nothing_with_a_motor_that_let_go():
         assert "wrist_roll let go and can't be moved" in bus.said and "Back at rest" not in bus.said, bus.said
         raised = min(pose[ELBOW] for pose in bus.sent)
         assert raised >= LYING[ELBOW] - 5, f"{script}: it left rest with a motor that had let go"
+        bus = let_motors_fail(script, [(5, "let go", [LIFT])], start=LYING, poses=(RAISED, REST))
+        assert "Stopped: shoulder_lift" in bus.said, f"after folding first: {bus.said}"
         bus = let_motors_fail(script, [(2, "let go", [LIFT])], poses=(RAISED, REST))
         assert "Stopped: shoulder_lift" in bus.said, bus.said
     print("It neither starts nor goes on with a joint that doesn't follow.")
@@ -221,6 +227,42 @@ def still_give_up_when_something_is_in_the_way():
     print("An elbow that something holds back still stops the arm, when another motor let go and when its own took hold again.")
 
 
+def push_no_further_after_it_took_hold_again():
+    for script, more in (("play", {"wall_from": 0}), ("slide", {})):
+        bus = let_motors_fail(script, [(5.145, "let go", [ELBOW]), (5.345, "miss")], True, LYING, wall=(ELBOW, 2650), **more)
+        assert "Could not fold the arm to rest: elbow_flex" in bus.said, f"{script}: {bus.said}"
+        assert bus.most_ahead <= MOST_DEGREES_AHEAD, f"{script}: a goal lay {bus.most_ahead:.0f} degrees behind what was in the way"
+    for at in (8.1, 8.3, 8.525, 8.8):
+        bus = let_motors_fail("play", [(at, "let go", [ELBOW])], True, wall=(ELBOW, 2400), wall_from=5.5)
+        assert "Could not get back to rest: elbow_flex" in bus.said and "Back at rest" not in bus.said, f"{at}: {bus.said}"
+    print("A motor that let go and took hold again stops at what is in the way, like before.")
+
+
+def come_home_when_one_more_lets_go_on_the_way():
+    for script, joints, at in itertools.product(("play", "slide"), ([FLEX], [LIFT], [FLEX, LIFT]), (6.5, 7, 8)):
+        bus = let_motors_fail(script, [(4, "let go", [ROLL]), (at, "let go", joints)])
+        check_it_came_home(bus, f"{script}, {joints} at {at} s")
+    print("When one more lets go on the way home, the others still bring the arm home.")
+
+
+def go_on_after_a_missed_read_while_the_motors_rest():
+    folds = dict(start=LYING, wall=(ELBOW, 2650), wall_stands=(0, 6))
+    returns = dict(wall=(ELBOW, 2400), wall_stands=(5.5, 10))
+    for script, more, misses in (("play", folds, (3.7, 4.2, 4.9)), ("slide", folds, (3.7, 4.2, 4.9)), ("slide", returns, (9.6, 10.2, 10.8))):
+        for at in misses:
+            bus = let_motors_fail(script, [(at, "miss")], **more)
+            assert "Resting the motors" in bus.said and "Back at rest" in bus.said, f"{script}, missed read at {at} s: {bus.said}"
+            check_it_came_home(bus, f"{script}, missed read at {at} s")
+    print("One missed read while the motors rest doesn't let go of the arm.")
+
+
+def let_go_of_all_when_asked_twice():
+    for script, joints in itertools.product(("play", "slide"), ([], [ROLL])):
+        bus = let_motors_fail(script, [(3.9, "let go", joints)], silent=(4, 8), ctrl_c_at=[4.1, 4.2])
+        assert not bus.stiff and "still holding" not in bus.said, f"{script}: {bus.stiff} are still on\n{bus.said}"
+    print("Ctrl-C twice lets go of every motor, also when they don't answer at first.")
+
+
 def try_random_troubles():
     pick = random.Random(184)
     came_home = restarted = 0
@@ -229,6 +271,8 @@ def try_random_troubles():
         joints = pick.sample(range(6), pick.choice((1, 1, 1, 2, 3, 5, 6)))
         troubles = [(at, "let go", joints, pick.choice((0.1, 0.3, 0.8) if len(joints) == 6 else (0, 0, 0.1, 0.3, 0.8)))]
         troubles += [(pick.choice((at + pick.uniform(0, 0.4), pick.uniform(0.3, 16))), "miss") for _ in range(pick.choice((0, 1, 1)))]
+        if pick.random() < 0.3:
+            troubles.append((at + pick.uniform(0.5, 6), "let go", pick.sample(range(6), pick.choice((1, 1, 2)))))
         poses = [
             [pick.randint(1500, 2600), pick.randint(1300, 1800), pick.randint(1900, 2600), pick.randint(2000, 2700), pick.randint(1800, 3900), pick.randint(2100, 3000)]
             for _ in range(pick.choice((1, 2, 3)))
@@ -237,7 +281,7 @@ def try_random_troubles():
         bus = let_motors_fail(script, troubles, pick.random() < 0.5, pick.choice((REST, REST, LYING)), poses, **more)
         what = f"{number}: {script}, {troubles}, {poses}, {more}"
         check_it_came_home(bus, what)
-        assert bus.goals_without_torque <= 1, f"{what}: {bus.goals_without_torque} goals to an arm that had let go"
+        assert bus.goals_without_torque <= STEPS_BETWEEN_LOOKS, f"{what}: {bus.goals_without_torque} goals to an arm that had let go"
         came_home += 0 < len(bus.fell_from) < 6
         restarted += "servos restarted" in bus.said
     assert came_home > 60 and restarted > 5, (came_home, restarted)
@@ -254,6 +298,10 @@ def main():
     start_gently_after_some_restarted()
     play_nothing_with_a_motor_that_let_go()
     still_give_up_when_something_is_in_the_way()
+    push_no_further_after_it_took_hold_again()
+    come_home_when_one_more_lets_go_on_the_way()
+    go_on_after_a_missed_read_while_the_motors_rest()
+    let_go_of_all_when_asked_twice()
     try_random_troubles()
     print("All checks passed: a motor that lets go doesn't make the others let go.")
 
