@@ -51,6 +51,7 @@ struct Grabbing {
 };
 
 Part standingAt(const physics::Pose& place, const Part& part, double floorZ);
+std::string whyNotRightHere(const GrabPlace& place);
 
 class ScenePhysics {
 public:
@@ -88,7 +89,8 @@ public:
     std::string letGo(int robot);
     std::optional<GrabPlace> lookAtPlace(int robot, const PlaceWish& wish, bool isQuick) const;
     std::function<GrabPlace()> checkOfPlace(int robot, const PlaceWish& wish, Grab::SelfDepth selfDepth) const;
-    void putAt(int robot, const GrabPlace& place);
+    std::function<GrabPlace()> checkRightBelow(int robot, Grab::SelfDepth selfDepth) const;
+    void putAt(int robot, const GrabPlace& place, Grab::Doing onTheWay = Grab::Doing::Carrying);
     std::optional<physics::Pose> thingInGripper(int robot) const;
     std::optional<int> partOfBody(int body) const;
     void stopGrabbing(int robot);
@@ -114,6 +116,9 @@ public:
     void followClock(double now);
 
 private:
+    using Look = std::function<GrabPlace(const Grab&, const GrabScene&, const std::vector<double>& joints)>;
+    std::function<GrabPlace()> checkWith(int robot, Grab::SelfDepth selfDepth, Look look) const;
+
     struct Run {
         physics::Playback playback;
         std::map<int, int> bodyOfPart;
