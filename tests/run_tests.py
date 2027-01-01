@@ -22,6 +22,7 @@ SUITES = [
     ("armed recording", [[PYTHON, str(ROOT / "streamer" / "test_record_armed.py")]]),
     ("slider recording", [[PYTHON, str(ROOT / "streamer" / "test_record_sliders.py")]]),
     ("play on the arm", [[PYTHON, str(ROOT / "streamer" / "test_play_on_arm.py")]]),
+    ("tap the table", [[PYTHON, str(ROOT / "streamer" / "test_tap_table.py")]]),
     ("drive the arm", [[PYTHON, str(ROOT / "streamer" / "test_drive_arm.py")]]),
     ("calibration", [[PYTHON, str(ROOT / "streamer" / "test_calibrate.py")]]),
     ("demonstration", [[PYTHON, str(ROOT / "streamer" / "test_demo.py")]]),

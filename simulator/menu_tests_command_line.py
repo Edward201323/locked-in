@@ -10,6 +10,7 @@ from simulator_run import (
     ELBOW, LIFT, REST_POSE, SIMULATOR, STREAMER, STUDIO_STYLE, make_folder, rest_of_pretend_servos, simulate, streaming,
     wave_samples, write_recording,
 )
+import tap_table
 
 
 def played_from_command_line(check, root, port):
@@ -329,6 +330,19 @@ def tools(check, root, port):
     )
     deepest = float(said.split("deepest ")[1].split(" mm")[0])
     check("... and by a believable amount", 5 < deepest < 300, f"{deepest} mm")
+    zeros = tap_table.Zeros(tap_table.REFERENCE_CALIBRATION, tap_table.JOINT_MAP, tap_table.UNSURE)
+    for name, question, free in (
+        ("the way on which tap_table.py taps the table is free",
+         lambda: tap_table.check_the_way(zeros, tap_table.rest_pose(zeros.calibration), tap_table.SPOTS + tap_table.CHECK_SPOTS, SIMULATOR), True),
+        ("... and it does not go a way through the table",
+         lambda: tap_table.ask_simulator(SIMULATOR, zeros, "--check-table", [pose for _, pose in samples]), False),
+    ):
+        try:
+            question()
+            said = ""
+        except tap_table.TapsFailed as error:
+            said = str(error)
+        check(name, said == "" if free else "is in the table in" in said, said[-80:])
     done = subprocess.run([str(SIMULATOR), "--check-table", "no such recording"], capture_output=True, text=True)
     check(
         "--check-table on a recording that is not there is an error",
