@@ -50,11 +50,11 @@ public:
     id<MTLDevice> device() const { return device_; }
     id<MTLCommandQueue> queue() const { return queue_; }
     id<MTLBuffer> coatReflectance() const { return coatReflectance_; }
-    const std::string& whyUnavailable() const { return whyUnavailable_; }
+    const std::string& whyUnavailable(bool forBentView = false) const { return forBentView && whyUnavailable_.empty() ? whyBentIsUnavailable_ : whyUnavailable_; }
 
     id<MTLBuffer> newBuffer(size_t bytes, MTLResourceOptions options = MTLResourceStorageModeShared);
     id<MTLTexture> newPrivateTexture(MTLPixelFormat format, int width, int height);
-    id<MTLComputePipelineState> program(NSString* name);
+    id<MTLComputePipelineState> program(NSString* name, bool forBentView = false);
 
     Piece start(const Work& work, PieceKind kind, bool stepsMayOverlap = false);
     bool finish(const Piece& piece, double& ms);
@@ -76,6 +76,7 @@ private:
     };
 
     Chip();
+    id<MTLLibrary> newLibrary(bool forBentView);
     bool buildStructures(const std::vector<ShapeOnChip*>& shapes);
     void keepInMemory(const std::vector<ShapeOnChip*>& shapes);
     void forgetShapesLongUnused(const World& world);
@@ -83,10 +84,11 @@ private:
 
     id<MTLDevice> device_;
     id<MTLCommandQueue> queue_;
-    id<MTLLibrary> library_;
+    id<MTLLibrary> library_, bentLibrary_;
+    std::once_flag bentLibraryIsMade_;
     id<MTLResidencySet> shapesInMemory_, photoInMemory_;
     id<MTLBuffer> coatReflectance_, photoTexels_;
-    std::string whyUnavailable_;
+    std::string whyUnavailable_, whyBentIsUnavailable_;
     std::atomic<double> samplesPerMs_{100000};
     std::mutex shapesMutex_, photoMutex_;
     std::map<const Shape*, ShapeOnChip> shapes_;

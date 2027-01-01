@@ -32,7 +32,7 @@ public:
     explicit Captures(const Options& options);
     ~Captures();
 
-    void savePicture(Renderer& renderer, int width, int height, double frameStart, Toast& toast);
+    void savePicture(Renderer& renderer, const PixelRect& place, double frameStart, Toast& toast);
     void drawPictureThroughLens(const SceneControls& controls, const SceneView& scene, const std::vector<DrawItem>& items,
                                 int width, int height, double frameStart, Toast& toast);
     void saveDrawnPictures(double frameStart, Toast& toast);

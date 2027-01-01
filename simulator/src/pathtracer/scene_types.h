@@ -81,12 +81,47 @@ struct Room {
     float photoBrightness;
 };
 
+SHARED_CONSTANT int kLensSteps = 192;
+
 struct View {
     float3 eye, forward;
     float3 right, up;
     int width, height;
     float lensRadiusMetres = 0.0f, focusMetres = 1.0f;
+    int isBent = 0;
+    float2 middleOfLens = vec2(0.5f, 0.5f);
+    float cornerRadiusSquared = 1.0f, cornerCosine = 0.0f;
+    float sinePerRadius[kLensSteps + 1];
+    float radiusPerSine[kLensSteps + 1];
 };
+
+inline float atLensStep(METAL_CONSTANT const float* steps, float share) {
+    const float place = saturate(share) * float(kLensSteps);
+    const int before = place < float(kLensSteps) ? int(place) : kLensSteps - 1;
+    return mix(steps[before], steps[before + 1], place - float(before));
+}
+
+inline float3 directionThrough(METAL_CONSTANT const View& view, float2 inPicture) {
+    if (VIEW_IS_BENT(view)) {
+        const float2 fromMiddle = (inPicture - view.middleOfLens) * 2.0f;
+        const float3 unbent = view.right * fromMiddle.x - view.up * fromMiddle.y;
+        const float radiusSquared = dot(unbent, unbent);
+        const float sinePerRadius = atLensStep(view.sinePerRadius, radiusSquared / view.cornerRadiusSquared);
+        return view.forward + unbent * (sinePerRadius / sqrt(1.0f - sinePerRadius * sinePerRadius * radiusSquared));
+    }
+    return view.forward + view.right * (inPicture.x * 2.0f - 1.0f) + view.up * (1.0f - inPicture.y * 2.0f);
+}
+
+inline float2 placeInPicture(METAL_CONSTANT const View& view, float3 fromEye, float depth) {
+    if (VIEW_IS_BENT(view)) {
+        const float distance = length(fromEye);
+        const float share = 0.5f * atLensStep(view.radiusPerSine, (1.0f - depth / distance) / (1.0f - view.cornerCosine)) / distance;
+        return view.middleOfLens + vec2(share * dot(fromEye, view.right) / dot(view.right, view.right),
+                                        -share * dot(fromEye, view.up) / dot(view.up, view.up));
+    }
+    return vec2(0.5f + 0.5f * dot(fromEye, view.right) / (depth * dot(view.right, view.right)),
+                0.5f - 0.5f * dot(fromEye, view.up) / (depth * dot(view.up, view.up)));
+}
 
 struct Surface {
     float3 position;

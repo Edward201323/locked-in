@@ -11,6 +11,7 @@ import socket
 import sys
 import time
 
+from joint_zeros import MARGIN_TICKS, HowItWasMade
 from stream_angles import (
     HOST,
     JOINTS,
@@ -36,7 +37,6 @@ GLIDE_DEGREES_PER_SECOND = 45
 FOLD_DEGREES_PER_SECOND = 30
 RETURN_DEGREES_PER_SECOND = 60
 ARRIVE_DEGREES_PER_SECOND = 10
-MARGIN_TICKS = 20
 REST_TOLERANCE_TICKS = round(6 * TICKS_PER_DEGREE)
 FAR_START_TICKS = round(15 * TICKS_PER_DEGREE)
 SHORTCUT_TICKS = round(2 * TICKS_PER_DEGREE)
@@ -101,6 +101,10 @@ def may_move_arm(path: pathlib.Path) -> bool:
                     makers_of_arm.setdefault(int(arm), set()).add(maker)
                 case [_, b"tied" | b"made_by", *_]:
                     return False
+    with path.open("rb") as file:
+        how = HowItWasMade(file)
+    if not how.is_readable:
+        return False
     if not has_world:
         return True
     # Recordings from before the worlds noted who made a pose say "sliders" also where Grab had left the arm.
@@ -115,7 +119,8 @@ def may_move_arm(path: pathlib.Path) -> bool:
     if not has_samples or len(tied_arms) != 1:
         return False
     makers = makers_of_arm.get(*tied_arms, set())
-    return bool(makers) and makers <= MAKERS_ON_THE_ARM_ITSELF
+    would_jump = len(makers) > 1 and not how.has_zeros_of_now()
+    return bool(makers) and makers <= MAKERS_ON_THE_ARM_ITSELF and not would_jump
 
 
 # Without this, printing to a simulator that has quit would fail and leave the motors on.

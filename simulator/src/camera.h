@@ -3,6 +3,7 @@
 #include <optional>
 #include <vector>
 
+#include "camera_lens.h"
 #include "math3d.h"
 
 struct CameraPose {
@@ -18,6 +19,7 @@ struct Viewpoint {
     Vec3 eye, target;
     Vec3 up;
     double verticalFovRadians;
+    std::optional<CameraLens> lens = std::nullopt;
 };
 
 struct GlideLimits {

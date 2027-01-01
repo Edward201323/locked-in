@@ -98,6 +98,7 @@ ArmPieces armPiecesOf(const Robot& robot, const std::map<std::string, Mesh>& mes
 }
 
 Stops stopsOf(const Joint& joint) {
+    if (joint.measuredStops) return *joint.measuredStops;
     const ExtraTravelDegrees more = joint.name == kGripperJoint ? kExtraTravelOfGripper : kExtraTravel;
     return {joint.lower - more.below * kRadiansPerDegree, joint.upper + more.above * kRadiansPerDegree};
 }

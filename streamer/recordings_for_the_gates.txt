@@ -73,7 +73,17 @@ allowed: from rest, beside a posed arm that follows nothing
 #w made_by 0 0 sliders
 #w made_by 0 1 grab
 ===
-allowed: by the sliders and then by hand
+allowed: by the sliders and then by hand, with the zeros of now
+# so101-angles v1
+# made with the simulator: what its arm was told
+# joint zeros: shoulder_pan 0 shoulder_lift -12 elbow_flex -6.4 wrist_flex -1.2 wrist_roll 15
+0 1.0 0 0 0 0 0 0 0.000
+#w scene <part name="SO-101" follows_arm="true" joints="0.4 -1.2 1 1.2 1.7 0 0.3" joints_by="sliders"/>
+#w tied 0 0
+#w made_by 0 0 sliders
+#w made_by 30 0 hand
+===
+refused: by the sliders and then by hand, from before the zeros were noted
 # so101-angles v1
 # made with the simulator: what its arm was told
 0 1.0 0 0 0 0 0 0 0.000
@@ -81,6 +91,39 @@ allowed: by the sliders and then by hand
 #w tied 0 0
 #w made_by 0 0 sliders
 #w made_by 30 0 hand
+===
+refused: by the sliders and then by hand, with other zeros
+# so101-angles v1
+# made with the simulator: what its arm was told
+# joint zeros: shoulder_pan 0 shoulder_lift -20 elbow_flex -6.4 wrist_flex -1.2 wrist_roll 15
+0 1.0 0 0 0 0 0 0 0.000
+#w scene <part name="SO-101" follows_arm="true" joints="0.4 -1.2 1 1.2 1.7 0 0.3" joints_by="sliders"/>
+#w tied 0 0
+#w made_by 0 0 sliders
+#w made_by 30 0 hand
+===
+allowed: by the sliders alone, from before the zeros were noted
+# so101-angles v1
+# made with the simulator: what its arm was told
+0 1.0 0 0 0 0 0 0 0.000
+#w scene <part name="SO-101" follows_arm="true" joints="0.4 -1.2 1 1.2 1.7 0 0.3" joints_by="sliders"/>
+#w tied 0 0
+#w made_by 0 0 sliders
+===
+allowed: by hand alone, with other zeros
+# so101-angles v1
+# made with the simulator: what its arm was told
+# joint zeros: shoulder_pan 0 shoulder_lift -20 elbow_flex -6.4 wrist_flex -1.2 wrist_roll 15
+0 1.0 0 0 0 0 0 0 0.000
+#w scene <part name="SO-101" follows_arm="true" joints="0.4 -1.2 1 1.2 1.7 0 0.3" joints_by="sliders"/>
+#w tied 0 0
+#w made_by 0 0 hand
+#w made_by 30 0 hand
+===
+refused: zeros that cannot be read, without a world
+# so101-angles v1
+# joint zeros: shoulder_pan 0
+0 1.0 0 0 0 0 0 0 0.000
 ===
 allowed: without a world
 # so101-angles v1
