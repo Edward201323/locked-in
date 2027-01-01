@@ -418,8 +418,8 @@ def wrist_view(check, root, port):
 
     folder = make_folder(root, "wrist", {"wave": wave_samples(8)})
     shapes = {
-        "reaching": "0 0 0 70 0 0.35",
-        "rolled": "0 0 0 70 45 0.35",
+        "reaching": "0 3.5 0 73.2 0 0.35",
+        "rolled": "0 3.5 0 73.2 45 0.35",
         "folded": "10 -60 70 60 90 0.1",
         "aside": "-60 20 -30 20 -120 0.2",
     }
