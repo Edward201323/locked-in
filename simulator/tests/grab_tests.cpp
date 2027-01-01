@@ -1144,12 +1144,13 @@ LetGo letGoOf(HeldByTheArm& arm, const Part& thing, const std::function<std::str
     }
     seen.saysItStayed = arm.grab().hasStayed();
     seen.saidBesideMetres = arm.grab().besideMetres();
+    const Vec3 stood = placeOf(arm.thingAt());
     letTimePass(arm.physics, 1);
     seen.isRefused = !lowest;
     seen.holdsOn = arm.grab().doing() == Grab::Doing::Holding;
     seen.endedAt = placeOf(arm.thingAt());
     seen.leanDegrees = degreesFromUpright(arm.thingAt());
-    seen.besideMetres = std::hypot(seen.endedAt.x - hung.x, seen.endedAt.y - hung.y);
+    seen.besideMetres = std::hypot(stood.x - hung.x, stood.y - hung.y);
     if (lowest) seen.droppedMetres = *lowest - lowestPointOf(thing, arm.thingAt());
     if (goal) seen.awayMetres = length(seen.endedAt - goal->position);
     return seen;
@@ -1847,10 +1848,12 @@ void testClicksBeforeTheCheck() {
     test("grab: in every order of Enter, a click, R, pause, play and Esc, the arm goes only where the last of them sends it");
     enum class Does { Enter, Click, Turn, Pause, Play, End };
     const int kActions = 6, kSteps = 3, kOrders = kActions * kActions * kActions;
-    const std::vector<std::string> wrong = inThreads<std::string>(kOrders, [&](size_t order) {
+    const std::vector<std::string> wrong = inThreads<std::string>(2 * kOrders, [&](size_t order) {
+        const bool isCheckUnderWay = order >= kOrders;
+        order %= kOrders;
         ChoosingWithAHeldBlock block;
         const Vec3 hung = placeOf(block.arm.thingAt()), there = block.aside(0.17, 0.13);
-        std::string did;
+        std::string did = isCheckUnderWay ? "with a check under way: " : "";
         std::optional<Vec3> goal;
         bool isOn = true, isPlaying = true;
         for (int step = 0; step < kSteps; ++step, order /= kActions) {
@@ -1885,6 +1888,7 @@ void testClicksBeforeTheCheck() {
                     goal.reset();
                     break;
             }
+            if (step == 0 && isCheckUnderWay) block.showAPicture();
         }
         for (int picture = 0; picture < (goal ? 2000 : 60) && !block.arm.grab().isMoving(); ++picture) {
             block.showAPicture();

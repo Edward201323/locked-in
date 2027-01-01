@@ -256,15 +256,21 @@ def lets_go_right_here(check, root, port):
         check.ran_clean(run)
         return run
 
+    def where_it_hung(run) -> tuple:
+        at = places(run["hangs"])["a"]
+        return at.x * 100, at.y * 100
+
     free = let_go("free", [])
     hung, stands = places(free["hangs"])["a"], places(free["down"])["a"]
     check.equal("over a free spot it says that a is put down", (free["asked"]["status"], free["down"]["status"]), ("SO-101 puts a down.", "a is put down."))
     check("... and a stands right below", away_from((hung.x * 100, hung.y * 100), stands) < 10 and stands.lean_degrees() < 2, away_from((hung.x * 100, hung.y * 100), stands))
 
     wall = part_xml("wall", "box", (0.01, 0.12, 0.03), (hung.x + 0.012, hung.y, TABLE_TOP_METRES), anchored=True)
-    put_down_beside(check, "over a wall's edge", let_go("edge", [wall]), (hung.x * 100, hung.y * 100), 0.9, may_stand_at=(0, 0.03))
+    edge = let_go("edge", [wall])
+    put_down_beside(check, "over a wall's edge", edge, where_it_hung(edge), 0.9, may_stand_at=(0, 0.03))
     ball = part_xml("ball", "ball", (0.03,) * 3, (hung.x, hung.y, TABLE_TOP_METRES))
-    put_down_beside(check, "over a ball", let_go("over-ball", [ball]), (hung.x * 100, hung.y * 100), 2)
+    over_ball = let_go("over-ball", [ball])
+    put_down_beside(check, "over a ball", over_ball, where_it_hung(over_ball), 2)
 
 
 def slips(check, root, port):
