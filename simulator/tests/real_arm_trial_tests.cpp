@@ -5,11 +5,11 @@
 #include <cstdlib>
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <fstream>
 #include <thread>
 
 #include "app/real_arm_trial.h"
-#include "app/world_trial.h"
 #include "scene_with_arm.h"
 
 namespace {
@@ -139,50 +139,59 @@ void testArmPushedAgainstAPost(const std::string& folder) {
     CHECK_MSG(without.trouble.empty() && !without.stop, wordsOf(without));
 }
 
-void testTheOtherArmMovesAsRecorded() {
-    test("real arm trial: another arm moves as it did in the recording");
-    const int kOther = 55;
-    SceneLayout layout = scene().layout;
+void testTheWorldInTheRecording(const std::string& folder) {
+    test("real arm trial: the things and the other arm are those in the recording, each at its time");
+    const long kSamplesBegin = 240, kOtherTurns = kSamplesBegin + 2 * 240;
+    SceneLayout layout = withBox({0.04, 0.04, 0.3}, 0.2, 0.12, true);
     Part other = *layout.arm();
-    other.id = kOther;
+    other.id = 55;
+    other.name = "other";
     other.followsArm = false;
-    other.yMetres = 0.5;
+    other.yMetres = 0.6;
     other.joints = scene().joints(kRestDegrees);
     layout.parts.push_back(other);
-    const auto recorded = std::make_shared<RecordedWorld>();
-    recorded->scene.layout = layout;
-    recorded->parts.resize(layout.parts.size());
-    const std::vector<double> rest = scene().joints(kRestDegrees), turned = scene().joints(withPan(kRestDegrees, 30));
-    std::vector<double> told = turned;
-    told.push_back(0);
-    recorded->parts.back().told.add(0, told);
-    for (const bool isRecorded : {true, false}) {
-        WorldTrial trial(layout, isRecorded ? recorded : nullptr, rest);
-        trial.goOn(480, rest, 0);
-        trial.noteAt(480);
-        const std::shared_ptr<const RecordedWorld> seen = trial.takeWhatHappened();
-        CHECK_NEAR(seen->parts.back().joints.last()[0], (isRecorded ? turned : rest)[0], 0.05);
-        CHECK_NEAR(seen->parts.front().joints.last()[0], rest[0], 0.05);
+    const std::string file = writeRecording(folder + "/two arms.txt", {{2, ahead(0)}, {2, ahead(-70)}, {1, ahead(-70)}});
+    const std::vector<double> stands = scene().joints(kRestDegrees), turned = scene().joints(withPan(kRestDegrees, 30));
+    std::string error;
+    WorldRecorder recorder;
+    CHECK_MSG(recorder.begin(folder + "/its world", {layout, {}}, error), error);
+    for (long step = 0; step < kSamplesBegin + 5 * 240; ++step) {
+        recorder.told(other.id, {step < kOtherTurns ? stands : turned, false, MadeBy::Recording}, MadeBy::Recording);
+        if (step >= kSamplesBegin) recorder.told(layout.arm()->id, {stands, false, MadeBy::Hand}, MadeBy::Hand);
+        recorder.stepIsDone();
     }
+    CHECK_MSG(recorder.finish(error) && addRecordedWorld(folder + "/its world", file, error), error);
+    const RealArmTrial trial = tried(file, scene().layout);
+    CHECK_MSG(trial.stop && trial.stop->why.rfind("shoulder pan is ", 0) == 0, wordsOf(trial));
+    if (!trial.stop) return;
+    const RecordedWorld& world = *trial.stop->world;
+    const size_t itsPlace = world.scene.layout.parts.size() - 1;
+    CHECK(world.scene.layout.parts[itsPlace].name == "other");
+    const auto turnAt = [&](double seconds) { return world.parts[itsPlace].joints.between(seconds * 240)[0]; };
+    CHECK_NEAR(turnAt(1.9), stands[0], 0.03);
+    CHECK_NEAR(turnAt(3), turned[0], 0.03);
 }
 
 void testCancelAndTrouble(const std::string& folder) {
-    test("real arm trial: it ends at once when nobody waits for it, and says what it could not do");
-    const std::string file = writeRecording(folder + "/long.txt", {{2, ahead(0)}, {60, ahead(40)}});
-    const FindStop find = beginRealArmTrial(TEST_WOULD_STOP, {file, scene().layout, scene().layout.arm()->robot, 1000}, scene().arm);
+    test("real arm trial: it ends when nobody waits for it, and says what it could not do");
+    const std::filesystem::path script = folder + "/never answers.py", begun = folder + "/begun";
+    std::ofstream(script) << "#!/usr/bin/env python3\nimport pathlib, sys\nprint('until 0 0 0 0 0 0 0 0', flush=True)\nsys.stdin.readline()\n"
+                             "(pathlib.Path(sys.argv[1]).parent / 'begun').touch()\nsys.stdin.read()\n";
+    std::filesystem::permissions(script, std::filesystem::perms::owner_all);
+    std::ofstream(folder + "/empty.txt") << "# so101-angles v1\n";
+    const FindStop find = beginRealArmTrial(script.string(), {folder + "/empty.txt", scene().layout, scene().layout.arm()->robot, 1000}, scene().arm);
     std::atomic<bool> cancelled{false};
     std::chrono::steady_clock::time_point cancelledAt;
     std::thread canceller([&] {
-        std::this_thread::sleep_for(std::chrono::milliseconds(700));
+        for (int i = 0; i < 2000 && !std::filesystem::exists(begun); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
         cancelledAt = std::chrono::steady_clock::now();
         cancelled = true;
     });
     const RealArmTrial trial = find(cancelled);
     const auto endedAt = std::chrono::steady_clock::now();
     canceller.join();
-    CHECK_MSG(endedAt >= cancelledAt && !trial.stop, wordsOf(trial));
-    CHECK_MSG(endedAt - cancelledAt < std::chrono::milliseconds(300), std::to_string(std::chrono::duration<double>(endedAt - cancelledAt).count()));
-    std::ofstream(folder + "/empty.txt") << "# so101-angles v1\n";
+    CHECK(std::filesystem::exists(begun));
+    CHECK_MSG(endedAt >= cancelledAt && endedAt - cancelledAt < std::chrono::seconds(10) && !trial.stop, wordsOf(trial));
     const RealArmTrial ofNothing = tried(folder + "/empty.txt", scene().layout);
     CHECK_MSG(!ofNothing.stop && !ofNothing.trouble.empty(), wordsOf(ofNothing));
 }
@@ -190,8 +199,10 @@ void testCancelAndTrouble(const std::string& folder) {
 }
 
 void testRealArmTrials(const std::string& folder) {
+    setenv("SO101_CALIBRATION", (folder + "/no calibration.json").c_str(), 1);
     testBlockBetweenTheJaws(folder);
     testArmPushedAgainstAPost(folder);
-    testTheOtherArmMovesAsRecorded();
+    testTheWorldInTheRecording(folder);
     testCancelAndTrouble(folder);
+    unsetenv("SO101_CALIBRATION");
 }

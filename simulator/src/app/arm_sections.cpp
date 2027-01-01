@@ -124,6 +124,7 @@ void drawStopOfRealArm(Column& column, PageContext& context, const std::string& 
     WorldPlayer& player = context.sceneControls.player;
     check.ask(file);
     const RealArmTrial* const trial = check.answer();
+    if (!trial && context.session.motorsOn()) return;
     if (!trial) {
         column.note("Looking for a moment where the real arm would stop...");
     } else if (!trial->trouble.empty()) {

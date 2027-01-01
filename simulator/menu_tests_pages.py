@@ -628,7 +628,7 @@ def one_stop(check, root, port):
     said = {asked: [], on_arm: ["Stop: back to rest"]}
     on_screen, live = "while a recording plays on screen", "while it follows the arm"
     run = simulate(folder, port, [
-        "wait 0.3", *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("wave"), "click-on Keys",
+        "wait 0.3", *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("wave"), "wait-for looks_for_stop 0 60", "click-on Keys",
         *look("at first"), "click-on Home", "click-on Play physics", "click-on Keys", *look(asked),
         "click-on Switch the motors on and play", "wait 1.5", "click-on Keys", *look(on_arm),
         "click-on Stop: back to rest", "wait 0.1", "state returning",
