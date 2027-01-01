@@ -193,7 +193,7 @@ def live(args: argparse.Namespace) -> int:
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     target = (HOST, args.udp_port)
     header = recording_header(recorded_now(args.hz), calibration)
-    recording = record_path.open("x") if record_path else None
+    recording = record_path.open("x", buffering=1) if record_path else None
     if recording:
         recording.write(header)
 
