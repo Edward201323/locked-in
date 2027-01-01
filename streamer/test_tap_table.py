@@ -315,6 +315,17 @@ def rest_a_joint_that_hung_though_it_hangs_less_now():
     assert driver.rest_motors.called
 
 
+def go_home_without_pulling_a_cable_tight_again():
+    zeros = tap_table.Zeros(CAL, JOINT_MAP, WIDE)
+    ready = zeros.ticks_of(zeros.way_down(tap_table.READY, np.array([tap_table.READY_MM]))[0])
+    pulled = [[ready[0] + ticks, *ready[1:]] for ticks in (*range(0, 200, 4), *range(200, 184, -4))]
+    driver = unittest.mock.Mock(measured=pulled[-1])
+    walker = tap_table.Walker(driver, ready, play_on_arm.StopRequests())
+    walker.track, walker.was_at = list(pulled), list(pulled)
+    walker.rest_then_go_back_through_where_it_was()
+    assert max(pose[0] for pose in walker.track) <= pulled[-1][0] and walker.track[0] == ready
+
+
 def notice_servos_that_let_go_while_it_thinks():
     whole = tap_table.fit
     buses = []
@@ -446,6 +457,7 @@ SCENARIOS = (
     get_home_from_any_cable,
     get_home_from_deep_in_the_table,
     rest_a_joint_that_hung_though_it_hangs_less_now,
+    go_home_without_pulling_a_cable_tight_again,
     notice_servos_that_let_go_while_it_thinks,
     stay_away_from_the_base_while_unsure,
     go_home_after_a_fault_in_the_program,

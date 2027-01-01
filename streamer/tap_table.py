@@ -20,6 +20,7 @@ from play_on_arm import (
     MAX_DROPOUTS,
     RETURN_TRIES,
     SETTLE_TICKS,
+    SHORTCUT_TICKS,
     TICKS_PER_DEGREE,
     WAITING_LAG_TICKS,
     Blocked,
@@ -259,8 +260,10 @@ class Walker:
 
     def rest_then_go_back_through_where_it_was(self) -> None:
         self.driver.rest_motors()
+        here = self.driver.measured
+        first_near_here = next((place for place, pose in enumerate(self.was_at) if farthest(pose, here) <= SHORTCUT_TICKS), len(self.was_at))
         self.track = self.was_at[:1]
-        for before, after in itertools.pairwise([*self.was_at, self.driver.measured]):
+        for before, after in itertools.pairwise([*self.was_at[: first_near_here + 1], here]):
             self.track += glide_path(before, after, TRAVEL_DEGREES_PER_SECOND)
         self.was_at = list(self.track)
 
