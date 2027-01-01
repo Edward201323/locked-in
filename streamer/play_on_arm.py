@@ -465,18 +465,15 @@ class PatientDriver(Driver):
     def wait_for_contact(self) -> list[str]:
         # Send no goal here: a servo that has just restarted would jump to it.
         deadline = time.perf_counter() + CONTACT_SECONDS
-        let_go_before = []
         while True:
             self.let_go_if_asked_twice()
             try:
                 let_go = self.joints_let_go()
-                if let_go == let_go_before or time.perf_counter() >= deadline:
-                    break
-                let_go_before = let_go
+                break
             except ConnectionError:
                 if time.perf_counter() >= deadline:
                     raise
-            time.sleep(0.1)
+                time.sleep(0.1)
         self.next_step = time.perf_counter()
         return let_go
 
@@ -599,27 +596,28 @@ def on_this_arm(samples: list[tuple[float, list[float]]], before: dict, now: dic
 
 def follow_patiently(driver: PatientDriver, path: list[list[int]], stop: StopRequests, move_name: str) -> tuple[int, Blocked | None]:
     sent = times_stuck = dropouts = 0
+    has_to_rest = False
     while sent < len(path) - 1:
         if stop.presses >= 2:
             raise KeyboardInterrupt
         try:
+            if has_to_rest:
+                rested = driver.rest_motors()
+                path[sent + 1 : sent + 1] = in_steps(rested, [path[sent]], step_for(ARRIVE_DEGREES_PER_SECOND))[1:]
+                has_to_rest = False
             driver.send(path[sent + 1])
             sent += 1
         except ConnectionError:
             dropouts += 1
             if dropouts > MAX_DROPOUTS:
                 raise
-            if not driver.wait_for_contact():
-                continue
+            has_to_rest = bool(driver.wait_for_contact()) or has_to_rest
         except Blocked as error:
             times_stuck += 1
             if times_stuck >= RETURN_TRIES:
                 return sent, error
             print(f"Slow {move_name}: {error}. Resting the motors, then trying again...", flush=True)
-        else:
-            continue
-        rested = driver.rest_motors()
-        path[sent + 1 : sent + 1] = in_steps(rested, [path[sent]], step_for(ARRIVE_DEGREES_PER_SECOND))[1:]
+            has_to_rest = True
     return sent, None
 
 
@@ -634,7 +632,7 @@ def fold_to_rest(driver: PatientDriver, start: list[int], calibration: dict, sto
             WayHome(driver, path, sent, stop).retrace(0)
             return None
         driver.wait_for_arrival(rest)
-        return rest
+        return None if driver.limp else rest
     finally:
         driver.patient = was_patient
 
