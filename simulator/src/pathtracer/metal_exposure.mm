@@ -580,9 +580,8 @@ bool MetalExposure::Implementation::makePrint() {
         Sensor sensor = view.sensor;
         bool isPrinted = filterNewSamples(times.filter) && run({developing(sensor)}, times.develop);
         if (isPrinted && isAutomatic(view.automatic)) {
-            const int cellPixels = nearBloomCellPixels(view.width, view.height) * kNearCellsPerFarCell;
             const auto* coarseLight = static_cast<const float4*>(memory->farBloom.contents);
-            sensor.exposure = exposureFor(coarseLight, cellsToCover(view.width, view.height, cellPixels), view.automatic);
+            sensor.exposure = exposureFor({coarseLight, view.width, view.height, farBloomCellPixels(view.width, view.height)}, view.automatic);
             double again = 0;
             isPrinted = run({developing(sensor)}, again);
             times.develop += again;

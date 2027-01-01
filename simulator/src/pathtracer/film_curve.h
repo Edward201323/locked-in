@@ -28,6 +28,16 @@ inline float filmSlopeOutOf255(float light) {
     return (filmBrightnessOf(light + step) - filmBrightnessOf(light)) / step * 255.0f;
 }
 
+inline float noiseOnFilmOutOf255(float noise, float light, float times) {
+    if (times == 1.0f) return noise * filmSlopeOutOf255(light);
+    return noise * filmSlopeOutOf255(light * times) * times;
+}
+
+inline float squaredNoiseOnFilmOutOf255(float variance, float light, float times) {
+    if (times == 1.0f) return variance * square(filmSlopeOutOf255(light));
+    return variance * square(filmSlopeOutOf255(light * times) * times);
+}
+
 struct RandomBits {
     uint a, b, c;
 };
@@ -77,17 +87,31 @@ inline float3 seenBySensor(float3 light, uint x, uint y, int width, METAL_CONSTA
                 seenBySensor(light.z, bits.c, electronsPerWhite, sensor.ownElectrons, shareOfNoiseLeft));
 }
 
-inline float3 developPixel(float3 light, float3 bloom, uint x, uint y, int width, int height, METAL_CONSTANT const Sensor& sensor) {
-    const float kBloomShare = 0.025f;
+inline float cornerDarkening(float fromMiddleX, float fromMiddleY) {
     const float kCornerDarkening = 0.16f;
-    light = mix(light, bloom, kBloomShare) * sensor.exposure;
+    return square(1.0f + kCornerDarkening * (fromMiddleX * fromMiddleX + fromMiddleY * fromMiddleY));
+}
+
+inline float3 withGlowAndDarkCorners(float3 light, float3 bloom, float times, uint x, uint y, int width, int height) {
+    const float kBloomShare = 0.025f;
+    light = mix(light, bloom, kBloomShare) * times;
     const float fromMiddleX = ((float(x) + 0.5f) / float(width) - 0.5f) * float(width) / float(height);
     const float fromMiddleY = (float(y) + 0.5f) / float(height) - 0.5f;
-    light /= square(1.0f + kCornerDarkening * (fromMiddleX * fromMiddleX + fromMiddleY * fromMiddleY));
-    if (sensor.electronsAtWhite > 0.0f) return seenBySensor(light, x, y, width, sensor) * 255.0f;
+    return light / cornerDarkening(fromMiddleX, fromMiddleY);
+}
+
+inline float3 onFilm(float3 light, uint x, uint y, int height) {
     const float3 random = filmGrainAt(x, uint(height) - 1u - y);
     const float3 grain = vec3(random.x) * 0.8f + random.yzx * 0.45f;
     return filmBrightnessPerChannel(light) * 255.0f + grain * 0.9f;
+}
+
+// Without the cases of their own for an exposure of 1, the chip rounds the pictures of all other views differently.
+inline float3 developPixel(float3 light, float3 bloom, uint x, uint y, int width, int height, METAL_CONSTANT const Sensor& sensor) {
+    const bool hasNoise = sensor.electronsAtWhite > 0.0f;
+    if (sensor.exposure == 1.0f && !hasNoise) return onFilm(withGlowAndDarkCorners(light, bloom, 1.0f, x, y, width, height), x, y, height);
+    const float3 exposed = withGlowAndDarkCorners(light, bloom, sensor.exposure, x, y, width, height);
+    return hasNoise ? seenBySensor(exposed, x, y, width, sensor) * 255.0f : onFilm(exposed, x, y, height);
 }
 
 }

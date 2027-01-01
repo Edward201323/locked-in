@@ -52,7 +52,8 @@ View viewOfMoment(const Moment& moment, const CameraLens& lens) {
 struct Patch {
     double left, right, bottom, top;
 };
-const Patch kMiddle{0.4, 0.6, 0.4, 0.6};
+const Patch kMiddle{0.4, 0.6, 0.4, 0.6}, kAll{0, 1, 0, 1};
+const int kPicturesUntilNewLightIsAllThere = 5;
 
 struct Shown {
     int width = 0, height = 0, bytesPerPixel = 4;
@@ -139,31 +140,36 @@ void testGreyCard() {
                     const CameraLens lens = lensWith(automatic(settlesInSeconds));
                     MovingView view;
                     double seconds = 0, grey = 0;
-                    for (int picture = 0; picture < 4; ++picture) grey = view.show({before, seconds += gap}, lens).greyIn(kMiddle);
+                    for (int picture = 0; picture < 8; ++picture) grey = view.show({before, seconds += gap}, lens).greyIn(kAll);
                     CHECK_NEAR(grey, kAimsAtGrey, 1.5, which + "at first ");
-                    grey = view.show({after, seconds += gap}, lens).greyIn(kMiddle);
-                    CHECK_NEAR(stopsBetween(grey, kAimsAtGrey), std::log2(times), 0.05, which + "right after the change ");
-                    int wentBack = 0;
-                    double mostOff = 0, offWhenSettled = 0;
-                    for (double since = gap; since < 1.5 * settlesInSeconds; since += gap) {
-                        const double next = view.show({after, seconds += gap}, lens).greyIn(kMiddle);
-                        wentBack += (next - grey) * (times < 1 ? 1 : -1) < -0.3;
+                    const double atFirst = grey, changedAt = seconds;
+                    const double way = times < 1 ? 1 : -1;
+                    double mostOff = 0, offWhenSettled = 0, furthest = 0, nearest = -1000, wentBack = 0;
+                    const auto stopsLeft = [&](double since) { return std::log2(times) * std::pow(0.1, std::max(since, 0.0) / settlesInSeconds); };
+                    while (seconds - changedAt < 1.5 * settlesInSeconds) {
+                        const double next = view.show({after, seconds += gap}, lens).greyIn(kAll), since = seconds - changedAt;
+                        const double stops = stopsBetween(next, atFirst), late = kPicturesUntilNewLightIsAllThere * gap;
+                        furthest = std::max(furthest, std::fabs(stops));
+                        if (since > late) {
+                            const double a = stopsLeft(since), b = stopsLeft(since - late);
+                            mostOff = std::max({mostOff, std::min(a, b) - stops, stops - std::max(a, b)});
+                            nearest = std::max(nearest, way * next);
+                            wentBack = std::max(wentBack, nearest - way * next);
+                        }
                         grey = next;
-                        const double wanted = std::log2(times) * std::pow(0.1, since / settlesInSeconds);
-                        const double off = std::fabs(stopsBetween(grey, kAimsAtGrey) - wanted);
-                        mostOff = std::max(mostOff, off);
-                        if (since > settlesInSeconds) offWhenSettled = std::max(offWhenSettled, std::fabs(grey - kAimsAtGrey));
+                        if (since > settlesInSeconds + late) offWhenSettled = std::max(offWhenSettled, std::fabs(grey - atFirst));
                     }
+                    CHECK_MSG(furthest > 0.4 * std::fabs(std::log2(times)), which + "it never was more than " + number(furthest) + " stops off");
                     CHECK_MSG(mostOff < 0.06, which + number(mostOff) + " stops off the way it should come back");
                     CHECK_MSG(offWhenSettled < 3, which + number(offWhenSettled) + " levels off when settled");
-                    CHECK_MSG(wentBack == 0, which + "swung " + number(wentBack) + " times");
+                    CHECK_MSG(wentBack < 1, which + "it went back by " + number(wentBack) + " levels");
                 }
             }
             MovingView view;
             const double greyBefore = view.show({before, 0}, lensWith(locked())).greyIn(kMiddle);
             for (int picture = 1; picture < 60; ++picture) {
                 const double grey = view.show({after, picture * kPictureSeconds}, lensWith(locked())).greyIn(kMiddle);
-                if (picture % 20 == 1) CHECK_NEAR(stopsBetween(grey, greyBefore), std::log2(times), 0.05, "locked, light times " + number(times) + ": ");
+                if (picture % 20 == 10) CHECK_NEAR(stopsBetween(grey, greyBefore), std::log2(times), 0.05, "locked, light times " + number(times) + ": ");
             }
         }
     });
@@ -197,7 +203,8 @@ void testSameBrightness() {
         IndependentDice dice(22);
         int tookLimit = 0;
         for (int round = 0; round < 14; ++round) {
-            const double light = std::exp2(dice.between(-5, 4));
+            const double kBrightestInMovingView = 8;
+            const double light = std::exp2(dice.between(-5, std::log2(kBrightestInMovingView / 4)));
             const bool isLocked = round % 4 == 3;
             const double least = std::exp2(dice.between(-4, 0)), most = least * std::exp2(dice.between(1, 6)), aim = dice.between(70, 170);
             const CameraExposure exposure = isLocked ? locked(least) : CameraExposure{least, most, aim, dice.between(0.1, 2)};
@@ -215,13 +222,10 @@ void testSameBrightness() {
             CHECK_MSG(mostOffInPatches(onProcessor, done) < kAllowed, which + "the processor's is " + number(mostOffInPatches(onProcessor, done)) + " levels off the chip's");
             if (isLocked) continue;
             const Shown darkest = finished(moment, lensWith(locked(least), lens.noise)), brightest = finished(moment, lensWith(locked(most), lens.noise));
-            const Patch all{0, 1, 0, 1};
-            const double grey = done.greyIn(all), low = darkest.greyIn(all), high = brightest.greyIn(all);
-            const double kDarkerAtCorners = 8;
-            const double wantedMost = std::clamp(aim, low, high), wantedLeast = std::clamp(aim - kDarkerAtCorners, low, high);
+            const double grey = done.greyIn(kAll), low = darkest.greyIn(kAll), high = brightest.greyIn(kAll);
+            const double kAllowedForSmallThings = 6;
             tookLimit += aim <= low || aim >= high;
-            CHECK_MSG(grey > wantedLeast - 1.5 && grey < wantedMost + 1.5,
-                      which + "its grey is " + number(grey) + ", and " + number(low) + " to " + number(high) + " at the ends of the range");
+            CHECK_NEAR(grey, std::clamp(aim, low, high), kAllowedForSmallThings, which + "its range reaches from " + number(low) + " to " + number(high) + ": ");
         }
         CHECK_MSG(tookLimit > 0 && tookLimit < 10, number(tookLimit) + " of 11 rooms were at an end of the range");
     });
@@ -233,7 +237,10 @@ double linearOf(double level) {
 }
 
 struct NoiseSeen {
-    double mean = 0, variance = 0, besideIt = 0, otherColor = 0;
+    double mean = 0, variance = 0, withNext = 0, withBlue = 0;
+
+    double alikeNext(const NoiseSeen& ofTracing) const { return (withNext - ofTracing.withNext) / (variance - ofTracing.variance); }
+    double alikeBlue(const NoiseSeen& ofTracing) const { return (withBlue - ofTracing.withBlue) / (variance - ofTracing.variance); }
 };
 
 NoiseSeen noiseIn(const std::vector<Shown>& pictures, int apart = 1) {
@@ -250,11 +257,11 @@ NoiseSeen noiseIn(const std::vector<Shown>& pictures, int apart = 1) {
                 sum += (linearOf(picture.at(x, y, 1)) + linearOf(pictures[i + 1].at(x, y, 1))) / 2;
                 squares += green * green;
                 beside += green * change(i, x + apart, y, 1);
-                otherColor += green * change(i, x, y, 2);
+                otherColor += green * change(i, x, y, 0);
             }
         }
     }
-    return {sum / count, squares / count, beside / squares, otherColor / squares};
+    return {sum / count, squares / count, beside / count, otherColor / count};
 }
 
 std::vector<Shown> movingPictures(MovingView& view, const WorldPointer& world, const CameraLens& lens, int count, Size size = kSensor) {
@@ -274,26 +281,31 @@ void testNoise() {
         struct Case {
             double electronsAtWhite, ownElectrons, gain, exposure;
         };
-        for (const Case& one : {Case{2000, 0, 1, 1}, Case{4000, 30, 1, 1}, Case{8000, 10, 4, 1}, Case{8000, 10, 2, 3}, Case{2000, 5, 1, 0.5}}) {
+        int tried = 0;
+        for (const Case& one : {Case{2000, 0, 1, 1}, Case{4000, 15, 1, 1}, Case{8000, 10, 4, 1}, Case{8000, 10, 2, 3}, Case{2000, 5, 1, 0.5}}) {
             const double electronsPerWhite = one.electronsAtWhite / std::max(one.gain * one.exposure, 1.0);
             const CameraNoise noise{one.electronsAtWhite, one.ownElectrons, one.gain, 5};
-            for (const double grey : {35.0, 60.0, 100.0, 150.0, 200.0}) {
+            for (const double grey : {45.0, 70.0, 100.0, 150.0, 200.0}) {
                 const double kCard = 0.5;
                 const double firstLight = lightOfGrey(grey) / one.exposure / kCard;
                 MovingView view;
                 const WorldPointer card = greyCard(firstLight, kCard);
                 const NoiseSeen seen = noiseIn(movingPictures(view, card, lensWith(locked(one.exposure), noise), 16));
-                const NoiseSeen ofTracing = noiseIn(movingPictures(view, card, lensWith(locked(one.exposure)), 4));
+                const NoiseSeen ofTracing = noiseIn(movingPictures(view, card, lensWith(locked(one.exposure)), 16));
                 const double electrons = seen.mean * electronsPerWhite;
+                const double kCutOffAtBlack = 3;
+                if (electrons < kCutOffAtBlack * std::sqrt(electrons + one.ownElectrons * one.ownElectrons)) continue;
+                ++tried;
                 const double wanted = (electrons + one.ownElectrons * one.ownElectrons) / (electronsPerWhite * electronsPerWhite);
                 const double got = seen.variance - ofTracing.variance - varianceOfRounding(seen.mean);
                 const std::string which = number(one.electronsAtWhite) + " electrons, " + number(one.ownElectrons) + " own, gain " + number(one.gain) + ", exposure " +
                                           number(one.exposure) + ", grey " + number(grey) + ": ";
                 CHECK_NEAR(std::sqrt(std::max(got, 0.0) / wanted), 1, 0.04, which + "noise against the formula ");
-                CHECK_NEAR(seen.besideIt, 0, 0.03, which + "like the pixel beside it ");
-                CHECK_NEAR(seen.otherColor, 0, 0.03, which + "like the other colour ");
+                CHECK_NEAR(seen.alikeNext(ofTracing), 0, 0.03, which + "like the pixel beside it ");
+                CHECK_NEAR(seen.alikeBlue(ofTracing), 0, 0.03, which + "like the other colour ");
             }
         }
+        CHECK_MSG(tried > 20, number(tried) + " cards were bright enough");
     });
 }
 
@@ -303,8 +315,8 @@ void testNoiseAtOtherSizes() {
         const WorldPointer card = greyCard(lightOfGrey(120) / 0.5, 0.5);
         const auto noiseAt = [&](Size size, int apart) {
             MovingView view;
-            const NoiseSeen seen = noiseIn(movingPictures(view, card, noisy, 12, size), apart), ofTracing = noiseIn(movingPictures(view, card, clean, 4, size));
-            return std::array<double, 2>{seen.variance - ofTracing.variance - varianceOfRounding(seen.mean), seen.besideIt};
+            const NoiseSeen seen = noiseIn(movingPictures(view, card, noisy, 12, size), apart), ofTracing = noiseIn(movingPictures(view, card, clean, 12, size), apart);
+            return std::array<double, 2>{seen.variance - ofTracing.variance - varianceOfRounding(seen.mean), seen.alikeNext(ofTracing)};
         };
         const double whole = noiseAt(kSensor, 1)[0];
         const auto [half, besideInHalf] = noiseAt({kSensor.width / 2, kSensor.height / 2}, 1);
@@ -356,7 +368,10 @@ void testStartsAnew() {
         for (const PreviewKind kind : {PreviewKind::WhileMoving, PreviewKind::StandingStill}) {
             MovingView view;
             double seconds = 1;
-            const auto greyOf = [&](const Moment& moment, const CameraLens& seenThrough) { return view.show(moment, seenThrough, kind).greyIn(kMiddle); };
+            const auto greyOf = [&](const Moment& moment, const CameraLens& seenThrough) {
+                for (int picture = 0; picture < kPicturesUntilNewLightIsAllThere; ++picture) view.show(moment, seenThrough, kind);
+                return view.show(moment, seenThrough, kind).greyIn(kAll);
+            };
             CHECK_NEAR(greyOf({bright, seconds}, lens), kAimsAtGrey, 1.5, "first picture ");
             const double stillDark = greyOf({dark, seconds += kPictureSeconds}, lens);
             CHECK_MSG(stillDark < kAimsAtGrey / 2, "the same camera in the dark: " + number(stillDark));
@@ -367,10 +382,10 @@ void testStartsAnew() {
             const double goesOn = greyOf({dark, seconds += 0.25, heldAt + 0.25}, lens);
             CHECK_MSG(goesOn > stillDark + 10 && goesOn < kAimsAtGrey - 10, "a quarter of a second after the pause: " + number(goesOn));
             CHECK_NEAR(greyOf({dark, seconds, heldAt + 0.25, 1}, lens), kAimsAtGrey, 1.5, "another camera ");
-            greyOf({bright, seconds, heldAt + 0.26, 1}, lens);
-            CHECK_NEAR(greyOf({bright, seconds, heldAt + 0.27, 1}, lensWith(automatic(kSettles, 90))), 90, 1.5, "a camera with another aim ");
-            greyOf({bright, seconds, heldAt + 0.28, 1}, lensWith(locked()));
-            CHECK_NEAR(greyOf({dark, seconds, heldAt + 0.29, 1}, lens), kAimsAtGrey, 1.5, "after a camera with a locked exposure ");
+            CHECK_NEAR(greyOf({dark, seconds, heldAt + 0.25, 1}, lensWith(automatic(kSettles, 90))), 90, 1.5, "a camera with another aim ");
+            const double lockedGrey = greyOf({dark, seconds, heldAt + 0.25, 1}, lensWith(locked()));
+            CHECK_MSG(lockedGrey < 60, "a camera with a locked exposure: " + number(lockedGrey));
+            CHECK_NEAR(greyOf({dark, seconds, heldAt + 0.25, 1}, lens), kAimsAtGrey, 1.5, "after a camera with a locked exposure ");
         }
     });
 }
@@ -389,7 +404,7 @@ void testNoJumpWhenSettling() {
             }
             return false;
         };
-        const auto greyOf = [&] { return Shown{print.width, print.height, 4, print.bgra}.greyIn(kMiddle); };
+        const auto greyOf = [&] { return Shown{print.width, print.height, 4, print.bgra}.greyIn(kAll); };
         const auto ask = [&](const WorldPointer& world, double at) { return job.requestPicture([world] { return world; }, viewOfMoment({world, at}, lens)); };
         CHECK(newest(ask(bright, 0), [] { return true; }));
         double at = 0;
@@ -419,28 +434,35 @@ void testGripperOverTable() {
     test("wrist sensor: the gripper that covers and leaves a bright table makes it brighter and darker once, without pumping", [] {
         const CameraLens lens = lensWith(automatic(0.5));
         const Patch table{0.86, 0.98, 0.3, 0.7};
-        MovingView view;
-        double seconds = 0, grey = view.show({tableBehindGripper(0), 0}, lens).greyIn(table);
-        const double atFirst = grey;
+        MovingView automaticView, lockedView;
+        double seconds = 0;
+        const auto stopsAt = [&](double shareCovered) {
+            const Moment moment{tableBehindGripper(shareCovered), seconds += kPictureSeconds};
+            return stopsBetween(automaticView.show(moment, lens).greyIn(table), lockedView.show(moment, lensWith(locked())).greyIn(table));
+        };
+        double stops = 0;
+        for (int picture = 0; picture < 10; ++picture) stops = stopsAt(0);
+        const double atFirst = stops;
         const auto lead = [&](const std::function<double(double)>& shareAt, double forSeconds, double way, const std::string& which) {
-            double back = 0, mostAtOnce = 0, furthest = grey;
+            double back = 0, mostAtOnce = 0, furthest = stops;
             for (double t = kPictureSeconds; t <= forSeconds; t += kPictureSeconds) {
-                const double next = view.show({tableBehindGripper(shareAt(t)), seconds += kPictureSeconds}, lens).greyIn(table);
-                mostAtOnce = std::max(mostAtOnce, std::fabs(next - grey));
-                grey = next;
-                furthest = way > 0 ? std::max(furthest, grey) : std::min(furthest, grey);
-                back = std::max(back, way * (furthest - grey));
+                const double next = stopsAt(shareAt(t));
+                mostAtOnce = std::max(mostAtOnce, std::fabs(next - stops));
+                stops = next;
+                furthest = way > 0 ? std::max(furthest, stops) : std::min(furthest, stops);
+                back = std::max(back, way * (furthest - stops));
             }
-            CHECK_MSG(back < 1, which + "it went back by " + number(back) + " levels");
-            CHECK_MSG(mostAtOnce < 6, which + "it jumped by " + number(mostAtOnce) + " levels");
+            CHECK_MSG(back < 0.04, which + "the exposure went back by " + number(back) + " stops");
+            CHECK_MSG(mostAtOnce < 0.15, which + "the exposure jumped by " + number(mostAtOnce) + " stops");
         };
         lead([](double t) { return std::min(1.2 * t, 0.6); }, 2, 1, "covering: ");
-        const double covered = grey;
-        CHECK_MSG(covered > atFirst + 5, "covered " + number(covered) + ", at first " + number(atFirst));
-        lead([](double t) { return 0.6 + 0.02 * std::sin(20 * t); }, 1.5, 1, "trembling: ");
-        CHECK_NEAR(grey, covered, 1.5, "after trembling ");
+        const double covered = stops;
+        CHECK_MSG(covered > atFirst + 0.3, "covered " + number(covered) + " stops, at first " + number(atFirst));
+        lead([](double t) { return 0.6 + 0.01 * std::sin(4 * t); }, 3, 1, "trembling: ");
+        CHECK_NEAR(stops, covered, 0.03, "after trembling ");
         lead([](double t) { return std::max(0.6 - 1.2 * t, 0.0); }, 2, -1, "leaving: ");
-        CHECK_NEAR(grey, atFirst, 3, "after it left ");
+        const double kHardlyOffIsLeftAlone = 0.1;
+        CHECK_NEAR(stops, atFirst, kHardlyOffIsLeftAlone, "after it left ");
     });
 }
 

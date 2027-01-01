@@ -70,9 +70,10 @@ private:
 
 }
 
+int farBloomCellPixels(int width, int height) { return nearBloomCellPixels(width, height) * kNearCellsPerFarCell; }
+
 std::vector<float4> coarseLight(const Picture& picture, int threads) {
-    const int cellPixels = nearBloomCellPixels(picture.width, picture.height) * kNearCellsPerFarCell;
-    return DownscaledLight(picture, cellPixels, threads).averagesAndCounts(picture);
+    return DownscaledLight(picture, farBloomCellPixels(picture.width, picture.height), threads).averagesAndCounts(picture);
 }
 
 std::vector<unsigned char> develop(const Picture& picture, int threads, const Sensor& sensor) {

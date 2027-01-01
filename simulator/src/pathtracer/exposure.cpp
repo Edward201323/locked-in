@@ -122,8 +122,7 @@ float Exposure::estimateNoise(const Tile& tile) const {
             const double mean = luminance(pixel.lightSum) / count;
             const double sampleVariance = std::max(pixel.brightnessSquaredSum / count - mean * mean, 0.0);
             const double varianceOfMean = sampleVariance / (count - 1);
-            const float exposure = view_.sensor.exposure;
-            const double slope = exposure * filmSlopeOutOf255(static_cast<float>(mean) * exposure);
+            const double slope = noiseOnFilmOutOf255(1, static_cast<float>(mean), view_.sensor.exposure);
             varianceSum += varianceOfMean * slope * slope;
         }
     }
@@ -177,7 +176,7 @@ std::vector<unsigned char> Exposure::developedRgb() {
     Sensor sensor = view_.sensor;
     if (isAutomatic(view_.automatic)) {
         const std::vector<float4> cells = coarseLight(seen, settings_.threads);
-        sensor.exposure = exposureFor(cells.data(), cells.size(), view_.automatic);
+        sensor.exposure = exposureFor({cells.data(), seen.width, seen.height, farBloomCellPixels(seen.width, seen.height)}, view_.automatic);
     }
     return develop(seen, settings_.threads, sensor);
 }

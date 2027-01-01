@@ -264,7 +264,7 @@ public:
     Chip::Work tracing() const;
     std::vector<Chip::Piece> startPrinting() const;
     Chip::Work printing(const Sensor& sensor) const;
-    size_t coarseCells() const;
+    CoarseLight coarseLight() const;
     const Chip::ThingsOnChip& things() const { return things_; }
     int tracedWidth() const { return tracedWidth_; }
     int tracedHeight() const { return tracedHeight_; }
@@ -804,9 +804,10 @@ BloomGrid PreviewPasses::bloomGrid(int cellsPerCell) const {
     return bloomGridOver(size.x, size.y, nearCellPixels * cellsPerCell);
 }
 
-size_t PreviewPasses::coarseCells() const {
-    const BloomGrid grid = bloomGrid(kNearCellsPerFarCell);
-    return static_cast<size_t>(grid.cells.x) * grid.cells.y;
+CoarseLight PreviewPasses::coarseLight() const {
+    const simd::uint2 size = preview_.printSize;
+    const int cellPixels = static_cast<int>(bloomGrid(kNearCellsPerFarCell).cellPixels);
+    return {static_cast<const float4*>(memory_->farBloom.contents), static_cast<int>(size.x), static_cast<int>(size.y), cellPixels};
 }
 
 Chip::Work PreviewPasses::printing(const Sensor& sensor) const {
@@ -906,7 +907,7 @@ struct MetalPreview::Implementation {
     std::shared_ptr<PreviewMemory> memoryFor(const View& view) const;
     Outcome attempt(const std::shared_ptr<const World>& world, const View& view, const Settings& settings,
                     double scale, PreviewKind kind, const std::atomic<bool>* stop);
-    bool expose(const PreviewPasses& passes, const View& view, const PreviewMemory& memory, bool isFirst);
+    bool expose(const PreviewPasses& passes, const View& view, bool isFirst);
 };
 
 const Programs& MetalPreview::Implementation::programsFor(bool bentView, bool withBlur) {
@@ -923,8 +924,8 @@ std::shared_ptr<PreviewMemory> MetalPreview::Implementation::memoryFor(const Vie
     return allocate(size.x, size.y);
 }
 
-bool MetalPreview::Implementation::expose(const PreviewPasses& passes, const View& view, const PreviewMemory& memory, bool isFirst) {
-    exposure.hasSeen(view, static_cast<const float4*>(memory.farBloom.contents), passes.coarseCells());
+bool MetalPreview::Implementation::expose(const PreviewPasses& passes, const View& view, bool isFirst) {
+    exposure.hasSeen(view, passes.coarseLight());
     if (!isFirst) return true;
     Sensor sensor = view.sensor;
     sensor.exposure = exposure.times();
@@ -971,7 +972,7 @@ Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>
     [things.buildCommands waitUntilCompleted];
     if (things.buildCommands.status != MTLCommandBufferStatusCompleted) return Outcome::ChipFailed;
     if (outcome != Outcome::Rendered) return outcome;
-    if (isExposedByItself && !expose(passes, view, *memory, !exposureTimes)) return Outcome::ChipFailed;
+    if (isExposedByItself && !expose(passes, view, !exposureTimes)) return Outcome::ChipFailed;
 
     if (isMoving) pace.size.learnCost(startedMs, 4.0 * passes.tracedWidth() * passes.tracedHeight());
     pace.size.finished();
