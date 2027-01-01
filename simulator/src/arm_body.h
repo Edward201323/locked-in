@@ -18,9 +18,6 @@ struct ArmPieces {
 };
 ArmPieces armPiecesOf(const Robot& robot, const std::map<std::string, Mesh>& meshes, const std::vector<double>& foldedJoints);
 
-struct Stops {
-    double lowest, highest;
-};
 Stops stopsOf(const Joint& joint);
 
 struct ArmInWorld {

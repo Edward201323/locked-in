@@ -33,15 +33,26 @@ JointMotion accelerateToward(double goal, const JointMotion& now, double seconds
     return {now.position + speed * seconds, speed};
 }
 
+double poseUnitsPerDegreeOf(int joint) { return joint == kGripper ? kGripperOpeningPerDegree : kRadiansPerDegree; }
+
+bool staysClear(double depthMetres, double depthNow) { return isAllowedDepth(depthMetres + kKeptFreeForTheWayOutMetres, depthNow + kKeptFreeForTheWayOutMetres); }
+
+bool isOnItsWayOut(Pose pose, int joint, double direction, double depthMetres, double depthNow, const PosePenetrationMetres& depth) {
+    if (depthMetres > 0) return false;
+    pose[joint] += std::copysign(poseUnitsPerDegreeOf(joint), direction);
+    return staysClear(depth(pose), depthNow);
+}
+
 void holdBackJointsThatGoDeeper(const Pose& current, const PosePenetrationMetres& depth, Pose& next, Pose& nextSpeed,
                                 ArmStep& step) {
     const double depthNow = depth(current);
-    if (isAllowedDepth(depth(next), depthNow)) return;
+    if (staysClear(depth(next), depthNow)) return;
     Pose kept = current;
     for (int k = 0; k < 6; ++k) {
         if (next[k] == current[k]) continue;
         kept[k] = next[k];
-        if (isAllowedDepth(depth(kept), depthNow)) continue;
+        const double depthKept = depth(kept);
+        if (staysClear(depthKept, depthNow) || isOnItsWayOut(kept, k, next[k] - current[k], depthKept, depthNow, depth)) continue;
         if (!step.blocked) step.blockedPose = kept;
         step.blocked = true;
         kept[k] = current[k];
@@ -83,9 +94,8 @@ ArmStep stepToward(SimulatedArm& arm, const Pose& goal, double seconds, const Po
     ArmStep step;
     Pose next, nextSpeed;
     for (int k = 0; k < 6; ++k) {
-        const double poseUnitsPerDegree = k == kGripper ? kGripperOpeningPerDegree : kRadiansPerDegree;
         const JointMotion now{arm.pose[k], arm.speed[k]};
-        const JointMotion motion = accelerateToward(goal[k], now, seconds, poseUnitsPerDegree);
+        const JointMotion motion = accelerateToward(goal[k], now, seconds, poseUnitsPerDegreeOf(k));
         next[k] = motion.position;
         nextSpeed[k] = motion.speed;
     }

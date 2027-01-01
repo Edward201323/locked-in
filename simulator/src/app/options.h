@@ -48,6 +48,7 @@ struct TestInputOptions {
 struct Options {
     std::string urdf = DEFAULT_URDF;
     std::string jointMap = DEFAULT_JOINT_MAP;
+    std::string calibration = DEFAULT_CALIBRATION;
     std::string font = DEFAULT_FONT;
     std::string normals = DEFAULT_NORMALS;
     std::string roomPhoto = DEFAULT_ROOM_PHOTO;

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import math
+import os
 import pathlib
 import subprocess
 import sys
@@ -18,6 +19,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 def start(scratch: pathlib.Path, *arguments: str) -> subprocess.Popen:
     return subprocess.Popen(
         [sys.executable, str(scratch / "record_sliders.py"), *arguments, "--udp-port", "18499"],
+        env={**os.environ, "SO101_JOINT_MAP": str(HERE.parent / "simulator" / "joint_map.txt")},
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
 
@@ -165,7 +167,7 @@ def main():
     follow_within_speed_and_acceleration()
     with tempfile.TemporaryDirectory() as folder:
         scratch = pathlib.Path(folder)
-        for script in ("record_sliders.py", "drive_arm.py", "play_on_arm.py", "stream_angles.py"):
+        for script in ("record_sliders.py", "drive_arm.py", "play_on_arm.py", "stream_angles.py", "joint_zeros.py", "reference_calibration.txt"):
             (scratch / script).write_text((HERE / script).read_text())
         asked, rest = record_a_take(scratch)
         before = move_without_saving(scratch, asked)

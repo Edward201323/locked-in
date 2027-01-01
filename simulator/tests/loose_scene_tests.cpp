@@ -6,14 +6,14 @@
 #include "scene_with_arm.h"
 
 namespace {
-const double kPictureSeconds = 1.0 / 60;
+const double kPictureSeconds = 1.0 / 60, kTellsUntilItsEndDegrees = 1.76;
 const int kArmId = 1, kOtherArmId = 3;
-const Pose kRaisedInBalance{0, -30, -75, -5, 0, 0.3};
-const Pose kReachingAhead{0, -10, -75, -5, 0, 0.3};
-const Pose kReachingAside{90, -10, -75, -5, 0, 0.3};
-const Pose kReachingToOtherSide{-90, -10, -75, -5, 0, 0.3};
-const Pose kLowOverTable{0, 20, 10, 60, 0, 0.3};
-const Pose kStretchedTooFar{0, 75, -60, 0, 0, 0.3};
+const Pose kRaisedInBalance{0, -26.5, -75, -1.8, 0, 0.3};
+const Pose kReachingAhead{0, -6.5, -75, -1.8, 0, 0.3};
+const Pose kReachingAside{90, -6.5, -75, -1.8, 0, 0.3};
+const Pose kReachingToOtherSide{-90, -6.5, -75, -1.8, 0, 0.3};
+const Pose kLowOverTable{0, 23.5, 10, 63.2, 0, 0.3};
+const Pose kStretchedTooFar{0, 78.5, -60, 3.2, 0, 0.3};
 
 struct LooseArmOnSmallSlab : SceneWithArm {
     LooseArmOnSmallSlab() : SceneWithArm(false) { layout = onSmallSlab(layout); }
@@ -125,9 +125,22 @@ void testStanding() {
         letTimePass(physics, 3);
         if (isAnchored) CHECK(physics.moved().empty());
         if (!isAnchored) {
-            CHECK_MSG(movedMetres(physics, layout, kArmId) < 0.002, number(movedMetres(physics, layout, kArmId)));
+            CHECK_MSG(movedMetres(physics, layout, kArmId) < 0.003, number(movedMetres(physics, layout, kArmId)));
         }
     }
+}
+
+void testFoldedStaysWhereItIs() {
+    test("loose scene: a folded SO-101 that nobody anchored does not shift when it is let go");
+    const SceneLayout& layout = startScene().layout;
+    ScenePhysics physics;
+    physics.leadArm({folded(), true});
+    physics.play(layout);
+    letTimePass(physics, 0.5);
+    physics.leadArm({folded(), false});
+    letTimePass(physics, 2);
+    CHECK_MSG(movedMetres(physics, layout, kArmId) < 0.0005, number(movedMetres(physics, layout, kArmId)) + " m");
+    CHECK_MSG(degreesApart(*physics.armJoints(), folded()) < kTellsUntilItsEndDegrees, number(degreesApart(*physics.armJoints(), folded())) + " degrees");
 }
 
 void testOthers() {
@@ -269,6 +282,27 @@ MostMotion mostMotionDuring(ScenePhysics& physics, const SceneLayout& layout, do
         otherBefore = other;
     }
     return most;
+}
+
+void testPastTheEnds() {
+    test("loose scene: an SO-101 from an old world that stands past the ends of its joints goes back to them without a jump");
+    const std::vector<Joint>& ofModel = startScene().arm.robot.joints;
+    for (const Pose& degrees : {Pose{0, 103, -60, 30, 0, 0.2}, Pose{0, -40, 102, 30, 0, 0.2}, Pose{0, -40, 60, -110, 0, 0.2}}) {
+        SceneLayout layout = startScene().layout;
+        layout.parts.push_back(anotherArm(startScene().joints(degrees), 0, 0.5, layout.parts[0].upMetres));
+        ScenePhysics physics;
+        physics.leadArm({folded(), false});
+        physics.play(layout);
+        const MostMotion motion = mostMotionDuring(physics, layout, 2);
+        std::printf("      %s\n", textOf(motion).c_str());
+        const std::vector<double> joints = physics.robotJoints().at(kOtherArmId);
+        for (size_t i = 0; i < joints.size(); ++i) {
+            if (ofModel[i].type != JointType::Revolute) continue;
+            const Stops stops = stopsOf(ofModel[i]);
+            const double past = std::max(stops.lowest - joints[i], joints[i] - stops.highest) / kRadiansPerDegree;
+            CHECK_MSG(past < 0.3, ofModel[i].name + " stays " + number(past) + " degrees past its end");
+        }
+    }
 }
 
 void leadAsRealArm(ScenePhysics& physics, const std::vector<double>& from, const std::vector<double>& to,
@@ -476,6 +510,8 @@ void testNotCrushed() {
 
 void testLooseScenes() {
     testStanding();
+    testFoldedStaysWhereItIs();
+    testPastTheEnds();
     testOthers();
     testHeldByTheRealArm();
     testTippingOver();

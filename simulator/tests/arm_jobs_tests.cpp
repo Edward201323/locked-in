@@ -4,7 +4,7 @@
 #include <cstdio>
 #include <fstream>
 
-#include "app/recording_check.h"
+#include "app/recorded_samples.h"
 #include "app/scene_physics.h"
 #include "scene_with_arm.h"
 

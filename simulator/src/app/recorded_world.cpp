@@ -12,7 +12,7 @@
 
 #include <unistd.h>
 
-#include "arm_session.h"
+#include "recorded_samples.h"
 
 namespace fs = std::filesystem;
 
@@ -207,31 +207,35 @@ bool RecordedWorld::isIn(const fs::path& file) {
     return false;
 }
 
-bool RecordedWorld::mayMoveRealArm(const fs::path& file) {
+bool RecordedWorld::mayMoveRealArm(const fs::path& file, const Arm& arm) {
     std::ifstream in(file, std::ios::binary);
     bool hasSamples = false, hasWorld = false;
     std::set<std::string> tied;
     std::map<std::string, std::set<std::string>> makers;
     PoseAtStart poseAtStart;
+    HowItWasMade how;
     for (std::string line; std::getline(in, line);) {
         hasSamples = hasSamples || isLineOfSamples(line);
         poseAtStart.read(line);
+        how.read(line);
         if (!isLineOfWorld(line)) continue;
         hasWorld = true;
         std::istringstream words(line.substr(kMark.size()));
         std::string kind, step, part, maker, more;
         if (!(words >> kind) || (kind != "tied" && kind != "made_by")) continue;
         words >> step >> part;
-        const std::string arm = wholeNumberIn(part);
+        const std::string ofPart = wholeNumberIn(part);
         const bool hasMaker = static_cast<bool>(words >> maker);
-        if (arm.empty() || wholeNumberIn(step).empty() || hasMaker != (kind == "made_by") || words >> more) return false;
-        if (kind == "tied") tied.insert(arm);
-        if (kind == "made_by") makers[arm].insert(maker);
+        if (ofPart.empty() || wholeNumberIn(step).empty() || hasMaker != (kind == "made_by") || words >> more) return false;
+        if (kind == "tied") tied.insert(ofPart);
+        if (kind == "made_by") makers[ofPart].insert(maker);
     }
+    if (!how.isReadable()) return false;
     if (!hasWorld) return true;
     if (!hasSamples || tied.size() != 1 || poseAtStart.mayBeOfGrab()) return false;
     const std::set<std::string>& ofArm = makers[*tied.begin()];
-    return !ofArm.empty() && std::all_of(ofArm.begin(), ofArm.end(), isMadeByHandOrSliders);
+    const bool wouldJump = ofArm.size() > 1 && !how.hasZerosOf(arm);
+    return !ofArm.empty() && !wouldJump && std::all_of(ofArm.begin(), ofArm.end(), isMadeByHandOrSliders);
 }
 
 double RecordedWorld::secondsIn(const std::string& line) {
@@ -672,7 +676,7 @@ bool addSamplesOfTiedArm(const fs::path& recording, const Arm& arm, std::string&
 
     const fs::path written = recording.parent_path() / ("." + recording.stem().string() + ".samples");
     std::ofstream out(written, std::ios::binary);
-    out << "# so101-angles v1\n" << kSamplesAreMadeHere << " what its arm was told, not measured on the real one\n";
+    out << "# so101-angles v1\n" << kSamplesAreMadeHere << " what its arm was told, not measured on the real one\n" << lineOfJointZeros(arm);
     const double beganAt = static_cast<double>(std::time(nullptr)) - moves->seconds();
     const long count = std::lround(moves->seconds() * kSamplesPerSecond);
     for (long i = 0; i <= count; ++i) {
@@ -682,7 +686,7 @@ bool addSamplesOfTiedArm(const fs::path& recording, const Arm& arm, std::string&
         std::snprintf(text, sizeof text, "%ld %.6f", i, beganAt + at);
         out << text;
         for (int k = 0; k < kJointCount; ++k) {
-            std::snprintf(text, sizeof text, " %.5f", std::clamp(poseValueFor(arm, k, joints), kLowestOfAnyArm[k], kHighestOfAnyArm[k]));
+            std::snprintf(text, sizeof text, " %.5f", std::clamp(poseValueFor(arm, k, joints), arm.lowestTold[k], arm.highestTold[k]));
             out << text;
         }
         out << " 0.000\n";

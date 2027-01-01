@@ -108,7 +108,10 @@ ArmSession::ArmSession(const Options& options, const Arm& arm, ArmCollision& col
           return collision_.penetrationWithMarginMetres(modelJointsFor(arm_, pose));
       }),
       scriptsDir_(options.streamerDir),
-      port_(std::to_string(options.port)) {}
+      port_(std::to_string(options.port)) {
+    sliders.low = arm.lowestTold;
+    sliders.high = arm.highestTold;
+}
 
 bool ArmSession::motorsOn() const {
     return source == Source::DriveArm || source == Source::PlayOnArm;
@@ -214,7 +217,7 @@ bool ArmSession::refusesAsWorldIsChanging() {
 void ArmSession::start(Source kind, const std::string& file) {
     if (refusesWithoutArm() || refusesAsRecordedWorldIsShown()) return;
     if (!file.empty() && refusesAsWorldIsChanging()) return;
-    if (kind == Source::PlayOnArm && !RecordedWorld::mayMoveRealArm(file)) {
+    if (kind == Source::PlayOnArm && !RecordedWorld::mayMoveRealArm(file, arm_)) {
         notice = {nameOf(file) + " was not made on the real arm's own SO-101 by hand or with the sliders, so it stays on the screen.", true};
         return;
     }

@@ -18,6 +18,8 @@ SUITES = [
     ("forward kinematics", [[PYTHON, str(SIM / "check_fk.py")]]),
     ("inverse kinematics", [[str(BUILD / "simulator"), "--check-ik", "1000"]]),
     ("stream_angles", [[PYTHON, str(ROOT / "streamer" / "test_stream_angles.py")]]),
+    ("joint zeros", [[PYTHON, str(ROOT / "streamer" / "test_joint_zeros.py")]]),
+    ("finding the zeros", [[PYTHON, str(SIM / "test_find_zeros.py")]]),
     ("replay controls", [[PYTHON, str(ROOT / "streamer" / "test_replay_controls.py")]]),
     ("armed recording", [[PYTHON, str(ROOT / "streamer" / "test_record_armed.py")]]),
     ("slider recording", [[PYTHON, str(ROOT / "streamer" / "test_record_sliders.py")]]),

@@ -1,5 +1,6 @@
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -32,8 +33,9 @@ int main(int argc, char** argv) {
     pathtracer::useRoomPhoto(options.roomPhoto);
 
     std::string error;
+    setenv("SO101_JOINT_MAP", std::filesystem::absolute(options.jointMap).string().c_str(), 1);
     Arm arm;
-    if (!loadArm(options.urdf, options.jointMap, arm, error)) return failWith(error);
+    if (!loadArm(options.urdf, options.jointMap, options.calibration, arm, error)) return failWith(error);
     if (options.dumpForwardKinematics) return dumpForwardKinematics(arm, options.fixedPose.value_or(Pose{}));
     if (options.inverseKinematicsTrials > 0) {
         return checkInverseKinematics(arm, options.inverseKinematicsTrials, options.urdf);

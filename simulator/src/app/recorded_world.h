@@ -37,7 +37,7 @@ public:
     };
 
     static bool isIn(const std::filesystem::path& file);
-    static bool mayMoveRealArm(const std::filesystem::path& file);
+    static bool mayMoveRealArm(const std::filesystem::path& file, const Arm& arm);
     static std::shared_ptr<const RecordedWorld> from(const std::filesystem::path& file, const std::shared_ptr<const RobotModel>& robot,
                                                      int firstId, std::string& error);
     static std::shared_ptr<const RecordedWorld> ofMoves(const RecordedMoves& moves, const SceneLayout& around);

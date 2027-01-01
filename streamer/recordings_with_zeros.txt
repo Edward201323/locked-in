@@ -1,0 +1,95 @@
+turned 1 1: made with the sliders before the zeros were noted
+# so101-angles v1
+# made with the simulator's sliders: a pretend arm, not measured on the real one
+0 10.0 0.1 -1.2 1 1.2 1.7 0.3 0.000
+1 11.0 0.1 -1.1 1 1.2 1.7 0.3 0.000
+===
+turned 1 1: made with the sliders in a world, before the zeros were noted
+# so101-angles v1
+# made with the simulator: what its arm was told
+0 10.0 0.1 -1.2 1 1.2 1.7 0.3 0.000
+1 11.0 0.1 -1.1 1 1.2 1.7 0.3 0.000
+#w tied 0 3
+#w made_by 0 3 sliders
+#w told 0 3 0 0 0 0 0 0 0 4
+===
+turned 0 0: made with the sliders and the zeros of now
+# so101-angles v1
+# recorded 2026-12-31T12:00:00+0000 at 120 Hz
+# joint zeros: shoulder_pan 0 shoulder_lift -12 elbow_flex -6.4 wrist_flex -1.2 wrist_roll 15
+# made with the simulator's sliders: a pretend arm, not measured on the real one
+0 10.0 0.1 -1.2 1 1.2 1.7 0.3 0.000
+1 11.0 0.1 -1.1 1 1.2 1.7 0.3 0.000
+===
+turned 1 1: the old zeros noted
+# so101-angles v1
+# made with the simulator: what its arm was told
+# joint zeros: shoulder_pan 0 shoulder_lift -8.5 elbow_flex -6.4 wrist_flex 2 wrist_roll 15
+0 10.0 0.1 -1.2 1 1.2 1.7 0.3 0.000
+1 11.0 0.1 -1.1 1 1.2 1.7 0.3 0.000
+#w tied 0 0
+#w made_by 0 0 sliders
+===
+turned 0 0: from the real arm, without a world
+# so101-angles v1
+0 10.0 0.1 -1.2 1 1.2 1.7 0.3 4.100
+1 11.0 0.1 -1.1 1 1.2 1.7 0.3 4.100
+===
+turned 0 0: from the real arm, with other zeros noted
+# so101-angles v1
+# joint zeros: shoulder_pan 0 shoulder_lift -8.5 elbow_flex -6.4 wrist_flex 2 wrist_roll 15
+0 10.0 0.1 -1.2 1 1.2 1.7 0.3 4.100
+1 11.0 0.1 -1.1 1 1.2 1.7 0.3 4.100
+#w tied 0 0
+#w told 0 0 0 0 0 0 0 0 0 4
+#w made_by 0 0 hand
+===
+turned 0 0: from the real arm, beside an arm that the sliders moved
+# so101-angles v1
+0 10.0 0.1 -1.2 1 1.2 1.7 0.3 4.100
+1 11.0 0.1 -1.1 1 1.2 1.7 0.3 4.100
+#w tied 0 0
+#w made_by 0 0 hand
+#w made_by 0 1 sliders
+===
+turned 1 1 0 0: with the sliders, then by hand from the second second on
+# so101-angles v1
+# made with the simulator: what its arm was told
+0 10.0 0.1 -1.2 1 1.2 1.7 0.3 0.000
+1 10.9 0.1 -1.1 1 1.2 1.7 0.3 0.000
+2 11.1 0.1 -1.1 1 1.2 1.7 0.3 0.000
+3 15.0 0.1 -1.1 1 1.2 1.7 0.3 0.000
+#w tied 0 0
+#w made_by 0 0 nothing
+#w told 0 0 0 0 0 0 0 0 0 4
+#w made_by 1 0 sliders
+#w made_by 240 0 hand
+===
+turned 0 1: first by hand, in moves that begin half a second into the world
+# so101-angles v1
+# made with the simulator: what its arm was told
+0 10.0 0.1 -1.2 1 1.2 1.7 0.3 0.000
+1 11.0 0.1 -1.1 1 1.2 1.7 0.3 0.000
+#w tied 0 0
+#w made_by 120 0 hand
+#w told 120 0 0 0 0 0 0 0 0 4
+#w made_by 340 0 sliders
+===
+unreadable: zeros without the wrist flex
+# so101-angles v1
+# joint zeros: shoulder_pan 0 shoulder_lift -8.5 elbow_flex -6.4 wrist_roll 15
+# made with the simulator's sliders: a pretend arm, not measured on the real one
+0 10.0 0.1 -1.2 1 1.2 1.7 0.3 0.000
+===
+unreadable: a zero that is no number
+# so101-angles v1
+# joint zeros: shoulder_pan 0 shoulder_lift -8.5x elbow_flex -6.4 wrist_flex 2 wrist_roll 15
+# made with the simulator's sliders: a pretend arm, not measured on the real one
+0 10.0 0.1 -1.2 1 1.2 1.7 0.3 0.000
+===
+unreadable: two lines of zeros that differ
+# so101-angles v1
+# joint zeros: shoulder_pan 0 shoulder_lift -8.5 elbow_flex -6.4 wrist_flex 2 wrist_roll 15
+# joint zeros: shoulder_pan 0 shoulder_lift -12 elbow_flex -6.4 wrist_flex 2 wrist_roll 15
+# made with the simulator's sliders: a pretend arm, not measured on the real one
+0 10.0 0.1 -1.2 1 1.2 1.7 0.3 0.000
