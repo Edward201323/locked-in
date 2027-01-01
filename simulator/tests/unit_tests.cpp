@@ -4102,7 +4102,7 @@ void testStopByForce() {
     const auto start = std::chrono::steady_clock::now();
     child.stop();
     const double took = secondsSince(start);
-    CHECK_MSG(took > 1.8 && took < 3.0, "took " + number(took) + " s");
+    CHECK_MSG(took >= 2.0 && took < 2.5, "took " + number(took) + " s");
     CHECK(!child.pollRunning());
     CHECK(child.exitCode() == 128 + SIGKILL);
 }
