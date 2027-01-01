@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <memory>
 #include <vector>
 
 #include "app/arm_collision.h"
@@ -249,6 +250,142 @@ void testArmLostWhileDriven(const std::string& folder, const ArmAndScene& with, 
     session.stop();
 }
 
+class PretendRun {
+public:
+    // The script waits before its last lines, so that a Stop comes in between on any computer.
+    PretendRun(const std::string& folder, const ArmAndScene& with, ArmCollision& collision, Source kind, const std::string& first,
+               const std::string& then, int exitCode)
+        : folder_(folder + "/end-" + std::to_string(++made_)), session_(optionsFor(folder_), with.arm, collision) {
+        std::filesystem::create_directories(folder_);
+        writeFile(folder_ + "/first", first);
+        writeFile(folder_ + "/then", then);
+        const std::string script = folder_ + (kind == Source::DriveArm ? "/drive_arm.py" : "/play_on_arm.py"), in = "'" + folder_;
+        writeFile(script, "#!/bin/sh\ncat " + in + "/first'\necho > " + in + "/waits'\nwhile read word; do [ \"$word\" = go ] && break; done\ncat " +
+                              in + "/then'\nexit " + std::to_string(exitCode) + "\n");
+        std::filesystem::permissions(script, std::filesystem::perms::owner_all);
+        session_.start(kind, "wave");
+        CHECK_MSG(session_.source == kind, session_.notice.text);
+    }
+
+    Notice end(bool pressesStop) {
+        CHECK(waitUntil([&] { return std::filesystem::exists(folder_ + "/waits"); }, 30));
+        session_.armScript.pollRunning();
+        session_.readScriptOutput(0);
+        if (pressesStop) session_.returnToRest = ReturnToRest::RealArmReturning;
+        session_.armScript.send("go\n");
+        RecordingList recordings(folder_);
+        Toast toast;
+        CHECK(waitUntil([&] {
+            const bool hasEnded = session_.endRunIfScriptExited(0, recordings, toast);
+            if (!hasEnded) session_.readScriptOutput(0);
+            return hasEnded;
+        }, 30));
+        return session_.notice;
+    }
+
+private:
+    static Options optionsFor(const std::string& folder) {
+        Options options;
+        options.streamerDir = folder;
+        return options;
+    }
+
+    static inline int made_ = 0;
+    std::string folder_;
+    ArmSession session_;
+};
+
+const std::string kPlaying = "Playing 8.0 s of recording.\n", kAtRest = "Back at rest.\n";
+const std::string kNotReleased = "Could not confirm that torque is off on: gripper.\nIf the arm is stiff, unplug its power supply.\n";
+const std::string kInterrupted = "Traceback (most recent call last):\n  File \"play_on_arm.py\", line 9, in <module>\n    import numpy\nKeyboardInterrupt\n";
+
+std::string replaced(std::string text, const std::string& from, const std::string& to) {
+    for (size_t at = 0; (at = text.find(from, at)) != std::string::npos; at += to.size()) text.replace(at, from.size(), to);
+    return text;
+}
+
+void testEveryLineOfTheRealArm(const std::string& folder, const ArmAndScene& with, ArmCollision& collision) {
+    test("session: after Stop each line that the scripts of the real arm can print is a problem only if it is one, and then it is told whole");
+    struct Case {
+        std::string line;
+        bool isProblem;
+        std::unique_ptr<PretendRun> run;
+    };
+    std::vector<Case> cases;
+    std::istringstream file(readFile((std::filesystem::path(TEST_DEMO).parent_path().parent_path() / "lines_of_the_arm.txt").string()));
+    for (std::string line; std::getline(file, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const size_t end = line.find(": ");
+        const std::string said = replaced(line.substr(end + 2), "\\n", "\n");
+        cases.push_back({said, line.substr(0, end) == "problem",
+                         std::make_unique<PretendRun>(folder, with, collision, Source::PlayOnArm, kPlaying, said + "\n" + kAtRest, 1)});
+    }
+    CHECK_MSG(cases.size() > 50, std::to_string(cases.size()));
+    for (const Case& each : cases) {
+        const Notice notice = each.run->end(true);
+        CHECK_MSG(notice.isWarning == each.isProblem, each.line + " | " + notice.text);
+        CHECK_MSG(contains(notice.text, "The arm is back at rest"), notice.text);
+        std::istringstream words(each.line);
+        std::string inOneLine;
+        for (std::string word; words >> word;) inOneLine += (inOneLine.empty() ? "" : " ") + word;
+        if (each.isProblem) CHECK_MSG(contains(replaced(notice.text, "  ", " "), inOneLine), each.line + " | " + notice.text);
+        else CHECK_MSG(contains(notice.text, "Stopped early. "), each.line + " | " + notice.text);
+    }
+}
+
+void testWhatTheEndOfARunSays(const std::string& folder, const ArmAndScene& with, ArmCollision& collision) {
+    test("session: at the end of a run it says where the arm is: back at rest, not moved at all, or not back at rest, and whether its motors are off");
+    const std::string notMoved = "The arm was not moved", notAtRest = "The arm did NOT get back to rest.", motorsOff = "its motors are off";
+    const std::string folding = "The arm is not folded at rest. Folding it there first, slowly...\n", follows = "Motors on. The arm follows the sliders.\n";
+    const std::string noArm = "No USB serial port found. Is the arm's controller board plugged in?\n", crash = "Traceback (most recent call last):\nValueError: broken\n";
+    const Source play = Source::PlayOnArm, drive = Source::DriveArm;
+    struct Case {
+        const char* name;
+        Source kind;
+        std::string first;
+        bool pressesStop;
+        std::string then;
+        int exitCode;
+        bool isWarning;
+        std::vector<std::string> says, neverSays;
+    };
+    const std::vector<Case> cases = {
+        {"stopped while it loads", play, "", true, kInterrupted, 1, false, {notMoved}, {notAtRest, motorsOff, "KeyboardInterrupt"}},
+        {"stopped before it says anything", play, "", true, "", 130, false, {notMoved}, {notAtRest, motorsOff}},
+        {"stopped while it connects", play, "Recording: wave\n", true, "Cancelled; the arm was not moved.\nTorque is off; the arm is free to move by hand.\n", 1, false, {notMoved}, {notAtRest}},
+        {"stopped as it begins to play", play, "", true, kPlaying + kInterrupted, 1, true, {notAtRest}, {notMoved, motorsOff}},
+        {"interrupted while it plays", play, kPlaying, true, kInterrupted, 1, true, {notAtRest}, {notMoved, motorsOff}},
+        {"interrupted while it folds", play, folding, true, kInterrupted, 1, true, {notAtRest}, {notMoved, motorsOff}},
+        {"killed while it plays", play, kPlaying, true, "", 137, true, {notAtRest}, {notMoved, motorsOff}},
+        {"killed while the motors report", play, "SUPPLY 4.9 4.6\n", true, "", 137, true, {notAtRest}, {notMoved, motorsOff}},
+        {"the sliders' script killed", drive, follows, true, "", 137, true, {notAtRest}, {notMoved, motorsOff}},
+        {"no arm", play, "Recording: wave\n", false, noArm, 1, true, {"No USB serial port found", notMoved}, {notAtRest, motorsOff}},
+        {"no arm, and stopped", play, "Recording: wave\n", true, noArm, 1, true, {"No USB serial port found", notMoved}, {notAtRest, motorsOff}},
+        {"no arm for the sliders", drive, "", false, noArm, 1, true, {"No USB serial port found", notMoved}, {notAtRest, motorsOff}},
+        {"broken before the motors are on", play, "", false, crash, 1, true, {"ValueError: broken", notMoved}, {notAtRest, motorsOff, "Traceback"}},
+        {"the sliders' script broken after Stop", drive, "", true, crash, 1, true, {"ValueError: broken", notMoved}, {notAtRest, motorsOff}},
+        {"not moved, in its own words", play, "", false, "The arm was not moved, because it was never calibrated. Run streamer/calibrate_leader.py first.\n", 1, true, {"never calibrated"}, {notAtRest, "first. " + notMoved}},
+        {"stopped before the motors are on, and they may be stiff", play, "", true, kNotReleased, 1, true, {"off on: gripper.", "unplug its power supply", notMoved}, {notAtRest, motorsOff}},
+        {"played, and the motors may be stiff", play, kPlaying, false, kAtRest + kNotReleased, 0, true, {"Played wave.", "back at rest", "off on: gripper.", "unplug its power supply"}, {motorsOff, notAtRest}},
+        {"the sliders' arm at rest, and the motors may be stiff", drive, follows, false, kAtRest + kNotReleased, 0, true, {"back at rest", "off on: gripper."}, {motorsOff, notAtRest}},
+        {"stopped, and the motors may be stiff", play, kPlaying, true, kAtRest + kNotReleased, 1, true, {"Stopped early.", "back at rest", "off on: gripper."}, {motorsOff, notAtRest}},
+        {"lost, and the motors may be stiff", play, kPlaying, false, "The servos are not answering, so the arm cannot be driven back to rest.\n" + kNotReleased, 1, true, {"not answering", notAtRest, "off on: gripper."}, {motorsOff}},
+        {"why it stopped, after a slow way home", play, kPlaying, false, "Stopped: gripper is 30 degrees behind its goal. Something may be in its way.\nSlow getting back: gripper is 12 degrees behind its goal. Resting the motors, then trying again...\n" + kAtRest, 1, true, {"Stopped: gripper is 30", motorsOff}, {"Slow", notAtRest}},
+        {"stopped by nobody here", play, kPlaying, false, "Stopping early.\n" + kAtRest, 1, true, {"Stopping early.", motorsOff}, {notAtRest}},
+        {"played", play, kPlaying, false, kAtRest, 0, false, {"Played wave.", motorsOff}, {notAtRest, notMoved}},
+    };
+    std::vector<std::unique_ptr<PretendRun>> runs;
+    for (const Case& each : cases) runs.push_back(std::make_unique<PretendRun>(folder, with, collision, each.kind, each.first, each.then, each.exitCode));
+    for (size_t k = 0; k < cases.size(); ++k) {
+        const Case& each = cases[k];
+        const Notice notice = runs[k]->end(each.pressesStop);
+        const std::string seen = std::string(each.name) + " | " + notice.text;
+        CHECK_MSG(notice.isWarning == each.isWarning, seen);
+        for (const std::string& words : each.says) CHECK_MSG(contains(notice.text, words), seen + " | lacks " + words);
+        for (const std::string& words : each.neverSays) CHECK_MSG(!contains(notice.text, words), seen + " | has " + words);
+    }
+}
+
 }
 
 void testSession(const std::string& folder) {
@@ -265,4 +402,7 @@ void testSession(const std::string& folder) {
     testHowToFreeArm(folder, with, layout, collision);
     testCollisionWithoutArm(with, layout, collision);
     testArmLostWhileDriven(folder, with, layout, collision);
+    layout = with.layout;
+    testEveryLineOfTheRealArm(folder, with, collision);
+    testWhatTheEndOfARunSays(folder, with, collision);
 }

@@ -33,9 +33,11 @@ struct Sliders {
 };
 
 struct MotorRun {
+    bool haveBeenOn = false;
     bool backAtRest = false;
     std::string status = "Connecting to the arm...";
     std::string problem;
+    std::string notReleased;
     std::string voltageLine;
     double supplyVolts = 0;
     double lowestSupplyVolts = 0;
