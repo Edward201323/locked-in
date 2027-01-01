@@ -46,7 +46,7 @@ private:
         std::vector<double> jointsPut;
         std::vector<double> jointsOfPart;
         std::vector<double> contactsAt;
-        Sliders sliders;
+        Sliders sliders{};
         SimulatedArm moved;
         bool isMoving = false;
         std::optional<double> blockedSince;

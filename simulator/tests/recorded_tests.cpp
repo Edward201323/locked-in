@@ -7,7 +7,7 @@
 #include <limits>
 #include <sstream>
 
-#include "app/arm_session.h"
+#include "app/recorded_samples.h"
 #include "app/recorded_world.h"
 #include "app/scene_physics.h"
 #include "part_file.h"
@@ -414,6 +414,35 @@ void testWithoutPhysics(const std::string& folder) {
     CHECK(between(again.front(), again.back()).metres > 0.02);
 }
 
+Arm withZeros(double liftDegrees, double flexDegrees) {
+    Arm arm = start().arm;
+    arm.jointMaps[1].offsetRadians = liftDegrees * kRadiansPerDegree;
+    arm.jointMaps[3].offsetRadians = flexDegrees * kRadiansPerDegree;
+    return arm;
+}
+
+std::string contentOf(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+std::vector<std::pair<std::string, std::string>> recordingsIn(const char* fileOfCases) {
+    std::string text = contentOf(fs::path(TEST_DEMO).parent_path().parent_path() / fileOfCases);
+    text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+    const std::string kBetween = "===\n";
+    std::vector<std::pair<std::string, std::string>> cases;
+    for (size_t from = 0; from < text.size();) {
+        const size_t end = std::min(text.find(kBetween, from), text.size());
+        const std::string whole = text.substr(from, end - from), name = whole.substr(0, whole.find('\n'));
+        std::string recording = whole.substr(name.size() + 1);
+        from = end + kBetween.size();
+        cases.push_back({name, recording});
+        for (size_t at = 0; (at = recording.find('\n', at)) != std::string::npos; at += 2) recording.insert(at, "\r");
+        cases.push_back({name + ", with returns", recording});
+    }
+    return cases;
+}
+
 void testWhatMayMoveTheRealArm(const std::string& folder) {
     test("recorded: only moves made on the tied arm by hand or with the sliders may go to the real arm");
     const std::string samples =
@@ -421,7 +450,7 @@ void testWhatMayMoveTheRealArm(const std::string& folder) {
     const std::string tied = "#w tied 0 0\n";
     const auto may = [&](const std::string& text) {
         writeFile(folder + "/marked.txt", text);
-        return RecordedWorld::mayMoveRealArm(folder + "/marked.txt");
+        return RecordedWorld::mayMoveRealArm(folder + "/marked.txt", start().arm);
     };
     CHECK(may(samples));
     CHECK(may(samples + tied + "#w made_by 0 0 hand\n"));
@@ -456,9 +485,9 @@ void testMovesForTheRealArm(const std::string& folder) {
         }
         physics.finishRecording();
         CHECK(physics.recordingTrouble().empty());
-        CHECK(!RecordedWorld::mayMoveRealArm(file));
+        CHECK(!RecordedWorld::mayMoveRealArm(file, from.arm));
         CHECK(addSamplesOfTiedArm(file, from.arm, error) && error.empty());
-        return RecordedWorld::mayMoveRealArm(file);
+        return RecordedWorld::mayMoveRealArm(file, from.arm);
     };
     CHECK(record(MadeBy::Nothing, MadeBy::Sliders));
     const auto moves = RecordedMoves::from(file, from.arm);
@@ -503,7 +532,7 @@ void testRecordingsFromBefore(const std::string& folder) {
         CHECK_MSG(note != std::string::npos, without + " is not in the recording");
         if (note != std::string::npos) text.erase(note, without.size());
         writeFile(file, text);
-        return RecordedWorld::mayMoveRealArm(file);
+        return RecordedWorld::mayMoveRealArm(file, from.arm);
     };
     const std::string kNote = " joints_by=\"sliders\"";
     CHECK(mayMove(false, false, MadeBy::Sliders, kNote));
@@ -518,24 +547,85 @@ void testRecordingsFromBefore(const std::string& folder) {
 
 void testOddRecordings(const std::string& folder) {
     test("recorded: the simulator lets the same odd recordings through to the real arm as play_on_arm.py does");
+    const Arm arm = withZeros(-12, -1.2);
     const std::string file = folder + "/odd.txt";
-    std::ifstream in(fs::path(TEST_DEMO).parent_path().parent_path() / "recordings_for_the_gates.txt", std::ios::binary);
-    std::string text{std::istreambuf_iterator<char>(in), {}};
-    text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
-    const std::string kBetween = "===\n";
     int cases = 0;
-    for (size_t from = 0; from < text.size(); ++cases) {
-        const size_t end = std::min(text.find(kBetween, from), text.size());
-        const std::string whole = text.substr(from, end - from), name = whole.substr(0, whole.find('\n'));
-        std::string recording = whole.substr(name.size() + 1);
-        from = end + kBetween.size();
-        for (const bool hasReturns : {false, true}) {
-            for (size_t at = 0; hasReturns && (at = recording.find('\n', at)) != std::string::npos; at += 2) recording.insert(at, "\r");
-            writeFile(file, recording);
-            CHECK_MSG(RecordedWorld::mayMoveRealArm(file) == (name.rfind("allowed", 0) == 0), name);
+    for (const auto& [name, recording] : recordingsIn("recordings_for_the_gates.txt")) {
+        writeFile(file, recording);
+        CHECK_MSG(RecordedWorld::mayMoveRealArm(file, arm) == (name.rfind("allowed", 0) == 0), name);
+        ++cases;
+    }
+    CHECK_MSG(cases > 20, std::to_string(cases));
+}
+
+void testRecordingsWithOtherZeros(const std::string& folder) {
+    test("recorded: what the sliders made with other joint zeros keeps its poses, and what the real arm measured keeps its angles");
+    const double kLiftTurn = 3.5 * kRadiansPerDegree, kFlexTurn = 3.2 * kRadiansPerDegree;
+    const int kTravelTicks[] = {3333 - 789, 3023 - 861, 3041 - 826, 3133 - 790};
+    const Arm arm = withZeros(-12, -1.2);
+    const std::string file = folder + "/zeros.txt";
+    int cases = 0;
+    for (const auto& [name, recording] : recordingsIn("recordings_with_zeros.txt")) {
+        writeFile(file, recording);
+        const std::vector<RecordedSample> samples = samplesWithZerosOfNow(file, arm);
+        ++cases;
+        if (name.rfind("unreadable", 0) == 0) {
+            CHECK_MSG(samples.empty() && !RecordedMoves::from(file, arm) && !RecordedWorld::mayMoveRealArm(file, arm), name);
+            continue;
+        }
+        std::istringstream flags(name.substr(std::string("turned").size())), lines(recording);
+        size_t at = 0;
+        for (std::string line; std::getline(lines, line);) {
+            const std::optional<RecordedSample> inFile = parseRecordedSample(line);
+            int isTurned = 0;
+            if (!inFile) continue;
+            CHECK_MSG(flags >> isTurned && at < samples.size(), name);
+            if (at >= samples.size()) break;
+            Pose expected = inFile->pose;
+            expected[1] += isTurned * kLiftTurn;
+            expected[3] += isTurned * kFlexTurn;
+            for (int k = 0; k < 4 && isTurned; ++k) {
+                const double most = (kTravelTicks[k] / 2.0 - 20) * 2 * M_PI / 4095;
+                expected[k] = std::clamp(expected[k], -most, most);
+            }
+            for (int k = 0; k < kJointCount; ++k) CHECK_MSG(std::fabs(samples[at].pose[k] - expected[k]) < (isTurned ? 1e-9 : 1e-300), name);
+            ++at;
+        }
+        CHECK_MSG(at == samples.size(), name);
+        CHECK_MSG(contentOf(file) == recording, name);
+    }
+    CHECK_MSG(cases > 20, std::to_string(cases));
+}
+
+void testZerosAreNoted(const std::string& folder) {
+    test("recorded: a recording made on the screen shows the same poses after the joint zeros have changed, however often, or the nearest that the arm reaches then");
+    const SceneWithArm& from = start();
+    const std::string file = folder + "/noted.txt";
+    ScenePhysics physics;
+    std::string error;
+    physics.followerIsLedBy = MadeBy::Sliders;
+    physics.leadArm({swinging(0, 0.7), false});
+    CHECK(physics.record(file, from.layout, {}, error));
+    for (int picture = 0; picture < 60; ++picture) {
+        physics.leadArm({swinging(picture / 60.0, 0.7), false});
+        physics.letTimePass(1.0 / 60);
+    }
+    physics.finishRecording();
+    CHECK(addSamplesOfTiedArm(file, from.arm, error) && error.empty());
+    const std::string written = contentOf(file);
+    const auto now = RecordedMoves::from(file, from.arm);
+    CHECK(now != nullptr);
+    for (const auto& [lift, flex] : {std::pair{-8.5, 2.0}, {-20.0, 7.0}, {-12.0, -1.2}, {-20.0, 7.0}}) {
+        const Arm changed = withZeros(lift, flex);
+        const auto later = RecordedMoves::from(file, changed);
+        const std::vector<double> lowest = modelJointsFor(changed, changed.lowestTold), highest = modelJointsFor(changed, changed.highestTold);
+        CHECK(now && later && later->seconds() == now->seconds());
+        for (double at = 0; now && later && at < now->seconds(); at += 0.05) {
+            const std::vector<double> joints = now->jointsAt(at), then = later->jointsAt(at);
+            for (size_t i = 0; i < joints.size(); ++i) CHECK_NEAR(std::clamp(joints[i], lowest[i], highest[i]), then[i], 1e-7);
         }
     }
-    CHECK_MSG(cases > 10, std::to_string(cases));
+    CHECK(contentOf(file) == written);
 }
 
 void testWhoseLeadIsRecorded(const std::string& folder) {
@@ -564,7 +654,7 @@ void testWhoseLeadIsRecorded(const std::string& folder) {
         for (int picture = 0; picture < 30; ++picture) physics.letTimePass(1.0 / 60);
         physics.finishRecording();
         CHECK(addSamplesOfTiedArm(file, from.arm, error) && error.empty());
-        return RecordedWorld::mayMoveRealArm(file);
+        return RecordedWorld::mayMoveRealArm(file, from.arm);
     };
     std::vector<double> turned = arm.joints;
     turned[from.arm.jointMaps[0].modelJoint] += 0.3;
@@ -734,7 +824,7 @@ void testRangeForTheRealArm(const std::string& folder) {
     const SceneWithArm& from = start();
     const std::string file = folder + "/beyond.txt";
     for (const double beyond : {-0.08, 0.08}) {
-        const Pose end = beyond < 0 ? kLowestOfAnyArm : kHighestOfAnyArm;
+        const Pose end = beyond < 0 ? from.arm.lowestTold : from.arm.highestTold;
         Pose told = end;
         for (double& value : told) value += beyond;
         ScenePhysics physics;
@@ -808,6 +898,8 @@ void testRecordedWorlds(const std::string& scratch) {
     testMovesForTheRealArm(folder);
     testRecordingsFromBefore(folder);
     testOddRecordings(folder);
+    testRecordingsWithOtherZeros(folder);
+    testZerosAreNoted(folder);
     testWhoseLeadIsRecorded(folder);
     testWhoseFirstPoseIsRecorded(folder);
     testWhoMadeWhatIsKept();

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,10 @@ struct Link {
 
 enum class JointType { Fixed, Revolute, Prismatic };
 
+struct Stops {
+    double lowest, highest;
+};
+
 struct Joint {
     std::string name;
     JointType type = JointType::Fixed;
@@ -27,6 +32,7 @@ struct Joint {
     Mat4 origin;
     Vec3 axis{1, 0, 0};
     double lower = 0, upper = 0;
+    std::optional<Stops> measuredStops;
 };
 
 struct Robot {

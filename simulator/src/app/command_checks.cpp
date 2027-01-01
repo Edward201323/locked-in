@@ -3,13 +3,12 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
 #include <optional>
 #include <vector>
 
 #include "../ik.h"
 #include "../kinematics.h"
-#include "recording_check.h"
+#include "recorded_samples.h"
 
 namespace {
 
@@ -171,8 +170,7 @@ int checkRecording(const Arm& arm, ArmCollision& collision, Obstacle obstacle, c
                    const std::string& streamerDir) {
     std::string path = nameOrPath;
     if (!std::filesystem::exists(path)) path = streamerDir + "/recordings/" + nameOrPath + ".txt";
-    std::ifstream file(path);
-    if (!file) {
+    if (!std::filesystem::exists(path)) {
         std::fprintf(stderr, "No recording at %s\n", path.c_str());
         return 1;
     }
@@ -182,19 +180,16 @@ int checkRecording(const Arm& arm, ArmCollision& collision, Obstacle obstacle, c
     double firstSeconds = 0;
     Contact deepest{-1e300, ""};
     double deepestAtSeconds = 0;
-    std::string line;
-    while (std::getline(file, line)) {
-        const std::optional<RecordedSample> sample = parseRecordedSample(line);
-        if (!sample) continue;
-        const std::vector<Mat4> linkPoses = forwardKinematics(arm.robot, modelJointsFor(arm, sample->pose));
+    for (const RecordedSample& sample : samplesWithZerosOfNow(path, arm)) {
+        const std::vector<Mat4> linkPoses = forwardKinematics(arm.robot, modelJointsFor(arm, sample.pose));
         if (samples == 0) {
-            firstSeconds = sample->seconds;
+            firstSeconds = sample.seconds;
             collision.ignoreContactsAlreadyIn(linkPoses);
         }
         const Contact contact = contactWith(obstacle, arm, collision, linkPoses);
         if (contact.penetrationMetres > deepest.penetrationMetres) {
             deepest = contact;
-            deepestAtSeconds = sample->seconds - firstSeconds;
+            deepestAtSeconds = sample.seconds - firstSeconds;
         }
         if (contact.penetrationMetres > 0) ++samplesInside;
         ++samples;

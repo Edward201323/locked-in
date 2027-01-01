@@ -2,10 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
-#include <fstream>
 
+#include "recorded_samples.h"
 #include "recorded_world.h"
-#include "recording_check.h"
 
 namespace {
 
@@ -38,14 +37,10 @@ std::string movesAfterRenaming(const std::string& moves, const std::string& from
 std::shared_ptr<const RecordedMoves> RecordedMoves::from(const std::string& path, const Arm& arm) {
     auto moves = std::make_shared<RecordedMoves>();
     std::vector<Moment>& moments = moves->moments_;
-    std::ifstream file(path);
-    double first = 0;
-    for (std::string line; std::getline(file, line);) {
-        const std::optional<RecordedSample> sample = parseRecordedSample(line);
-        if (!sample) continue;
-        if (moments.empty()) first = sample->seconds;
-        const double at = sample->seconds - first;
-        if (moments.empty() || at > moments.back().seconds) moments.push_back({at, modelJointsFor(arm, sample->pose)});
+    const std::vector<RecordedSample> samples = samplesWithZerosOfNow(path, arm);
+    for (const RecordedSample& sample : samples) {
+        const double at = sample.seconds - samples.front().seconds;
+        if (moments.empty() || at > moments.back().seconds) moments.push_back({at, modelJointsFor(arm, sample.pose)});
     }
     return moments.empty() ? nullptr : moves;
 }
