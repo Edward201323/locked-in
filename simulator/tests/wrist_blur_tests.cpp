@@ -385,25 +385,33 @@ void testFingers() {
 }
 
 void testSharpAfterBlurred() {
-    test("wrist blur: a view without blur is as large as ever right after a blurred one that had too little time", [] {
-        const Size size{1280, 720};
-        const double kHardlyAnyMs = 0.01, kSomeMs = 6, kPlentyMs = 1000;
-        const auto widthOfSharp = [&](bool afterBlurred) {
+    test("wrist blur: the view from home is as large as ever after a blurred one that had too little time", [] {
+        const Size size{1920, 1080};
+        const double kHardlyAnyMs = 0.01, kSomeMs = 12, kPlentyMs = 1000;
+        const auto widthFromHome = [&](bool afterBlurred) {
             MetalPreview preview;
             double seconds = 0;
-            const auto show = [&](const CameraBlur& blur, double budgetMs, PreviewKind kind) {
+            const auto show = [&](bool isBlurred, double budgetMs, PreviewKind kind) {
                 const Moment moment = handOverTable(seconds += kPictureSeconds);
-                if (!preview.render(moment.world, viewOfMoment(moment, lensWith(blur), size), fewThreads(), budgetMs, kind, nullptr)) throw std::runtime_error(preview.failure());
+                SceneView fromHome{moment.eye, moment.eye + Vec3{0, 1, 0}, 0.9};
+                const View view = isBlurred ? viewOfMoment(moment, lensWith({0.0006, 0.13, 0}), size) : viewOf(fromHome, size.width, size.height);
+                if (!preview.render(moment.world, view, fewThreads(), budgetMs, kind, nullptr)) throw std::runtime_error(preview.failure());
             };
-            show({}, kPlentyMs, PreviewKind::StandingStill);
-            std::this_thread::sleep_for(std::chrono::seconds(3));
-            for (int picture = 0; picture < 5; ++picture) show({afterBlurred ? 0.0006 : 0, 0.13, 0}, afterBlurred ? kHardlyAnyMs : kSomeMs, PreviewKind::WhileMoving);
-            const bool isSmall = preview.width() < size.width;
-            CHECK_MSG(isSmall == afterBlurred, "before that it was " + number(preview.width()) + " wide");
-            show({}, kSomeMs, PreviewKind::WhileMoving);
+            const auto letScalerBeMade = [] { std::this_thread::sleep_for(std::chrono::seconds(3)); };
+            show(afterBlurred, kPlentyMs, PreviewKind::StandingStill);
+            letScalerBeMade();
+            const double samplesInFullSize = preview.tracedSamples();
+            if (afterBlurred) {
+                for (int picture = 0; picture < 5; ++picture) show(true, kHardlyAnyMs, PreviewKind::WhileMoving);
+                CHECK_MSG(preview.width() < size.width / 3, "with hardly any time it was " + number(preview.width()) + " wide");
+            }
+            for (int picture = 0; picture < 2; ++picture) show(false, kSomeMs, PreviewKind::WhileMoving);
+            letScalerBeMade();
+            show(false, kSomeMs, PreviewKind::WhileMoving);
+            CHECK_MSG(preview.tracedSamples() < 0.9 * samplesInFullSize, "this Mac is too quick for this test, give it less than " + number(kSomeMs) + " ms");
             return preview.width();
         };
-        const int usually = widthOfSharp(false), afterBlurred = widthOfSharp(true);
+        const int usually = widthFromHome(false), afterBlurred = widthFromHome(true);
         CHECK_MSG(usually == size.width && afterBlurred == size.width, number(afterBlurred) + " wide, usually " + number(usually));
     });
 }

@@ -873,16 +873,19 @@ void Programs::loadBlur(bool forBentView) {
 
 struct MetalPreview::Implementation {
     std::optional<Programs> straight, bent;
-    PreviewSize sizeWhenSharp, sizeWhenBlurred;
+    struct Pace {
+        PreviewSize size;
+        bool isTooSmallToEnlargeUntilStill = false;
+    };
+    Pace whenSharp, whenBlurred;
     RenderedPicture last;
     MotionScaler scaler;
-    bool isTooSmallToEnlargeUntilStill = false;
     uint picturesRendered = 0;
     double tracedSamples = 0;
     std::string failure;
 
     const Programs& programsFor(bool bentView, bool withBlur);
-    PreviewSize& sizeFor(const View& view) { return blurs(view) ? sizeWhenBlurred : sizeWhenSharp; }
+    Pace& paceOf(const View& view) { return blurs(view) ? whenBlurred : whenSharp; }
     std::shared_ptr<PreviewMemory> memoryFor(const View& view) const;
     Outcome attempt(const std::shared_ptr<const World>& world, const View& view, const Settings& settings,
                     double scale, PreviewKind kind, const std::atomic<bool>* stop);
@@ -923,13 +926,14 @@ Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>
     } else {
         scaler.startMakingInBackground(memory->enlargedWidth(), memory->enlargedHeight());
     }
-    if (!isMoving || blurs(view) != blurs(last.view)) isTooSmallToEnlargeUntilStill = false;
+    if (!isMoving) whenSharp.isTooSmallToEnlargeUntilStill = whenBlurred.isTooSmallToEnlargeUntilStill = false;
+    Pace& pace = paceOf(view);
     const id<MTLFXTemporalScaler> madeScaler =
-        isTooSmallToEnlargeUntilStill || world->thingCount() > kMaxFollowedThings
+        pace.isTooSmallToEnlargeUntilStill || world->thingCount() > kMaxFollowedThings
             ? nil
             : scaler.madeFor(memory->enlargedWidth(), memory->enlargedHeight());
     const PreviewPasses passes(programs, *world, view, settings, scale, kind, picturesRendered, memory, madeScaler, last);
-    isTooSmallToEnlargeUntilStill = isTooSmallToEnlargeUntilStill || passes.usedScaler() != madeScaler;
+    pace.isTooSmallToEnlargeUntilStill = pace.isTooSmallToEnlargeUntilStill || passes.usedScaler() != madeScaler;
     const Chip::ThingsOnChip& things = passes.things();
     if (!things.structure) return Outcome::ChipFailed;
     ++picturesRendered;
@@ -938,9 +942,8 @@ Outcome MetalPreview::Implementation::attempt(const std::shared_ptr<const World>
     if (things.buildCommands.status != MTLCommandBufferStatusCompleted) return Outcome::ChipFailed;
     if (outcome != Outcome::Rendered) return outcome;
 
-    PreviewSize& size = sizeFor(view);
-    if (isMoving) size.learnCost(startedMs, 4.0 * passes.tracedWidth() * passes.tracedHeight());
-    size.finished();
+    if (isMoving) pace.size.learnCost(startedMs, 4.0 * passes.tracedWidth() * passes.tracedHeight());
+    pace.size.finished();
     std::swap(memory->reusableOfLastPicture, memory->reusableOfNextPicture);
     tracedSamples = static_cast<double>(kSamples) * passes.tracedWidth() * passes.tracedHeight();
     last.width = passes.printWidth();
@@ -967,7 +970,7 @@ bool MetalPreview::render(const std::shared_ptr<const World>& world, const View&
     @autoreleasepool {
         implementation_->failure.clear();
         const double viewPixels = static_cast<double>(view.width) * view.height;
-        PreviewSize& size = implementation_->sizeFor(view);
+        PreviewSize& size = implementation_->paceOf(view).size;
         const simd::int2 printSize = maxPrintSize(view);
         const double smallestScale = isEnlargedToTwice(printSize.x, printSize.y) ? kSmallestScaleEnlargedToTwice : 0;
         const double affordableScale = kind == PreviewKind::WhileMoving
