@@ -893,11 +893,14 @@ void Grab::legIsDone(const GrabScene& scene) {
             beginOpening(scene);
             return;
         case Doing::Opening: {
-            const double kAside = 0.004;
-            const double up = farthest(piecesOf(scene, true), kUp) - (gripperAt(scene, wanted_).position.z + kTipsZInGripperMetres) + kAboveThingMetres[0];
+            const double kAside = 0.004, kLeastUp = 0.04;
+            const double from = gripperAt(scene, wanted_).position.z;
+            const double really = gripperAt(scene, whereArmHangs(scene, wanted_)).position.z;
+            const double overThing = farthest(piecesOf(scene, true), kUp) - (from + kTipsZInGripperMetres) + kAboveThingMetres[0];
+            const double up = std::max(overThing, really - from + kLeastUp);
             Line aside = lineFromHere(grasp_.down.across * -kAside);
             begin({Doing::Leaving, wanted_, aside, jawNow, secondsAlong(kAside)});
-            begin({Doing::Leaving, wanted_, Line{aside.to, aside.to + kUp * std::max(0.02, up), aside.across}, jawNow, secondsAlong(up)});
+            begin({Doing::Leaving, wanted_, Line{aside.to, aside.to + kUp * up, aside.across}, jawNow, secondsAlong(up)});
             return;
         }
         case Doing::Leaving:
