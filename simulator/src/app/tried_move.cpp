@@ -125,7 +125,7 @@ public:
         seen_.wasPinched |= isByJaw && isByHand && step >= move_.closes;
         if (step == move_.closes) seen_.wasPushedAside = std::hypot(place().x - began_.x, place().y - began_.y) > kAsideMetres;
         if (step + 1 == move_.isHeld) seen_.liftedMetres = place().z - began_.z;
-        if (step < move_.isHeld || isByJaw || isByFinger) inGripperAt_ = step;
+        if (step < move_.isHeld || (isByJaw && isByFinger)) inGripperAt_ = step;
         if (step < move_.opens && step - inGripperAt_ > stepsIn(kLooseSeconds)) seen_.wasHeldUntilOpened = false;
     }
 

@@ -94,6 +94,7 @@ void WorldTries::ask(Question question) {
     stop();
     question.asAsked = editor_.layout();
     question_ = std::move(question);
+    question_->world = editor_.sceneName();
     question_->stamps = stampsNow();
     question_->thingAsAsked = thingNow();
 }
@@ -110,6 +111,7 @@ bool WorldTries::isOutdated() const {
     const double kMovedMetres = 0.003, kTurnedDegrees = 5;
     if (question_->stamps != stampsNow()) return true;
     if (editor_.isBorrowed()) return false;
+    if (question_->world != editor_.sceneName()) return true;
     if (!(editor_.layout() == question_->asAsked)) return true;
     if (question_->kind == Kind::Recording) return false;
     const std::optional<physics::Pose> now = thingNow();
@@ -176,16 +178,17 @@ bool WorldTries::canShowFailure() const { return tried_ && answer_ && !answer_->
 
 void WorldTries::showFailure() {
     if (!canShowFailure()) return;
+    wantsToSeeFailure_ = true;
     const std::string how = answer_->failedMostOften();
     const auto world = std::find_if(answer_->outcomes.begin(), answer_->outcomes.end(), [&](const Outcome& outcome) { return outcome.how == how; }) - answer_->outcomes.begin();
     const std::string& file = question_->playsAsRealArm;
     PlayAsRealArm asRealArm = file.empty() ? nullptr : beginPlayingAsRealArm(script_, file, arm_);
-    work_.start("", [this, how, move = *tried_, asRealArm, errors = errorsIn(static_cast<int>(world), *tried_, together_), done = done_](const std::atomic<bool>& cancelled) mutable -> BackgroundWork::Finish {
+    work_.start("", [this, how, move = *tried_, asRealArm = std::move(asRealArm), errors = errorsIn(static_cast<int>(world), *tried_, together_), done = done_](const std::atomic<bool>& cancelled) mutable -> BackgroundWork::Finish {
         TriedMove again = std::move(move);
         again.asRealArm = std::exchange(asRealArm, nullptr);
         const PlayedMove seen = played(again, errors, arm_, Keep::WholeWay, cancelled);
         return [this, how, done, world = seen.world] {
-            if (done == done_ && answer_ && world) failure_ = Failure{how, world};
+            if (done == done_ && answer_ && world && wantsToSeeFailure_) failure_ = Failure{how, world};
         };
     });
 }
@@ -198,7 +201,10 @@ void WorldTries::follow(WorldPlayer& player) {
     if (isOld && answer_ && answer_->whyNot.empty()) last_ = answer_;
     if (isOld || session_.motorsOn()) return stop();
     canShowWorlds_ = player.whyNotShow().empty() && !player.isOpening();
-    if (failure_ && (editor_.isBorrowed() || !canShowWorlds_)) failure_.reset();
+    if (editor_.isBorrowed() || !canShowWorlds_) {
+        wantsToSeeFailure_ = false;
+        failure_.reset();
+    }
     if (failure_) {
         player.showSlightlyWrong(failure_->how, failure_->world);
         failure_.reset();

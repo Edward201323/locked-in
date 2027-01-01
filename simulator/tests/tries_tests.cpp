@@ -421,7 +421,9 @@ void testCancelling() {
     std::atomic<bool> cancelled{false};
     std::atomic<int> done{0}, played{0};
     const PlayAsRealArm pressesIt = [&](const WorldOfRecording&, const WorldErrors&, const std::atomic<bool>&) {
-        if (++played == 10) cancelled = true;
+        const int number = ++played;
+        if (number == 10) cancelled = true;
+        while (number > 10 && !cancelled) std::this_thread::yield();
         return RealArmTrial{std::nullopt, "", ended(layout, {physics::poseOf(worldFromPart(*layout.find(kBlock), layout.floorZ))}), {kBlock}};
     };
     const PlanOfMove plan = [&](const std::atomic<bool>&) {

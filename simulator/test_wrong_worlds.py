@@ -8,7 +8,7 @@ import re
 import sys
 import time
 
-from menu_steps import OPEN_REAL_ARM_SECTION, PICK_ARM, play_recording
+from menu_steps import OPEN_REAL_ARM_SECTION, PICK_ARM, play_recording, save_as
 from scene_files import open_and_wait, places
 from simulator_run import STUDIO_STYLE, chosen_scenarios, run_in_turns, simulate
 from test_grab import PLAY, WAIT_UNTIL_HELD
@@ -183,7 +183,7 @@ def tries_a_recorded_world(check, root, port):
         *open_and_wait("own"), *PICK_ARM, *play_recording("push"), "click-on Record the world", "wait 9", "click-on Stop and save the world",
         "wait 0.5", "click-on Reset", "wait 0.3", *take, *TRY_RECORDING, *GET_THE_ANSWER, "state asked",
         *PICK_BLOCK, "click-on Part X", "type ^15", "key enter", "wait 0.1", *take, *TRY_RECORDING, *GET_THE_ANSWER, "state block_elsewhere",
-        "click-on Record the world", "wait 0.3", "click-on Show one that failed", "wait 2", "state recording", "click-on Stop and save the world", "wait 1", "state saved", "quit",
+        "click-on Record the world", "wait 0.3", "click-on Show one that failed", "wait 2", "state recording", "click-on Stop and save the world", "wait 1", "state saved", *save_as("copy"), "wait 0.2", "state copied", "quit",
     ], STUDIO_STYLE, timeout=120)
     check.ran_clean(run)
     check_the_answer(check, "a recorded world", run["asked"], "Ended as it should in")
@@ -191,6 +191,8 @@ def tries_a_recorded_world(check, root, port):
     check.equal("... so the world on screen changes nothing", run["block_elsewhere"]["tries_words"], run["asked"]["tries_words"])
     for name in ("recording", "saved"):
         check.equal(f"{name}: no wrong world opens by itself", run[name]["recorded_world"], "none")
+    check("... and it was recording at the time", run["recording"]["world_is_recorded"] != "", run["recording"]["world_is_recorded"])
+    check.equal("the answer stays until the world is another one, with its own recordings", (run["saved"]["tries"], run["copied"]["tries"]), ("answered", "none"))
     check_it_promises_nothing(check, run)
 
 

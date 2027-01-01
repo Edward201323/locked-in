@@ -61,6 +61,7 @@ private:
         // Empty once it turns out that the real arm could not play it.
         std::string playsAsRealArm = {};
         bool isReadByRealArm = false;
+        std::string world = {};
         SceneLayout asAsked = {};
         std::optional<physics::Pose> thingAsAsked = {};
         std::vector<std::optional<FileStamp>> stamps = {};
@@ -89,7 +90,7 @@ private:
     std::optional<Question> question_;
     PieceWork pieceWork_;
     std::vector<PlayAsRealArm> realArms_;
-    bool isBegun_ = false, canShowWorlds_ = false;
+    bool isBegun_ = false, canShowWorlds_ = false, wantsToSeeFailure_ = false;
     std::shared_ptr<std::atomic<int>> done_;
     std::optional<TriesAnswer> answer_, last_;
     std::optional<TriedMove> tried_;
