@@ -67,6 +67,7 @@ JAW_CLOSES_AFTER = 0.5
 HOLD_TICKS = WAITING_LAG_TICKS - SETTLE_TICKS
 HOLD_STEPS = CONTROL_HZ // 6
 HOLD_SETTLES_STEPS = CONTROL_HZ // 4
+HOLD_SHIFTS_TICKS = round(3 * TICKS_PER_DEGREE)
 TORQUE_CHECK_STEPS = CONTROL_HZ // 4
 BACK_OFF_METRES, RISE_METRES = 0.07, 0.05
 BACK_OFF_METRES_PER_STEP = 0.0015
@@ -355,8 +356,8 @@ class JawOnThing:
         self.steps_held += 1
         if self.steps_held <= HOLD_SETTLES_STEPS:
             self.held_at = self.narrowest = jaw
-        elif abs(jaw - self.held_at) > JAW_MOVED_TICKS:
-            slipped_out = max(self.latest) - jaw > JAW_MOVED_TICKS / 2
+        elif abs(jaw - self.held_at) > HOLD_SHIFTS_TICKS:
+            slipped_out = max(self.latest) - jaw > HOLD_SHIFTS_TICKS / 2
             self.is_jammed, self.steps_held = not slipped_out, 0
 
 

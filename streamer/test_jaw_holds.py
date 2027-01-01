@@ -210,9 +210,15 @@ def keep_hold_of_a_thing_that_turns():
     def turns(bus, was_at):
         bus.width = 2400 - 6 * TICKS_PER_DEGREE
 
+    def settles(bus, was_at):
+        steps = min(int((bus.clock.t - bus.trouble_from) / 0.3), 2)
+        bus.width = 2400 - steps * TICKS_PER_DEGREE
+
     for way in WAYS:
         bus = way(carry(), bus_kind=box(width=2400, trouble=turns, trouble_from=CARRIED_FROM + 1))
         check_it_was_carried(bus, f"{way.__name__}, the thing turned to its narrow side")
+        bus = way(carry(), bus_kind=box(width=2400, trouble=settles, trouble_from=CARRIED_FROM))
+        check_it_was_carried(bus, f"{way.__name__}, the thing shifted a little, twice")
     print("When the thing turns in the jaw and gets narrower, the jaw follows and still holds it.")
 
 
