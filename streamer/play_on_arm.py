@@ -382,7 +382,7 @@ class PatientDriver(Driver):
         self.stop = None
         self.zeros = zeros_now()
         self.grip = Grip()
-        self.stuck_opening = []
+        self.stuck_opening = None
 
     def read(self) -> list[int]:
         self.measured = super().read()
@@ -413,7 +413,7 @@ class PatientDriver(Driver):
 
     def send(self, pose: list[int]) -> None:
         self.goal = pose
-        if len(self.stuck_opening) > 1:
+        if self.stuck_opening and len(self.stuck_opening) > 1:
             pose = with_jaw(pose, min(pose[JAW], max(self.stuck_opening)))
         try:
             self.send_once(pose)
@@ -440,7 +440,7 @@ class PatientDriver(Driver):
                 self.send_once(pose)
                 self.grip.follow(pose, self.measured)
         except Exception as error:
-            if isinstance(error, Blocked) and pose[JAW] - self.measured[JAW] > WAITING_LAG_TICKS:
+            if self.stuck_opening is not None and isinstance(error, Blocked) and pose[JAW] - self.measured[JAW] > WAITING_LAG_TICKS:
                 self.stuck_opening.append(self.measured[JAW] + SETTLE_TICKS)
             if self.log:
                 write_log_line(self.log, f"FAILED with {type(error).__name__}: {error} | {self.describe()}")
@@ -670,6 +670,7 @@ class WayHome:
     def __init__(self, driver: PatientDriver, track: list[list[int]], sent: int, stop: StopRequests, straight: bool = False) -> None:
         self.driver, self.track, self.sent, self.stop = driver, track[: sent + 1], sent, stop
         self.home, self.straight = track[0], straight
+        driver.stuck_opening = []
         self.taken_at = self.taken_from = self.opening = self.least_opening = None
         self.stages = [self.plan]
 

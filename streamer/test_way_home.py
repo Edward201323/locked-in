@@ -671,6 +671,21 @@ def believe_no_single_reading():
     print("One wrong reading of the gripper doesn't make it drop the thing, or take it again.")
 
 
+def open_again_after_a_blocked_first_fold():
+    class BlockedAtFirst(AnythingGoesWrong):
+        def _has_wall(self, joint):
+            return self.clock.t < 8.5 and super()._has_wall(joint)
+
+    unfolded, over_a = [2046, 1500, 2500, 2800, 2010, 2045], [*PLACE_A, OPEN]
+    steps = [(0, [*ABOVE_B, OPEN]), (15, over_a)]
+    with on_pretend_servos(BlockedAtFirst):
+        bus, *_ = test_drive_arm.run("slide", unfolded, steps, 19, wall=(JAW, 2100))
+    widest = max(pose[JAW] for at, pose in bus.readings if at > 9)
+    assert abs(widest - OPEN) <= play_on_arm.SETTLE_TICKS, f"the gripper opens only to {widest} instead of {OPEN}"
+    assert bus.pushed_at == math.inf, "the gripper stayed shut and pushed the thing"
+    print("A gripper that was blocked in the first fold opens again as far as the sliders ask.")
+
+
 def stay_at_rest_with_an_empty_gripper():
     for way, shut in itertools.product((play, slide), (2100, 2221, SHUT_ON_IT)):
         moves = [[*PLACE_A, OPEN], [*PLACE_A, shut], [*REST[:JAW], shut]]
@@ -787,6 +802,7 @@ def main():
     try_loosening_and_tightening()
     come_home_with_a_wall_beside_the_gripper()
     stay_at_rest_with_an_empty_gripper()
+    open_again_after_a_blocked_first_fold()
     try_every_short_order()
     print("\nAll checks of the way home passed.")
 
