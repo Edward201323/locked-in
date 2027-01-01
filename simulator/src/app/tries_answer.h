@@ -38,3 +38,5 @@ struct Tried {
 };
 size_t threadsForTries();
 Tried tryInAllWorlds(const PlanOfMove& plan, std::vector<PlayAsRealArm> realArms, const Arm& arm, std::atomic<int>& done, const std::atomic<bool>& cancelled);
+// Each program can take two seconds to end, so they end side by side.
+void endAtOnce(std::vector<PlayAsRealArm> realArms);

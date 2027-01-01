@@ -22,7 +22,9 @@ WorldErrors errorsIn(int world, const TriedMove& move, const std::vector<std::ve
     return {{{move.thing, errorsOfThing(kSeedOfErrors, world)}}, {{move.arm, errorsOfArm(kSeedOfErrors, world)}}};
 }
 
-Tried tryInAllWorlds(const PlanOfMove& plan, std::vector<PlayAsRealArm> realArms, const Arm& arm, std::atomic<int>& done, const std::atomic<bool>& cancelled) {
+namespace {
+
+Tried tryWith(const std::vector<PlayAsRealArm>& realArms, const PlanOfMove& plan, const Arm& arm, std::atomic<int>& done, const std::atomic<bool>& cancelled) {
     pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
     Tried tried;
     PlannedMove planned = plan(cancelled);
@@ -59,6 +61,20 @@ Tried tryInAllWorlds(const PlanOfMove& plan, std::vector<PlayAsRealArm> realArms
     if (trouble != troubles.end()) tried.answer.whyNot = *trouble;
     if (trouble == troubles.end()) tried.answer.outcomes = std::move(outcomes);
     return tried;
+}
+
+}
+
+Tried tryInAllWorlds(const PlanOfMove& plan, std::vector<PlayAsRealArm> realArms, const Arm& arm, std::atomic<int>& done, const std::atomic<bool>& cancelled) {
+    Tried tried = tryWith(realArms, plan, arm, done, cancelled);
+    if (tried.move) tried.move->asRealArm = nullptr;
+    endAtOnce(std::move(realArms));
+    return tried;
+}
+
+void endAtOnce(std::vector<PlayAsRealArm> realArms) {
+    std::vector<std::future<void>> ending;
+    for (PlayAsRealArm& realArm : realArms) ending.push_back(std::async(std::launch::async, [mine = std::exchange(realArm, nullptr)]() mutable { mine = nullptr; }));
 }
 
 namespace {

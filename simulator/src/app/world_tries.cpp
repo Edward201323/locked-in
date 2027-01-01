@@ -11,6 +11,8 @@ WorldTries::WorldTries(const Arm& arm, const ArmSession& session, SceneEditor& e
                        const Grabber& grabber, const std::string& streamerDir)
     : arm_(arm), session_(session), editor_(editor), physics_(physics), hand_(hand), grabber_(grabber), script_(streamerDir + "/would_stop.py") {}
 
+WorldTries::~WorldTries() { endAtOnce(std::move(realArms_)); }
+
 std::string WorldTries::whyNot() const {
     if (session_.motorsOn()) return "The real arm is at work. " + session_.howToFreeArm();
     if (editor_.isBorrowed()) return "Close the recording first.";
@@ -137,7 +139,7 @@ void WorldTries::stop() {
     // To end these programs takes up to seconds, which the picture and the real arm must not wait for.
     if (!realArms_.empty()) {
         work_.start("", [ending = std::exchange(realArms_, {})](const std::atomic<bool>&) mutable -> BackgroundWork::Finish {
-            ending.clear();
+            endAtOnce(std::move(ending));
             return [] {};
         });
     }
@@ -160,8 +162,6 @@ void WorldTries::begin() {
     done_ = std::make_shared<std::atomic<int>>(0);
     work_.start("", [this, plan = question_->plan, kind = question_->kind, name = question_->name, realArms = std::exchange(realArms_, {}), done = done_](const std::atomic<bool>& cancelled) mutable -> BackgroundWork::Finish {
         auto tried = std::make_shared<Tried>(tryInAllWorlds(plan, std::move(realArms), arm_, *done, cancelled));
-        // The last copy must not get to the window's thread, which would wait until its program has ended.
-        if (tried->move) tried->move->asRealArm = nullptr;
         tried->answer.kind = kind;
         tried->answer.name = name;
         tried->answer.isInOwnWorld = tried->move && tried->move->isInOwnWorld;

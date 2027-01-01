@@ -24,6 +24,7 @@ class WorldTries {
 public:
     WorldTries(const Arm& arm, const ArmSession& session, SceneEditor& editor, const ScenePhysics& physics, const ArmInHand& hand,
                const Grabber& grabber, const std::string& streamerDir);
+    ~WorldTries();
 
     struct About {
         int part = 0;

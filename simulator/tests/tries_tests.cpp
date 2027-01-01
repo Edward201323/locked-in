@@ -420,18 +420,31 @@ void testCancelling() {
     const SceneLayout layout = with({block(kBlock, "block", 0.18, 0.02)});
     std::atomic<bool> cancelled{false};
     std::atomic<int> done{0}, played{0};
-    const PlayAsRealArm pressesIt = [&](const WorldOfRecording&, const WorldErrors&, const std::atomic<bool>&) {
-        const int number = ++played;
-        if (number == 10) cancelled = true;
-        while (number > 10 && !cancelled) std::this_thread::yield();
-        return RealArmTrial{std::nullopt, "", ended(layout, {physics::poseOf(worldFromPart(*layout.find(kBlock), layout.floorZ))}), {kBlock}};
+    std::atomic<int> ending{0}, endedTogether{0};
+    const auto program = [&] {
+        return std::shared_ptr<int>(new int, [&](int* itself) {
+            ++ending;
+            endedTogether += waitUntil([&] { return ending == kThreads; }, 60);
+            delete itself;
+        });
     };
+    const auto pressesIt = [&](const std::shared_ptr<int>& its) -> PlayAsRealArm {
+        return [&, its](const WorldOfRecording&, const WorldErrors&, const std::atomic<bool>&) {
+            const int number = ++played;
+            if (number == 10) cancelled = true;
+            while (number > 10 && !cancelled) std::this_thread::yield();
+            return RealArmTrial{std::nullopt, "", ended(layout, {physics::poseOf(worldFromPart(*layout.find(kBlock), layout.floorZ))}), {kBlock}};
+        };
+    };
+    std::vector<PlayAsRealArm> realArms;
+    for (int i = 0; i < kThreads; ++i) realArms.push_back(pressesIt(program()));
     const PlanOfMove plan = [&](const std::atomic<bool>&) {
         TriedMove move;
         move.start = layout;
         return PlannedMove{move, ""};
     };
-    const Tried tried = tryInAllWorlds(plan, std::vector<PlayAsRealArm>(kThreads, pressesIt), scene().arm, done, cancelled);
+    const Tried tried = tryInAllWorlds(plan, std::move(realArms), scene().arm, done, cancelled);
+    CHECK_MSG(endedTogether == kThreads, "the programs end side by side, as each can take seconds");
     CHECK_MSG(played >= 10 && played < 10 + kThreads, std::to_string(played));
     const PlayedMove seen = ::played(*planOf(grabOf(layout, kBlock))(kGoesOn).move, {}, scene().arm, Keep::Ends, cancelled);
     CHECK_MSG(!seen.wasTouched, "a move under way ends too");
