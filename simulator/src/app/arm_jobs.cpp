@@ -45,10 +45,14 @@ std::shared_ptr<const RecordedMoves> RecordedMoves::from(const std::string& path
     return moments.empty() ? nullptr : moves;
 }
 
-std::shared_ptr<const RecordedMoves> RecordedMoves::ofArmIn(const std::string& path, const std::string& armName) {
+std::shared_ptr<const RecordedMoves> RecordedMoves::of(std::vector<Moment> moments) {
     auto moves = std::make_shared<RecordedMoves>();
-    moves->moments_ = RecordedWorld::movesToldTo(armName, path);
+    moves->moments_ = std::move(moments);
     return moves->moments_.empty() ? nullptr : moves;
+}
+
+std::shared_ptr<const RecordedMoves> RecordedMoves::ofArmIn(const std::string& path, const std::string& armName) {
+    return of(RecordedWorld::movesToldTo(armName, path));
 }
 
 std::vector<double> RecordedMoves::jointsAt(double seconds) const {
@@ -61,7 +65,8 @@ std::vector<double> RecordedMoves::jointsAt(double seconds) const {
 }
 
 std::vector<std::string> ArmJobs::beginUnlessOn(const SceneLayout& placed, const std::vector<double>& followerJoints,
-                                                const Arm& arm, const RecordingPaths& pathOf, MadeBy followerIsMadeBy) {
+                                                const Arm& arm, const RecordingPaths& pathOf, MadeBy followerIsMadeBy,
+                                                const Rehearse& rehearse) {
     std::vector<std::string> withoutRecording;
     if (areOn()) return withoutRecording;
     end();
@@ -71,17 +76,22 @@ std::vector<std::string> ArmJobs::beginUnlessOn(const SceneLayout& placed, const
         AtWork atWork{part.followsArm ? followerJoints : part.joints, nullptr};
         atWork.madeBy = part.followsArm ? followerIsMadeBy : part.jointsMadeBy;
         if (part.job.kind == ArmJob::Kind::Recording) {
-            const auto [known, isNew] = read.insert({part.job.recording, nullptr});
             const NameOfMoves name(part.job.recording);
-            const std::string path = isNew ? pathOf(name.recording) : "";
-            if (isNew) known->second = name.arm.empty() ? RecordedMoves::from(path, arm) : RecordedMoves::ofArmIn(path, name.arm);
-            atWork.plays = known->second;
+            const bool isRehearsed = part.job.asRealArm && name.arm.empty() && rehearse;
+            if (isRehearsed) {
+                atWork.plays = rehearse(pathOf(name.recording), atWork.joints);
+            } else {
+                const auto [known, isNew] = read.insert({part.job.recording, nullptr});
+                const std::string path = isNew ? pathOf(name.recording) : "";
+                if (isNew) known->second = name.arm.empty() ? RecordedMoves::from(path, arm) : RecordedMoves::ofArmIn(path, name.arm);
+                atWork.plays = known->second;
+            }
             if (!atWork.plays) {
                 withoutRecording.push_back(part.name);
                 continue;
             }
             const std::vector<double> first = atWork.plays->jointsAt(0), last = atWork.plays->jointsAt(atWork.plays->seconds());
-            atWork.loops = part.job.loops;
+            atWork.loops = part.job.loops && !isRehearsed;
             atWork.backToStartSeconds = farthestTurn(last, first) / kRadiansPerSecondToStart;
             recordingsBeginAt_ = std::max(recordingsBeginAt_, farthestTurn(atWork.joints, first) / kRadiansPerSecondToStart);
         }

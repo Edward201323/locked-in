@@ -273,6 +273,42 @@ void testStarting(const Recordings& recordings) {
     CHECK(!still.physics.jobs.areOn() && !still.physics.playsArmsOnly());
 }
 
+void testAsRealArm(const Recordings& recordings) {
+    test("arm jobs: as the real arm, an arm goes the way that was rehearsed from where it stands, once, and the others as recorded");
+    const Arm& arm = startScene().arm;
+    SceneLayout layout = armsWith({playing("left"), playing("left"), playing("right")});
+    for (Part& part : layout.parts) {
+        if (!part.robot) continue;
+        part.job.loops = true;
+        part.job.asRealArm = part.id != kSecondId;
+    }
+    const std::vector<double> aside = modelJointsFor(arm, kLeft), up = modelJointsFor(arm, kUp);
+    layout.find(kThirdId)->joints = aside;
+    std::vector<std::pair<std::string, std::vector<double>>> asked;
+    const Rehearse rehearse = [&](const std::string& recording, const std::vector<double>& joints) {
+        asked.push_back({recording, joints});
+        return RecordedMoves::of({{0, joints}, {1, up}, {2, joints}});
+    };
+    ArmJobs jobs;
+    CHECK(jobs.beginUnlessOn(layout, folded(), arm, recordings.paths(), MadeBy::Unknown, rehearse).empty());
+    CHECK(asked.size() == 2 && asked[0].first == recordings.pathOf("left") && asked[1].first == recordings.pathOf("right"));
+    CHECK(asked.size() == 2 && asked[0].second == folded() && asked[1].second == aside);
+    jobs.advance(1);
+    CHECK(degreesApart(*jobs.jointsOf(kFollowerId), up) < 1e-9 && degreesApart(*jobs.jointsOf(kThirdId), up) < 1e-9);
+    CHECK(degreesApart(*jobs.jointsOf(kSecondId), RecordedMoves::from(recordings.pathOf("left"), arm)->jointsAt(1)) < 1e-9);
+    jobs.advance(1.5);
+    CHECK(!jobs.isPlaying(kFollowerId) && jobs.jointsOf(kFollowerId) == folded() && jobs.jointsOf(kThirdId) == aside);
+    jobs.advance(5);
+    CHECK(jobs.isPlaying(kSecondId) && jobs.makerOf(kFollowerId) == MadeBy::Recording);
+
+    test("arm jobs: what the real arm's program refuses, an arm does not play as the real arm");
+    ArmJobs refused;
+    const auto without = refused.beginUnlessOn(layout, folded(), arm, recordings.paths(), MadeBy::Unknown,
+                                               [](const std::string&, const std::vector<double>&) { return nullptr; });
+    CHECK((without == std::vector<std::string>{layout.find(kFollowerId)->name, layout.find(kThirdId)->name}));
+    CHECK(!refused.isPlaying(kFollowerId) && refused.isPlaying(kSecondId));
+}
+
 void testSliders(const Recordings& recordings) {
     test("arm jobs: an arm with the sliders goes where they lead it while another plays, and one that holds still stays");
     const SceneLayout layout = armsWith({playing("left"), kSliders, {}});
@@ -380,6 +416,7 @@ void testArmJobs(const std::string& folder) {
     testThreeWithPhysics(recordings);
     testSameRecording(recordings);
     testStarting(recordings);
+    testAsRealArm(recordings);
     testSliders(recordings);
     testSlidersAfterwards(recordings);
     testFollowerInSession(recordings);

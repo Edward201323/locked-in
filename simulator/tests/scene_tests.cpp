@@ -491,7 +491,7 @@ SavedScene sceneWithEverything(const std::string& folder) {
     robot.joints = loaded().robot->foldedJoints;
     robot.joints[2] = 1.0 / 3;
     robot.isAnchored = true;
-    robot.job = {ArmJob::Kind::Recording, "my \"first\" <take>"};
+    robot.job = {ArmJob::Kind::Recording, "my \"first\" <take>", false, true};
     parts.push_back(robot);
     robot.job = {ArmJob::Kind::Sliders, ""};
     robot.joints.clear();

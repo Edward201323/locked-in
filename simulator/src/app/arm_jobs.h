@@ -13,6 +13,8 @@
 
 using RobotJoints = std::map<int, std::vector<double>>;
 using RecordingPaths = std::function<std::string(const std::string& name)>;
+class RecordedMoves;
+using Rehearse = std::function<std::shared_ptr<const RecordedMoves>(const std::string& recording, const std::vector<double>& joints)>;
 
 struct NameOfMoves {
     std::string recording, arm;
@@ -29,6 +31,7 @@ public:
     };
 
     static std::shared_ptr<const RecordedMoves> from(const std::string& path, const Arm& arm);
+    static std::shared_ptr<const RecordedMoves> of(std::vector<Moment> moments);
     static std::shared_ptr<const RecordedMoves> ofArmIn(const std::string& path, const std::string& armName);
 
     double seconds() const { return moments_.back().seconds; }
@@ -42,7 +45,7 @@ class ArmJobs {
 public:
     std::vector<std::string> beginUnlessOn(const SceneLayout& placed, const std::vector<double>& followerJoints,
                                            const Arm& arm, const RecordingPaths& pathOf,
-                                           MadeBy followerIsMadeBy = MadeBy::Unknown);
+                                           MadeBy followerIsMadeBy = MadeBy::Unknown, const Rehearse& rehearse = {});
     void end() { *this = {}; }
     void leaveFollowerToSession();
 

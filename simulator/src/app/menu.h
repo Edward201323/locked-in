@@ -187,6 +187,7 @@ struct SceneControls {
     ArmInHand& hand;
     Grabber& grabber;
     WorldPlayer& player;
+    const std::string& streamerDir;
 };
 
 struct MenuFrame {

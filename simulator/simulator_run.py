@@ -88,6 +88,11 @@ samples = load_session(P.recording_file(args.session))
 print("Recording: " + args.session)
 sys.exit(P.play(SaggingBus(Now(), T.REST), T.CAL, samples, 1, args.udp_port, args.from_anywhere))
 """,
+    "rehearse.py": """
+import runpy, sys
+sys.path[0] = {streamer!r}
+runpy.run_path({streamer!r} + "/rehearse.py", run_name="__main__")
+""",
     "drive_arm.py": """
 import argparse, sys, time
 sys.path.insert(0, {streamer!r})

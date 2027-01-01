@@ -10,7 +10,7 @@ from menu_state import (
 )
 from menu_steps import (
     ARM_LABELS_WITH_A_RECORDING, OPEN_REAL_ARM_SECTION, PHYSICS_BAR_LABELS, PICK_ARM, SMALL_TABLE,
-    WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO, labels_with_rail, play_recording, set_table, type_in,
+    WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO, WAIT_UNTIL_RECORDING_ENDS, labels_with_rail, play_recording, set_table, type_in,
 )
 from simulator_run import (
     ELBOW, GRIPPER, LIFT, PAN, REST_POSE, ROLL, SIMULATOR, STUDIO_STYLE, WRIST, TemporaryDisk, make_folder,
@@ -21,6 +21,7 @@ from test_traced import FrameLog
 import play_on_arm
 import stream_angles
 import test_play_on_arm
+import test_rehearse
 
 
 def pose_at(samples, seconds: float) -> list[float]:
@@ -765,4 +766,49 @@ def build_and_recordings(check, root, port):
         "... until the table is small again",
         run["plays_small"]["jobs_going"] == "1" and "inside the table" not in run["plays_small"]["status"],
         (run["plays_small"]["status"], table_size_and_place(run["plays_small"])),
+    )
+
+
+def as_the_real_arm(check, root, port):
+    grabbed = (
+        "#w scene <part follows_arm=\"true\" joints_by=\"sliders\"/>\n"
+        "#w tied 0 0\n#w made_by 0 0 grab\n"
+    )
+    folder = make_folder(root, "as-the-real-arm", {"flick": test_play_on_arm.recording(test_play_on_arm.REST, flick=True), "wave": wave_samples(5)})
+    recordings = folder / "streamer" / "recordings"
+    flick, by_grab = recordings / "flick.txt", recordings / "grabbed.txt"
+    by_grab.write_text(flick.read_text() + grabbed)
+    run = simulate(folder, port, [
+        *PICK_ARM, *play_recording("flick"), "click-on Loop", "wait 0.1", "state loops",
+        "click-on As the real arm", "wait 0.1", "state ticked",
+        "click-on Undo", "wait 0.1", "state undone", "click-on As the real arm", "untick Physics",
+        "key space", "wait 1", "state early", "wait 2", "state before_the_flick", "wait 2.2", "state flick_1",
+        "wait 0.1", "state flick_2", "wait 0.1", "state flick_3", "wait 1", "state after_the_flick",
+        *WAIT_UNTIL_RECORDING_ENDS, "state ended", "click-on Reset",
+        "tick Physics", *play_recording("wave"), "key space", *WAIT_UNTIL_RECORDING_ENDS, "wait 0.5", "state ended_with_physics", "click-on Reset",
+        *play_recording("grabbed"), "key space", "wait 0.5", "state refused",
+        "quit",
+    ], STUDIO_STYLE, timeout=150)
+    check.ran_clean(run)
+    shown = lambda state: test_rehearse.in_degrees([float(word) for word in state["arm_poses"].removeprefix("SO-101:").split()])
+    start = play_on_arm.to_ticks(numbers(run["loops"], "chosen_pose"), test_play_on_arm.CAL)
+    goals = [test_rehearse.in_degrees(test_play_on_arm.angles(start)), *test_rehearse.told_by_the_real_program(flick, start, test_rehearse.PromptBus)]
+    check.near("it lasts as long as the real arm takes, with its way there and back", number(run["early"], "jobs_total"), (len(goals) - 1) / 60, 0.02)
+    moments = ["early", "before_the_flick", "flick_1", "flick_2", "flick_3", "after_the_flick"]
+    off = {name: test_rehearse.farthest(shown(run[name]), goals[round(number(run[name], "jobs_at") * 60)]) for name in moments}
+    check("without physics the arm on screen is at every moment where the real one is sent", max(off.values()) < 2.5, off)
+    check.equal(
+        "the tick ends Loop, as the real arm plays once, and is one step to undo",
+        [(run[name]["as_real_arm"], run[name]["loops"]) for name in ("loops", "ticked", "undone")],
+        [("", "SO-101"), ("SO-101", ""), ("", "SO-101")],
+    )
+    for name, within in (("ended", 0.1), ("ended_with_physics", 3)):
+        at_the_end = test_rehearse.farthest(shown(run[name]), goals[-1])
+        check(f"{name}: it is back at rest", at_the_end < within, at_the_end)
+    check("the real arm gets nothing", all(state["motors_on"] == "0" for state in run.states.values()), "")
+    refused = run["refused"]
+    check(
+        "what the real arm would refuse is not played, and it says why",
+        "stays on the screen" in refused["status"] and test_rehearse.farthest(shown(refused), shown(run["loops"])) < 3,
+        refused["status"],
     )

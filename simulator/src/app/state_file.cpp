@@ -392,6 +392,12 @@ void writeJobs(std::ostream& out, const StateSources& from) {
         if (!part.robot || !part.job.loops) continue;
         out << separator.next() << part.name;
     }
+    out << "\nas_real_arm=";
+    separator = {};
+    for (const Part& part : from.controls.editor.layout().parts) {
+        if (!part.robot || !part.job.asRealArm) continue;
+        out << separator.next() << part.name;
+    }
     out << "\narm_poses=";
     separator = {};
     for (const Part& part : from.controls.editor.layout().parts) {

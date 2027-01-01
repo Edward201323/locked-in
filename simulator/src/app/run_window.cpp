@@ -374,7 +374,7 @@ RunningWindow::RunningWindow(const Options& options, const Arm& arm, const MeshF
       grabber_(arm, session_, editor_, physics_, hand_),
       worldPlayer_(arm, session_, editor_, physics_, hand_),
       sceneControls_{camera_, renderer, captures_, lightRigIndex_, toast_, arm, collisionOfPlacedArm, armOnScreen_,
-                     editor_, physics_, touches_, hand_, grabber_, worldPlayer_},
+                     editor_, physics_, touches_, hand_, grabber_, worldPlayer_, options.streamerDir},
       stats_(startWantedSourceThenClock()),
       linkPoses_(forwardKinematics(arm.robot, armOnScreen_.modelJoints)),
       linkPosesInRoom_(inRoom(linkPoses_)),

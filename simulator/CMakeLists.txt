@@ -123,6 +123,7 @@ add_executable(simulator
   src/app/properties.cpp
   src/app/recorded_samples.cpp
   src/app/recording_check.cpp
+  src/app/rehearsal.cpp
   src/app/recordings_section.cpp
   src/app/recording_list.cpp
   src/app/run_window.cpp

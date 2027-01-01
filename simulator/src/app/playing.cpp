@@ -5,6 +5,7 @@
 #include <filesystem>
 
 #include "menu_pages.h"
+#include "rehearsal.h"
 
 namespace {
 
@@ -48,11 +49,22 @@ PlayState playStateOf(const ArmSession& session, const SceneControls& controls) 
 
 void beginJobs(SceneControls& controls, const RecordingList& recordings) {
     if (controls.physics.isOn()) return;
+    std::string trouble;
+    const Rehearse rehearse = [&](const std::string& recording, const std::vector<double>& joints) {
+        if (!std::filesystem::exists(recording)) return std::shared_ptr<const RecordedMoves>();
+        const Rehearsal done = rehearseOnRealArm(controls.streamerDir + "/rehearse.py", recording, joints, controls.arm);
+        if (!done.moves) trouble = done.trouble;
+        return done.moves;
+    };
     const std::vector<std::string> without =
         controls.physics.jobs.beginUnlessOn(controls.editor.layout(), controls.physics.armJointsWithoutPhysics(), controls.arm,
                                             [&](const std::string& name) { return recordings.pathToPlay(name); },
-                                            controls.physics.makerWithoutPhysics());
+                                            controls.physics.makerWithoutPhysics(), rehearse);
     if (without.empty()) return;
+    if (!trouble.empty()) {
+        controls.editor.notice = {"The real arm would not play this, so the arm here holds still. " + trouble, true};
+        return;
+    }
     const std::string more = without.size() > 1 ? " and " + std::to_string(without.size() - 1) + " more" : "";
     controls.editor.notice = {"The recording of " + without[0] + more + " is not there, so it holds still.", true};
 }
