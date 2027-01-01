@@ -1,6 +1,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <deque>
 #include <fstream>
 #include <thread>
 #include <vector>
@@ -260,7 +261,7 @@ namespace {
 struct Child {
     HANDLE process, input, output, stopEvent;
 };
-std::vector<Child> children;
+std::deque<Child> children;
 
 std::string quoted(const std::string& argument) {
     std::string out = "\"";

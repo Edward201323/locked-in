@@ -21,6 +21,7 @@ public:
     std::vector<double> between(double step) const;
     std::vector<double> until(long step) const;
     size_t keyCount() const { return steps_.size(); }
+    long firstStep() const { return steps_.front(); }
     const std::vector<double>& last() const { return values_.back(); }
 
 private:

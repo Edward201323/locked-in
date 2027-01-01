@@ -1,0 +1,41 @@
+#pragma once
+
+#include <filesystem>
+#include <optional>
+#include <string>
+
+#include "arm_session.h"
+#include "background_work.h"
+#include "real_arm_trial.h"
+#include "scene_editor.h"
+
+std::string inWords(const StopOfRealArm& stop);
+
+class StopCheck {
+public:
+    StopCheck(const Arm& arm, const ArmSession& session, SceneEditor& editor, const std::string& streamerDir);
+
+    void ask(const std::string& file);
+    const RealArmTrial* answer() const { return answer_ ? &*answer_ : nullptr; }
+    void follow(double now);
+    bool isLooking() const { return question_ && !answer_; }
+
+private:
+    struct Question {
+        std::string file;
+        std::filesystem::file_time_type writtenAt;
+        bool hasItsOwnWorld = false;
+        SceneLayout around;
+    };
+    bool isStillAsked(const std::string& file, std::filesystem::file_time_type writtenAt) const;
+
+    const Arm& arm_;
+    const ArmSession& session_;
+    SceneEditor& editor_;
+    const std::string script_;
+    std::optional<Question> question_;
+    std::optional<double> askedAt_;
+    bool isBegun_ = false;
+    std::optional<RealArmTrial> answer_;
+    BackgroundWork work_;  // Stays last: it waits for the work, which uses the members above.
+};

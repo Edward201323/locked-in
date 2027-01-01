@@ -70,11 +70,15 @@ def calibration_of_the_real_arm() -> dict:
     return saved if was_calibrated(saved) else REFERENCE_CALIBRATION
 
 
-def ticks_within_its_ends(pose: list[float], calibration: dict) -> list[int]:
+def ticks_at(pose: list[float], calibration: dict) -> list[int]:
     at_zero, at_one = (play_on_arm.to_angles([ticks] * len(JOINTS), calibration) for ticks in (0, 1))
+    return [round((value - zero) / (one - zero)) for value, zero, one in zip(pose, at_zero, at_one)]
+
+
+def ticks_within_its_ends(pose: list[float], calibration: dict) -> list[int]:
     return [
-        min(max(round((value - zero) / (one - zero)), calibration[joint]["range_min"]), calibration[joint]["range_max"])
-        for joint, value, zero, one in zip(JOINTS, pose, at_zero, at_one)
+        min(max(ticks, calibration[joint]["range_min"]), calibration[joint]["range_max"])
+        for joint, ticks in zip(JOINTS, ticks_at(pose, calibration))
     ]
 
 
@@ -90,6 +94,25 @@ class Rehearsed:
     puts_something_back: bool
 
 
+def play_without_the_real_arm(recording: str, arm: ArmThatObeysAtOnce, calibration: dict, **instead) -> None:
+    # Without this, a later change in how play_on_arm.py opens the motors could let a rehearsal move the real arm.
+    sys.modules.update(dict.fromkeys(WHAT_TALKS_TO_MOTORS))
+    play_on_arm.time, play_on_arm.socket = arm.clock, NoNetwork()
+    play_on_arm.input = lambda prompt="": ""
+    play_on_arm.open_bus = lambda port, handshake: (arm, calibration)
+    sys.argv = ["play_on_arm.py", recording, "--from-anywhere", "--port", "none"]
+    the_real_ones = {name: getattr(play_on_arm, name) for name in instead}
+    said = io.StringIO()
+    vars(play_on_arm).update(instead)
+    try:
+        with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+            failed = play_on_arm.main()
+    finally:
+        vars(play_on_arm).update(the_real_ones)
+    if failed:
+        raise DoesNotPlay(said.getvalue())
+
+
 def rehearse(recording: str, pose: list[float], calibration: dict, jaw_on_the_way_home: int = 0) -> Rehearsed:
     clock = ClockThatNeverWaits()
     arm = ArmThatObeysAtOnce(clock, ticks_within_its_ends(pose, calibration))
@@ -101,21 +124,7 @@ def rehearse(recording: str, pose: list[float], calibration: dict, jaw_on_the_wa
             arm.hold(jaw_on_the_way_home)
             super().go()
 
-    # Without this, a later change in how play_on_arm.py opens the motors could let a rehearsal move the real arm.
-    sys.modules.update(dict.fromkeys(WHAT_TALKS_TO_MOTORS))
-    play_on_arm.time, play_on_arm.socket, the_real_one = clock, NoNetwork(), play_on_arm.WayHome
-    play_on_arm.input = lambda prompt="": ""
-    play_on_arm.open_bus = lambda port, handshake: (arm, calibration)
-    sys.argv = ["play_on_arm.py", recording, "--from-anywhere", "--port", "none"]
-    said = io.StringIO()
-    play_on_arm.WayHome = WayHome
-    try:
-        with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
-            failed = play_on_arm.main()
-    finally:
-        play_on_arm.WayHome = the_real_one
-    if failed:
-        raise DoesNotPlay(said.getvalue())
+    play_without_the_real_arm(recording, arm, calibration, WayHome=WayHome)
     way_home, began_at, jaw_then = begun[-1]
     moves = [(seconds, play_on_arm.to_angles(ticks, calibration)) for seconds, ticks in arm.told]
     return Rehearsed(moves, began_at, jaw_then, way_home.taken_at is not None)

@@ -90,6 +90,7 @@ add_executable(simulator
   src/app/arm_jobs.cpp
   src/app/recorded_world.cpp
   src/app/world_player.cpp
+  src/app/stop_check.cpp
   src/app/grab.cpp
   src/app/grab_placing.cpp
   src/app/grab_shapes.cpp
@@ -124,6 +125,8 @@ add_executable(simulator
   src/app/recorded_samples.cpp
   src/app/recording_check.cpp
   src/app/rehearsal.cpp
+  src/app/real_arm_trial.cpp
+  src/app/world_trial.cpp
   src/app/recordings_section.cpp
   src/app/recording_list.cpp
   src/app/run_window.cpp
@@ -231,6 +234,7 @@ add_executable(simulator_tests
   tests/scene_physics_tests.cpp
   tests/loose_scene_tests.cpp
   tests/arm_jobs_tests.cpp
+  tests/real_arm_trial_tests.cpp
   tests/cable_tests.cpp
   tests/view_camera_tests.cpp
   tests/grab_tests.cpp
@@ -260,6 +264,8 @@ add_executable(simulator_tests
   src/app/place_chooser.cpp
   src/app/recorded_samples.cpp
   src/app/rehearsal.cpp
+  src/app/real_arm_trial.cpp
+  src/app/world_trial.cpp
   src/app/recording_check.cpp
   src/app/recording_list.cpp
   src/app/scene_list.cpp
@@ -315,6 +321,7 @@ target_compile_definitions(simulator_tests PRIVATE
   TEST_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
   TEST_CALIBRATION="${STREAMER_DIR}/reference_calibration.txt"
   TEST_NORMALS="${NORMALS_FILE}"
+  TEST_WOULD_STOP="${STREAMER_DIR}/would_stop.py"
   TEST_DEFAULT_WORLDS="${CMAKE_CURRENT_SOURCE_DIR}/default_worlds"
   TEST_DEMO="${STREAMER_DIR}/recordings/demo.txt"
   DEFAULT_URDF=""

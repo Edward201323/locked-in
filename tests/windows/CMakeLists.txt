@@ -88,6 +88,7 @@ set(WHAT_TESTS_READ
   TEST_CALIBRATION="${STREAMER}/reference_calibration.txt"
   TEST_NORMALS="${NORMALS_FILE}"
   TEST_DEFAULT_WORLDS="${SIMULATOR}/default_worlds"
+  TEST_WOULD_STOP="${STREAMER}/would_stop.py"
   TEST_MESHES="${SIMULATOR}/model/assets"
   TEST_ROOM_PHOTO="${SIMULATOR}/assets/small_empty_room_1_white_2k.hdr"
   TEST_DEMO="${STREAMER}/recordings/demo.txt"

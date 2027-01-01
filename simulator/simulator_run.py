@@ -93,6 +93,11 @@ import runpy, sys
 sys.path[0] = {streamer!r}
 runpy.run_path({streamer!r} + "/rehearse.py", run_name="__main__")
 """,
+    "would_stop.py": """
+import runpy, sys
+sys.path[0] = {streamer!r}
+runpy.run_path({streamer!r} + "/would_stop.py", run_name="__main__")
+""",
     "drive_arm.py": """
 import argparse, sys, time
 sys.path.insert(0, {streamer!r})

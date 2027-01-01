@@ -33,6 +33,7 @@
 #include "jointmap.h"
 #include "kinematics.h"
 #include "arm_jobs_tests.h"
+#include "real_arm_trial_tests.h"
 #include "cable_tests.h"
 #include "loose_scene_tests.h"
 #include "control_part_tests.h"
@@ -4070,6 +4071,7 @@ int main(int argc, char** argv) {
         {"scene physics", [&] { testScenePhysics(scratch); }},
         {"loose", [&] { testLooseScenes(); }},
         {"arm jobs", [&] { testArmJobs(scratch); }},
+        {"real arm trial", [&] { testRealArmTrials(scratch); }},
         {"grab", [&] { testGrab(); }},
         {"recorded", [&] { testRecordedWorlds(scratch); }},
         {"touches", [&] { testPartTouches(); }},

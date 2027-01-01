@@ -8,11 +8,13 @@
 #include "../kinematics.h"
 #include "home_page.h"
 #include "playing.h"
+#include "stop_check.h"
 
 namespace {
 
 const size_t kRecordingRows = 3;
 const char* const kFollowLabel = "Follow live arm";
+const char* const kNoRealGripWords = "How the real gripper holds a thing was never measured.";
 
 SliderNote loadOf(const std::vector<double>& motorLoads, const Arm& arm, int joint) {
     if (motorLoads.empty()) return {};
@@ -117,6 +119,29 @@ void drawPlaybackPosition(Column& column, PageContext& context, int arm) {
     column.y += kTimeHeight + 8;
 }
 
+void drawStopOfRealArm(Column& column, PageContext& context, const std::string& file) {
+    StopCheck& check = context.sceneControls.stopCheck;
+    WorldPlayer& player = context.sceneControls.player;
+    check.ask(file);
+    const RealArmTrial* const trial = check.answer();
+    if (!trial) {
+        column.note("Looking for a moment where the real arm would stop...");
+    } else if (!trial->trouble.empty()) {
+        column.note("It was not checked whether the real arm would stop. " + trial->trouble);
+    } else if (!trial->stop) {
+        column.note("No stop found in the simulator. " + std::string(kNoRealGripWords));
+    } else {
+        column.y += column.ui.drawParagraph(column.left, column.y, column.width, inWords(*trial->stop), theme::textSize, theme::warning) + kGap;
+        column.note(kNoRealGripWords);
+        column.y += kGap;
+        const std::string whyNot = player.whyNotShow();
+        ButtonLook look{ButtonKind::Plain, whyNot.empty() && !player.isOpening()};
+        if (column.ui.button(column.left, column.y, column.width, kButtonHeight, "Show where it stops", look)) player.showEndOf(file, trial->stop->world);
+        column.y += kButtonHeight;
+    }
+    column.y += kGap;
+}
+
 void drawRecordingToPlay(Column& column, PageContext& context, bool canChange) {
     SceneEditor& editor = context.sceneControls.editor;
     const RecordingList& recordings = context.recordings;
@@ -151,6 +176,7 @@ void drawRecordingToPlay(Column& column, PageContext& context, bool canChange) {
         column.note("The real arm is clamped down. Anchor " + robot.name + ", or a fast move can tip it over.");
         column.y += kGap;
     }
+    if (robot.followsArm && !isOfArmOnScreen && std::count(names.begin(), names.end(), playedNow) > 0) drawStopOfRealArm(column, context, recordings.pathToPlay(playedNow));
     drawPlaybackPosition(column, context, robot.id);
     if (clicked && *clicked != playedNow) {
         giveJob(editor, {ArmJob::Kind::Recording, movesFor(recordings.movesIn(*clicked), robot.name).job, robot.job.loops, robot.job.asRealArm});
