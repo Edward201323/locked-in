@@ -1,6 +1,7 @@
 #include "hollow_tests.h"
 
 #include <atomic>
+#include <future>
 
 #include "materials.h"
 #include "physics/convex_pieces.h"
@@ -242,6 +243,23 @@ void testCallingOff() {
     CHECK_MSG(secondsSince(start) < 0.05, number(secondsSince(start)));
 }
 
+void testCallingOffInTheMiddle() {
+    test("pieces: when it is called off in the middle, it ends soon, also with many triangles in one place");
+    const Surface once = surfaceOf(lShape().triangles);
+    Surface mesh{once.pointsInMetres, {}};
+    for (int i = 0; i < 2000; ++i) mesh.corners.insert(mesh.corners.end(), once.corners.begin(), once.corners.end());
+    for (const double secondsBefore : {0.0, 0.3, 1.0, 2.5}) {
+        std::atomic<bool> isCancelled{false};
+        std::future<void> work = std::async(std::launch::async, [&] { convexPiecesOf(mesh.pointsInMetres, mesh.corners, isCancelled); });
+        const bool wasDone = work.wait_for(std::chrono::duration<double>(secondsBefore)) == std::future_status::ready;
+        CHECK_MSG(!wasDone, "it was done before " + number(secondsBefore) + " s, so nothing was called off");
+        const auto start = std::chrono::steady_clock::now();
+        isCancelled = true;
+        work.wait();
+        CHECK_MSG(secondsSince(start) < 0.5, "after " + number(secondsBefore) + " s: " + number(secondsSince(start)));
+    }
+}
+
 }
 
 void testPieces() {
@@ -250,6 +268,7 @@ void testPieces() {
     testHollowsStayFree();
     testBowlGetsMostPieces();
     testCallingOff();
+    testCallingOffInTheMiddle();
 }
 
 namespace {
