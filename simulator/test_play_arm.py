@@ -488,7 +488,7 @@ servos = Servos(clock, T.REST)
 if args.session:
     P.RECORDINGS = here / "recordings"
     samples = load_session(P.recording_file(args.session))
-    clock.home_by = samples[-1][0] - samples[0][0] + 40
+    clock.home_by = samples[-1][0] - samples[0][0] + 28
     code = P.play(servos, T.CAL, samples, 1, args.udp_port, args.from_anywhere)
 else:
     code = D.drive(servos, T.CAL, D.Goals(), args.udp_port)
