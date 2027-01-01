@@ -344,6 +344,11 @@ Opening controlFrom(Attributes& attributes) {
 const Range kPlaceBeyondMenu{-5, 5};
 const Range kUpBeyondMenu{0, 10};
 
+bool isSamePose(const std::vector<double>& joints, const std::vector<double>& other) {
+    const double kSameRadians = 1e-4;
+    return std::equal(joints.begin(), joints.end(), other.begin(), other.end(), [&](double a, double b) { return std::fabs(a - b) < kSameRadians; });
+}
+
 void readRobot(const tinyxml2::XMLElement& element, Attributes& attributes, const Reading& reading, Part& part) {
     const auto anglesOfAllJoints = [&](const char* name) {
         return jointsFrom(attributes, name, reading.robot->foldedJoints.size());
@@ -353,7 +358,9 @@ void readRobot(const tinyxml2::XMLElement& element, Attributes& attributes, cons
     if (!part.followsArm || element.Attribute("joints")) part.joints = anglesOfAllJoints("joints");
     if (element.Attribute("motor_goals")) part.motorGoals = anglesOfAllJoints("motor_goals");
     const char* const maker = element.Attribute("joints_by");
-    part.jointsMadeBy = maker ? makerNamed(maker) : part.joints.empty() ? MadeBy::Sliders : MadeBy::Unknown;
+    const bool isAtRest = part.motorGoals.empty() && (part.joints.empty() || isSamePose(part.joints, reading.robot->foldedJoints));
+    part.jointsMadeBy = maker ? makerNamed(maker) : isAtRest ? MadeBy::Sliders : MadeBy::Unknown;
+    if (part.jointsMadeBy == MadeBy::Nothing) part.jointsMadeBy = MadeBy::Unknown;
     const bool isFromBeforeLooseRobots = !element.Attribute("anchored");
     part.isAnchored = isFromBeforeLooseRobots || attributes.flag("anchored");
     const bool isFromBeforeColoredRobots = !element.Attribute("painted");

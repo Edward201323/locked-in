@@ -10,6 +10,8 @@ namespace {
 
 const int kMostPicturesNotTaken = 500;
 
+}
+
 MadeBy makerFor(const ArmSession& session) {
     switch (session.source) {
         case Source::None:
@@ -25,8 +27,6 @@ MadeBy makerFor(const ArmSession& session) {
         case Source::PlayOnArm:
             return MadeBy::Recording;
     }
-}
-
 }
 
 WorldPlayer::WorldPlayer(const Arm& arm, ArmSession& session, SceneEditor& editor, ScenePhysics& physics, ArmInHand& hand)

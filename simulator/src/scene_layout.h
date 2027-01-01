@@ -36,6 +36,7 @@ enum class MadeBy { Nothing, Hand, Sliders, Grab, Recording, Unknown };
 const char* wordFor(MadeBy maker);
 MadeBy makerNamed(const std::string& word);
 bool isHandOrSliders(MadeBy maker);
+MadeBy worseOf(MadeBy one, MadeBy other);
 
 struct Part {
     int id = 0;

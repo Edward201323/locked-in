@@ -9,6 +9,7 @@
 
 #include "../scene_layout.h"
 #include "arm_model.h"
+#include "led_arm.h"
 
 using RobotJoints = std::map<int, std::vector<double>>;
 using RecordingPaths = std::function<std::string(const std::string& name)>;
@@ -40,7 +41,8 @@ private:
 class ArmJobs {
 public:
     std::vector<std::string> beginUnlessOn(const SceneLayout& placed, const std::vector<double>& followerJoints,
-                                           const Arm& arm, const RecordingPaths& pathOf);
+                                           const Arm& arm, const RecordingPaths& pathOf,
+                                           MadeBy followerIsMadeBy = MadeBy::Unknown);
     void end() { *this = {}; }
     void leaveFollowerToSession();
 
@@ -49,10 +51,13 @@ public:
     bool isLedByRecording(int part) const;
     bool playSomething() const;
     bool isLed(int part) const;
-    void lead(int part, const std::vector<double>& joints);
+    void lead(int part, const std::vector<double>& joints, MadeBy maker = MadeBy::Sliders);
+    MadeBy makerOf(int part) const;
+    bool isMovedBySliders(int part) const;
     bool followerIsPlaying() const { return isPlaying(follower_); }
     bool followerIsLedByRecording() const { return isLedByRecording(follower_); }
     void leadFrom(const Part& robot, const std::vector<double>& joints);
+    void holdFrom(const Part& robot, const ArmLead& lead);
     void advance(double seconds);
     double seconds() const { return seconds_; }
 
@@ -76,6 +81,8 @@ private:
         double backToStartSeconds = 0;
         double skipped = 0;
         std::shared_ptr<const RecordedMoves> played = nullptr;
+        MadeBy madeBy = MadeBy::Unknown;
+        bool isMovedBySliders = false;
     };
     double secondsIn(const AtWork& arm) const;
     std::vector<double> jointsNow(const AtWork& arm) const;

@@ -13,6 +13,8 @@
 #include "scene_editor.h"
 #include "scene_physics.h"
 
+MadeBy makerFor(const ArmSession& session);
+
 class WorldPlayer {
 public:
     enum class How { Replay, RunAgain, Film };

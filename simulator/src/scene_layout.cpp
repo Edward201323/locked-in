@@ -156,6 +156,8 @@ MadeBy makerNamed(const std::string& word) {
 
 bool isHandOrSliders(MadeBy maker) { return maker == MadeBy::Hand || maker == MadeBy::Sliders; }
 
+MadeBy worseOf(MadeBy one, MadeBy other) { return isHandOrSliders(one) ? other : one; }
+
 Vec3 screenRgbOf(const PartColor& color) {
     const double sixth = (color.hue - std::floor(color.hue)) * 6;
     const auto channel = [&](double offset) {

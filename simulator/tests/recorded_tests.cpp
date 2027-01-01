@@ -1,5 +1,6 @@
 #include "recorded_tests.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <filesystem>
@@ -438,8 +439,7 @@ void testRecordingsFromBefore(const std::string& folder) {
         ScenePhysics physics;
         std::string error;
         physics.followerIsLedBy = MadeBy::Sliders;
-        physics.followerIsPlaced(arm);
-        physics.leadArm({isPosed ? arm.joints : folded(), false});
+        physics.leadArm({isPosed ? arm.joints : folded(), false, isPosed ? maker : MadeBy::Sliders});
         if (!isPlayingBefore) CHECK(physics.record(file, layout, {}, error));
         physics.play(layout);
         while (!physics.isOn()) physics.prepare(layout);
@@ -462,8 +462,93 @@ void testRecordingsFromBefore(const std::string& folder) {
     CHECK(!mayMove(false, true, MadeBy::Sliders, kNote));
     CHECK(mayMove(true, false, MadeBy::Sliders, ""));
     CHECK(mayMove(false, true, MadeBy::Sliders, ""));
-    for (const MadeBy other : {MadeBy::Grab, MadeBy::Recording, MadeBy::Unknown, MadeBy::Nothing}) {
+    for (const MadeBy other : {MadeBy::Grab, MadeBy::Recording, MadeBy::Unknown}) {
         CHECK_MSG(!mayMove(true, false, other, "") && !mayMove(true, true, other, ""), wordFor(other));
+    }
+}
+
+void testOddRecordings(const std::string& folder) {
+    test("recorded: the simulator lets the same odd recordings through to the real arm as play_on_arm.py does");
+    const std::string file = folder + "/odd.txt";
+    std::ifstream in(fs::path(TEST_DEMO).parent_path().parent_path() / "recordings_for_the_gates.txt", std::ios::binary);
+    std::string text{std::istreambuf_iterator<char>(in), {}};
+    text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+    const std::string kBetween = "===\n";
+    int cases = 0;
+    for (size_t from = 0; from < text.size(); ++cases) {
+        const size_t end = std::min(text.find(kBetween, from), text.size());
+        const std::string whole = text.substr(from, end - from), name = whole.substr(0, whole.find('\n'));
+        std::string recording = whole.substr(name.size() + 1);
+        from = end + kBetween.size();
+        for (const bool hasReturns : {false, true}) {
+            for (size_t at = 0; hasReturns && (at = recording.find('\n', at)) != std::string::npos; at += 2) recording.insert(at, "\r");
+            writeFile(file, recording);
+            CHECK_MSG(RecordedWorld::mayMoveRealArm(file) == (name.rfind("allowed", 0) == 0), name);
+        }
+    }
+    CHECK_MSG(cases > 10, std::to_string(cases));
+}
+
+void testWhoseLeadIsRecorded(const std::string& folder) {
+    test("recorded: a hand that holds the arm where Grab left it makes a recording for the real arm, and the motor goals of Grab never do");
+    const SceneWithArm& from = start();
+    const std::string file = folder + "/lead.txt";
+    SceneLayout layout = from.layout;
+    Part& arm = *layout.find(layout.arm()->id);
+    arm.joints = swinging(0.5, 0.7);
+    arm.motorGoals = arm.joints;
+    for (double& goal : arm.motorGoals) goal -= 0.015;
+    arm.jointsMadeBy = MadeBy::Grab;
+    const auto record = [&](const ArmLead& lead, bool hasSession, bool withPhysics) {
+        ScenePhysics physics;
+        std::string error;
+        physics.leadArm({arm.joints, false, MadeBy::Grab});
+        physics.letTimePass(0.1);
+        physics.followerIsLedBy = hasSession ? lead.madeBy : MadeBy::Nothing;
+        physics.leadArm(lead);
+        CHECK(physics.record(file, layout, {}, error));
+        if (withPhysics) physics.play(layout);
+        while (withPhysics && !physics.isOn()) physics.prepare(layout);
+        for (int picture = 0; picture < 30; ++picture) physics.letTimePass(1.0 / 60);
+        physics.followerIsLedBy = MadeBy::Sliders;
+        physics.leadArm({folded(), false, MadeBy::Sliders});
+        for (int picture = 0; picture < 30; ++picture) physics.letTimePass(1.0 / 60);
+        physics.finishRecording();
+        CHECK(addSamplesOfTiedArm(file, from.arm, error) && error.empty());
+        return RecordedWorld::mayMoveRealArm(file);
+    };
+    std::vector<double> turned = arm.joints;
+    turned[from.arm.jointMaps[0].modelJoint] += 0.3;
+    for (const bool withPhysics : {false, true}) {
+        CHECK(record({arm.joints, true, MadeBy::Hand}, true, withPhysics));
+        CHECK(!record({arm.joints, false, MadeBy::Grab}, false, withPhysics));
+        CHECK(record({turned, false, MadeBy::Hand}, false, withPhysics));
+        const auto moves = RecordedMoves::from(file, from.arm);
+        for (size_t i = 0; moves && i < turned.size(); ++i) CHECK_MSG(std::fabs(moves->jointsAt(0)[i] - turned[i]) < 0.002, std::to_string(i));
+    }
+}
+
+void testWhoMadeWhatIsKept() {
+    test("recorded: what a recording led the arm to stays the recording's in Keep, also if a hand or the sliders led it while physics stood still");
+    const SceneLayout& layout = start().layout;
+    for (const MadeBy next : {MadeBy::Hand, MadeBy::Sliders}) {
+        const bool isMeasured = next == MadeBy::Hand;
+        ScenePhysics physics;
+        const auto keptAfter = [&](double seconds) {
+            for (double passed = 0; passed < seconds; passed += 1.0 / 60) physics.letTimePass(1.0 / 60);
+            return physics.asItIsNow(layout).arm()->jointsMadeBy;
+        };
+        physics.leadArm({swinging(0.8, 0.7), false, MadeBy::Recording});
+        physics.play(layout);
+        while (!physics.isOn()) physics.prepare(layout);
+        CHECK(keptAfter(1) == MadeBy::Recording);
+        physics.pause();
+        physics.leadArm({folded(), isMeasured, next});
+        physics.letTimePass(0.1);
+        physics.leadArm({folded(), false, next});
+        CHECK(keptAfter(0.5) == MadeBy::Recording);
+        physics.play(layout);
+        CHECK(keptAfter(0.5) == next);
     }
 }
 
@@ -575,5 +660,8 @@ void testRecordedWorlds(const std::string& scratch) {
     testWhatMayMoveTheRealArm(folder);
     testMovesForTheRealArm(folder);
     testRecordingsFromBefore(folder);
+    testOddRecordings(folder);
+    testWhoseLeadIsRecorded(folder);
+    testWhoMadeWhatIsKept();
     testEvenMovesForTheRealArm(folder);
 }

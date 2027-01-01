@@ -26,6 +26,7 @@ using OpenedPlaces = std::map<int, Opened>;
 struct SceneRobot {
     LedArm arm;
     std::optional<ArmLead> leadAsPlaced;
+    MadeBy madeBy = MadeBy::Unknown;
 };
 struct SceneMovingPiece {
     int base = -1, body = -1, hinge = -1;
@@ -71,9 +72,9 @@ public:
     void prepare(const SceneLayout& placed);
     // Goes one way only: a real arm that got the pose from the physics would be moved by the simulation.
     void leadArm(ArmLead lead);
-    void followerIsPlaced(const Part& arm);
-    MadeBy makerOfPose(const Part& robot) const;
     const std::vector<double>& armJointsWithoutPhysics() const { return armLead_.joints; }
+    MadeBy makerWithoutPhysics() const { return armLead_.madeBy; }
+    MadeBy makerOfPose(const Part& robot) const;
     std::optional<std::vector<double>> armJoints() const;
     std::vector<double> motorLoadsOf(int robot) const;
     std::optional<std::vector<double>> jointsLedTo(int robot) const;
@@ -137,12 +138,10 @@ private:
     void showReplay();
     void recordStep(const physics::World& world);
     void recordWithoutPhysics(double seconds);
-    std::optional<MadeBy> otherMakerOf(int part) const;
-    void noteFollowerAsPlaced();
-    MadeBy makerOfLead(int part, const SceneRobot& robot) const;
-    void noteWhatIsLed(int part, const std::vector<double>& lead);
+    MadeBy makerOfMoves(int part, const ArmLead& lead, bool isFollower) const;
+    MadeBy makerToRecord(int part, const ArmLead& lead, bool isFollower) const;
+    void noteWhatIsLed(int part, const ArmLead& lead);
     void noteWhatIsLedWithoutPhysics();
-    MadeBy makerWithoutPhysics(int part, const std::vector<double>& lead);
     std::vector<double> jointsAtStart(int part, const std::vector<double>& usual) const;
     Mat4 placeOfBody(int body) const;
     void noteWhoTippedOver();
@@ -162,19 +161,14 @@ private:
     RobotJoints robotJoints_;
     std::vector<int> tippedOver_;
     std::map<int, Grabbing> grabs_;
-    struct LeftByOthers {
-        MadeBy maker = MadeBy::Grab;
+    struct LeftByGrab {
         std::vector<double> lead, stands;
         bool isFollower = false;
     };
-    std::map<int, LeftByOthers> leftByOthers_;
-    struct Placed {
-        int part = 0;
-        LeftByOthers pose;
-    };
-    std::optional<Placed> followerAsPlaced_;
+    std::map<int, LeftByGrab> leftByGrab_;
     struct HeldAtStart {
         std::vector<double> joints, motorGoals;
+        MadeBy madeBy = MadeBy::Unknown;
     };
     std::map<int, HeldAtStart> heldAtStart_;
     ArmLead armLead_;

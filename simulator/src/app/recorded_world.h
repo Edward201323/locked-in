@@ -69,7 +69,6 @@ public:
     int follower() const { return follower_; }
     void followerIsMadeBy(MadeBy maker);
     void told(int partId, const ArmLead& lead, MadeBy maker);
-    void followerIsLed(const std::vector<double>& joints, bool isMeasured, MadeBy maker);
     void isAt(int partId, const physics::Pose& pose);
     void isOpen(int partId, const physics::Pose& pose, double share);
     void hasJoints(int partId, const std::vector<double>& joints);

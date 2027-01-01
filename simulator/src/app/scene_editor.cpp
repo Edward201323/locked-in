@@ -778,8 +778,11 @@ void SceneEditor::copySelected() {
     }
     Part copy = *original;
     if (copy.followsArm) {
+        if (followerJoints() != whereItStands(copy)) {
+            copy.motorGoals.clear();
+            copy.jointsMadeBy = physics_.makerOfPose(copy);
+        }
         copy.joints = followerJoints();
-        copy.jointsMadeBy = physics_.makerOfPose(copy);
         copy.followsArm = false;
     }
     const std::string base = original->robot && original->name == startOf(PartShape::Robot).name

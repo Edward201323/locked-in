@@ -298,6 +298,9 @@ private:
 
     const Pose poseAtStart_;
     ArmOnScreen armWithoutPhysics_;
+    MadeBy armIsMadeBy_ = MadeBy::Sliders;
+    MadeBy samplesAreMadeBy_ = MadeBy::Unknown;
+    double sessionSeenAt_ = 0;
     ArmOnScreen armOnScreen_;
     SceneItems sceneItems_;
     std::vector<DrawItem> drawItems_;
@@ -333,6 +336,7 @@ private:
     std::vector<Mat4> linkPosesInRoom_;
     int placedArmShown_;
     std::vector<double> placedJointsShown_;
+    MadeBy placedMakerShown_ = MadeBy::Sliders;
     ArmCable armCable_;
     Section sectionBefore_;
     NewsBefore newsBefore_;
@@ -546,10 +550,17 @@ void RunningWindow::choosePlaceInView(bool isInView, const Pointer& pointer, con
 }
 
 void RunningWindow::takeNewSample(const Frame& frame) {
+    const double kSamplesMayComeLateSeconds = 0.5;
+    const bool hasSession = session_.source != Source::None;
+    if (hasSession) sessionSeenAt_ = frame.start;
+    const bool isOver = frame.start - sessionSeenAt_ > kSamplesMayComeLateSeconds;
+    const MadeBy madeNow = hasSession ? makerFor(session_) : isOver ? MadeBy::Unknown : samplesAreMadeBy_;
+    const MadeBy madeBefore = std::exchange(samplesAreMadeBy_, madeNow);
     const bool armHeldForScreenshot = screenshotDue(options_, stats_, frame.start);
     const bool newSampleArrived = interactive_ && !armHeldForScreenshot && receiver_.drain(lastSample_) > 0;
     if (!newSampleArrived) return;
     setPose(arm_, lastSample_.measured, armWithoutPhysics_);
+    armIsMadeBy_ = worseOf(madeBefore, madeNow);
     stats_.sampleDrawn(lastSample_);
 }
 
@@ -588,7 +599,7 @@ void RunningWindow::moveArmsAsWanted(const Frame& frame) {
 
 void RunningWindow::followPhysics(Frame& frame) {
     if (session_.source != Source::None) physics_.jobs.leaveFollowerToSession();
-    physics_.leadArm({armWithoutPhysics_.modelJoints, session_.followsRealArm()});
+    physics_.leadArm({armWithoutPhysics_.modelJoints, session_.followsRealArm(), armIsMadeBy_});
     physics_.prepare(layout_);
     physics_.followClock(frame.start);
     grabber_.follow(frame.start);
@@ -780,11 +791,13 @@ void RunningWindow::standAsPlaced() {
     const Part* const placed = editor_.ownLayout().arm();
     const std::vector<double> joints = placed ? placed->joints : std::vector<double>{};
     const bool isOther = std::exchange(placedArmShown_, idOfPlacedArm()) != idOfPlacedArm();
-    const bool isPosed = std::exchange(placedJointsShown_, joints) != joints;
+    const MadeBy maker = joints.empty() ? MadeBy::Sliders : placed->jointsMadeBy;
+    const bool isByOther = std::exchange(placedMakerShown_, maker) != maker;
+    const bool isPosed = std::exchange(placedJointsShown_, joints) != joints || isByOther;
     if ((!isOther && !isPosed) || session_.source != Source::None) return;
     if (joints.empty()) setPose(arm_, poseAtStart_, armWithoutPhysics_);
     if (!joints.empty()) armWithoutPhysics_ = armWith(arm_, joints);
-    if (placed) physics_.followerIsPlaced(*placed);
+    armIsMadeBy_ = maker;
 }
 
 void RunningWindow::placeArmThatCameBack() {

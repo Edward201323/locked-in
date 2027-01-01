@@ -4,10 +4,12 @@
 
 #include "../arm_body.h"
 #include "../physics/world.h"
+#include "../scene_layout.h"
 
 struct ArmLead {
     std::vector<double> joints;
     bool isMeasured = false;
+    MadeBy madeBy = MadeBy::Sliders;
 };
 
 class LedArm {

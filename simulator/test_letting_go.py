@@ -367,7 +367,7 @@ def asks_for_a_slider_in_older_worlds(check, root, port):
 
 def knows_the_pose_it_begins_at(check, root, port):
     folder = make_folder(root, "begins", {})
-    at_rest = add_job(robot_xml(ONE, 0.0, 0.0, anchored=True), "sliders").replace("/>", f' joints="{" ".join(map(str, FOLDED_JOINTS))}"/>')
+    at_rest = add_job(robot_xml(ONE, 0.0, 0.0, anchored=True), "sliders").replace("/>", f' joints="{FOLDED_JOINTS}"/>')
     arms = {"by-grab": posed_arm(' joints_by="grab"'), "by-nothing": posed_arm(' joints_by="nothing"'), "by-sliders": posed_arm(' joints_by="sliders"'), "older-at-rest": at_rest}
     for name, arm in arms.items(): write_scene(folder, name, [], usual=(arm, LARGE_TABLE_XML))
     run = simulate(folder, port, [

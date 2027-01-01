@@ -66,7 +66,7 @@ std::vector<double> RecordedMoves::jointsAt(double seconds) const {
 }
 
 std::vector<std::string> ArmJobs::beginUnlessOn(const SceneLayout& placed, const std::vector<double>& followerJoints,
-                                                const Arm& arm, const RecordingPaths& pathOf) {
+                                                const Arm& arm, const RecordingPaths& pathOf, MadeBy followerIsMadeBy) {
     std::vector<std::string> withoutRecording;
     if (areOn()) return withoutRecording;
     end();
@@ -74,6 +74,7 @@ std::vector<std::string> ArmJobs::beginUnlessOn(const SceneLayout& placed, const
     for (const Part& part : placed.parts) {
         if (!part.robot || part.job.kind == ArmJob::Kind::HoldStill) continue;
         AtWork atWork{part.followsArm ? followerJoints : part.joints, nullptr};
+        atWork.madeBy = part.followsArm ? followerIsMadeBy : part.jointsMadeBy;
         if (part.job.kind == ArmJob::Kind::Recording) {
             const auto [known, isNew] = read.insert({part.job.recording, nullptr});
             const NameOfMoves name(part.job.recording);
@@ -119,13 +120,33 @@ bool ArmJobs::isLed(int part) const {
     return found != atWork_.end() && !found->second.plays;
 }
 
-void ArmJobs::lead(int part, const std::vector<double>& joints) {
-    if (isLed(part)) atWork_[part] = {joints, nullptr};
+void ArmJobs::lead(int part, const std::vector<double>& joints, MadeBy maker) {
+    if (!isLed(part)) return;
+    AtWork& arm = atWork_[part] = {joints, nullptr};
+    arm.madeBy = maker;
+    arm.isMovedBySliders = maker == MadeBy::Sliders;
+}
+
+MadeBy ArmJobs::makerOf(int part) const {
+    const auto found = atWork_.find(part);
+    if (found == atWork_.end()) return MadeBy::Unknown;
+    return isLedByRecording(part) ? MadeBy::Recording : found->second.madeBy;
+}
+
+bool ArmJobs::isMovedBySliders(int part) const {
+    const auto found = atWork_.find(part);
+    return found != atWork_.end() && found->second.isMovedBySliders;
 }
 
 void ArmJobs::leadFrom(const Part& robot, const std::vector<double>& joints) {
+    holdFrom(robot, {joints, false, MadeBy::Sliders});
+    atWork_[robot.id].isMovedBySliders = true;
+}
+
+void ArmJobs::holdFrom(const Part& robot, const ArmLead& lead) {
     if (robot.followsArm) follower_ = robot.id;
-    atWork_[robot.id] = {joints, nullptr};
+    AtWork& arm = atWork_[robot.id] = {lead.joints, nullptr};
+    arm.madeBy = lead.madeBy;
 }
 
 void ArmJobs::advance(double seconds) {
