@@ -414,9 +414,16 @@ def ask_though_it_was_pulled_only_while_the_motors_rested():
     driver.rest_motors.side_effect = lambda: setattr(driver, "measured", here)
     walker = tap_table.Walker(driver, here, play_on_arm.StopRequests())
     walker.go(steps[-1][1])
-    with unittest.mock.patch.object(tap_table, "enter_pressed", side_effect=[False, False, True]) as answer:
+    output = io.StringIO()
+    asked = []
+
+    def enters_from_before():
+        asked.append("press Enter" in output.getvalue())
+        return len(asked) != 3
+
+    with unittest.mock.patch.object(tap_table, "enter_pressed", enters_from_before), contextlib.redirect_stdout(output):
         walker.rest_then_go_back_through_where_it_was()
-    assert answer.call_count == 3
+    assert asked == [True] * 4, "what is pressed before the question is read is no answer"
 
 
 def keep_asking_after_a_long_silence():

@@ -285,13 +285,13 @@ class Walker:
             del self.track[end:], self.was_at[end:]
 
     def hold_still_until_freed(self, joint: str, ticks: int) -> None:
-        while enter_pressed():
-            pass
         print(
             f"\nSomething pulled {joint} back by {ticks / TICKS_PER_DEGREE:.0f} degrees, perhaps a cable or the table. The arm holds still there.\n"
             "Free what is caught, then press Enter, and the arm goes back to rest. Ctrl-C twice lets go at once: hold the arm first.",
             flush=True,
         )
+        while enter_pressed():
+            pass
         here = self.driver.measured
         while not enter_pressed():
             try:
