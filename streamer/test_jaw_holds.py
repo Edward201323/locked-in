@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import itertools
 import math
 import random
 import sys
@@ -78,6 +79,7 @@ def check_it_presses_gently(bus, what):
 
 def check_it_stopped(bus, joints, what, before):
     assert any(f"Stopped: {JOINTS[joint]}" in bus.output for joint in joints), f"{what}: the arm went on: {bus.output}"
+    assert bus.stopped_at >= bus.trouble_from or bus.trouble_from == math.inf, f"{what}: it stopped before anything went wrong"
     assert bus.stopped_at <= before, f"{what}: it stopped only after {bus.stopped_at:.1f} s"
 
 
@@ -130,6 +132,10 @@ def stop_when_the_jaw_is_jammed():
     for way, noise in ((play, 1), (play, 2), (slide, 1)):
         bus = way(carry(), bus_kind=box(trouble=is_forced_open, trouble_from=CARRIED_FROM + 1, noise_ticks=noise, forced_degrees=3.1))
         check_it_stopped(bus, [JAW], f"{way.__name__}, a jaw forced open a little, {noise} ticks of noise", CARRIED_FROM + 3.5)
+    just_holding = BOX_30_MM - 62
+    for way, noise in itertools.product(WAYS, (0, 1)):
+        bus = way(carry(just_holding), bus_kind=box(trouble=is_forced_open, trouble_from=CARRIED_FROM + 1.01, noise_ticks=noise))
+        check_it_stopped(bus, [JAW], f"{way.__name__}, a jaw forced open as it begins to hold, {noise} ticks of noise", CARRIED_FROM + 3.5)
     for way in WAYS:
         bus = way(carry(BOX_30_MM - round(4 * TICKS_PER_DEGREE)), bus_kind=box(trouble=is_forced_open, trouble_from=CARRIED_FROM + 1))
         check_it_stopped(bus, [JAW], f"{way.__name__}, a jaw forced open while it is told to press gently", CARRIED_FROM + 3.5)
@@ -163,15 +169,33 @@ def notice_a_motor_that_lets_go():
         bus.position[JAW], bus.jaw_has_torque = was_at[JAW], False
 
     gentle = BOX_30_MM - round(4 * TICKS_PER_DEGREE)
-    moves = [[*PLACE_A, OPEN], [*PLACE_A, gentle], [*PLACE_A, SHUT], [*PLACE_A, gentle], [*PLACE_B, gentle]]
-    bus = play(moves, 1.0, box(trouble=lets_go, trouble_from=2.9))
-    check_it_stopped(bus, [JAW], "a motor that lets go just before the jaw is told to press less", 3.6)
-
+    poses = [(0.1, PLACE_A, OPEN), (3, PLACE_A, gentle), (5, PLACE_A, SHUT), (5.4, PLACE_A, gentle), (6, PLACE_B, gentle), (8, PLACE_B, gentle)]
+    samples = [(at, test_play_on_arm.angles([*place, jaw])) for at, place, jaw in poses]
+    for at in (5.1, 5.15, 5.2, 5.25, 5.3, 5.35):
+        with on_pretend_servos(box(trouble=lets_go, trouble_from=at)):
+            bus = test_play_on_arm.run("play", REST, samples)[0]
+        check_it_stopped(bus, [JAW], f"a motor that lets go at {at} s, as the jaw is told to press less", at + 0.4)
     for way in WAYS:
         bus = way(carry(), bus_kind=Box, reboot_at=CARRIED_FROM + 1)
         assert "servos restarted" in bus.output, bus.output
         assert bus.goals_after_reboot <= play_on_arm.CONTROL_HZ / 2, f"{bus.goals_after_reboot} goals for servos that restarted"
     print("A jaw motor that lets go stops the arm, and servos that restarted get no more goals.")
+
+
+def stop_when_the_jaw_jams_on_the_way_back_from_a_failed_fold():
+    def cannot_shut(bus, was_at):
+        if bus.position[JAW] >= 2200 or bus.cannot_shut:
+            bus.cannot_shut = True
+            bus.position[JAW] = max(bus.position[JAW], 2180)
+
+    unfolded = [2400, 1700, 2000, 2000, 2400, SHUT]
+    elbow_stops_at = 2900
+    with on_pretend_servos(box(trouble=cannot_shut, trouble_from=0, cannot_shut=False)):
+        bus, code, _ = test_play_on_arm.run(
+            "fold", unfolded, test_play_on_arm.recording(REST), from_anywhere=True, wall=(2, elbow_stops_at)
+        )
+    assert code == 1 and "gripper" in bus.output.split("Putting it back where it was")[1], f"it went on: {bus.output}"
+    print("On the way back from a fold that failed, a jammed jaw stops the arm.")
 
 
 def stop_when_the_thing_is_fixed():
@@ -214,7 +238,12 @@ def keep_hold_of_a_thing_that_turns():
         steps = min(int((bus.clock.t - bus.trouble_from) / 0.3), 2)
         bus.width = 2400 - steps * TICKS_PER_DEGREE
 
+    def narrows(bus, was_at):
+        bus.width = BOX_30_MM - min(2 * (bus.clock.t - bus.trouble_from), 4) * TICKS_PER_DEGREE
+
     for way in WAYS:
+        bus = way(carry(2090), bus_kind=box(trouble=narrows, trouble_from=CARRIED_FROM + 1))
+        check_it_presses_gently(bus, f"{way.__name__}, a thing that gets slowly narrower")
         bus = way(carry(), bus_kind=box(width=2400, trouble=turns, trouble_from=CARRIED_FROM + 1))
         check_it_was_carried(bus, f"{way.__name__}, the thing turned to its narrow side")
         bus = way(carry(), bus_kind=box(width=2400, trouble=settles, trouble_from=CARRIED_FROM))
@@ -261,6 +290,7 @@ def main():
     stop_when_the_jaw_is_jammed()
     stop_when_the_jaw_crawls()
     stop_when_the_jaw_jams_after_folding()
+    stop_when_the_jaw_jams_on_the_way_back_from_a_failed_fold()
     notice_a_motor_that_lets_go()
     stop_when_the_thing_is_fixed()
     stop_for_every_other_joint_as_before()
@@ -269,7 +299,7 @@ def main():
     lose_contact_while_it_holds()
     do_not_fold_around_a_thing()
     carry_anything()
-    print("\nA jaw that holds something is not stuck, and a jammed one is.")
+    print("\nAll checks passed: a jaw that holds something is not stuck, and a jammed one is.")
 
 
 if __name__ == "__main__":

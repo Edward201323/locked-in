@@ -144,7 +144,7 @@ From here to the part about `streamer/`, paths begin in `simulator/`, or in the 
 
 ## streamer/ (Python; talks to the arm through LeRobot)
 **These move the real arm:**
-- `play_on_arm.py`: plays a recording on it, then folds it to rest. `WayHome` is the way back, for the sliders too: what the gripper let go of stays there, and what it still holds goes back to where it was taken. `JawOnThing` tells a jaw that holds a thing from a jammed one. Such a jaw doesn't count as stuck, and it is told to shut only `HOLD_TICKS` past where it stands, so it presses with about half of what its motor can.
+- `play_on_arm.py`: plays a recording on it, then folds it to rest. `WayHome` is the way back, for the sliders too: what the gripper let go of stays there, and what it still holds goes back to where it was taken. `JawOnThing`: a jaw that has shut and stands still counts as holding a thing, not as stuck, until it is forced open, creeps on or loses its torque. Something in its gears that stops it half-way looks the same, and is noticed only when the jaw has to open. A jaw that holds is told to shut only `HOLD_TICKS` past where it stands, so it presses with about half of what its motor can.
 - `drive_arm.py`: follows the simulator's sliders.
 
 Both drive an arm only if its motors hold the saved calibration (`open_bus` in `stream_angles.py`).
