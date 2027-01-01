@@ -35,8 +35,11 @@ enum class MotorMessage {
     MotorsMayBeOn,
     Stopping,
     Progress,
+    NotMoved,
     Problem,
     ProblemGoesOn,
+    Traceback,
+    Interrupted,
     Unknown,
 };
 
@@ -60,7 +63,7 @@ const std::vector<std::pair<std::string, MotorMessage>> kMeaningByBeginning = {
     {"The gripper still holds something", MotorMessage::Progress},
     {"No way straight back to rest", MotorMessage::Progress},
     {"Slow ", MotorMessage::Progress},
-    {"Cancelled; the arm was not moved", MotorMessage::Progress},
+    {"Cancelled; the arm was not moved", MotorMessage::NotMoved},
     {"Stopped: ", MotorMessage::Problem},
     {"Could not ", MotorMessage::Problem},
     {"Letting go of the arm now", MotorMessage::Problem},
@@ -73,6 +76,9 @@ const std::vector<std::pair<std::string, MotorMessage>> kMeaningByBeginning = {
     {"Check power and cables", MotorMessage::ProblemGoesOn},
     {"Fold it all the way down", MotorMessage::ProblemGoesOn},
     {"  /dev/", MotorMessage::ProblemGoesOn},
+    {"Traceback (", MotorMessage::Traceback},
+    {"Exception ignored in", MotorMessage::Traceback},
+    {"KeyboardInterrupt", MotorMessage::Interrupted},
 };
 
 bool startsWith(const std::string& line, const std::string& prefix) {
@@ -413,6 +419,7 @@ bool ArmSession::readDataLine(const std::string& line, double frameStart) {
     if (kind == "POSE") {
         for (double& value : sliders.goal) in >> value;
         sliders.ready = true;
+        if (motorsOn()) motors.mayHaveMoved = true;
         const Pose restPose = sliders.goal;
         screenArm.arm = {restPose, {}};
         screenArm.restPose = restPose;
@@ -421,7 +428,7 @@ bool ArmSession::readDataLine(const std::string& line, double frameStart) {
     }
     if (kind == "SUPPLY") {
         in >> motors.supplyVolts >> motors.lowestSupplyVolts;
-        motors.haveBeenOn = true;
+        motors.mayHaveMoved = true;
         return true;
     }
     if (kind == "AT") {
@@ -444,8 +451,14 @@ void ArmSession::readMotorMessage(const std::string& line) {
     std::printf("[arm] %s\n", line.c_str());
     const MotorMessage message = meaningOf(line);
     const bool returning = returnToRest == ReturnToRest::RealArmReturning;
-    const bool comesFromStopping = message == MotorMessage::Unknown && returning && source == Source::PlayOnArm && !motors.haveBeenOn;
-    if (message == MotorMessage::WhyItMovesToStart || message == MotorMessage::MotorsReleased || comesFromStopping) return;
+    if (message == MotorMessage::MotorsReleased) motors.areReleased = true;
+    if (message == MotorMessage::WhyItMovesToStart || message == MotorMessage::MotorsReleased) return;
+    if (message == MotorMessage::Traceback && !motors.problemBeforeTraceback) motors.problemBeforeTraceback = motors.problem;
+    if (message == MotorMessage::Interrupted && returning) {
+        motors.problem = motors.problemBeforeTraceback.value_or(motors.problem);
+        motors.problemBeforeTraceback.reset();
+        return;
+    }
     if (message == MotorMessage::Voltage) {
         motors.voltageLine = line;
         return;
@@ -461,13 +474,16 @@ void ArmSession::readMotorMessage(const std::string& line) {
         return;
     }
 
-    if (message == MotorMessage::MotorsGoOn || message == MotorMessage::MotorsSwitched) motors.haveBeenOn = true;
+    if (message == MotorMessage::MotorsGoOn || message == MotorMessage::MotorsSwitched) motors.mayHaveMoved = true;
+    if (message == MotorMessage::NotMoved) motors.mayHaveMoved = false;
     if (message == MotorMessage::MotorsMayBeOn) addSentence(motors.notReleased, line);
     if (message == MotorMessage::BackAtRest) motors.backAtRest = true;
     if (message == MotorMessage::GoingToRest) forgetPlaybackLength();
     if (!returning || message != MotorMessage::MotorsSwitched) motors.status = line;
     const bool stoppedUnasked = message == MotorMessage::Stopping && !returning;
-    if (message == MotorMessage::Problem || message == MotorMessage::Unknown || stoppedUnasked) motors.problem = line;
+    const bool isProblem = message == MotorMessage::Problem || message == MotorMessage::Unknown || message == MotorMessage::Traceback ||
+                           message == MotorMessage::Interrupted || stoppedUnasked;
+    if (isProblem) motors.problem = line;
 }
 
 bool ArmSession::endRunIfScriptExited(double frameStart, RecordingList& recordings, Toast& toast) {
@@ -487,22 +503,22 @@ bool ArmSession::endRunIfScriptExited(double frameStart, RecordingList& recordin
 }
 
 Notice ArmSession::motorRunNotice(bool failed) const {
-    const bool mayBeStiff = !motors.notReleased.empty();
-    const std::string itsMotors = mayBeStiff ? " " + motors.notReleased : "";
-    const std::string atRest = mayBeStiff ? "The arm is back at rest." + itsMotors
-                                          : "The arm is back at rest and its motors are off. " + motors.voltageLine;
-    if (!failed && source == Source::DriveArm) return {atRest, mayBeStiff};
-    if (!failed) return {"Played " + recordingName + ". " + atRest, mayBeStiff};
-    if (motors.backAtRest && motors.problem.empty()) return {"Stopped early. " + atRest, mayBeStiff};
+    const bool areOff = motors.areReleased && motors.notReleased.empty();
+    const std::string mayBeStiff = motors.notReleased.empty() ? "" : " " + motors.notReleased;
+    const std::string atRest = areOff ? "The arm is back at rest and its motors are off. " + motors.voltageLine
+                                      : "The arm is back at rest." + (mayBeStiff.empty() ? " It is not known whether its motors are off." : mayBeStiff);
+    if (!failed && source == Source::DriveArm) return {atRest, !areOff};
+    if (!failed) return {"Played " + recordingName + ". " + atRest, !areOff};
+    if (motors.backAtRest && motors.problem.empty()) return {"Stopped early. " + atRest, !areOff};
     if (motors.backAtRest) return {motors.problem + " " + atRest, true};
     const bool wasStopped = returnToRest == ReturnToRest::RealArmReturning;
-    if (!motors.haveBeenOn && motors.problem.empty() && wasStopped) {
-        return {"Stopped before the motors went on. The arm was not moved." + itsMotors, mayBeStiff};
+    if (!motors.mayHaveMoved && motors.problem.empty() && wasStopped) {
+        return {"Stopped before the motors went on. The arm was not moved." + mayBeStiff, !mayBeStiff.empty()};
     }
     const std::string& reason = motors.problem.empty() ? armScript.lastLine() : motors.problem;
-    if (motors.haveBeenOn) return {reason + " The arm did NOT get back to rest." + itsMotors, true};
+    if (motors.mayHaveMoved) return {reason + " The arm did NOT get back to rest." + mayBeStiff, true};
     const bool saysSoItself = reason.find("arm was not moved") != std::string::npos;
-    return {reason + (saysSoItself ? "" : " The arm was not moved.") + itsMotors, true};
+    return {reason + (saysSoItself ? "" : " The arm was not moved.") + mayBeStiff, true};
 }
 
 void ArmSession::endRecording(bool failed, double frameStart, RecordingList& recordings, Toast& toast) {
