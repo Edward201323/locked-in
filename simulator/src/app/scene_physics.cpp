@@ -250,6 +250,7 @@ void ScenePhysics::reset() {
 void ScenePhysics::letTimePass(double realSeconds) {
     const double kLongestCatchUpSeconds = 0.1;
     const double seconds = std::min(realSeconds, kLongestCatchUpSeconds);
+    worldSeconds_ += seconds * (isGoing() ? timeSpeed : 1);
     if (replay_) {
         if (!replay_->isPlaying) return;
         goTo(replay_->seconds + seconds * timeSpeed);
