@@ -1721,6 +1721,47 @@ void testGoalsWhereTheArmEnds() {
     CHECK_MSG(held >= 20, std::to_string(held) + " held");
 }
 
+void testHoldingGently() {
+    test("grab: the goal of the jaw is never far ahead of the jaw, so its motor doesn't work at full force for as long as it holds");
+    const double kMostAheadDegrees = 6.5, kFirmlyAheadDegrees = 5.5, kMostDrive = 0.65, kHoldsSeconds = 3, kMostAheadOfHeavyDegrees = 11;
+    Part can = usualThing(PartShape::Cylinder, {0.03, 0.03, 0.045}), cube = usualThing(PartShape::Box, {0.036, 0.036, 0.036});
+    can.densityKgPerM3 = cube.densityKgPerM3 = 7850;
+    can.friction = cube.friction = 0.35;
+    const std::vector<std::pair<std::string, Part>> things = {
+        {"a block", usualThing(PartShape::Box, {0.04, 0.04, 0.04})}, {"a ball", usualThing(PartShape::Ball, {0.04, 0.04, 0.04})},
+        {"a can", usualThing(PartShape::Cylinder, {0.032, 0.032, 0.04})}, {"a cup by its rim", usualThing(PartShape::Cup, kWideCup)},
+        {"a can of 250 g", can}, {"a metal cube of 366 g", cube}};
+    struct Held {
+        std::string said;
+        bool isHeld = false, isStillHeld = false, hasStayed = false;
+        double aheadDegrees = 0, mostAheadDegrees = 0, drive = 0;
+    };
+    const std::vector<Held> all = inThreads<Held>(things.size(), [&](size_t i) {
+        HeldByTheArm arm(inFrontOfTheArm(things[i].second));
+        Held seen;
+        seen.said = arm.said;
+        if (!(seen.isHeld = arm.isHeld)) return seen;
+        letTimePass(arm.physics, kHoldsSeconds);
+        seen.aheadDegrees = arm.jawAheadDegrees();
+        seen.drive = arm.physics.motorLoadsOf(kArmId)[startScene().arm.jointMaps[kGripper].modelJoint];
+        turnAQuarter(arm.physics);
+        seen.isStillHeld = arm.grab().doing() == Grab::Doing::Holding;
+        seen.said = putDown(arm).said;
+        seen.hasStayed = arm.grab().hasStayed();
+        seen.mostAheadDegrees = arm.mostJawAheadDegrees;
+        return seen;
+    });
+    for (size_t i = 0; i < things.size(); ++i) {
+        const auto& [what, thing] = things[i];
+        const Held& seen = all[i];
+        const bool isHeavy = what == "a metal cube of 366 g";
+        CHECK_MSG(seen.isHeld && seen.isStillHeld && seen.hasStayed && seen.said.empty(), what + ": " + seen.said);
+        CHECK_MSG(seen.mostAheadDegrees < (isHeavy ? kMostAheadOfHeavyDegrees : kMostAheadDegrees), what + ": " + number(seen.mostAheadDegrees) + " degrees ahead");
+        CHECK_MSG(seen.aheadDegrees > kFirmlyAheadDegrees, what + " is held with the goal only " + number(seen.aheadDegrees) + " degrees ahead");
+        CHECK_MSG(isHeavy || seen.drive < kMostDrive, what + ": the jaw's motor works at " + number(seen.drive));
+    }
+}
+
 std::set<std::string> makersOf(HeldByTheArm& arm, const std::function<void()>& whatIsDone) {
     const std::filesystem::path file = std::filesystem::temp_directory_path() / ("so101-grab-tests-" + std::to_string(getpid()) + ".txt");
     std::string error;
@@ -2070,6 +2111,7 @@ void testGrab() {
     testPuttingSmallThingsBack();
     testPlacesAtTheEdgeOfReach();
     testGoalsWhereTheArmEnds();
+    testHoldingGently();
     testCarryingWideThingsPastTheArm();
     testClicksBeforeTheCheck();
     testWhoMovedTheArm();
