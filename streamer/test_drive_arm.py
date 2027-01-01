@@ -30,6 +30,14 @@ class PretendSliders:
         return test_play_on_arm.angles(asked[-1]) if asked else None
 
 
+def sliders_through_a_pipe(clock, steps, quit_at):
+    read_end, write_end = os.pipe()
+    lines = [(at, " ".join(map(str, test_play_on_arm.angles(pose)))) for at, pose in steps] + [(quit_at, "q")]
+    for at, line in lines:
+        clock.events.append((at, lambda line=line: os.write(write_end, f"{line}\n".encode())))
+    return drive_arm.Goals(os.fdopen(read_end, "rb", buffering=0))
+
+
 class WeakServos(test_play_on_arm.FakeBus):
     weak = frozen = sag = None
 
@@ -50,7 +58,7 @@ class WeakServos(test_play_on_arm.FakeBus):
 
 
 def run(name, start, steps, quit_at, wall=None, ctrl_c_at=(), silent=None, reboot_at=None, stays_stiff=False,
-        weak=None, frozen=None, sag=None):
+        weak=None, frozen=None, sag=None, sliders=PretendSliders):
     clock = test_play_on_arm.Clock()
     bus = (WeakServos if weak or sag else test_play_on_arm.FakeBus)(clock, start, wall, silent, reboot_at)
     bus.weak, bus.frozen, bus.sag = weak, frozen, sag
@@ -61,7 +69,7 @@ def run(name, start, steps, quit_at, wall=None, ctrl_c_at=(), silent=None, reboo
         clock.events.append((t, lambda: signal.raise_signal(signal.SIGINT)))
     output = io.StringIO()
     with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-        code = drive_arm.drive(bus, CAL, PretendSliders(clock, steps, quit_at))
+        code = drive_arm.drive(bus, CAL, sliders(clock, steps, quit_at))
     assert signal.getsignal(signal.SIGINT) is signal.default_int_handler, "Ctrl-C handler not restored"
     assert bus.torque == stays_stiff, "torque left on"
     test_play_on_arm.check_datagrams(bus)
@@ -191,7 +199,9 @@ def lose_contact_with_the_servos():
 
 def come_home_after_wandering():
     wander = [(1.0 + 4 * k, ARM_RAISED if k % 2 == 0 else TO_THE_SIDE) for k in range(8)]
-    bus, code, clock, _ = run("J. Back and forth eight times, then Done", REST, wander, quit_at=34.0)
+    bus, code, clock, _ = run(
+        "J. Back and forth eight times, then Done", REST, wander, quit_at=34.0, sliders=sliders_through_a_pipe,
+    )
     home_seconds = clock.t - 34.0
     print(f"    way home took {home_seconds:.1f} s")
     assert code == 0 and test_play_on_arm.off_rest(bus) <= 2 and home_seconds < 25
