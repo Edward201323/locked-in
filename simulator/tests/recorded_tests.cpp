@@ -441,7 +441,11 @@ void testWithoutPhysics(const std::string& folder) {
         shown.goTo(2.5);
         CHECK(shown.timesJumped() == began + 1 && clocksAreRight(shown));
         shown.goTo(0.5);
-        CHECK(shown.timesJumped() == began + 2 && clocksAreRight(shown));
+        CHECK(shown.timesJumped() == began + 2 && shown.seconds() == 0.5 && clocksAreRight(shown));
+        shown.goTo(1e6);
+        const unsigned atEnd = shown.timesJumped();
+        shown.play({});
+        CHECK(shown.timesJumped() == atEnd + 1 && shown.seconds() == 0 && clocksAreRight(shown));
     }
 }
 

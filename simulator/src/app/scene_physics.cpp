@@ -212,7 +212,7 @@ void ScenePhysics::prepare(const SceneLayout& placed) {
 
 void ScenePhysics::play(const SceneLayout& placed) {
     if (replay_) {
-        if (replay_->seconds >= replay_->recorded->seconds()) replay_->seconds = 0;
+        if (replay_->seconds >= replay_->recorded->seconds()) goTo(0);
         replay_->isPlaying = true;
         return;
     }

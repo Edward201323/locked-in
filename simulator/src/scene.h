@@ -58,4 +58,5 @@ struct SceneView {
     double worldSeconds = 0;
     double cameraSeconds = 0;
     unsigned cameraNumber = 0;
+    bool timeShows = false;
 };

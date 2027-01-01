@@ -77,7 +77,7 @@ private:
     pathtracer::Job::Setup setupOf(const Frame& frame);
     bool differsFromLastRequest(const Frame& frame) const;
     bool itemsDifferFromLastRequest(const Frame& frame) const;
-    bool exposureGoesOn(const Frame& frame) const;
+    bool timeChangesPicture(const Frame& frame) const;
     bool hasNewerRequestThanShown() const { return requestedMoments_.back().number > shown_.moment.number; }
     void requestIfChanged(const Frame& frame);
     void waitForMovingPicture();
@@ -215,8 +215,10 @@ bool TracedStyle::itemsDifferFromLastRequest(const Frame& frame) const {
     return compared != lastRequestedItems_.size();
 }
 
-bool TracedStyle::exposureGoesOn(const Frame& frame) const {
-    return exposureStillChanges_ && frame.scene.lens && frame.scene.cameraSeconds != requestedMoments_.back().scene.cameraSeconds;
+bool TracedStyle::timeChangesPicture(const Frame& frame) const {
+    const SceneView& scene = frame.scene;
+    if (!scene.lens || scene.cameraSeconds == requestedMoments_.back().scene.cameraSeconds) return false;
+    return exposureStillChanges_ || (scene.timeShows && scene.lens->noise.electronsAtWhite > 0);
 }
 
 void TracedStyle::request(const Frame& frame) {
@@ -338,7 +340,7 @@ void TracedStyle::updateProgress(const Frame& frame) {
 }
 
 void TracedStyle::requestIfChanged(const Frame& frame) {
-    const bool changed = differsFromLastRequest(frame) || exposureGoesOn(frame);
+    const bool changed = differsFromLastRequest(frame) || timeChangesPicture(frame);
     if (wasPaused_) showAgainAfterPause(frame, changed);
     if (!changed) return;
     dropUploadDelayingFirstPreview(frame);

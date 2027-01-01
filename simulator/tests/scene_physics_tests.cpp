@@ -265,18 +265,20 @@ void testClockOfCamera(const SceneLayout& layout) {
         [&](ScenePhysics& physics) { physics.play(layout); }, [](ScenePhysics& physics) { physics.pause(); },
         [&](ScenePhysics& physics) { physics.step(layout); }, [](ScenePhysics& physics) { physics.reset(); },
     };
-    const size_t count = actions.size();
+    const size_t count = actions.size(), kStep = 2;
     for (size_t order = 0; order < count * count * count; ++order) {
         ScenePhysics physics;
+        physics.timeSpeed = order % 2 ? 0.5 : 2;
         for (const size_t action : {order / count / count, order / count % count, order % count}) {
             const double beforeAction = physics.secondsNotPaused();
             actions[action](physics);
             const double before = physics.secondsNotPaused(), worldBefore = physics.worldSeconds();
-            CHECK_MSG(before - beforeAction >= 0 && before - beforeAction < 1.01 * kPictureSeconds, "order " + number(order));
+            CHECK_MSG(std::fabs(before - beforeAction - (action == kStep ? kPictureSeconds : 0)) < 1e-9, "order " + number(order));
             const bool isPaused = physics.isOn() && !physics.isPlaying();
+            const double passes = kPassed * (physics.isPlaying() ? physics.timeSpeed : 1);
             physics.letTimePass(kPassed);
-            CHECK_MSG(std::fabs(physics.secondsNotPaused() - before - (isPaused ? 0 : kPassed)) < 1e-9, "order " + number(order));
-            CHECK_MSG(std::fabs(physics.worldSeconds() - worldBefore - kPassed) < 1e-9, "order " + number(order));
+            CHECK_MSG(std::fabs(physics.secondsNotPaused() - before - (isPaused ? 0 : passes)) < 1e-9, "order " + number(order));
+            CHECK_MSG(std::fabs(physics.worldSeconds() - worldBefore - passes) < 1e-9, "order " + number(order));
         }
     }
 }

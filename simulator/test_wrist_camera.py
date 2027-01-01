@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 
 from camera import Eye, camera_in_gripper_axes, largest_difference, link_poses
-from menu_state import menu_texts, number, numbers
+from menu_state import menu_texts, menu_width_points, number, numbers
 from menu_steps import PICK_ARM, WAIT_FOR_CAMERA
 from scene_files import ARM_XML, FLOOR_METRES, TABLE_XML, open_and_wait, part_xml, write_scene
 from simulator_run import HERE, chosen_scenarios, free_port, make_folder, run_in_turns, simulate
@@ -543,7 +543,7 @@ def files_and_what_is_said(check, root, port):
         "a shutter that never opens": re.sub(r'open_seconds="[^"]+"', 'open_seconds="0"', good),
         "a shutter in milliseconds": re.sub(r'open_seconds="[^"]+"', 'open_seconds="16.7"', good),
         "an exposure of no known mode": good.replace('mode="automatic"', 'mode="clever"'),
-        "a fixed exposure with a range": good.replace('mode="automatic"', 'mode="fixed"'),
+        "a fixed exposure with a range": good.replace('mode="automatic"', 'mode="fixed" times="1"'),
         "a range that is upside down": re.sub(r'least_times="[^"]+"', 'least_times="30"', good),
         "an aim beyond white": re.sub(r'aims_at_grey="[^"]+"', 'aims_at_grey="255"', good),
         "an exposure that settles in no time": re.sub(r'settles_in_seconds="[^"]+"', 'settles_in_seconds="0"', good),
@@ -621,6 +621,8 @@ FOLLOWS_LIGHT = f'<exposure mode="automatic" least_times="0.05" most_times="20" 
 NOISE = '<noise electrons_at_white="1500" own_electrons="8" gain="1" seed="3"/>'
 WITH_SENSOR = EXAMPLE.blurred("With a sensor", FOLLOWS_LIGHT + NOISE)
 SLOW_EYE = EXAMPLE.blurred("Slow eye", FOLLOWS_LIGHT.replace(f'seconds="{SETTLES_SECONDS}"', 'seconds="0.5"'))
+HARDLY_FOLLOWS = EXAMPLE.blurred("Hardly follows", FOLLOWS_LIGHT.replace(f'seconds="{SETTLES_SECONDS}"', 'seconds="60"'))
+fixed_exposure = lambda times: EXAMPLE.blurred(f"Fixed at {times}", f'<exposure mode="fixed" times="{times}"/>')
 OTHER_LIGHTS = "Studio", "Desk lamp", "Room"
 
 
@@ -628,6 +630,9 @@ def patches_of(picture: np.ndarray) -> np.ndarray: return cv2.resize(picture.ast
 
 
 def patches(picture: pathlib.Path) -> np.ndarray: return patches_of(cv2.imread(str(picture)))
+
+
+def grey_of(picture: pathlib.Path) -> float: return float(cv2.imread(str(picture), cv2.IMREAD_GRAYSCALE).mean())
 
 
 def patches_off(a: np.ndarray, b: np.ndarray) -> float: return float(np.abs(a - b).mean())
@@ -670,7 +675,7 @@ def exposure_is_right_in_any_order(check, root, port):
         taken.append((light, arm, wrist, holds_old_light))
         settles = 1.2 if wrist and not paused and action in ("next light", "play or pause") and camera == 1 else 0.5
         steps += [f"wait {settles}", f"state {len(taken)}", "key p", "wait 0.15"]
-    args = ["--style", "traced", "--size", 1000, 640, "--trace-samples", 8]
+    args = ["--style", "traced", "--size", 1000, 860, "--trace-samples", 8]
     run = simulate(folder, port, [*steps, "quit"], [*args, *start_with(WITH_SENSOR, folder)], timeout=420)
     check.ran_clean(run)
     seen = [patches(path) for path in saved_pictures(folder)]
@@ -699,16 +704,70 @@ def exposure_is_right_in_any_order(check, root, port):
 
 def a_paused_picture_keeps_its_noise(check, root, port):
     folder = make_folder(root, "still", {})
-    WITH_SENSOR.write(folder / "cameras")
+    for camera in (WITH_SENSOR, HARDLY_FOLLOWS.blurred("Hardly follows, with noise", HARDLY_FOLLOWS.blur + NOISE)): camera.write(folder / "cameras")
     run = simulate(folder, port, [
         "untick Physics", POSE, "key 5", "click-on View", "wait 1", WAIT_UNTIL_TRACED, *SAVE_PICTURE, "wait 1", *SAVE_PICTURE,
-        "pose 0 -40 30 40 20 0.51", "wait 0.5", POSE, "wait 1", WAIT_UNTIL_TRACED, *SAVE_PICTURE, "quit",
-    ], ["--style", "traced", "--size", 1000, 640, "--trace-samples", 32, *start_with(WITH_SENSOR, folder)])
+        "pose 0 -40 30 40 20 0.51", "wait 0.5", POSE, "wait 1", WAIT_UNTIL_TRACED, *SAVE_PICTURE,
+        "tick Physics", "click-on Play physics", "wait-for physics playing 30", "wait 2.5", *SAVE_PICTURE, *SAVE_PICTURE,
+        *pick_camera("Hardly follows, with noise"), "wait 1",
+        "click-on Light: Desk lamp", "wait 0.5", "key space", "wait-for physics paused 5", WAIT_UNTIL_TRACED, *SAVE_PICTURE, "wait 1", *SAVE_PICTURE, "quit",
+    ], ["--style", "traced", "--size", 1000, 860, "--trace-samples", 32, *start_with(WITH_SENSOR, folder)])
     check.ran_clean(run)
-    first, later, moved_since = (cv2.imread(str(path)).astype(float) for path in saved_pictures(folder))
+    first, later, moved_since, playing, still_playing, paused, still_paused = (cv2.imread(str(path)).astype(float) for path in saved_pictures(folder))
     check("as long as nothing moves the picture stays the same", np.array_equal(first, later), np.abs(first - later).max())
     differs = float((first - moved_since).std())
     check("another picture of the same thing has other noise", 1.5 < differs < 12, differs)
+    differs = float((playing - still_playing).std())
+    check("while physics plays, the noise goes on even if nothing moves", 1.5 < differs < 12, differs)
+    check("the pause came while the exposure was on its way", abs(paused.mean() - AIM) > 15, paused.mean())
+    check("a picture in a pause stays the same, even then", np.array_equal(paused, still_paused), np.abs(paused - still_paused).max())
+
+
+def a_fixed_exposure_stays_as_it_is(check, root, port):
+    folder, times = make_folder(root, "fixed", {}), (0.25, 1, 4)
+    usual = EXAMPLE.blurred("Usual", "")
+    for camera in (usual, *map(fixed_exposure, times)): camera.write(folder / "cameras")
+    each = lambda name: [*pick_camera(name), "wait 1", WAIT_UNTIL_TRACED, *SAVE_PICTURE]
+    names = [usual.name, *(fixed_exposure(time).name for time in times)]
+    in_all = [step for name in names for step in each(name)]
+    run = simulate(folder, port, ["untick Physics", POSE, "key 5", "click-on View", "wait 0.5", *in_all, "click-on Light: Desk lamp", *in_all, "quit"],
+                   ["--style", "traced", "--size", 1000, 860, "--trace-samples", 32, *start_with(usual, folder)], timeout=240)
+    check.ran_clean(run)
+    pictures = [cv2.imread(str(path)).astype(float) for path in saved_pictures(folder)]
+    for light, (without, low, one, high) in {"Studio": pictures[:4], "Desk lamp": pictures[4:]}.items():
+        check(f"{light}: an exposure of 1 gives the same picture as none", np.array_equal(without, one), np.abs(without - one).max())
+        check(f"{light}: a lower one is darker and a higher one brighter", low.mean() + 20 < one.mean() < high.mean() - 20, (low.mean(), one.mean(), high.mean()))
+    fell = [float(studio.mean() - lamp.mean()) for studio, lamp in zip(pictures[:4], pictures[4:])]
+    check("it doesn't make up for less light", min(fell) > 8, fell)
+
+
+def jump_to(share: float, size: tuple) -> str:
+    view_width, edge, from_bottom = size[0] - menu_width_points(size[0]), 52, 29
+    strip = min(400, view_width - 240)
+    return f"click {(view_width - strip) / 2 + edge + share * (strip - 2 * edge):.0f} {size[1] - from_bottom}"
+
+
+def a_jump_or_another_world_starts_the_exposure_anew(check, root, port):
+    size = 1000, 860
+    folder = make_world(root, "anew", {ONE: ("recording", "swings")}, {"swings": at_even_speed(swings(6))})
+    HARDLY_FOLLOWS.write(folder / "cameras")
+    write_scene(folder, "other", [part_xml("block", "box", (0.05, 0.05, 0.05), (0.2, 0.0, 0.03), anchored=True)])
+    light = lambda name: ["click-on View", "wait 0.1", f"click-on Light: {name}", "wait 0.8"]
+    picture = ["key p", "wait 0.3"]
+    run = simulate(folder, port, [
+        *open_and_wait("arms"), f"click-on {ONE}", "key 5", "wait 0.5", "click-on Workspace", "wait 0.1", "click-on Record the world", "wait 5",
+        "click-on Stop and save the world", "wait 0.4", "click-on Reset", "wait 0.3",
+        "click-on Workspace", "wait 0.1", "click-on take-01", "wait 0.1", "click-on Replay", "wait-for recorded_world replay 10", "wait 0.3",
+        *light("Desk lamp"), "state dim", *picture, jump_to(0.1, size), "wait 0.5", "state jumped", *picture,
+        *light("Studio"), *picture, *open_and_wait("other"), "key 5", WAIT_FOR_CAMERA, "wait 0.5", *picture, "quit",
+    ], ["--style", "traced", "--size", *size, "--trace-samples", 8, *start_with(HARDLY_FOLLOWS, folder)], timeout=240)
+    check.ran_clean(run)
+    seconds = [number(run[state], "recorded_world_seconds") for state in ("dim", "jumped")]
+    check("the replay jumped back", seconds[1] < seconds[0], seconds)
+    dim, jumped, bright, elsewhere = (grey_of(path) for path in saved_pictures(folder))
+    check("in other light it hardly follows", dim < AIM - 15 and bright > AIM + 15, (dim, bright))
+    check("after a jump it is right at once", abs(jumped - AIM) < 10, jumped)
+    check("in another world it is right at once", abs(elsewhere - AIM) < 10, elsewhere)
 
 
 def films_of_one_recording_are_equally_bright(check, root, port):
@@ -731,6 +790,7 @@ def films_of_one_recording_are_equally_bright(check, root, port):
     check("there is something to see", len(films[0]) > 60, len(films[0]))
     apart = np.abs(films[0] - films[1])
     check("each picture is as bright in one as in the other", apart.max() < MOST_LEVELS_LEFT_ALONE, apart.round(2))
+    check("they are as bright as the file says", np.abs(films[0] - AIM).max() < 12, (films[0].min(), films[0].max()))
     check("they begin with an exposure that is right already", abs(films[0][0] - films[0][:20].mean()) < 1.5, films[0][:20].round(1))
 
 
@@ -808,7 +868,7 @@ SCENARIOS = [
     points_from_an_arm_that_stands_loose, the_ball_of_the_gripper, two_arms_leave_no_trail, films_show_no_mix_of_two_arms,
     files_and_what_is_said, pictures_taken_before_the_lens_is_ready, other_views_go_on_without_the_lens,
     a_ball_out_of_focus_is_as_wide_as_the_file_says, only_what_moves_smears_in_any_order, exposure_is_right_in_any_order,
-    a_paused_picture_keeps_its_noise, films_of_one_recording_are_equally_bright,
+    a_paused_picture_keeps_its_noise, a_fixed_exposure_stays_as_it_is, a_jump_or_another_world_starts_the_exposure_anew, films_of_one_recording_are_equally_bright,
 ]
 
 

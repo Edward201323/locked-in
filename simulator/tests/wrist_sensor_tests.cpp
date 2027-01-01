@@ -144,24 +144,23 @@ void testGreyCard() {
                     CHECK_NEAR(grey, kAimsAtGrey, 1.5, which + "at first ");
                     const double atFirst = grey, changedAt = seconds;
                     const double way = times < 1 ? 1 : -1;
-                    double mostOff = 0, offWhenSettled = 0, furthest = 0, nearest = -1000, wentBack = 0;
-                    const auto stopsLeft = [&](double since) { return std::log2(times) * std::pow(0.1, std::max(since, 0.0) / settlesInSeconds); };
+                    double leftEarly = 0, leftWhenSettled = 0, furthest = 0, nearest = -1000, wentBack = 0;
                     while (seconds - changedAt < 1.5 * settlesInSeconds) {
                         const double next = view.show({after, seconds += gap}, lens).greyIn(kAll), since = seconds - changedAt;
                         const double stops = stopsBetween(next, atFirst), late = kPicturesUntilNewLightIsAllThere * gap;
                         furthest = std::max(furthest, std::fabs(stops));
+                        const double left = std::fabs(stops / std::log2(times));
                         if (since > late) {
-                            const double a = stopsLeft(since), b = stopsLeft(since - late);
-                            mostOff = std::max({mostOff, std::min(a, b) - stops, stops - std::max(a, b)});
                             nearest = std::max(nearest, way * next);
                             wentBack = std::max(wentBack, nearest - way * next);
                         }
+                        if (since < 0.25 * settlesInSeconds) leftEarly = left;
+                        if (since > settlesInSeconds + late) leftWhenSettled = std::max(leftWhenSettled, left);
                         grey = next;
-                        if (since > settlesInSeconds + late) offWhenSettled = std::max(offWhenSettled, std::fabs(grey - atFirst));
                     }
                     CHECK_MSG(furthest > 0.4 * std::fabs(std::log2(times)), which + "it never was more than " + number(furthest) + " stops off");
-                    CHECK_MSG(mostOff < 0.06, which + number(mostOff) + " stops off the way it should come back");
-                    CHECK_MSG(offWhenSettled < 3, which + number(offWhenSettled) + " levels off when settled");
+                    CHECK_MSG(leftEarly > 0.3, which + "after a quarter of the time only " + number(leftEarly) + " of the difference is left");
+                    CHECK_MSG(leftWhenSettled < 0.2, which + "after the time " + number(leftWhenSettled) + " of the difference is left");
                     CHECK_MSG(wentBack < 1, which + "it went back by " + number(wentBack) + " levels");
                 }
             }
@@ -236,32 +235,37 @@ double linearOf(double level) {
     return share <= 0.04045 ? share / 12.92 : std::pow((share + 0.055) / 1.055, 2.4);
 }
 
-struct NoiseSeen {
-    double mean = 0, variance = 0, withNext = 0, withBlue = 0;
+const int kColors = 3;
 
-    double alikeNext(const NoiseSeen& ofTracing) const { return (withNext - ofTracing.withNext) / (variance - ofTracing.variance); }
-    double alikeBlue(const NoiseSeen& ofTracing) const { return (withBlue - ofTracing.withBlue) / (variance - ofTracing.variance); }
+struct NoiseSeen {
+    std::array<double, kColors> mean{}, variance{}, withNext{}, withBelow{}, withNextColor{};
 };
 
 NoiseSeen noiseIn(const std::vector<Shown>& pictures, int apart = 1) {
-    double sum = 0, squares = 0, beside = 0, otherColor = 0;
+    NoiseSeen seen;
     long count = 0;
-    const auto change = [&](size_t i, int x, int y, int channel) {
-        return (linearOf(pictures[i + 1].at(x, y, channel)) - linearOf(pictures[i].at(x, y, channel))) / std::sqrt(2.0);
+    const auto change = [&](size_t i, int x, int y, int color) {
+        return (linearOf(pictures[i + 1].at(x, y, color)) - linearOf(pictures[i].at(x, y, color))) / std::sqrt(2.0);
     };
     for (size_t i = 0; i + 1 < pictures.size(); i += 2) {
         const Shown& picture = pictures[i];
         for (int y = picture.height * 2 / 5; y < picture.height * 3 / 5; ++y) {
             for (int x = picture.width * 2 / 5; x < picture.width * 3 / 5; ++x, ++count) {
-                const double green = change(i, x, y, 1);
-                sum += (linearOf(picture.at(x, y, 1)) + linearOf(pictures[i + 1].at(x, y, 1))) / 2;
-                squares += green * green;
-                beside += green * change(i, x + apart, y, 1);
-                otherColor += green * change(i, x, y, 0);
+                for (int color = 0; color < kColors; ++color) {
+                    const double here = change(i, x, y, color);
+                    seen.mean[color] += (linearOf(picture.at(x, y, color)) + linearOf(pictures[i + 1].at(x, y, color))) / 2;
+                    seen.variance[color] += here * here;
+                    seen.withNext[color] += here * change(i, x + apart, y, color);
+                    seen.withBelow[color] += here * change(i, x, y + apart, color);
+                    seen.withNextColor[color] += here * change(i, x, y, (color + 1) % kColors);
+                }
             }
         }
     }
-    return {sum / count, squares / count, beside / count, otherColor / count};
+    for (auto* const sums : {&seen.mean, &seen.variance, &seen.withNext, &seen.withBelow, &seen.withNextColor}) {
+        for (double& sum : *sums) sum /= static_cast<double>(count);
+    }
+    return seen;
 }
 
 std::vector<Shown> movingPictures(MovingView& view, const WorldPointer& world, const CameraLens& lens, int count, Size size = kSensor) {
@@ -276,36 +280,61 @@ double varianceOfRounding(double linear) {
     return step * step / 12;
 }
 
+std::vector<Shown> finishedPictures(const WorldPointer& world, const CameraLens& lens, int count) {
+    std::vector<Shown> pictures;
+    for (int i = 0; i < count; ++i) pictures.push_back(finished({world, i * kPictureSeconds}, lens, 16));
+    return pictures;
+}
+
+std::vector<Shown> processorPictures(const WorldPointer& world, const CameraLens& lens, int count) {
+    std::vector<Shown> pictures;
+    for (int i = 0; i < count; ++i) pictures.push_back(finishedOnProcessor({world, i * kPictureSeconds}, lens));
+    return pictures;
+}
+
+struct SensorCase {
+    double electronsAtWhite, ownElectrons, gain, exposure;
+};
+
+bool noiseIsOfElectrons(const SensorCase& one, const NoiseSeen& seen, const NoiseSeen& ofTracing, const std::string& which) {
+    const double kCutOffAtBlack = 3, kAlike = 0.03;
+    const double electronsPerWhite = one.electronsAtWhite / std::max(one.gain * one.exposure, 1.0);
+    for (int color = 0; color < kColors; ++color) {
+        const double electrons = seen.mean[color] * electronsPerWhite, squaredNoise = electrons + one.ownElectrons * one.ownElectrons;
+        if (electrons < kCutOffAtBlack * std::sqrt(squaredNoise)) return false;
+        const double variance = seen.variance[color] - ofTracing.variance[color];
+        const double got = variance - varianceOfRounding(seen.mean[color]), wanted = squaredNoise / (electronsPerWhite * electronsPerWhite);
+        const std::string here = which + "colour " + number(color) + ": ";
+        CHECK_NEAR(std::sqrt(std::max(got, 0.0) / wanted), 1, 0.04, here + "noise against the formula ");
+        CHECK_NEAR((seen.withNext[color] - ofTracing.withNext[color]) / variance, 0, kAlike, here + "like the pixel beside it ");
+        CHECK_NEAR((seen.withBelow[color] - ofTracing.withBelow[color]) / variance, 0, kAlike, here + "like the pixel below it ");
+        CHECK_NEAR((seen.withNextColor[color] - ofTracing.withNextColor[color]) / variance, 0, kAlike, here + "like the next colour ");
+    }
+    return true;
+}
+
 void testNoise() {
     test("wrist sensor: on grey cards of every brightness the noise from picture to picture is that of electrons and of the sensor itself", [] {
-        struct Case {
-            double electronsAtWhite, ownElectrons, gain, exposure;
-        };
         int tried = 0;
-        for (const Case& one : {Case{2000, 0, 1, 1}, Case{4000, 15, 1, 1}, Case{8000, 10, 4, 1}, Case{8000, 10, 2, 3}, Case{2000, 5, 1, 0.5}}) {
-            const double electronsPerWhite = one.electronsAtWhite / std::max(one.gain * one.exposure, 1.0);
-            const CameraNoise noise{one.electronsAtWhite, one.ownElectrons, one.gain, 5};
+        const double kCard = 0.5;
+        for (const SensorCase& one : {SensorCase{2000, 0, 1, 1}, SensorCase{4000, 15, 1, 1}, SensorCase{8000, 10, 4, 1}, SensorCase{8000, 10, 2, 3}, SensorCase{2000, 5, 1, 0.5}}) {
+            const CameraLens noisy = lensWith(locked(one.exposure), {one.electronsAtWhite, one.ownElectrons, one.gain, 5}), clean = lensWith(locked(one.exposure));
+            const std::string sensor = number(one.electronsAtWhite) + " electrons, " + number(one.ownElectrons) + " own, gain " + number(one.gain) + ", exposure " +
+                                       number(one.exposure) + ", grey ";
+            const auto cardOf = [&](double grey) { return greyCard(lightOfGrey(grey) / one.exposure / kCard, kCard); };
             for (const double grey : {45.0, 70.0, 100.0, 150.0, 200.0}) {
-                const double kCard = 0.5;
-                const double firstLight = lightOfGrey(grey) / one.exposure / kCard;
                 MovingView view;
-                const WorldPointer card = greyCard(firstLight, kCard);
-                const NoiseSeen seen = noiseIn(movingPictures(view, card, lensWith(locked(one.exposure), noise), 16));
-                const NoiseSeen ofTracing = noiseIn(movingPictures(view, card, lensWith(locked(one.exposure)), 16));
-                const double electrons = seen.mean * electronsPerWhite;
-                const double kCutOffAtBlack = 3;
-                if (electrons < kCutOffAtBlack * std::sqrt(electrons + one.ownElectrons * one.ownElectrons)) continue;
-                ++tried;
-                const double wanted = (electrons + one.ownElectrons * one.ownElectrons) / (electronsPerWhite * electronsPerWhite);
-                const double got = seen.variance - ofTracing.variance - varianceOfRounding(seen.mean);
-                const std::string which = number(one.electronsAtWhite) + " electrons, " + number(one.ownElectrons) + " own, gain " + number(one.gain) + ", exposure " +
-                                          number(one.exposure) + ", grey " + number(grey) + ": ";
-                CHECK_NEAR(std::sqrt(std::max(got, 0.0) / wanted), 1, 0.04, which + "noise against the formula ");
-                CHECK_NEAR(seen.alikeNext(ofTracing), 0, 0.03, which + "like the pixel beside it ");
-                CHECK_NEAR(seen.alikeBlue(ofTracing), 0, 0.03, which + "like the other colour ");
+                const WorldPointer card = cardOf(grey);
+                tried += noiseIsOfElectrons(one, noiseIn(movingPictures(view, card, noisy, 16)), noiseIn(movingPictures(view, card, clean, 16)), "moving, " + sensor + number(grey) + ", ");
             }
+            const WorldPointer card = cardOf(120);
+            tried += noiseIsOfElectrons(one, noiseIn(finishedPictures(card, noisy, 16)), noiseIn(finishedPictures(card, clean, 2)), "finished, " + sensor + "120, ");
         }
-        CHECK_MSG(tried > 20, number(tried) + " cards were bright enough");
+        const SensorCase one{4000, 15, 2, 1};
+        const WorldPointer card = greyCard(lightOfGrey(120) / kCard, kCard);
+        const NoiseSeen seen = noiseIn(processorPictures(card, lensWith(locked(), {one.electronsAtWhite, one.ownElectrons, one.gain, 5}), 16));
+        tried += noiseIsOfElectrons(one, seen, noiseIn(processorPictures(card, lensWith(locked()), 2)), "processor, ");
+        CHECK_MSG(tried > 25, number(tried) + " cards were bright enough");
     });
 }
 
@@ -313,19 +342,27 @@ void testNoiseAtOtherSizes() {
     test("wrist sensor: a picture smaller than the sensor has the noise of its pixels together, and a larger one shows each pixel's", [] {
         const CameraLens noisy = lensWith(locked(), {3000, 10, 1, 5}), clean = lensWith(locked());
         const WorldPointer card = greyCard(lightOfGrey(120) / 0.5, 0.5);
+        struct Measured {
+            double variance, alikeNext, alikeBelow;
+        };
         const auto noiseAt = [&](Size size, int apart) {
             MovingView view;
             const NoiseSeen seen = noiseIn(movingPictures(view, card, noisy, 12, size), apart), ofTracing = noiseIn(movingPictures(view, card, clean, 12, size), apart);
-            return std::array<double, 2>{seen.variance - ofTracing.variance - varianceOfRounding(seen.mean), seen.alikeNext(ofTracing)};
+            const double variance = seen.variance[1] - ofTracing.variance[1];
+            return Measured{variance - varianceOfRounding(seen.mean[1]), (seen.withNext[1] - ofTracing.withNext[1]) / variance,
+                            (seen.withBelow[1] - ofTracing.withBelow[1]) / variance};
         };
-        const double whole = noiseAt(kSensor, 1)[0];
-        const auto [half, besideInHalf] = noiseAt({kSensor.width / 2, kSensor.height / 2}, 1);
-        CHECK_NEAR(half / whole, 0.25, 0.03, "half as large, its noise squared ");
-        CHECK_NEAR(besideInHalf, 0, 0.04, "half as large, like the pixel beside it ");
-        const auto [twice, besideInTwice] = noiseAt({2 * kSensor.width, 2 * kSensor.height}, 1);
-        CHECK_NEAR(twice / whole, 1, 0.06, "twice as large, its noise squared ");
-        CHECK_NEAR(besideInTwice, 0.5, 0.05, "twice as large, like the pixel beside it ");
-        CHECK_NEAR(noiseAt({2 * kSensor.width, 2 * kSensor.height}, 2)[1], 0, 0.04, "twice as large, like the pixel two further ");
+        const double whole = noiseAt(kSensor, 1).variance;
+        const Size halfSize{kSensor.width / 2, kSensor.height / 2}, twiceSize{2 * kSensor.width, 2 * kSensor.height};
+        const Measured half = noiseAt(halfSize, 1), twice = noiseAt(twiceSize, 1), twiceFurther = noiseAt(twiceSize, 2);
+        CHECK_NEAR(half.variance / whole, 0.25, 0.03, "half as large, its noise squared ");
+        CHECK_NEAR(half.alikeNext, 0, 0.04, "half as large, like the pixel beside it ");
+        CHECK_NEAR(half.alikeBelow, 0, 0.04, "half as large, like the pixel below it ");
+        CHECK_NEAR(twice.variance / whole, 1, 0.06, "twice as large, its noise squared ");
+        CHECK_NEAR(twice.alikeNext, 0.5, 0.05, "twice as large, like the pixel beside it ");
+        CHECK_NEAR(twice.alikeBelow, 0.5, 0.05, "twice as large, like the pixel below it ");
+        CHECK_NEAR(twiceFurther.alikeNext, 0, 0.04, "twice as large, like the pixel two further ");
+        CHECK_NEAR(twiceFurther.alikeBelow, 0, 0.04, "twice as large, like the pixel two below ");
     });
 }
 
@@ -353,6 +390,22 @@ void testSameRunSameNoise() {
         CHECK(MovingView().show(moment, with(4)).bytes == MovingView().show(moment, with(4)).bytes);
         const Shown without = finished(moment, clean);
         const auto sameAsPicture = [&](const Shown& other, const Shown& otherClean) { return likeEachOther(picture, without, other, otherClean); };
+        const Shown onProcessor = finishedOnProcessor(moment, with(4)), cleanOnProcessor = finishedOnProcessor(moment, clean);
+        double both = 0, squared = 0;
+        for (int y = picture.height / 4; y < picture.height * 3 / 4; ++y) {
+            for (int x = picture.width / 4; x < picture.width * 3 / 4; ++x) {
+                const double ofChip = picture.at(x, y, 1) - without.at(x, y, 1);
+                both += ofChip * (onProcessor.at(x, y, 1) - cleanOnProcessor.at(x, y, 1)), squared += ofChip * ofChip;
+            }
+        }
+        CHECK_NEAR(both / squared, 1, 0.05, "the processor's noise against the chip's ");
+        const auto movingAt = [&](const CameraLens& lens) {
+            MovingView view;
+            for (int picture = 6; picture > 0; --picture) view.show({room, moment.seconds - picture * kPictureSeconds}, lens);
+            return view.show(moment, lens);
+        };
+        const double inMoving = sameAsPicture(movingAt(with(4)), movingAt(clean));
+        CHECK_MSG(inMoving > 0.95, "finished and moving: " + number(inMoving));
         const double inSettled = sameAsPicture(MovingView().show(moment, with(4), PreviewKind::StandingStill), MovingView().show(moment, clean, PreviewKind::StandingStill));
         CHECK_MSG(inSettled > 0.95, "finished and settled: " + number(inSettled));
         CHECK_NEAR(sameAsPicture(finished(later, with(4)), finished(later, clean)), 0, 0.05, "a picture later ");

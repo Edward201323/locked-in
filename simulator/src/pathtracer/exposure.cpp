@@ -18,7 +18,7 @@ uint microseconds(double seconds) { return static_cast<uint>(std::llround(second
 void describeSensor(View& view, const CameraLens& lens) {
     const CameraExposure& exposure = lens.exposure;
     const CameraNoise& noise = lens.noise;
-    view.sensor.exposure = exposure.isAutomatic() ? 1 : static_cast<float>(exposure.leastTimes);
+    view.sensor.exposure = std::clamp(1.0f, static_cast<float>(exposure.leastTimes), static_cast<float>(exposure.mostTimes));
     view.sensor.electronsAtWhite = static_cast<float>(noise.electronsAtWhite);
     view.sensor.ownElectrons = static_cast<float>(noise.ownElectrons);
     view.sensor.gain = static_cast<float>(noise.gain);
