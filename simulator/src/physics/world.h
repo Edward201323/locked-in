@@ -93,6 +93,7 @@ public:
     void letPassUntilApart(int baseOfTree);
     void setGoal(int hinge, const Goal& goal);
     void setMotor(int hinge, const Motor& motor);
+    const std::optional<Motor>& motorOf(int hinge) const { return hinges_[hinge].motor; }
     void setOnPath(int hinge, bool isOnPath);
     bool isOnPath(int hinge) const { return hinges_[hinge].isOnPath; }
     void setGivesWay(int hinge, bool givesWay);

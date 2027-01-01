@@ -55,6 +55,11 @@ void PlaceChooser::begin(int arm, int thing) {
     choosing_->inRoom = *inRoom;
 }
 
+std::optional<PlaceWish> PlaceChooser::wish() const {
+    const bool isPossible = place() && place()->isFree;
+    return isPossible ? std::optional(PlaceWish{*choosing_->pointedAt, choosing_->seen.heading()}) : std::nullopt;
+}
+
 void PlaceChooser::turn() {
     if (!choosing_) return;
     if (choosing_->place && !choosing_->turnsToMake) choosing_->turnsFrom = choosing_->seen.heading();

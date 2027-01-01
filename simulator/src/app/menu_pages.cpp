@@ -488,6 +488,7 @@ void drawKeysPage(Column& column, PageContext& context) {
                             {"W A S D", "Move the camera, faster with Shift"},
                             {"Drag", "Look around, or move a thing"},
                             {"R", "Turn a thing before you put it down"},
+                            {"T", "Try that place in 100 slightly wrong worlds"},
                             {"G", "10 cm grid on what is picked"},
                             {"Delete", "Delete what is picked"},
                             {"Cmd Z", "Undo"},

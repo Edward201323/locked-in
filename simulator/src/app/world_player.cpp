@@ -85,6 +85,15 @@ void WorldPlayer::showEndOf(const fs::path& file, const std::shared_ptr<const Re
     });
 }
 
+void WorldPlayer::showSlightlyWrong(const std::string& whatHappens, const std::shared_ptr<const RecordedWorld>& world) {
+    if (isOpening() || !whyNotShow().empty()) return;
+    close();
+    session_.notice = {};
+    editor_.notice = {};
+    begin({}, How::SlightlyWrong, world);
+    shown_->whatHappens = whatHappens;
+}
+
 void WorldPlayer::begin(const fs::path& file, How how, std::shared_ptr<const RecordedWorld> recorded) {
     if (session_.source != Source::None) session_.stop();
     physics_.reset();
@@ -152,6 +161,8 @@ std::string WorldPlayer::news() const {
             return nameOfShown() + " runs again: the same start and the same moves, and physics does the rest." + back;
         case How::RealArmTrial:
             return "This is where the real arm would stop while it plays " + nameOfShown() + ", as the simulator works it out." + back;
+        case How::SlightlyWrong:
+            return "This is one of the 100 slightly wrong worlds. In it " + shown_->whatHappens + "." + back;
         case How::Film:
             return "Saving " + nameOfShown() + " as a video, " + clock() + ".";
     }
@@ -167,6 +178,8 @@ std::string WorldPlayer::label() const {
             return nameOfShown() + " runs again";
         case How::RealArmTrial:
             return nameOfShown() + " on the real arm, worked out";
+        case How::SlightlyWrong:
+            return "A slightly wrong world";
         case How::Film:
             return "Saving " + nameOfShown();
     }

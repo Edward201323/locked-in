@@ -11,8 +11,6 @@
 
 extern const char* const kNoRealGripWords;
 
-std::string inWords(const StopOfRealArm& stop);
-
 class StopCheck {
 public:
     StopCheck(const Arm& arm, const ArmSession& session, SceneEditor& editor, const std::string& streamerDir);

@@ -67,13 +67,7 @@ class NoWayHome:
         pass
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Let play_on_arm.py play a recording on an arm in physics, and say when it would stop. It prints each goal and the time until which it holds, and reads back where the arm is then."
-    )
-    parser.add_argument("recording")
-    recording = parser.parse_args().recording
-    calibration = calibration_of_the_real_arm()
+def verdict_on(recording: str, calibration: dict) -> str:
     arm = ArmInPhysics(ClockThatNeverWaits(), calibration)
     the_real_one = play_on_arm.glide_path
 
@@ -89,9 +83,21 @@ def main() -> None:
     except DoesNotPlay as why:
         sys.exit(str(why))
     except StopsHere as stop:
-        print(f"stops {stop}")
-    else:
-        print("plays_to_the_end")
+        return f"stops {stop}"
+    return "plays_to_the_end"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Let play_on_arm.py play a recording on an arm in physics, and say when it would stop. It prints each goal and the time until which it holds, and reads back where the arm is then."
+    )
+    parser.add_argument("recording")
+    parser.add_argument("--again", action="store_true", help="after the answer, play it again for each line that comes in")
+    args = parser.parse_args()
+    calibration = calibration_of_the_real_arm()
+    print(verdict_on(args.recording, calibration), flush=True)
+    while args.again and sys.stdin.readline():
+        print(verdict_on(args.recording, calibration), flush=True)
 
 
 if __name__ == "__main__":

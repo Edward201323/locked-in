@@ -177,6 +177,10 @@ void drawRecordingToPlay(Column& column, PageContext& context, bool canChange) {
         column.y += kGap;
     }
     if (robot.followsArm && !isOfArmOnScreen && std::count(names.begin(), names.end(), playedNow) > 0) drawStopOfRealArm(column, context, recordings.pathToPlay(playedNow));
+    if (std::count(names.begin(), names.end(), playedNow) > 0) {
+        WorldTries& tries = context.sceneControls.tries;
+        drawTries(column, context, {robot.id}, "Try it in 100 slightly wrong worlds", tries.whyNot(), [&](WorldTries& asked) { asked.tryJob(robot, recordings); });
+    }
     drawPlaybackPosition(column, context, robot.id);
     if (clicked && *clicked != playedNow) {
         giveJob(editor, {ArmJob::Kind::Recording, movesFor(recordings.movesIn(*clicked), robot.name).job, robot.job.loops, robot.job.asRealArm});

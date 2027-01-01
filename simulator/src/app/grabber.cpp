@@ -161,6 +161,7 @@ void Grabber::follow(double now) {
     if (!robot || !thing || !physics_.isOn()) return asked_.reset();
     if (robot->followsArm && session_.source == Source::PoseOnScreen) session_.stop();
     const auto selfDepth = [this](const std::vector<Mat4>& links) { return hand_.collision().selfPenetrationWithMarginMetres(links); };
+    before_ = BeforeGrab{robot->id, thing->id, physics_.asItIsNow(layout), physics_.armJoints().value_or(std::vector<double>{})};
     const std::string why = physics_.grab(*robot, thing->id, arm_, selfDepth);
     if (!why.empty()) editor_.notice = {thing->name + " " + why, true};
     asked_.reset();

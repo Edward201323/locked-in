@@ -1,18 +1,10 @@
 #include "stop_check.h"
 
-#include <cstdio>
 #include <utility>
 
 #include "piece_work.h"
 
 const char* const kNoRealGripWords = "How the real gripper holds a thing was never measured.";
-
-std::string inWords(const StopOfRealArm& stop) {
-    if (stop.seconds <= 0) return "The real arm would stop on its way to the start: " + stop.why + ".";
-    char after[32];
-    std::snprintf(after, sizeof after, "%.1f", stop.seconds);
-    return std::string("The real arm would stop here after ") + after + " s: " + stop.why + ".";
-}
 
 StopCheck::StopCheck(const Arm& arm, const ArmSession& session, SceneEditor& editor, const std::string& streamerDir)
     : arm_(arm), session_(session), editor_(editor), script_(streamerDir + "/would_stop.py") {}

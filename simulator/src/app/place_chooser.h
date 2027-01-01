@@ -31,6 +31,7 @@ public:
     Ended follow(const SceneLayout& layout, const ArmCollision& collision, double now);
     void takeThere(const SceneLayout& layout);
 
+    std::optional<PlaceWish> wish() const;
     const std::optional<ChosenPlace>& place() const { return choosing_ ? choosing_->place : kNowhere; }
 
 private:

@@ -320,6 +320,9 @@ FrameKeys applyShortcuts(const std::vector<Shortcut>& shortcuts, SceneControls& 
             case GLFW_KEY_R:
                 keys.turn = true;
                 break;
+            case GLFW_KEY_T:
+                keys.tryIt = true;
+                break;
             case GLFW_KEY_ESCAPE:
                 keys.escape = true;
                 break;
@@ -470,6 +473,7 @@ void handleMenuKeys(const FrameKeys& keys, MenuState& menu, ArmSession& session,
         editor.turnPartToPlace();
         controls.grabber.turnThing();
     }
+    if (keys.tryIt) controls.tries.tryPlace();
 
     if (keys.space && session.motorsOn()) {
         session.sendRealArmToRest();

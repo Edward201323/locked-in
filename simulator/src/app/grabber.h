@@ -23,6 +23,13 @@ public:
     std::string whyNot(bool realArmIsWanted, bool physicsIsWanted) const;
     std::string whyNotLetGo() const;
 
+    struct BeforeGrab {
+        int arm = 0, thing = 0;
+        SceneLayout layout;
+        std::vector<double> followerJoints;
+    };
+    const BeforeGrab* beforeGrabOf(int thing) const { return before_ && before_->thing == thing ? &*before_ : nullptr; }
+
     void sayWhyNot(const std::string& why);
     void grab(const Part& thing);
     void letGo();
@@ -62,6 +69,7 @@ private:
     ScenePhysics& physics_;
     ArmInHand& hand_;
     std::optional<Asked> asked_;
+    std::optional<BeforeGrab> before_;
     int seenArm_ = 0;
     Grab::Doing seen_ = Grab::Doing::Nothing;
     Said said_;

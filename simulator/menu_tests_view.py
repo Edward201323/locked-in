@@ -146,6 +146,7 @@ def idle_views_pictures(check, root, port):
     for key, what in (
         ("1 to 5", "Home, front, side, top, wrist"),
         ("R", "Turn a thing before you put it down"),
+        ("T", "Try that place in 100 slightly wrong worlds"),
         ("G", "10 cm grid on what is picked"),
         ("Esc", "Let go, or say no. It never"),
     ):

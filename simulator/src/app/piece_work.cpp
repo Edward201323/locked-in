@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <thread>
 
 #include <pthread/qos.h>
 
@@ -35,4 +36,12 @@ void PieceWork::startCuttingPiecesOf(const SceneLayout& layout) {
 const Part* partWithoutPieces(const SceneLayout& layout) {
     const auto found = std::find_if(layout.parts.begin(), layout.parts.end(), lacksPieces);
     return found != layout.parts.end() ? &*found : nullptr;
+}
+
+void waitForPiecesOf(const SceneLayout& layout, const std::atomic<bool>& cancelled) {
+    PieceWork work;
+    while (partWithoutPieces(layout) && !cancelled) {
+        work.startCuttingPiecesOf(layout);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
 }

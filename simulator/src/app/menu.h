@@ -26,6 +26,7 @@
 #include "view_camera.h"
 #include "window.h"
 #include "world_player.h"
+#include "world_tries.h"
 
 enum class Section { Home, Toolbox, World, View, Keys };
 constexpr int kSectionCount = 5;
@@ -165,6 +166,7 @@ struct FrameKeys {
     bool enter = false;
     bool escape = false;
     bool turn = false;
+    bool tryIt = false;
 };
 
 extern const char* const kNoWristWords;
@@ -192,6 +194,7 @@ struct SceneControls {
     Grabber& grabber;
     WorldPlayer& player;
     StopCheck& stopCheck;
+    WorldTries& tries;
     const std::string& streamerDir;
 };
 
