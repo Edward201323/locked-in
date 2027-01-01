@@ -321,11 +321,8 @@ void ArmSession::startCountdown(Source kind, const std::string& file, double now
 
 void ArmSession::cancelCountdown() {
     recording.phase = RecordingPhase::NotRecording;
-    if (recording.kind == Source::RecordByHand) {
-        armScript.stop();
-    } else {
-        notice = {"Cancelled. Nothing was recorded.", false};
-    }
+    if (recording.kind == Source::RecordByHand) stop();
+    notice = {"Cancelled. Nothing was recorded.", false};
 }
 
 void ArmSession::finishCountdown(long long samplesReceived) {
