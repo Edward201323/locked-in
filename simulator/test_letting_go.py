@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import contextlib
 import itertools
 import math
 import pathlib
@@ -9,7 +10,7 @@ from menu_state import controls
 from menu_steps import PICK_ARM, WAIT_FOR_FILES, open_world
 from pictures import png_pixels
 from scene_files import TABLE_TOP_METRES, open_and_wait, part_xml, physics_seconds, places, write_scene
-from simulator_run import STUDIO_STYLE, chosen_scenarios, make_folder, move_recordings_to_world, run_in_turns, simulate
+from simulator_run import STUDIO_STYLE, chosen_scenarios, make_folder, move_recordings_to_world, run_in_turns, simulate, streaming
 from test_arms import FOLDED_JOINTS, LARGE_TABLE_XML, ONE, REST_POSE, TWO, add_job, arms_xml, robot_xml
 from test_grab import PLAY, WAIT_UNTIL_HELD, WAIT_UNTIL_LET_GO, begin_world, block_xml, state_after
 from test_play_arm import ON_SCREEN_ONLY
@@ -411,6 +412,48 @@ def keeps_off_it_after_following_the_arm(check, root, port):
     check("where a recording has left the arm, there is nothing for the real arm, though the screen followed the real one in between", seen == [(False, False)], seen)
 
 
+FOLLOW_THE_ARM = [*PICK_ARM, "click-on Real arm", "click-on Follow live arm", "wait-for source Live 5", "wait 0.5"]
+STOP_FOLLOWING = ["click-on Stop following", "wait-for source None 5", "wait 0.1"]
+RECORD_WHERE_IT_STANDS = ["click-on SO-101", "wait 0.1", "click-on Sliders", "wait 0.1", *SHORT_RECORDING]
+
+
+def keeps_off_it_after_keep_while_following(check, root, port):
+    folder = make_folder(root, "kept-following", {})
+    write_scene(folder, "world", [], usual=(posed_arm(' joints_by="grab"'), LARGE_TABLE_XML))
+    write_scene(folder, "other", [], usual=(robot_xml(ONE, 0.0, 0.0, anchored=True), LARGE_TABLE_XML))
+    run = simulate(folder, port, [
+        *open_and_wait("world"), *ON_SCREEN_ONLY, *PLAY, "wait 0.3", "click-on Pause physics", "wait 0.1", *FOLLOW_THE_ARM,
+        "click-on Keep", "wait 0.4", "state kept", *STOP_FOLLOWING, *SAVE_THE_WORLD, *open_world("other"), *open_world("world"),
+        *RECORD_WHERE_IT_STANDS, "state end", "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    check.equal("the world is kept while the screen follows the arm", run["kept"]["status"], "Kept. All starts from here now. Undo takes it back.")
+    seen = for_the_real_arm(folder, "take-01")
+    check("the pose of Grab has nothing for the real arm after Keep while the screen followed the real one", seen == [(False, False)], seen)
+
+
+def knows_whose_samples_come(check, root, port):
+    for who in ("the arm", "another program too"):
+        folder = make_folder(root, who.replace(" ", "-"), {})
+        write_scene(folder, "world", [], usual=(add_job(robot_xml(ONE, 0.0, 0.0, anchored=True), "sliders"), LARGE_TABLE_XML))
+        steps = [*open_and_wait("world"), *ON_SCREEN_ONLY, *FOLLOW_THE_ARM, *STOP_FOLLOWING, "state stopped", "wait 1", "state after", *RECORD_WHERE_IT_STANDS, "quit"]
+        with streaming(port, [0.5, *REST_POSE[1:]], until=folder / "states" / "stopped.txt") if who != "the arm" else contextlib.nullcontext():
+            run = simulate(folder, port, steps, STUDIO_STYLE)
+        check.ran_clean(run)
+        check(f"samples of {who} came", run["after"]["samples_received"] != "0", run["after"]["samples_received"])
+        seen = for_the_real_arm(folder, "take-01")
+        check(f"samples of {who}: where they left the arm, a recording is for the real arm only if they came from leading it", seen == [(who == "the arm",) * 2], seen)
+
+
+def keeps_off_it_after_a_typed_pose(check, root, port):
+    folder = make_folder(root, "typed", {})
+    write_scene(folder, "world", [], usual=(add_job(robot_xml(ONE, 0.0, 0.0, anchored=True), "sliders"), LARGE_TABLE_XML))
+    run = simulate(folder, port, [*open_and_wait("world"), *ON_SCREEN_ONLY, "pose 20 -60 50 60 90 0.5", "wait 0.3", *RECORD_WHERE_IT_STANDS, "quit"], STUDIO_STYLE)
+    check.ran_clean(run)
+    seen = for_the_real_arm(folder, "take-01")
+    check("a pose that a script typed in has nothing for the real arm", seen == [(False, False)], seen)
+
+
 def keeps_off_it_where_screen_playback_stopped(check, root, port):
     moves = [(1000 + i / 60, [0.6 * min(1, i / 60) + REST_POSE[0], *REST_POSE[1:]]) for i in range(600)]
     folder = make_folder(root, "played", {"moves": moves})
@@ -727,7 +770,8 @@ SCENARIOS = [
     brings_it_there, says_why_not, turns_and_ends_by_itself, turns_on_from_the_checked_turn, slips_and_does_not_stay, stays_off_the_real_arm, ends_with_what_else_is_done,
     keeps_off_it_after_keep, keeps_off_it_after_a_recording, keeps_off_it_when_the_pose_comes_back, keeps_off_it_where_a_recording_was_kept,
     asks_for_a_slider_in_older_worlds, knows_the_pose_it_begins_at, keeps_off_it_after_a_slider_came_back,
-    keeps_off_it_after_following_the_arm, keeps_off_it_where_screen_playback_stopped, *(every_two_actions_from(first) for first in (*Posed().ways_on(), "undo")),
+    keeps_off_it_after_following_the_arm, keeps_off_it_where_screen_playback_stopped,
+    keeps_off_it_after_keep_while_following, knows_whose_samples_come, keeps_off_it_after_a_typed_pose, *(every_two_actions_from(first) for first in (*Posed().ways_on(), "undo")),
     another_arm_is_chosen, sees_what_moves, sees_the_tied_arm_leave, sees_the_tied_arm_come, is_seen,
     *(every_action_while(doing, is_paused) for doing in ("holding", "choosing", "carrying") for is_paused in (False, True)),
 ]
