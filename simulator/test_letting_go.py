@@ -6,13 +6,13 @@ import pathlib
 import sys
 
 from menu_state import controls
-from pictures import png_pixels
 from scene_files import TABLE_TOP_METRES, open_and_wait, part_xml, physics_seconds, places, write_scene
 from simulator_run import STUDIO_STYLE, chosen_scenarios, make_folder, move_recordings_to_world, run_in_turns, simulate
 from test_arms import FOLDED_JOINTS, LARGE_TABLE_XML, ONE, REST_POSE, TWO, add_job, arms_xml, robot_xml
 from test_grab import PLAY, WAIT_UNTIL_HELD, WAIT_UNTIL_LET_GO, begin_world, block_xml, state_after
 from test_play_arm import ON_SCREEN_ONLY
 from test_recordings import RECORD_WORLD, STOP_AND_SAVE, recording_file, recording_page, sample_lines
+from test_traced import ViewPicture
 
 import play_on_arm
 
@@ -368,28 +368,41 @@ def sees_the_tied_arm_leave(check, root, port): sees_what_moves(check, root, por
 def sees_the_tied_arm_come(check, root, port): sees_what_moves(check, root, port, "tied-comes", moving=ONE, comes=True, place=(14, 13, TABLE_TOP_CM))
 
 
-def count_pixels(path, color: int) -> int:
-    _, _, rows = png_pixels(path)
-    return sum(row[i + color] > 1.5 * max(row[i + (color + 1) % 3], row[i + (color + 2) % 3]) for row in rows for i in range(0, len(row), 3))
+def tinted_spots(picture: ViewPicture, color: int) -> set:
+    return {
+        (i // 3, y) for y, row in enumerate(picture.rows) for i in range(0, 3 * picture.width, 3)
+        if row[i + color] > 30 + max(row[i + (color + 1) % 3], row[i + (color + 2) % 3])
+    }
 
 
 def is_seen(check, root, port):
     folder, opened = begin_world(root, "seen", [block_xml("a", 0.15, -0.14)])
     run = simulate(folder, port, [
-        *opened, *LOOK_FROM_HOME, *PLAY, *grab("a"), "click-on Let go",
+        *opened, *LOOK_FROM_HOME, *PLAY, *grab("a"), *SLOWLY, "click-on a", "wait 0.1", "click-on Let go",
         *POINT_AT_THE_SKY, *WAIT_UNTIL_CHECKED, "shot nowhere", *point_at(RED, "red"), "shot red", *point_at(GREEN, "green"), "shot green",
         "press-there", "wait-for grab carrying 5", "wait 0.3", "shot carried",
         "click-on Toolbox", "wait 0.1", "click-on Box", "wait 0.2", "point-at 20 -16 3.03", "wait 0.2", "shot both", "key esc", "wait 0.1",
-        WAIT_UNTIL_LET_GO, "wait 0.5", "shot down", "quit",
+        "click-on Speed", "click-on 1×", WAIT_UNTIL_LET_GO, "wait 0.5", "shot down", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
     least = 200
-    red, green = ({name: count_pixels(folder / f"{name}.png", color) for name in ("nowhere", "red", "green", "carried", "both", "down")} for color in (0, 1))
-    check("a place it can't go to is drawn in red", red["red"] > red["nowhere"] + least and green["red"] < green["nowhere"] + least, (red, green))
-    check("a place it can go to is drawn in green", green["green"] > green["nowhere"] + least, green)
-    check("... and stays so while the arm carries it there", green["carried"] > green["nowhere"] + least, green)
-    check("... also beside a new thing in the hand, which is as large", green["both"] > green["carried"] + least, green)
-    check("... until it stands there", green["down"] < green["nowhere"] + least, green)
+    red, green = (
+        {
+            name: tinted_spots(ViewPicture(folder / f"{name}.png", run["green"]), color)
+            for name in ("nowhere", "red", "green", "carried", "both", "down")
+        } for color in (0, 1)
+    )
+    new = lambda spots, name: spots[name] - spots["nowhere"]
+    place = new(green, "green")
+    sizes = {name: (len(new(red, name)), len(new(green, name)), len(new(green, name) & place)) for name in green}
+    check("a place it can't go to is drawn in red", len(new(red, "red")) > least and len(new(green, "red")) < least, sizes)
+    check("a place it can go to is drawn in green", len(place) > least and len(new(red, "green")) < least, sizes)
+    check("... and stays so while the arm carries it there", len(green["carried"] & place) > least, sizes)
+    check(
+        "... also beside a new thing in the hand, and both are seen",
+        len(green["both"] & place) > least and len(new(green, "both") - place) > least, sizes,
+    )
+    check("... until it stands there", len(new(green, "down")) < least, sizes)
 
 
 GREEN, RED = (20, 16, TABLE_TOP_CM), (34, -18, TABLE_TOP_CM)
