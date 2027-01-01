@@ -81,14 +81,17 @@ def check_replay(recording, poses):
         child = subprocess.Popen([sys.executable, SCRIPT, "--udp-port", port, "replay", str(recording), *options],
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         got, began = [], time.perf_counter()
-        while child.poll() is None:
-            try:
-                got.append(stream_angles.parse_sample(sock.recv(1024).decode()) + (time.time(),))
-            except TimeoutError:
-                pass
-            if until and time.perf_counter() - began > until:
-                child.send_signal(signal.SIGINT)
-                until = None
+        try:
+            while child.poll() is None:
+                try:
+                    got.append(stream_angles.parse_sample(sock.recv(1024).decode()) + (time.time(),))
+                except TimeoutError:
+                    pass
+                if until and time.perf_counter() - began > until:
+                    child.send_signal(signal.SIGINT)
+                    until = None
+        finally:
+            child.kill()
         took = time.perf_counter() - began
         try:
             while True:

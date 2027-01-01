@@ -381,9 +381,11 @@ bool ArmSession::readDataLine(const std::string& line, double frameStart) {
     in >> kind;
     if (kind == "RANGES") {
         for (int k = 0; k < kJointCount; ++k) in >> sliders.low[k] >> sliders.high[k];
-        for (int k = 0; k < kIkJointCount; ++k) {
-            sliders.low[k] = std::clamp(sliders.low[k], arm_.lowestTold[k], arm_.highestTold[k]);
-            sliders.high[k] = std::clamp(sliders.high[k], arm_.lowestTold[k], arm_.highestTold[k]);
+        for (int k = 0; k < kIkJointCount && !motorsOn(); ++k) {
+            const double low = std::max(sliders.low[k], arm_.lowestTold[k]), high = std::min(sliders.high[k], arm_.highestTold[k]);
+            if (low >= high) continue;
+            sliders.low[k] = low;
+            sliders.high[k] = high;
         }
         return true;
     }

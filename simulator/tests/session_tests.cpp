@@ -139,7 +139,7 @@ void testZerosOfScripts(const std::string& folder, const ArmAndScene& with, ArmC
 }
 
 void testRangesOfScripts(const std::string& folder, const ArmAndScene& with, ArmCollision& collision) {
-    test("session: the limits that a script tells make the sliders shorter, and only the wrist roll's and the gripper's longer");
+    test("session: the limits that the script of the pretend arm tells make the sliders shorter, and only the wrist roll's and the gripper's longer");
     const PretendScripts scripts(folder + "/ranges", "RANGES -1 1.5 -1 2 -2 1 -2 2 -3 3 0 1");
     ArmSession session(scripts.options(), with.arm, collision);
     session.start(Source::RecordWithSliders, "take");
@@ -149,14 +149,18 @@ void testRangesOfScripts(const std::string& folder, const ArmAndScene& with, Arm
     CHECK(high[1] < 2 && low[2] > -2 && low[3] > -2 && high[3] < 2);
     session.stop();
 
-    test("session: a slider whose arm can only go where the one on the screen can't stays at the end, and never turns around");
-    const PretendScripts beyond(folder + "/ranges-beyond", "RANGES 2.1 2.5 -2.5 -2.1 -1 1 -1 1 -1 1 0 1");
-    ArmSession outside(beyond.options(), with.arm, collision);
-    outside.start(Source::RecordWithSliders, "take");
-    CHECK(waitUntil([&] { outside.armScript.pollRunning(); outside.readScriptOutput(0); return outside.sliders.low[2] == -1; }, 5));
-    CHECK(outside.sliders.low[0] == with.arm.highestTold[0] && outside.sliders.high[0] == with.arm.highestTold[0]);
-    CHECK(outside.sliders.low[1] == with.arm.lowestTold[1] && outside.sliders.high[1] == with.arm.lowestTold[1]);
-    outside.stop();
+    test("session: where the script lets an arm go only where the one on the screen can't, and on the real arm everywhere, the script's limits count");
+    for (const Source kind : {Source::RecordWithSliders, Source::DriveArm}) {
+        const bool isReal = kind == Source::DriveArm;
+        const PretendScripts beyond(folder + "/ranges-beyond", "RANGES 2.1 2.5 -2.5 -2.1 -2 2 -1 1 -1 1 0 1");
+        ArmSession outside(beyond.options(), with.arm, collision);
+        outside.start(kind, "take");
+        CHECK(waitUntil([&] { outside.armScript.pollRunning(); outside.readScriptOutput(0); return outside.sliders.low[3] == -1; }, 5));
+        CHECK(outside.sliders.low[0] == 2.1 && outside.sliders.high[0] == 2.5);
+        CHECK(outside.sliders.low[1] == -2.5 && outside.sliders.high[1] == -2.1);
+        CHECK(outside.sliders.high[2] == (isReal ? 2 : with.arm.highestTold[2]));
+        outside.stop();
+    }
 }
 
 void testRunsWithoutArm(const std::string& folder, const ArmAndScene& with, SceneLayout& layout,
