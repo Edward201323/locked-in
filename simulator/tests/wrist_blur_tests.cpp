@@ -387,7 +387,7 @@ void testFingers() {
 void testSharpAfterBlurred() {
     test("wrist blur: the view from home is as large as ever after a blurred one that had too little time", [] {
         const Size size{2560, 1440};
-        const double kHardlyAnyMs = 0.01, kSomeMs = 30, kPlentyMs = 1000;
+        const double kHardlyAnyMs = 0.01, kSomeMs = 10, kPlentyMs = 1000;
         const auto widthFromHome = [&](bool afterBlurred) {
             MetalPreview preview;
             double seconds = 0;
