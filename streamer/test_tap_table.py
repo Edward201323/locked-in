@@ -133,7 +133,7 @@ def pretending(clock, simulator_says=FREE, answer="yes", someone=nobody):
             unittest.mock.patch.object(play_on_arm, "socket", FakeSocket()),
             unittest.mock.patch.object(tap_table, "TAPS", taps),
             unittest.mock.patch.object(builtins, "input", side_effect=[answer]),
-            unittest.mock.patch.object(tap_table, "lines_waiting", someone),
+            unittest.mock.patch.object(tap_table, "enter_pressed", someone),
             unittest.mock.patch.object(tap_table.subprocess, "run", side_effect=simulator_says if isinstance(simulator_says, list) else [simulator_says] * 2),
         ):
             patches.enter_context(patch)
@@ -346,27 +346,30 @@ def hold_still_until_someone_frees_what_was_pulled_back():
     asked = set()
     for (joint, cable, spot), lets_go in zip(cables(zeros, ready, draw), itertools.cycle((False, False, True))):
         bus, waits_at = None, None
-        held = []
+        held, lets_go_at = [], []
 
         def someone_comes():
             nonlocal waits_at
             held.append(len(bus.sent))
             if len(held) == 1:
-                return iter(("an Enter pressed long before\n",))
-            if len(held) == 50:
+                return True
+            if len(held) == 3:
                 waits_at = list(bus.position)
-            if len(held) == 60 and goes_silent:
-                bus.silent = (bus.clock.t, bus.clock.t + 0.6)
+            if len(held) > 3 and waits_at:
+                assert play_on_arm.farthest(bus.position, waits_at) <= 4 and play_on_arm.farthest(bus.goal, waits_at) <= 2
+            if len(held) in (60, 75, 90, 105) and goes_silent:
+                bus.silent = (bus.clock.t, bus.clock.t + 0.3)
             if len(held) == 130:
                 bus.position[1] += 3
             if len(held) < 200:
-                return iter(())
-            if lets_go:
+                return False
+            if lets_go and len(held) == 200:
+                lets_go_at.append(list(bus.position))
                 signal.raise_signal(signal.SIGINT)
                 signal.raise_signal(signal.SIGINT)
-                return iter(())
-            bus.cable = None
-            return iter(("\n",))
+            if not lets_go:
+                bus.cable = waits_at = None
+            return not lets_go
 
         def remember(made):
             nonlocal bus
@@ -382,22 +385,66 @@ def hold_still_until_someone_frees_what_was_pulled_back():
         goals = bus.sent[held[1] : held[-1]]
         assert f"pulled {JOINTS[joint]} back" in bus.said
         assert len(goals) >= 190 and len(set(map(tuple, goals))) == 1, f"{JOINTS[joint]}: it must hold still until someone answers"
-        assert play_on_arm.farthest(goals[0], waits_at) <= 2, f"{JOINTS[joint]}: it must not pull at the cable while it waits"
-        assert is_home(bus) != lets_go
+        assert is_home(bus) if not lets_go else play_on_arm.farthest(bus.released_at, lets_go_at[0]) <= 4
     assert {joint for joint, _ in asked} >= {0, 1, 3} and {lets_go for _, lets_go in asked} == {False, True}, asked
 
 
+def ask_though_it_was_stopped_before_it_hung():
+    here, steps = pulled_back_by_a_cable(degrees_behind=4)
+    driver = unittest.mock.Mock(measured=here, trace=steps)
+    driver.read.return_value = here
+    walker = tap_table.Walker(driver, here, play_on_arm.StopRequests())
+    walker.go(steps[-1][1])
+    with unittest.mock.patch.object(tap_table, "enter_pressed", side_effect=[False, False, True]) as answer:
+        walker.back_to_rest(lost_contact=False)
+    assert answer.call_count == 3 and driver.rest_motors.called
+
+
+def keep_asking_after_a_long_silence():
+    for silent_while_it_rests in (False, True):
+        here, steps = pulled_back_by_a_cable(degrees_behind=8)
+        driver = unittest.mock.Mock(measured=here, trace=steps)
+
+        def go_silent():
+            driver.trace.append((0, here, here, 5))
+            raise ConnectionError
+
+        driver.rest_motors.side_effect = go_silent if silent_while_it_rests else None
+        driver.send_once.side_effect = driver.wait_for_contact.side_effect = ConnectionError
+        walker = tap_table.Walker(driver, here, play_on_arm.StopRequests())
+        walker.track.append(steps[-1][1])
+        walker.was_at.append(here)
+        try:
+            with unittest.mock.patch.object(tap_table, "enter_pressed", return_value=False):
+                walker.rest_then_go_back_through_where_it_was()
+        except ConnectionError:
+            pass
+        else:
+            raise AssertionError("it must say that the servos are silent")
+        driver.measured = [here[0] + 8 * (not silent_while_it_rests), *here[1:]]
+        driver.rest_motors.side_effect = driver.send_once.side_effect = None
+        with unittest.mock.patch.object(tap_table, "enter_pressed", side_effect=[False, False, True]) as answer:
+            walker.rest_then_go_back_through_where_it_was()
+        assert answer.call_count == 3, "someone may have moved the arm meanwhile, but nobody has answered"
+
+
+def pulled_back_by_a_cable(degrees_behind):
+    here = [2384, 2000, 2000, 2000, 2000, 2000]
+    goals = range(2384, 2384 + round(degrees_behind * play_on_arm.TICKS_PER_DEGREE), 2)
+    return here, [(0, [goal, *here[1:]], [min(goal, 2400), *here[1:]], 5) for goal in goals]
+
+
 def hear_enter_and_nothing_else():
-    person, program = socket.socketpair()
-    with person, program, program.makefile("r") as terminal, unittest.mock.patch.object(sys, "stdin", terminal):
-        assert not any(tap_table.lines_waiting()), "nobody has pressed Enter yet"
-        person.sendall(b"\n")
-        assert list(tap_table.lines_waiting()) == ["\n"]
-        assert not any(tap_table.lines_waiting()), "one Enter is one answer"
-        person.close()
-        assert not any(tap_table.lines_waiting()), "a closed terminal is no answer"
-    with unittest.mock.patch.object(sys, "stdin", terminal):
-        assert not any(tap_table.lines_waiting()), "a terminal that is gone is no answer"
+    for sent, closes, hears in ((b"", False, False), (b"\n", False, True), (b"x", False, False), (b"x", True, False), (b"", True, False)):
+        person, program = socket.socketpair()
+        with person, program, program.makefile("r") as terminal, unittest.mock.patch.object(sys, "stdin", terminal):
+            person.sendall(sent)
+            if closes:
+                person.shutdown(socket.SHUT_WR)
+            assert tap_table.enter_pressed() == hears, (sent, closes)
+            assert not tap_table.enter_pressed(), "one Enter is one answer"
+        with unittest.mock.patch.object(sys, "stdin", terminal):
+            assert not tap_table.enter_pressed(), "a terminal that is gone is no answer"
 
 
 def tell_a_pull_from_a_turn():
@@ -547,6 +594,8 @@ SCENARIOS = (
     get_home_from_deep_in_the_table,
     rest_a_joint_that_hung_though_it_hangs_less_now,
     hold_still_until_someone_frees_what_was_pulled_back,
+    ask_though_it_was_stopped_before_it_hung,
+    keep_asking_after_a_long_silence,
     hear_enter_and_nothing_else,
     tell_a_pull_from_a_turn,
     notice_servos_that_let_go_while_it_thinks,

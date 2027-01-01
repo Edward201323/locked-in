@@ -13,7 +13,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator
 
 import numpy as np
 
@@ -236,13 +235,15 @@ def plan_tap(zeros: Zeros, spot: Spot) -> Tap:
     return Tap(spot, approach[0], approach, between(top, bottom, TAP_MM_PER_SECOND), unsure)
 
 
-def lines_waiting() -> Iterator[str]:
+def enter_pressed() -> bool:
     with contextlib.suppress(OSError, ValueError):
-        while select.select([sys.stdin], [], [], 0)[0] and (line := sys.stdin.readline()):
-            yield line
+        return bool(select.select([sys.stdin], [], [], 0)[0]) and b"\n" in sys.stdin.buffer.raw.read(4096)
+    return False
 
 
 def pulled_back(steps: list[tuple], here: list[int]) -> tuple[str, int] | None:
+    if not steps:
+        return None
     goals, readings = (np.array([step[column] for step in steps]) for column in (1, 2))
     for joint, name in enumerate(JOINTS):
         if abs(goals[-1, joint] - here[joint]) < BEHIND_TICKS:
@@ -260,7 +261,7 @@ class Walker:
     def __init__(self, driver: CarefulDriver, home: list[int], stop: StopRequests) -> None:
         self.driver, self.stop = driver, stop
         self.track, self.was_at = [home], [home]
-        self.steps_until_it_hung = None
+        self.steps_until_it_hung = self.pulled = None
 
     def stop_if_asked(self) -> None:
         if self.stop.presses:
@@ -284,23 +285,26 @@ class Walker:
             del self.track[end:], self.was_at[end:]
 
     def hold_still_until_freed(self, joint: str, ticks: int) -> None:
-        collections.deque(lines_waiting(), maxlen=0)
+        enter_pressed()
         print(
             f"\nSomething pulled {joint} back by {ticks / TICKS_PER_DEGREE:.0f} degrees, perhaps a cable or the table. The arm holds still there.\n"
             "Free what is caught, then press Enter, and the arm goes back to rest. Ctrl-C twice lets go at once: hold the arm first.",
             flush=True,
         )
         here = self.driver.measured
-        while not any(lines_waiting()):
-            self.driver.send_once(here)
+        while not enter_pressed():
+            try:
+                self.driver.send_once(here)
+            except ConnectionError:
+                self.driver.wait_for_contact()
 
     def rest_then_go_back_through_where_it_was(self) -> None:
         self.steps_until_it_hung = self.steps_until_it_hung or list(self.driver.trace)
         self.driver.rest_motors()
-        pulled = pulled_back(self.steps_until_it_hung, self.driver.measured)
-        if pulled:
-            self.hold_still_until_freed(*pulled)
-        self.steps_until_it_hung = None
+        self.pulled = self.pulled or pulled_back(self.steps_until_it_hung, self.driver.measured)
+        if self.pulled:
+            self.hold_still_until_freed(*self.pulled)
+        self.steps_until_it_hung = self.pulled = None
         here = self.driver.measured
         self.track = self.was_at[:1]
         for before, after in itertools.pairwise([*self.was_at, here]):
@@ -312,7 +316,7 @@ class Walker:
         driver.most_degrees_behind, driver.patient, driver.steps_behind = None, True, 0
         dropouts, times_stuck = int(lost_contact), 0
         is_sure_of_contact = False
-        is_stuck = farthest(driver.measured, self.track[-1]) > WAITING_LAG_TICKS
+        is_stuck = farthest(driver.measured, self.track[-1]) > WAITING_LAG_TICKS or pulled_back(driver.trace, driver.measured) is not None
         while True:
             try:
                 if not is_sure_of_contact:
