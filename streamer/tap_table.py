@@ -93,6 +93,8 @@ GIVES_WAY_MM = 4.5
 GIVES_WAY_IN_ALL_MM = 8
 SLOW_RISE_STEPS = 90
 RISE_TIMES_FASTER = 2
+MOST_MM_LOWER_ON_THE_WAY_HOME = 0.3
+STEPS_BETWEEN_PLACES_TO_JOIN = 4
 MOST_SDS_OFF = 2.5
 TAPS_TO_BE_SURER = 6
 MOST_DEGREES_OFF_THEN = 3
@@ -258,25 +260,40 @@ class Walker:
             self.driver.send(self.track[end - 1])
             del self.track[end:]
 
+    def where_to_join_the_way_back(self, here: list[int]) -> int:
+        def distance(place: int) -> float:
+            return math.dist(self.track[place], here)
+
+        if self.tap_begins == math.inf:
+            return min(range(len(self.track)), key=distance)
+        lowest_allowed = self.heights(here, self.track[self.tap_begins]).min() - MOST_MM_LOWER_ON_THE_WAY_HOME
+        lowest = {}
+        for place in sorted(range(self.tap_begins, len(self.track), STEPS_BETWEEN_PLACES_TO_JOIN), key=distance):
+            way = glide_path(self.track[place], here, TRAVEL_DEGREES_PER_SECOND)
+            lowest[place] = self.heights(self.track[place], *way).min()
+            if lowest[place] >= lowest_allowed:
+                return place
+        return max(lowest, key=lowest.get)
+
     def rest_then_go_on_from_here(self) -> None:
         self.driver.rest_motors()
         here = self.driver.measured
-        height, *heights = self.heights(here, *self.track)
-        not_into_the_table = [place for place, other in enumerate(heights) if place <= self.tap_begins or other >= height]
-        nearest = min(not_into_the_table, key=lambda place: math.dist(self.track[place], here))
-        self.track[nearest + 1 :] = glide_path(self.track[nearest], here, TRAVEL_DEGREES_PER_SECOND)
-        self.tap_begins = min(self.tap_begins, nearest)
+        if self.tap_begins >= len(self.track):
+            self.tap_begins = math.inf
+        joins = self.where_to_join_the_way_back(here)
+        self.track[joins + 1 :] = glide_path(self.track[joins], here, TRAVEL_DEGREES_PER_SECOND)
 
     def back_to_rest(self, lost_contact: bool) -> None:
         driver = self.driver
         driver.most_degrees_behind, driver.patient, driver.steps_behind = None, True, 0
         dropouts, times_stuck = int(lost_contact), 0
         is_sure_of_contact = False
+        is_stuck = farthest(driver.measured, self.track[-1]) > WAITING_LAG_TICKS
         while True:
             try:
                 if not is_sure_of_contact:
                     driver.wait_for_contact()
-                    is_stuck = farthest(driver.read(), self.track[-1]) > WAITING_LAG_TICKS
+                    is_stuck = is_stuck or farthest(driver.read(), self.track[-1]) > WAITING_LAG_TICKS
                     is_sure_of_contact = True
                     if lost_contact:
                         print("The servos are answering again and still holding the arm.")

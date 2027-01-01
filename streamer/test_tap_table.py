@@ -247,20 +247,32 @@ def stop_when_a_joint_or_the_supply_fails():
 def go_back_up_from_wherever_it_is():
     zeros = tap_table.Zeros(CAL, JOINT_MAP, WIDE)
     draw = np.random.default_rng(3)
-    most_off = round(tap_table.MOST_DEGREES_BEHIND_IN_TAP * play_on_arm.TICKS_PER_DEGREE) + 1
     for spot in SPOTS:
         way_down = [zeros.ticks_of(pose) for pose in zeros.way_down(spot, np.arange(tap_table.TRAVEL_MM, -40, -1.0))]
-        for _ in range(8):
+        for most_degrees_off in (6, 6, 6, 6, 9, 9, 9, 9):
+            most_off = round(most_degrees_off * play_on_arm.TICKS_PER_DEGREE)
             goal = draw.integers(50, len(way_down))
             here = [int(ticks + off) for ticks, off in zip(way_down[goal], draw.integers(-most_off, most_off + 1, len(JOINTS)))]
             walker = tap_table.Walker(unittest.mock.Mock(measured=here), zeros.heights, REST, play_on_arm.StopRequests())
             walker.track += way_down[: goal + 1]
             walker.tap_begins = 1
             walker.rest_then_go_on_from_here()
-            joins = max(place for place, pose in enumerate(walker.track) if pose in way_down)
+            joins = max((place for place, pose in enumerate(walker.track) if pose in way_down), default=0)
             lowest = zeros.heights(*walker.track[joins:]).min()
-            assert lowest > zeros.heights(here)[0] - 1.5, f"{spot}: on its way home it must not press farther into the table"
+            assert lowest > zeros.heights(here, way_down[0]).min() - 0.5, f"{spot}: on its way home it must not press farther into the table"
             assert walker.track[-1] == here
+
+
+def rest_a_joint_that_hung_though_it_hangs_less_now():
+    zeros = tap_table.Zeros(CAL, JOINT_MAP, WIDE)
+    goal = zeros.ticks_of(zeros.way_down(SPOTS[0], np.array([-5]))[0])
+    here = [goal[0], goal[1], goal[2], goal[3] - play_on_arm.WAITING_LAG_TICKS - 1, *goal[4:]]
+    driver = unittest.mock.Mock(measured=here)
+    driver.read.return_value = [*here[:3], here[3] + 1, *here[4:]]
+    walker = tap_table.Walker(driver, zeros.heights, REST, play_on_arm.StopRequests())
+    walker.track.append(goal)
+    walker.back_to_rest(lost_contact=False)
+    assert driver.rest_motors.called
 
 
 def notice_servos_that_let_go_while_it_thinks():
@@ -392,6 +404,7 @@ SCENARIOS = (
     stop_at_a_wrong_table,
     stop_when_a_joint_or_the_supply_fails,
     go_back_up_from_wherever_it_is,
+    rest_a_joint_that_hung_though_it_hangs_less_now,
     notice_servos_that_let_go_while_it_thinks,
     stay_away_from_the_base_while_unsure,
     go_home_after_a_fault_in_the_program,
