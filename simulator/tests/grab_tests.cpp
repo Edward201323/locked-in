@@ -1201,6 +1201,62 @@ SceneLayout besideAnAbyss(const Part& thing) {
     return layout;
 }
 
+struct Walk {
+    std::string acts, wrong;
+};
+
+Walk letGoInOrder(size_t order) {
+    using Act = std::function<void(HeldByTheArm&)>;
+    const int kActs = 3;
+    const double kWaitsSeconds = 0.7, kTurnsRadians = 0.15, kMostFellMetres = 0.005, kOnTheTableMetres = 0.003, kMostLeanDegrees = 3, kLiftsMetres = 0.04;
+    const auto turnALittle = [&](HeldByTheArm& arm) {
+        if (arm.grab().isMoving() || arm.grab().doing() != Grab::Doing::Holding) return;
+        std::vector<double> joints = *arm.physics.jobs.jointsOf(kArmId);
+        joints[startScene().arm.jointMaps[0].modelJoint] += kTurnsRadians;
+        arm.physics.jobs.lead(kArmId, joints);
+    };
+    const std::vector<std::pair<std::string, Act>> acts{
+        {"let go", [](HeldByTheArm& arm) { arm.physics.letGo(kArmId); }},
+        {"stop", [](HeldByTheArm& arm) { arm.physics.stopGrabbing(kArmId); }},
+        {"pause and play", [](HeldByTheArm& arm) { arm.physics.pause(); letTimePass(arm.physics, 0.1); arm.physics.play(arm.layout); }},
+        {"turn", turnALittle},
+        {"nothing", [](HeldByTheArm&) {}},
+    };
+    Part block = inFrontOfTheArm(usualThing(PartShape::Box, {0.03, 0.03, 0.03}));
+    HeldByTheArm arm(block, {standingThere(PartShape::Ball, {0.03, 0.03, 0.03}, aQuarterTurnFrom(block), false)});
+    Walk walk;
+    if (!arm.isHeld) return {"", "wasn't held"};
+    liftAsWithTheBall(arm.physics, arm.collision, 0.05, 2);
+    turnAQuarter(arm.physics);
+    bool isAsked = false, isStopped = false;
+    std::optional<double> lowest;
+    const auto look = [&] {
+        if (!lowest && arm.grab().doing() == Grab::Doing::Opening) lowest = lowestPointOf(block, arm.thingAt());
+    };
+    for (int k = 0; k < kActs; ++k, order /= acts.size()) {
+        const auto& [name, act] = acts[order % acts.size()];
+        walk.acts += name + ", ";
+        if (name == "let go") isAsked = true, isStopped = false;
+        if (name == "stop") isStopped = true;
+        act(arm);
+        for (long picture = std::lround(kWaitsSeconds / kPictureSeconds); picture > 0; --picture) {
+            arm.physics.letTimePass(kPictureSeconds);
+            look();
+        }
+    }
+    arm.waitForTheArm(look);
+    letTimePass(arm.physics, 1);
+    const bool isHolding = arm.grab().doing() == Grab::Doing::Holding;
+    if (isHolding) liftAsWithTheBall(arm.physics, arm.collision, kLiftsMetres, 2);
+    const double above = lowestPointAboveTable(block, arm.thingAt()), lean = degreesFromUpright(arm.thingAt());
+    const std::string where = millimetres(above) + " mm above the table, leaning " + millimetres(lean / 1000) + " degrees, " + wordsFor(arm.grab().doing()) + " " + arm.grab().whatWentWrong();
+    if (isHolding ? above < kLiftsMetres / 2 : std::fabs(above) > kOnTheTableMetres || lean > kMostLeanDegrees) walk.wrong = "it is " + where;
+    if (lowest && !isHolding && *lowest - lowestPointOf(block, arm.thingAt()) > kMostFellMetres) walk.wrong = "it fell " + where;
+    if (!isAsked && !isHolding) walk.wrong = "let go unasked, " + where;
+    if (isAsked && !isStopped && (isHolding || !arm.grab().hasStayed())) walk.wrong = "not put down, " + where;
+    return walk;
+}
+
 void testPuttingDownWhereItStays() {
     test("grab: over anything that would not carry it, a thing is put down beside or kept in the gripper, and never falls");
     const double kOnTheTableMetres = 0.002, kMostLeanDegrees = 5;
@@ -1318,6 +1374,9 @@ void testPuttingDownWhereItStays() {
     const std::string counts = std::to_string(held) + " held, " + std::to_string(down) + " put down, " + std::to_string(refused) + " refused, " + std::to_string(moved) + " did not stay";
     std::printf("Over random heaps: %s.\n", counts.c_str());
     CHECK_MSG(held >= 80 && down * 100 >= held * 75 && moved * 100 <= held * 3, counts);
+
+    test("grab: whatever is done in between, a thing over a ball is put down beside it or kept in the gripper");
+    for (const Walk& walk : inThreads<Walk>(5 * 5 * 5, letGoInOrder)) CHECK_MSG(walk.wrong.empty(), walk.acts + walk.wrong);
 }
 
 struct Taken {
@@ -1571,7 +1630,7 @@ void testWhoMovedTheArm() {
 }
 
 struct ChoosingWithAHeldBlock {
-    ChoosingWithAHeldBlock() : arm(inFrontOfTheArm(usualThing(PartShape::Box, {0.03, 0.03, 0.03}))), chooser(arm.physics) { chooser.begin(kArmId, kThingId); }
+    explicit ChoosingWithAHeldBlock(const std::vector<Part>& more = {}) : arm(inFrontOfTheArm(usualThing(PartShape::Box, {0.03, 0.03, 0.03})), more), chooser(arm.physics) { chooser.begin(kArmId, kThingId); }
 
     void showAPicture() {
         now += kPictureSeconds;
@@ -1624,6 +1683,26 @@ void testClicksBeforeTheCheck() {
         block.clickAt(there);
         block.waitForTheArmToGo();
         CHECK(levelDistance(block.arm.grab().chosenPlace(), there) < kThereMetres);
+    }
+
+    test("grab: a click on a place that the full check moves beside goes nowhere before it was shown, and then a second click goes there");
+    {
+        const double kLeastBesideMetres = 0.02, kMostBesideMetres = 0.065;
+        const Vec3 there{0.18, 0.11, 0};
+        Part ball = standingThere(PartShape::Ball, {0.03, 0.03, 0.03}, there, false);
+        ChoosingWithAHeldBlock block({ball});
+        const Vec3 onIt = block.aside(there.x, there.y) + Vec3{0, 0, ball.sizeMetres.z};
+        block.clickAt(onIt);
+        block.waitForTheCheck();
+        for (int picture = 0; picture < 50; ++picture) block.showAPicture();
+        CHECK(block.chooser.isOn() && !block.arm.grab().isMoving() && block.chooser.place() && block.chooser.place()->isFree);
+        if (!block.chooser.place()) return;
+        const Part shown = block.chooser.place()->thing;
+        const double beside = std::hypot(shown.xMetres - onIt.x, shown.yMetres - onIt.y);
+        CHECK_MSG(beside > kLeastBesideMetres && beside < kMostBesideMetres && std::fabs(beside - block.chooser.place()->besideMetres) < kThereMetres, number(beside) + " " + number(block.chooser.place()->besideMetres));
+        block.clickAt(onIt);
+        block.waitForTheArmToGo();
+        CHECK(!block.chooser.isOn() && levelDistance(block.arm.grab().chosenPlace(), {shown.xMetres, shown.yMetres, 0}) < kThereMetres);
     }
 
     test("grab: pause, R, or the end of choosing takes back a click that still waits");

@@ -668,7 +668,7 @@ bool Grab::isCarriedFromBelow(const GrabScene& scene) const {
 }
 
 bool Grab::isAsLowAsPlanned(const GrabScene& scene) const {
-    const double kNearMetres = 0.006;
+    const double kNearMetres = 0.004;
     return std::fabs(scene.world.pose(scene.thing).position.z - opensAt_.z) < kNearMetres;
 }
 

@@ -228,8 +228,8 @@ bool Grab::isThingFreeAbove(const Hanging& held, const Pieces& leaning, double h
 }
 
 std::optional<Vec3> Grab::restsBeside(const GrabScene& scene, const Hanging& held, const physics::Pose& letGoAt, const physics::Pose& standing) const {
-    const double kPushedMetres = 0.003, kFallsMetres = 0.05, kMostBesideMetres = 0.04;
-    const double kMostLean = 8 * kRadiansPerDegree, kMostLeanWhileMoving = 3 * kRadiansPerDegree;
+    const double kPushedMetres = 0.003, kFallsMetres = 0.05, kSinksMetres = 0.002 + kSamePlaceMetres, kMostBesideMetres = 0.04;
+    const double kMostLean = 5 * kRadiansPerDegree, kMostLeanWhileMoving = 3 * kRadiansPerDegree;
     const double kSeconds = 1, kCalmSeconds = 0.1, kCalmMetresPerSecond = 0.003;
     const bool isBall = isRound(held.thing);
     const Vec3 up = physics::intoAxesOf(mat3Of(standing.turn), kUp);
@@ -245,11 +245,11 @@ std::optional<Vec3> Grab::restsBeside(const GrabScene& scene, const Hanging& hel
             trial.letGo(body);
         }
         const auto fromStanding = [&] { return trial.pose(scene.thing).position - standing.position - push; };
-        const double most = length(fromStanding()) + kFallsMetres;
+        const double most = length(fromStanding()) + kFallsMetres, lowest = std::min(fromStanding().z, 0.0) - kSinksMetres;
         double calm = 0;
         while (calm < kCalmSeconds && trial.seconds() < scene.world.seconds() + kSeconds) {
             trial.step();
-            if (length(fromStanding()) > most) return std::nullopt;
+            if (length(fromStanding()) > most || fromStanding().z < lowest) return std::nullopt;
             const double speed = length(trial.velocity(scene.thing)) + length(trial.spin(scene.thing)) * held.thing.front().shape->reach;
             calm = speed < kCalmMetresPerSecond ? calm + physics::World::kStepSeconds : 0;
         }

@@ -4,7 +4,9 @@ import contextlib
 import itertools
 import math
 import pathlib
+import re
 import sys
+import types
 
 from menu_state import controls
 from menu_steps import PICK_ARM, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, open_world
@@ -51,6 +53,9 @@ def put_at(place: tuple, state: str) -> list:
         "press-there", "wait-for grab carrying 5", f"state {state} carried", f"shot {state} carried",
         WAIT_UNTIL_LET_GO, "wait 0.5", f"state {state}", f"shot {state}",
     ]
+
+
+def places_at(place: list): return types.SimpleNamespace(x=place[0] / 100, y=place[1] / 100)
 
 
 def away_from(goal: tuple, place) -> float:
@@ -211,7 +216,56 @@ def turns_on_from_the_checked_turn(check, root, port):
     check("R turns on from the turn that the full check has found", checked.looks == "free" and abs(checked.turn - 30) < 1 and abs(math.remainder(turned.turn - checked.turn - 90, 360)) < 1, (checked, turned))
 
 
-def slips_and_does_not_stay(check, root, port):
+def put_down_beside(check, name: str, run, least_cm: float, may_stand_at=(0,)):
+    began, down = places(run["start"])["a"], places(run["down"])["a"]
+    words = re.fullmatch(r"a is put down ([\d.]+) cm beside\.", run["down"]["status"])
+    check(f"{name}: it says how far beside it puts a down", words and least_cm <= float(words[1]) <= 6.5, run["down"]["status"])
+    stands = any(abs(down.z - began.z - height) < 0.002 for height in may_stand_at)
+    check(f"{name}: a stands upright", stands and down.lean_degrees() < 2, (down.z - began.z, down.lean_degrees()))
+
+
+def goes_beside_what_would_not_carry_it(check, root, port):
+    ball = part_xml("ball", "ball", (0.03,) * 3, (0.18, 0.11, TABLE_TOP_METRES))
+    folder, opened = begin_world(root, "beside", [block_xml("a", 0.18, 0.0), ball])
+    run = simulate(folder, port, [
+        *opened, *PLAY, "state start", *grab("a"), "click-on Let go", *point_at((18, 11, TABLE_TOP_CM + 3), "pointed"),
+        "press-there", "wait-for grab carrying 5", "state carried", WAIT_UNTIL_LET_GO, "wait 0.5", "state down", "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    seen, down = ChosenPlace(run["pointed"]), places(run["down"])["a"]
+    beside = re.fullmatch(r"Click to put a down ([\d.]+) cm beside\.  Esc keeps it\.", run["pointed"]["status"])
+    check("pointing at a ball shows a free place beside it", seen.looks == "free" and 20 < away_from(seen.place, places(run["pointed"])["ball"]) < 65, seen)
+    check("... and says how far beside", beside and abs(float(beside[1]) - away_from((18, 11), places_at(seen.place)) / 10) < 0.6, run["pointed"]["status"])
+    check("a lands where the place was shown", away_from(seen.place, down) < 10, away_from(seen.place, down))
+    put_down_beside(check, "over a ball", run, 2)
+    state_after(check, run)
+
+
+def lets_go_right_here(check, root, port):
+    hangs_at = [
+        "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.4", *WAIT_UNTIL_ARM_ARRIVES, "wait 1", "click-on a", "wait 0.1", "state hangs",
+    ]
+
+    def let_go(name: str, more: list) -> dict:
+        folder, opened = begin_world(root, name, [block_xml("a", 0.18, 0.0), *more])
+        run = simulate(folder, port, [
+            *opened, *PLAY, "state start", *grab("a"), *hangs_at, "click-on Let go", "wait 0.1", "key enter", "wait 0.3", "state asked", WAIT_UNTIL_LET_GO, "wait 0.5", "state down", "quit",
+        ], STUDIO_STYLE)
+        check.ran_clean(run)
+        return run
+
+    free = let_go("free", [])
+    hung, stands = places(free["hangs"])["a"], places(free["down"])["a"]
+    check.equal("over a free spot it says that a is put down", (free["asked"]["status"], free["down"]["status"]), ("SO-101 puts a down.", "a is put down."))
+    check("... and a stands right below", away_from((hung.x * 100, hung.y * 100), stands) < 10 and stands.lean_degrees() < 2, away_from((hung.x * 100, hung.y * 100), stands))
+
+    wall = part_xml("wall", "box", (0.01, 0.12, 0.03), (hung.x + 0.012, hung.y, TABLE_TOP_METRES), anchored=True)
+    put_down_beside(check, "over a wall's edge", let_go("edge", [wall]), 0.9, may_stand_at=(0, 0.03))
+    ball = part_xml("ball", "ball", (0.03,) * 3, (hung.x, hung.y, TABLE_TOP_METRES))
+    put_down_beside(check, "over a ball", let_go("over-ball", [ball]), 2)
+
+
+def slips(check, root, port):
     ball = part_xml("ball", "ball", (0.03,) * 3, (0.20, 0.10, TABLE_TOP_METRES))
     folder, opened = begin_world(root, "slips", [block_xml("a", 0.18, 0.0), ball])
     onto_the_ball = (20, 10, TABLE_TOP_CM + 3)
@@ -219,24 +273,16 @@ def slips_and_does_not_stay(check, root, port):
         *opened, *PLAY, *grab("a"), "click-on SO-101", "wait 0.1", "slide Shoulder lift 0.515", *WAIT_UNTIL_ARM_ARRIVES, "wait 1",
         "click-on a", "wait 0.1", "click-on Let go", *point_at(onto_the_ball, "before"),
         "click-on SO-101", "wait 0.1", "slide Shoulder lift 0.57", *WAIT_UNTIL_ARM_ARRIVES, "wait 1", "state pressed down",
-        "slide Shoulder lift 0.4", *WAIT_UNTIL_ARM_ARRIVES, "wait 0.5", "click-on a", "wait 0.1",
-        "click-on Let go", *point_at(onto_the_ball, "on the ball"), "press-there", "wait-for grab carrying 5",
-        WAIT_UNTIL_LET_GO, "wait 0.3", "state rolled off",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
-    pressed, off = run["pressed down"], run["rolled off"]
+    pressed = run["pressed down"]
     check.equal("a place is shown", ChosenPlace(run["before"]).looks, "free")
     check(
         "pressed onto the table, the thing slips in the gripper: choosing ends and it says so",
         (pressed["letting_go"], pressed["grab"], pressed["status"])
         == ("", "holding", "a slipped in the gripper. Press \"Let go\" again to choose a place."),
         (pressed["letting_go"], pressed["grab"], pressed["status"]),
-    )
-    check(
-        "a block that rolled off a ball is not said to be put down",
-        (off["status"], places(off)["a"].z < places(run["on the ball"])["a"].z) == ("a did not stay where SO-101 put it down.", True),
-        off["status"],
     )
     state_after(check, run)
 
@@ -784,7 +830,7 @@ def every_action_while(doing: str, is_paused: bool):
 
 
 SCENARIOS = [
-    brings_it_there, says_why_not, turns_and_ends_by_itself, turns_on_from_the_checked_turn, slips_and_does_not_stay, stays_off_the_real_arm, ends_with_what_else_is_done,
+    brings_it_there, says_why_not, turns_and_ends_by_itself, turns_on_from_the_checked_turn, goes_beside_what_would_not_carry_it, lets_go_right_here, slips, stays_off_the_real_arm, ends_with_what_else_is_done,
     keeps_off_it_after_keep, keeps_off_it_after_a_recording, keeps_off_it_when_the_pose_comes_back, keeps_off_it_where_a_recording_was_kept,
     asks_for_a_slider_in_older_worlds, knows_the_pose_it_begins_at, keeps_off_it_after_a_slider_came_back,
     keeps_off_it_after_following_the_arm, keeps_off_it_where_screen_playback_stopped,
