@@ -91,6 +91,7 @@ public:
     int addHinge(const HingePlan& plan);
     void letPass(int bodyA, int pieceA, int bodyB, int pieceB);
     void letPassUntilApart(int baseOfTree);
+    World without(int baseOfTree) const;
     void setGoal(int hinge, const Goal& goal);
     void setMotor(int hinge, const Motor& motor);
     void setOnPath(int hinge, bool isOnPath);
