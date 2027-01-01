@@ -350,7 +350,7 @@ def grips_and_lets_slip(check, root, port):
                 "... and grips it with all it has",
                 (
                     motor_loads(shut)[GRIPPER] > 99.5
-                    and 0.05 < pose_in_degrees(shut)[GRIPPER] < pose_in_degrees(around)[GRIPPER] - 0.02
+                    and 0.05 < pose_in_degrees(shut)[GRIPPER] < OPEN_GRIPPER - 0.02
                 ),
                 (motor_loads(shut), pose_in_degrees(shut)),
             )
