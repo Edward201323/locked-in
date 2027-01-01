@@ -13,7 +13,7 @@ from menu_steps import PICK_ARM, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, open_wo
 from scene_files import TABLE_TOP_METRES, open_and_wait, part_xml, physics_seconds, places, write_scene
 from simulator_run import STUDIO_STYLE, chosen_scenarios, make_folder, move_recordings_to_world, run_in_turns, simulate, streaming
 from test_arms import FOLDED_JOINTS, LARGE_TABLE_XML, ONE, REST_POSE, TWO, add_job, arms_xml, robot_xml
-from test_grab import PLAY, WAIT_UNTIL_HELD, WAIT_UNTIL_LET_GO, begin_world, block_xml, state_after
+from test_grab import LET_GO_HERE, PLAY, WAIT_UNTIL_HELD, WAIT_UNTIL_LET_GO, begin_world, block_xml, state_after
 from test_play_arm import ON_SCREEN_ONLY
 from test_recordings import RECORD_WORLD, STOP_AND_SAVE, recording_file, recording_page, sample_lines
 from test_traced import ViewPicture
@@ -245,13 +245,13 @@ def goes_beside_what_would_not_carry_it(check, root, port):
 
 def lets_go_right_here(check, root, port):
     hangs_at = [
-        "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.4", *WAIT_UNTIL_ARM_ARRIVES, "wait 1", "click-on a", "wait 0.1", "state hangs",
+        "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.3", *WAIT_UNTIL_ARM_ARRIVES, "wait 1", "click-on a", "wait 0.1", "state hangs",
     ]
 
     def let_go(name: str, more: list) -> dict:
         folder, opened = begin_world(root, name, [block_xml("a", 0.18, 0.0), *more])
         run = simulate(folder, port, [
-            *opened, *PLAY, "state start", *grab("a"), *hangs_at, "click-on Let go", "wait 0.1", "key enter", "wait 0.3", "state asked", WAIT_UNTIL_LET_GO, "wait 0.5", "state down", "quit",
+            *opened, *PLAY, "state start", *grab("a"), *hangs_at, *LET_GO_HERE, "state asked", WAIT_UNTIL_LET_GO, "wait 0.5", "state down", "quit",
         ], STUDIO_STYLE)
         check.ran_clean(run)
         return run
