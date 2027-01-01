@@ -35,7 +35,7 @@ class RecordedWorld {
 public:
     struct OfPart {
         std::vector<double> start;
-        Track told, place, opening, joints;
+        Track told, stepsUntilNext, place, opening, joints;
         std::vector<MadeBy> makers;
     };
 
@@ -71,7 +71,7 @@ public:
     void startsAt(int partId, const std::vector<double>& joints);
     void followerIsMadeBy(MadeBy maker);
     void told(int partId, const ArmLead& lead, MadeBy maker);
-    void followerIsLed(const std::vector<double>& joints, bool isMeasured, MadeBy maker);
+    void followerIsLed(const ArmLead& lead, MadeBy maker);
     void isAt(int partId, const physics::Pose& pose);
     void isOpen(int partId, const physics::Pose& pose, double share);
     void hasJoints(int partId, const std::vector<double>& joints);
@@ -117,6 +117,7 @@ private:
     std::map<int, int> indexOfPart_;
     std::map<std::pair<int, int>, StraightLines> lines_;
     std::map<int, ArmLead> toldBefore_;
+    std::map<int, int> stepsUntilNextBefore_;
     std::map<int, MadeBy> makerBefore_;
     std::map<int, physics::Quat> turnBefore_;
     int follower_ = 0;

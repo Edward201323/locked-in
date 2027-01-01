@@ -917,7 +917,7 @@ def two_clicks_are_for_one_button(check, root, port):
         + PRETEND_SERVOS.format(streamer=str(STREAMER))
     )
     begin = ["wait 0.3", *SWITCH_MOTORS_ON, "wait-for have_ranges 1 10", "wait 0.3"]
-    twice = lambda at: [f"click {at[0]:.0f} {at[1]:.0f}", "wait 0.15", f"click {at[0]:.0f} {at[1]:.0f}"]
+    twice = lambda at: [f"click {at[0]:.0f} {at[1]:.0f}"] * 2
     where = simulate(folder, port, [
         *begin, "state on",
         "click-on Stop: back to rest", "wait-for source None 30", "state off",
