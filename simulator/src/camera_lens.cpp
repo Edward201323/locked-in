@@ -48,11 +48,20 @@ bool isSame(const CameraBlur& a, const CameraBlur& b) {
     return a.apertureRadiusMetres == b.apertureRadiusMetres && a.sharpAtMetres == b.sharpAtMetres && a.shutterSeconds == b.shutterSeconds;
 }
 
+bool isSame(const CameraExposure& a, const CameraExposure& b) {
+    return a.leastTimes == b.leastTimes && a.mostTimes == b.mostTimes && a.aimsAtGrey == b.aimsAtGrey && a.settlesInSeconds == b.settlesInSeconds;
+}
+
+bool isSame(const CameraNoise& a, const CameraNoise& b) {
+    return a.electronsAtWhite == b.electronsAtWhite && a.ownElectrons == b.ownElectrons && a.gain == b.gain && a.seed == b.seed;
+}
+
 }
 
 bool operator==(const CameraLens& a, const CameraLens& b) {
     return a.width == b.width && a.height == b.height && a.model == b.model && a.focalX == b.focalX && a.focalY == b.focalY &&
-           a.middleX == b.middleX && a.middleY == b.middleY && a.bending == b.bending && isSame(a.blur, b.blur);
+           a.middleX == b.middleX && a.middleY == b.middleY && a.bending == b.bending && isSame(a.blur, b.blur) &&
+           isSame(a.exposure, b.exposure) && isSame(a.noise, b.noise);
 }
 
 double cornerRadius(const CameraLens& lens) {

@@ -5,6 +5,7 @@
 enum class PlayState { Idle, Waiting, Going, Paused, Recording };
 
 PlayState playStateOf(const ArmSession& session, const SceneControls& controls);
+bool somethingPlays(const ArmSession& session, const ScenePhysics& physics);
 
 void beginJobs(const MenuState& menu, SceneControls& controls, const RecordingList& recordings);
 void sayWhatTheRealArmMeets(SceneControls& controls);

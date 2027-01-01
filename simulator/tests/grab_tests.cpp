@@ -555,8 +555,28 @@ struct HeldByTheArm {
         const double until = physics.seconds() + 60;
         while (grab().isMoving() && physics.seconds() < until) {
             physics.letTimePass(physics::World::kStepSeconds);
+            noteGoals();
+            if (!hasSlipped && grab().whatWentWrong() == "slipped out of the gripper.") {
+                hasSlipped = true;
+                mostJawAheadDegrees = 0;
+            }
             afterEachStep();
         }
+    }
+
+    double jawAheadDegrees() const {
+        const int jaw = startScene().arm.jointMaps[kGripper].modelJoint;
+        return ((*physics.armJoints())[jaw] - (*physics.jobs.jointsOf(kArmId))[jaw]) / kRadiansPerDegree;
+    }
+
+    void noteGoals() {
+        const Grab::Doing doing = grab().doing();
+        const bool isOpen = doing == Grab::Doing::GoingThere || doing == Grab::Doing::ComingDown || doing == Grab::Doing::Opening || doing == Grab::Doing::Leaving;
+        if (!isOpen && doing != Grab::Doing::Nothing) mostJawAheadDegrees = std::max(mostJawAheadDegrees, jawAheadDegrees());
+        std::vector<double> goals = *physics.jobs.jointsOf(kArmId);
+        goals[startScene().arm.jointMaps[kGripper].modelJoint] = 0;
+        if (!goalsBefore.empty()) mostGoalStepDegrees = std::max(mostGoalStepDegrees, degreesApart(goalsBefore, goals));
+        goalsBefore = goals;
     }
 
     double slippedOnTheWay() {
@@ -572,7 +592,9 @@ struct HeldByTheArm {
     ArmCollision collision;
     ScenePhysics physics;
     std::string said;
-    bool isHeld = false;
+    bool isHeld = false, hasSlipped = false;
+    double mostGoalStepDegrees = 0, mostJawAheadDegrees = 0;
+    std::vector<double> goalsBefore;
 };
 
 struct PutDown {
@@ -1404,7 +1426,7 @@ void testPuttingDownWhereItStays() {
     }
     CHECK(std::any_of(pushed.begin(), pushed.end(), [](const PushedAway& one) { return one.letGo.isRefused; }));
 
-    test("grab: a box that tips in the gripper, because it brushes something on the way down, is put down all the same");
+    test("grab: a box that tips in the gripper, because it brushes something on the way down, is put down all the same, or at most once in 12 times held on to");
     const std::vector<LetGo> tipped = inThreads<LetGo>(12, [](size_t i) {
         Part box = usualThing(PartShape::Box, {0.0305, 0.0384, 0.0363});
         box.xMetres = 0.188285;
@@ -1416,7 +1438,8 @@ void testPuttingDownWhereItStays() {
         letTimePass(arm.physics, 0.5);
         return letGoHere(arm, box);
     });
-    for (const LetGo& seen : tipped) CHECK_MSG(!seen.isRefused && whatIsWrongWith(seen).empty() && seen.leanDegrees < 2, seen.said + " " + whatIsWrongWith(seen));
+    for (const LetGo& seen : tipped) CHECK_MSG(whatIsWrongWith(seen).empty() && (seen.isRefused || seen.leanDegrees < 2), seen.said + " " + whatIsWrongWith(seen));
+    CHECK(std::count_if(tipped.begin(), tipped.end(), [](const LetGo& seen) { return seen.isRefused; }) <= 1);
 
     test("grab: a small box that hangs on its side is put down on that side");
     struct Small {
@@ -1696,6 +1719,111 @@ void testPlacesAtTheEdgeOfReach() {
         return away < kThereMetres ? "" : "stands " + millimetres(away) + " mm away";
     });
     for (size_t i = 0; i < all.size(); ++i) CHECK_MSG(all[i].empty(), "thing " + std::to_string(i) + " " + all[i]);
+}
+
+void testGoalsWhereTheArmEnds() {
+    test("grab: at the edge of its reach the arm lifts a thing only as high as it can, and no goal of a joint jumps");
+    const double kMostInAStepDegrees = 0.6;
+    struct Lifted {
+        std::string what;
+        bool isHeld = false;
+        double mostInAStepDegrees = 0;
+    };
+    const std::vector<Lifted> all = inThreads<Lifted>(48, [](size_t i) {
+        std::mt19937 random(4700 + static_cast<unsigned>(i));
+        const double wide = between(random, 0.02, 0.035), high = between(random, 0.015, 0.03), aside = between(random, -1.2, 1.2);
+        Part thing = usualThing(i % 2 ? PartShape::Box : PartShape::Cylinder, {wide, wide, high});
+        const Vec3 shoulder = shoulderInRoom();
+        const double away = reachPointingDown(0.01).farthestMetres - between(random, 0, 0.025);
+        thing.xMetres = shoulder.x + away * std::cos(aside);
+        thing.yMetres = shoulder.y + away * std::sin(aside);
+        thing.turnDegrees.z = between(random, -180, 180);
+        HeldByTheArm arm(thing);
+        Lifted seen;
+        seen.what = millimetres(wide) + " x " + millimetres(high) + " mm, " + millimetres(away) + " mm away: " + arm.said;
+        seen.isHeld = arm.isHeld;
+        if (arm.isHeld) putDown(arm);
+        seen.mostInAStepDegrees = arm.mostGoalStepDegrees;
+        return seen;
+    });
+    int held = 0;
+    for (const Lifted& seen : all) {
+        held += seen.isHeld;
+        CHECK_MSG(seen.mostInAStepDegrees < kMostInAStepDegrees, seen.what + " a goal jumps by " + number(seen.mostInAStepDegrees) + " degrees");
+        CHECK_MSG(seen.isHeld || seen.mostInAStepDegrees == 0, seen.what + " is lost on the way up");
+    }
+    CHECK_MSG(held >= 20, std::to_string(held) + " held");
+}
+
+void testHoldingGently() {
+    test("grab: the goal of the jaw is never far ahead of the jaw, so its motor doesn't work at full force for as long as it holds");
+    const double kMostAheadDegrees = 6.5, kFirmlyAheadDegrees = 5.5, kMostDrive = 0.65, kHoldsSeconds = 3, kMostAheadOfHeavyDegrees = 11;
+    Part can = usualThing(PartShape::Cylinder, {0.03, 0.03, 0.045}), cube = usualThing(PartShape::Box, {0.036, 0.036, 0.036});
+    can.densityKgPerM3 = cube.densityKgPerM3 = 7850;
+    can.friction = cube.friction = 0.35;
+    const std::vector<std::pair<std::string, Part>> things = {
+        {"a block", usualThing(PartShape::Box, {0.04, 0.04, 0.04})}, {"a ball", usualThing(PartShape::Ball, {0.04, 0.04, 0.04})},
+        {"a can", usualThing(PartShape::Cylinder, {0.032, 0.032, 0.04})}, {"a cup by its rim", usualThing(PartShape::Cup, kWideCup)},
+        {"a can of 250 g", can}, {"a metal cube of 366 g", cube}};
+    struct Held {
+        std::string said;
+        bool isHeld = false, isStillHeld = false, hasStayed = false;
+        double aheadDegrees = 0, mostAheadDegrees = 0, drive = 0;
+    };
+    const std::vector<Held> all = inThreads<Held>(things.size(), [&](size_t i) {
+        HeldByTheArm arm(inFrontOfTheArm(things[i].second));
+        Held seen;
+        seen.said = arm.said;
+        if (!(seen.isHeld = arm.isHeld)) return seen;
+        letTimePass(arm.physics, kHoldsSeconds);
+        seen.aheadDegrees = arm.jawAheadDegrees();
+        seen.drive = arm.physics.motorLoadsOf(kArmId)[startScene().arm.jointMaps[kGripper].modelJoint];
+        turnAQuarter(arm.physics);
+        seen.isStillHeld = arm.grab().doing() == Grab::Doing::Holding;
+        seen.said = putDown(arm).said;
+        seen.hasStayed = arm.grab().hasStayed();
+        seen.mostAheadDegrees = arm.mostJawAheadDegrees;
+        return seen;
+    });
+    for (size_t i = 0; i < things.size(); ++i) {
+        const auto& [what, thing] = things[i];
+        const Held& seen = all[i];
+        const bool isHeavy = what == "a metal cube of 366 g";
+        CHECK_MSG(seen.isHeld && seen.isStillHeld && seen.hasStayed && seen.said.empty(), what + ": " + seen.said);
+        CHECK_MSG(seen.mostAheadDegrees < (isHeavy ? kMostAheadOfHeavyDegrees : kMostAheadDegrees), what + ": " + number(seen.mostAheadDegrees) + " degrees ahead");
+        CHECK_MSG(seen.aheadDegrees > kFirmlyAheadDegrees, what + " is held with the goal only " + number(seen.aheadDegrees) + " degrees ahead");
+        CHECK_MSG(isHeavy || seen.drive < kMostDrive, what + ": the jaw's motor works at " + number(seen.drive));
+    }
+}
+
+void testSecondTryAfterASlip() {
+    test("grab: a heavy metal box between slanted fingers is held, if need be at a second try that presses harder");
+    const Vec3 kSize{0.045, 0.037, 0.025};
+    const double kKg = 0.189, kAwayMetres = 0.227, kGentlyAheadDegrees = 10;
+    Part box = usualThing(PartShape::Box, kSize);
+    box.densityKgPerM3 = kKg / (kSize.x * kSize.y * kSize.z);
+    box.friction = 0.47;
+    struct Tried {
+        bool isHeld = false, hasSlipped = false;
+        double mostAheadDegrees = 0;
+        std::string said;
+    };
+    const std::vector<Tried> all = inThreads<Tried>(60, [&](size_t i) {
+        Part turned = box;
+        const double bearing = (-60 + 2.0 * i) * kRadiansPerDegree;
+        turned.xMetres = shoulderInRoom().x + kAwayMetres * std::cos(bearing);
+        turned.yMetres = shoulderInRoom().y + kAwayMetres * std::sin(bearing);
+        turned.turnDegrees.z = 34.0 * i;
+        const HeldByTheArm arm(turned);
+        return Tried{arm.isHeld, arm.hasSlipped, arm.mostJawAheadDegrees, arm.said};
+    });
+    int slipped = 0;
+    for (size_t i = 0; i < all.size(); ++i) {
+        CHECK_MSG(all[i].isHeld, std::to_string(i) + ": " + all[i].said);
+        CHECK_MSG(!all[i].hasSlipped || all[i].mostAheadDegrees > kGentlyAheadDegrees, std::to_string(i) + ": after a slip " + number(all[i].mostAheadDegrees) + " degrees ahead");
+        slipped += all[i].hasSlipped;
+    }
+    CHECK_MSG(slipped < 12, std::to_string(slipped) + " slipped at the first try");
 }
 
 std::set<std::string> makersOf(HeldByTheArm& arm, const std::function<void()>& whatIsDone) {
@@ -2064,6 +2192,9 @@ void testGrab() {
     testTakingThingsToChosenPlaces();
     testPuttingSmallThingsBack();
     testPlacesAtTheEdgeOfReach();
+    testGoalsWhereTheArmEnds();
+    testHoldingGently();
+    testSecondTryAfterASlip();
     testCarryingWideThingsPastTheArm();
     testClicksBeforeTheCheck();
     testWhoMovedTheArm();

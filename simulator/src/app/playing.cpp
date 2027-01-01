@@ -47,6 +47,10 @@ PlayState playStateOf(const ArmSession& session, const SceneControls& controls) 
     return PlayState::Idle;
 }
 
+bool somethingPlays(const ArmSession& session, const ScenePhysics& physics) {
+    return physics.isOn() || physics.isGoing() || physics.isRecording() || (isPlayedBySession(session) && !session.playback.paused);
+}
+
 void beginJobs(const MenuState& menu, SceneControls& controls, const RecordingList& recordings) {
     if (controls.physics.isOn()) return;
     std::string trouble;

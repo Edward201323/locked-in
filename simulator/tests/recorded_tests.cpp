@@ -447,6 +447,41 @@ void testWithoutPhysics(const std::string& folder) {
     if (replay.armJoints()) CHECK(std::fabs((*replay.armJoints())[pan] - swinging(2, 0.7)[pan]) < 0.03);
     const std::vector<Moment> again = runAgain(world, 100);
     CHECK(between(again.front(), again.back()).metres > 0.02);
+
+    test("recorded: the wrist camera's clocks show the moment of the replay, however it got there, and only a jump makes it a new start");
+    const auto clocksAreRight = [](const ScenePhysics& physics) {
+        return std::fabs(physics.worldSeconds() - physics.seconds()) < 1e-9 && std::fabs(physics.secondsNotPaused() - physics.seconds()) < 1e-9;
+    };
+    ScenePhysics shown;
+    shown.letTimePass(0.07);
+    for (const double timeSpeed : {1.0, 0.25, 2.0}) {
+        shown.timeSpeed = timeSpeed;
+        const unsigned before = shown.timesJumped();
+        shown.replay(world);
+        const unsigned began = shown.timesJumped();
+        CHECK(began != before && clocksAreRight(shown));
+        for (const double passed : {1.0 / 60, 0.0301, 0.0137, 5.0, 1.0 / 120}) {
+            shown.letTimePass(passed);
+            CHECK(clocksAreRight(shown));
+        }
+        shown.pause();
+        const double at = shown.seconds();
+        for (int picture = 0; picture < 20; ++picture) shown.letTimePass(1.0 / 60);
+        CHECK(shown.seconds() == at && clocksAreRight(shown));
+        for (int picture = 1; picture <= 60; ++picture) {
+            shown.goTo(at + picture / 60.0);
+            CHECK(clocksAreRight(shown));
+        }
+        CHECK_MSG(shown.timesJumped() == began, std::to_string(shown.timesJumped() - began));
+        shown.goTo(2.5);
+        CHECK(shown.timesJumped() == began + 1 && clocksAreRight(shown));
+        shown.goTo(0.5);
+        CHECK(shown.timesJumped() == began + 2 && shown.seconds() == 0.5 && clocksAreRight(shown));
+        shown.goTo(1e6);
+        const unsigned atEnd = shown.timesJumped();
+        shown.play({});
+        CHECK(shown.timesJumped() == atEnd + 1 && shown.seconds() == 0 && clocksAreRight(shown));
+    }
 }
 
 Arm withZeros(double liftDegrees, double flexDegrees) {

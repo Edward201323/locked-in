@@ -74,7 +74,6 @@ HOLD_STEPS = CONTROL_HZ // 6
 HOLD_SHIFTS_TICKS = round(3 * TICKS_PER_DEGREE)
 HOLDS_PER_CLOSING = 2
 TORQUE_CHECK_STEPS = CONTROL_HZ // 4
-TORQUE_CHECK_STEPS_BEHIND = CONTROL_HZ // 12
 BACK_OFF_METRES, RISE_METRES = 0.07, 0.05
 BACK_OFF_METRES_PER_STEP = 0.0015
 MOST_TICKS_TO_LIFT = round(10 * TICKS_PER_DEGREE)
@@ -266,6 +265,7 @@ class Driver:
         self.bus = bus
         self.calibration = calibration
         self.steps_behind = 0
+        self.limp, self.have_let_go = [], set()
         self.next_step = time.perf_counter()
         self.volts_before_start = self.lowest_volts = None
         self.simulator_address = (HOST, udp_port)
@@ -305,6 +305,7 @@ class Driver:
     def joints_let_go(self) -> list[str]:
         torque = self.bus.sync_read("Torque_Enable", normalize=False, num_retry=PACKET_RETRIES)
         let_go = [joint for joint in JOINTS if not torque[joint]]
+        self.have_let_go.update(let_go)
         if len(let_go) == len(JOINTS):
             raise ServosRestarted
         return let_go
@@ -338,7 +339,7 @@ class Driver:
         lag, joint = farthest_off(measured, self.to_wait_for(due or pose, measured))
         self.read_volts()
         self.steps_behind = self.steps_behind + 1 if lag > MAX_LAG_TICKS else 0
-        if self.steps_behind >= MAX_LAG_STEPS:
+        if self.steps_behind >= MAX_LAG_STEPS and joint not in self.limp:
             self.steps_behind = 0
             raise Blocked(f"{joint} is {lag / TICKS_PER_DEGREE:.0f} degrees behind its goal")
 
@@ -452,9 +453,9 @@ class PatientDriver(Driver):
         self.jaw = None
         self.steps_since_torque_check = 0
         self.goes_to_rest = False
-        self.limp = []
+        self.excused = []
+        self.looks_without_torque = {}
         self.told_about = set()
-        self.next_torque_check = 0
 
     def read(self) -> list[int]:
         self.measured = super().read()
@@ -493,16 +494,19 @@ class PatientDriver(Driver):
         return due
 
     def to_wait_for(self, pose: list[int], measured: list[int]) -> list[int]:
-        if not self.goes_to_rest or farthest(measured, pose) <= WAITING_LAG_TICKS:
-            return pose
-        if self.steps_sent >= self.next_torque_check:
-            self.limp = self.joints_let_go()
-            self.next_torque_check = self.steps_sent + TORQUE_CHECK_STEPS_BEHIND
-            self.say_who_let_go()
-        return [here if joint in self.limp else goal for joint, goal, here in zip(JOINTS, pose, measured)]
+        lags_on_the_way_home = self.goes_to_rest and farthest(measured, pose) > WAITING_LAG_TICKS
+        self.limp = self.joints_let_go() if lags_on_the_way_home else []
+        self.looks_without_torque = {joint: self.looks_without_torque.get(joint, 0) + 1 for joint in self.limp}
+        # A goal may turn a motor's torque on again. What blocks such a motor still has to stop the arm.
+        self.excused = [joint for joint, looks in self.looks_without_torque.items() if looks >= MAX_LAG_STEPS]
+        self.say_who_let_go()
+        return self.excusing(pose, measured)
+
+    def excusing(self, pose: list[int], measured: list[int]) -> list[int]:
+        return [here if joint in self.excused else goal for joint, goal, here in zip(JOINTS, pose, measured)]
 
     def say_who_let_go(self) -> None:
-        news = [joint for joint in self.limp if joint not in self.told_about]
+        news = [joint for joint in self.excused if joint not in self.told_about]
         if news:
             print(f"{' and '.join(news)} let go and can't be moved. The other motors still hold the arm.", flush=True)
             self.told_about.update(news)
@@ -528,7 +532,7 @@ class PatientDriver(Driver):
             steps_without_moving = steps_waited_for_supply = 0
             least_lag = math.inf
             while self.patient:
-                lag, joint = farthest_off(self.measured, self.to_wait_for(due, self.measured))
+                lag, joint = farthest_off(self.measured, self.excusing(due, self.measured))
                 behind = lag > WAITING_LAG_TICKS
                 supply_is_low = self.volts is not None and self.volts < WAITING_VOLTS
                 wait_for_supply = supply_is_low and steps_waited_for_supply < MAX_SAG_WAIT_SECONDS * CONTROL_HZ
@@ -539,7 +543,7 @@ class PatientDriver(Driver):
                         least_lag, steps_without_moving = lag, 0
                     else:
                         steps_without_moving += 1
-                    if steps_without_moving >= STALL_SECONDS * CONTROL_HZ:
+                    if steps_without_moving >= STALL_SECONDS * CONTROL_HZ and joint not in self.limp:
                         raise Blocked(f"{joint} has stopped {lag / TICKS_PER_DEGREE:.0f} degrees short of its goal")
                 if wait_for_supply:
                     steps_waited_for_supply += 1
@@ -647,7 +651,12 @@ def fold_to_rest(driver: PatientDriver, start: list[int], calibration: dict, sto
             WayHome(driver, path, sent, stop).retrace(0)
             return None
         driver.wait_for_arrival(rest)
-        return None if driver.limp else rest
+        driver.wait_for_contact()
+        if driver.have_let_go:
+            names = " and ".join(joint for joint in JOINTS if joint in driver.have_let_go)
+            print(f"{names} let go on the way to rest, so the arm goes no further.", file=sys.stderr, flush=True)
+            return None
+        return rest
     finally:
         driver.patient, driver.goes_to_rest = was_patient, False
 

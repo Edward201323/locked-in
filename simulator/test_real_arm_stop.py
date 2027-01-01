@@ -11,7 +11,7 @@ import time
 
 from menu_state import menu_says, menu_texts
 from menu_steps import (
-    JOINT_NAMES, OPEN_REAL_ARM_SECTION, PICK_ARM, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, play_recording,
+    JOINT_NAMES, OPEN_REAL_ARM_SECTION, PICK_ARM, WAIT_FOR_ARM_SCRIPT, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, play_recording,
 )
 from scene_files import ARM_XML, open_and_wait, part_xml, places, write_scene
 from simulator_run import (
@@ -248,7 +248,7 @@ def nothing_is_tried_while_the_motors_are_on(check, root, port):
     run = simulate(folder, port, [
         *open_and_wait("motors on"), *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("past it"), *GET_THE_ANSWER,
         "click-on Play physics", "click-on Switch the motors on and play", "wait-for motors_on 1 20", "state on",
-        "wait 2", "click-on Stop: back to rest", *(step for n in range(20) for step in (f"state back_{n}", "wait 0.1")), "wait-for motors_on 0 60", "wait-for stop_check stops 60", "quit",
+        WAIT_FOR_ARM_SCRIPT, "wait 2", "click-on Stop: back to rest", *(step for n in range(20) for step in (f"state back_{n}", "wait 0.1")), "wait-for motors_on 0 60", "wait-for stop_check stops 60", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
     begun = sorted(file.stat().st_mtime for file in (folder / "streamer").glob("tried *"))

@@ -7,8 +7,6 @@
 #include <sstream>
 #include <thread>
 
-#include <pthread/qos.h>
-
 #include "../process.h"
 #include "piece_work.h"
 #include "recorded_samples.h"
@@ -101,7 +99,6 @@ std::optional<Surroundings> surroundingsOf(const RecordingToTry& recording, std:
 }
 
 RealArmTrial findStop(WouldStopScript& program, const RecordingToTry& recording, const Arm& arm, const std::atomic<bool>& cancelled) {
-    pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
     std::string error;
     const std::optional<Surroundings> around = surroundingsOf(recording, error);
     if (!around) return {std::nullopt, error};

@@ -7,9 +7,11 @@ import tempfile
 import unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "simulator"))
-from menu_steps import WAIT_UNTIL_ARM_ARRIVES
+from menu_steps import SWITCH_MOTORS_ON, WAIT_FOR_ARM_SCRIPT, WAIT_UNTIL_ARM_ARRIVES, play_on_real_arm
 import simulator_run
-from simulator_run import looks_that_trust_a_fixed_wait, make_folder, simulate
+from simulator_run import (
+    looks_that_trust_a_fixed_wait, make_folder, simulate, waits_that_trust_an_arm_script_to_be_quick,
+)
 
 STANDS = {"chosen_moving": "0", "motors_on": "0", "source": "None", "with_real_arm": "0"}
 ON_ITS_WAY = {**STANDS, "chosen_moving": "1"}
@@ -40,9 +42,32 @@ RIGHT = {
     "a click on the ball moves nothing": (["dragball 0 0", "wait 1.2", "state end"], STANDS),
     "the arm was put back": ([SLIDE, "click-on Reset", "wait 3", "state end"], STANDS),
 }
+FOLLOW, MOTORS = "click-on Follow live arm", "click-on Switch the motors on"
+HASTY = {
+    "one long wait": [FOLLOW, "wait 2.4", "state end"],
+    "many short waits": [FOLLOW, *["wait 0.2", "state end"] * 5],
+    "other steps before the state": [MOTORS, "wait 2", "slide Elbow 0.5", "wait 0.1", "state end"],
+    "no state before it is stopped": [MOTORS, "wait 2", "click-on Stop: back to rest", "wait-for source None 30"],
+    "a wait for what is so before the script answers": [MOTORS, "wait-for supply_now 0 20", "wait 2", "state end"],
+    "Escape, which stops no playing": [*play_on_real_arm()[:-1], "click-on Home", "key esc", "wait 1.2", "state end"],
+    "a wait for what the simulator does at once": [FOLLOW, "wait-for source Live 5", "wait 1.5", "state end"],
+    "a recording by hand": ["click-on Record by hand", "wait 4.5", "click-on Stop and save (Space)"],
+    "only the first script was waited for": [
+        *play_on_real_arm(), "click-on Stop: back to rest", "wait-for source None 30", FOLLOW, "wait 2", "state end",
+    ],
+}
+PATIENT = {
+    "waits for the script": [FOLLOW, WAIT_FOR_ARM_SCRIPT, "wait 2.4", "state end"],
+    "switches the motors on with the usual steps": [*SWITCH_MOTORS_ON, "wait 2.4", "state end"],
+    "plays on the arm with the usual steps": [*play_on_real_arm(), "wait 2.4", "state end"],
+    "waits for the recording": ["click-on Record by hand", "wait 0.6", "wait-for rec_live 1 20", "wait 2", "state end"],
+    "looks before the script begins": [FOLLOW, "wait 0.3", "state end"],
+    "the script was refused": [MOTORS, "wait 1.5", "state refused", "wait 2", "state end"],
+    "the script was stopped": [FOLLOW, "wait 0.3", "click-on Stop following", "wait 2", "state end"],
+}
 
 
-def stops_a_test(steps: list[str], end: dict) -> str:
+def stops_a_test(steps: list[str], end: dict, args=()) -> str:
     with tempfile.TemporaryDirectory() as root:
         folder = make_folder(pathlib.Path(root), "world", {})
 
@@ -51,7 +76,7 @@ def stops_a_test(steps: list[str], end: dict) -> str:
             return subprocess.CompletedProcess(command, 0, "", "")
 
         with unittest.mock.patch.object(simulator_run.subprocess, "run", pretend_simulator):
-            try: simulate(folder, 0, steps)
+            try: simulate(folder, 0, steps, args)
             except AssertionError as error: return str(error)
     return ""
 
@@ -65,7 +90,17 @@ def main() -> None:
         assert not found, f"{what}: that is right, but it was found: {found}"
     assert "WAIT_UNTIL_ARM_ARRIVES" in stops_a_test(*MISTAKES["a slider"]), "a test with a fixed wait was not stopped"
     assert not stops_a_test(*RIGHT["waits until the arm is there"]), "a right test was stopped"
-    print(f"All {len(MISTAKES) + len(RIGHT) + 2} waits checks passed.")
+    for what, steps in HASTY.items():
+        found = waits_that_trust_an_arm_script_to_be_quick(steps, {"end": LED_FOR_REAL})
+        assert len(found) == 1, f"{what}: a fixed wait for the arm's script was not found: {found}"
+        assert "WAIT_FOR_ARM_SCRIPT" in stops_a_test(steps, LED_FOR_REAL), f"{what}: that test was not stopped"
+    for what, steps in PATIENT.items():
+        found = waits_that_trust_an_arm_script_to_be_quick(steps, {"refused": STANDS, "end": LED_FOR_REAL})
+        assert not found, f"{what}: that is right, but it was found: {found}"
+    for option in ("--play", "--live"):
+        assert option in stops_a_test(["wait 2.5", "state end"], LED_FOR_REAL, [option, "wave"]), f"{option}: that test was not stopped"
+        assert not stops_a_test([WAIT_FOR_ARM_SCRIPT, "wait 2.5", "state end"], LED_FOR_REAL, [option, "wave"]), f"{option}: a right test was stopped"
+    print(f"All {len(MISTAKES) + len(RIGHT) + len(HASTY) + len(PATIENT) + 6} waits checks passed.")
 
 
 if __name__ == "__main__":

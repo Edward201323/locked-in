@@ -20,6 +20,7 @@ public:
         double samplesPerPixel = 0;
         double secondsSinceRequest = 0;
         Quality quality = Quality::Unfinished;
+        bool exposureStillChanges = false;
     };
     using Setup = std::function<std::shared_ptr<const World>()>;
 

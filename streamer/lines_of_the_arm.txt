@@ -1,0 +1,59 @@
+fine: RANGES -1.0 1.0 -1.0 1.0 -1.0 1.0 -1.0 1.0 -1.0 1.0 0.0 1.0
+fine: POSE 0.0 0.0 0.0 0.0 0.0 0.0
+fine: SUPPLY 4.9 4.6
+fine: AT 1.50 8.00
+fine: Recording: wave.txt
+fine: Fold the arm into its rest position, clear the space around it, and keep your hands off.
+fine: Press Enter to start (Ctrl-C sends it back to rest; Ctrl-C twice lets go at once)... Playing 8.0 s of recording.
+fine: The arm is not folded at rest. Folding it there first, slowly...
+fine: The recording starts with the arm in a different pose from the one it is in now:
+fine:   shoulder_pan has to turn 40 degrees
+fine: The arm will move there slowly first. To avoid that, cancel and set those joints by hand.
+fine: Press Enter to go ahead, or Ctrl-C to cancel... Playing 8.0 s of recording.
+fine: Playing 8.0 s of recording.
+fine: Motors on. The arm follows the sliders.
+fine: Stopping early.
+fine: They are answering again and still holding the arm.
+fine: Going back to rest...
+fine: The gripper still holds something. Putting it back where it was taken...
+fine: No way straight back to rest stays clear of the table. Going back the way it came instead...
+fine: Slow folding to rest: elbow_flex is 12 degrees behind its goal. Resting the motors, then trying again...
+fine: Slow getting back: elbow_flex is 12 degrees behind its goal. Resting the motors, then trying again...
+fine: Back at rest.
+fine: Cancelled; the arm was not moved.
+fine: Cancelled; letting go of the arm at rest.
+fine: Supply voltage: 4.9 V before starting, 4.6 V at its lowest reading (the servos cut out below 4.0 V).
+fine: Torque is off; the arm is free to move by hand.
+problem: Stopped: elbow_flex is 12 degrees behind its goal. Something may be in its way.
+problem: Stopped: the servos stopped answering 2.5 s in.
+problem: Stopped: the servos stopped answering.
+problem: They are answering again, but shoulder_pan and wrist_roll let go of the arm.
+problem: wrist_roll let go and can't be moved. The other motors still hold the arm.
+problem: wrist_roll let go on the way to rest, so the arm goes no further.
+problem: Could not fold the arm to rest: elbow_flex is 12 degrees behind its goal. Putting it back where it was...
+problem: Could not put it back where it was taken: elbow_flex is 12 degrees behind its goal. Letting go of it here...
+problem: Could not back off all the way: elbow_flex is 12 degrees behind its goal.
+problem: Could not go straight back to rest: elbow_flex is 12 degrees behind its goal. Going back the way it came instead...
+problem: Could not get back to rest: elbow_flex is 12 degrees behind its goal. Letting go of the arm now.
+problem: Letting go of the arm now.
+problem: The servos are not answering, so the arm cannot be driven back to rest.
+problem: The servos restarted in the middle of the move, which makes them let go of the arm.\nThat is what a dip in their supply voltage does: the power supply could not deliver\nwhat the motors were drawing.
+problem: The servos restarted in the middle of a move, which makes them let go of the arm. That is what a dip in their supply voltage does.
+problem: The servos are not in position mode. Run streamer/calibrate_leader.py first.
+problem: The arm is not in its rest position, so there is nowhere safe to let go of it afterwards.\nFold it all the way down (shoulder back, elbow closed) and run this again.
+problem: Could not confirm that torque is off on: elbow_flex, gripper.\nIf the arm is stiff, unplug its power supply.
+problem: Could not reach all six servos: no answer.\nCheck power and cables, and that nothing else is using the arm.
+problem: Could not reach all six servos: no answer. Check power and cables, and that nothing else is using the arm.
+problem: No USB serial port found. Is the arm's controller board plugged in?
+problem: Several arms are plugged in. Unplug all but one, or pick one with --port:\n  /dev/tty.usbmodem1\n  /dev/tty.usbmodem2
+problem: No calibration at calibration.json. Run streamer/calibrate_leader.py first.
+problem: The arm was not moved, because it was never calibrated. Run streamer/calibrate_leader.py first.
+problem: The arm was not moved, because its motors don't hold the saved calibration of the leader arm: plug in the leader arm, or calibrate it with streamer/calibrate_leader.py.
+problem: The calibration in the first lines of wave.txt cannot be read, so its poses are not known. The arm was not moved.
+problem: The joint zeros or the angles in wave.txt cannot be read, so its poses are not known.
+problem: No recordings in recordings. Make one with streamer/record.py first.
+problem: No session file at wave.txt.
+problem: wave.txt has no samples.
+problem: wave.txt:3: expected 8 fields, got 2
+problem: wave stays on the screen: it was not made on this arm by hand or with the sliders.
+problem: This is started by the simulator, whose sliders send it the poses to move to.
