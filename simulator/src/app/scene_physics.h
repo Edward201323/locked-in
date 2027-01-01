@@ -1,6 +1,8 @@
 #pragma once
 
+#include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -24,6 +26,7 @@ using OpenedPlaces = std::map<int, Opened>;
 struct SceneRobot {
     LedArm arm;
     std::optional<ArmLead> leadAsPlaced;
+    MadeBy madeBy = MadeBy::Unknown;
 };
 struct SceneMovingPiece {
     int base = -1, body = -1, hinge = -1;
@@ -43,7 +46,10 @@ SceneBodies bodiesOf(const SceneLayout& placed, const std::vector<double>& armJo
 struct Grabbing {
     Grab grab;
     int thing = 0;
+    std::shared_ptr<const RobotModel> robot;
 };
+
+Part standingAt(const physics::Pose& place, const Part& part, double floorZ);
 
 class ScenePhysics {
 public:
@@ -67,6 +73,8 @@ public:
     // Goes one way only: a real arm that got the pose from the physics would be moved by the simulation.
     void leadArm(ArmLead lead);
     const std::vector<double>& armJointsWithoutPhysics() const { return armLead_.joints; }
+    MadeBy makerWithoutPhysics() const { return armLead_.madeBy; }
+    MadeBy makerOfPose(const Part& robot) const;
     std::optional<std::vector<double>> armJoints() const;
     std::vector<double> motorLoadsOf(int robot) const;
     std::optional<std::vector<double>> jointsLedTo(int robot) const;
@@ -76,6 +84,11 @@ public:
 
     std::string grab(const Part& robot, int thing, const Arm& arm, Grab::SelfDepth selfDepth);
     std::string letGo(int robot);
+    std::optional<GrabPlace> lookAtPlace(int robot, const PlaceWish& wish, bool isQuick) const;
+    std::function<GrabPlace()> checkOfPlace(int robot, const PlaceWish& wish, Grab::SelfDepth selfDepth) const;
+    void putAt(int robot, const GrabPlace& place);
+    std::optional<physics::Pose> thingInGripper(int robot) const;
+    std::optional<int> partOfBody(int body) const;
     void stopGrabbing(int robot);
     const Grabbing* grabbingOf(int robot) const;
 
@@ -127,7 +140,10 @@ private:
     void showReplay();
     void recordStep(const physics::World& world);
     void recordWithoutPhysics(double seconds);
-    MadeBy makerOfLead(int part, const SceneRobot& robot) const;
+    MadeBy makerOfMoves(int part, const ArmLead& lead, bool isFollower) const;
+    MadeBy makerToRecord(int part, const ArmLead& lead, bool isFollower) const;
+    void noteWhatIsLed(int part, const ArmLead& lead);
+    void noteWhatIsLedWithoutPhysics();
     std::vector<double> jointsAtStart(int part, const std::vector<double>& usual) const;
     Mat4 placeOfBody(int body) const;
     void noteWhoTippedOver();
@@ -148,8 +164,14 @@ private:
     RobotJoints robotJoints_;
     std::vector<int> tippedOver_;
     std::map<int, Grabbing> grabs_;
+    struct LeftByGrab {
+        std::vector<double> lead, stands;
+        bool isFollower = false;
+    };
+    std::map<int, LeftByGrab> leftByGrab_;
     struct HeldAtStart {
         std::vector<double> joints, motorGoals;
+        MadeBy madeBy = MadeBy::Unknown;
     };
     std::map<int, HeldAtStart> heldAtStart_;
     ArmLead armLead_;

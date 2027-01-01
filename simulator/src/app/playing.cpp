@@ -50,7 +50,8 @@ void beginJobs(SceneControls& controls, const RecordingList& recordings) {
     if (controls.physics.isOn()) return;
     const std::vector<std::string> without =
         controls.physics.jobs.beginUnlessOn(controls.editor.layout(), controls.physics.armJointsWithoutPhysics(), controls.arm,
-                                            [&](const std::string& name) { return recordings.pathToPlay(name); });
+                                            [&](const std::string& name) { return recordings.pathToPlay(name); },
+                                            controls.physics.makerWithoutPhysics());
     if (without.empty()) return;
     const std::string more = without.size() > 1 ? " and " + std::to_string(without.size() - 1) + " more" : "";
     controls.editor.notice = {"The recording of " + without[0] + more + " is not there, so it holds still.", true};

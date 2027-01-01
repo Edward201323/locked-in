@@ -109,17 +109,20 @@ public:
     Pose poseBefore(int body) const;
     Vec3 velocity(int body) const { return bodies_[body].velocity; }
     Vec3 spin(int body) const { return bodies_[body].spin; }
+    Vec3 centre(int body) const { return bodies_[body].position; }
     double massKg(int body) const { return bodies_[body].motion == Motion::Free ? bodies_[body].mass : 0; }
     bool isAsleep(int body) const { return bodies_[body].isAsleep; }
     std::vector<Touch> touches() const;
     std::vector<PressedPoint> pressedPoints() const;
     int pieceCount() const { return static_cast<int>(pieces_.size()); }
     int bodyOfPiece(int piece) const { return pieces_[piece].body; }
+    const Material& materialOf(int piece) const { return pieces_[piece].material; }
     Placed placed(int piece) const { return moving(pieces_[piece]).placed; }
     int hingeCount() const { return static_cast<int>(hinges_.size()); }
     double angle(int hinge) const { return hinges_[hinge].angle; }
     double angleBefore(int hinge) const { return hinges_[hinge].angleBefore; }
     double turningSpeed(int hinge) const { return hinges_[hinge].speed; }
+    double torqueAtStandstill(int hinge) const;
     double motorTorque(int hinge) const { return hinges_[hinge].motorTorque; }
     double frictionTorque(int hinge) const { return hinges_[hinge].frictionTorque; }
     double volts(int supply) const { return supplies_[supply].volts; }

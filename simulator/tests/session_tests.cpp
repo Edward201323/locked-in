@@ -42,12 +42,14 @@ public:
              {"stream_angles.py", "drive_arm.py", "play_on_arm.py", "record.py", "record_sliders.py"}) {
             const std::string path = folder_ + "/" + name;
             writeFile(path, "#!/bin/sh\ntrap 'exit 0' INT\necho \"" + std::string(name) + "\" >> '" + folder_ +
-                                "/started'\ncat >> '" + folder_ + "/heard'\n");
+                                "/started'\necho \"$SO101_SESSION\" >> '" + folder_ +
+                                "/session'\ncat >> '" + folder_ + "/heard'\n");
             std::filesystem::permissions(path, std::filesystem::perms::owner_all);
         }
     }
 
     std::string started() const { return readFile(folder_ + "/started"); }
+    long long session() const { return std::atoll(readFile(folder_ + "/session").c_str()); }
     std::string heard() const { return readFile(folder_ + "/heard"); }
     Options options() const {
         Options options;
@@ -79,6 +81,38 @@ void testRunsWithArm(const std::string& folder, const ArmAndScene& with, ArmColl
         session.start(kind, "take");
         CHECK_MSG(session.source == kind, session.notice.text);
         CHECK(waitUntil([&] { return !scripts.started().empty(); }, 5));
+        session.stop();
+    }
+}
+
+void testWhoseSamplesAreWhose(const std::string& folder, const ArmAndScene& with, ArmCollision& collision) {
+    test("session: a sample with the number of a session is that session's, also after it or during the next one, and those of others are unknown");
+    const std::pair<Source, MadeBy> makers[] = {{Source::LiveArm, MadeBy::Hand},         {Source::RecordByHand, MadeBy::Hand},
+                                                {Source::RecordWithSliders, MadeBy::Sliders}, {Source::PoseOnScreen, MadeBy::Sliders},
+                                                {Source::DriveArm, MadeBy::Sliders},     {Source::PlayOnScreen, MadeBy::Recording},
+                                                {Source::PlayOnArm, MadeBy::Recording}};
+    const PretendScripts unused(folder + "/whose-none");
+    ArmSession none(unused.options(), with.arm, collision);
+    CHECK(none.makerOf(Sample{}) == MadeBy::Unknown);
+    long long before = 0;
+    for (const auto& [kind, maker] : makers) {
+        const PretendScripts scripts(folder + "/whose");
+        ArmSession session(scripts.options(), with.arm, collision);
+        session.start(kind, "take");
+        CHECK(waitUntil([&] { return scripts.session() != 0; }, 5));
+        CHECK(scripts.session() != before);
+        before = scripts.session();
+        Sample its, other;
+        its.session = scripts.session();
+        other.session = its.session + 1;
+        for (const bool isOver : {false, true}) {
+            CHECK(session.makerOf(its) == maker);
+            CHECK(session.makerOf(other) == MadeBy::Unknown && session.makerOf(Sample{}) == MadeBy::Unknown);
+            if (!isOver) session.stop();
+        }
+        session.start(maker == MadeBy::Hand ? Source::PlayOnScreen : Source::LiveArm, "take");
+        CHECK(session.makerOf(its) == maker);
+        CHECK(session.makerOf(other) == MadeBy::Unknown);
         session.stop();
     }
 }
@@ -177,6 +211,7 @@ void testSession(const std::string& folder) {
     ArmCollision collision(with.arm, with.meshes, layout);
 
     testRunsWithArm(folder, with, collision);
+    testWhoseSamplesAreWhose(folder, with, collision);
     testRunsWithoutArm(folder, with, layout, collision);
     testCountdownsWithoutArm(folder, with, layout, collision);
     testHowToFreeArm(folder, with, layout, collision);

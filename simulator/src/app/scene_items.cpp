@@ -395,10 +395,12 @@ void listDrawItems(const SceneItems& sceneItems, bool showTargetMarker, const st
 }
 
 std::optional<PartUnderRay> partUnderRay(const Ray& ray, const SceneItems& sceneItems,
-                                         const std::vector<Mat4>& linkPosesInRoom, const MeshList& meshes) {
+                                         const std::vector<Mat4>& linkPosesInRoom, const MeshList& meshes,
+                                         const std::vector<int>& seenThrough) {
     double nearest = kNothingMet;
     int found = 0;
     const auto look = [&](int partId, const Mat4& model, int meshIndex) {
+        if (std::find(seenThrough.begin(), seenThrough.end(), partId) != seenThrough.end()) return;
         const double distance = distanceInRayLengths(model, meshes[meshIndex], ray);
         if (distance >= nearest) return;
         nearest = distance;

@@ -22,6 +22,8 @@ std::string wordsOnTheWay(const Grab& grab, const std::string& arm, const std::s
             return arm + " tries to lift " + thing + ".";
         case Grab::Doing::Holding:
             return arm + " holds " + thing + ". Move it with the ball or the sliders.";
+        case Grab::Doing::Carrying:
+            return arm + " carries " + thing + " there.";
         case Grab::Doing::TurningDown:
         case Grab::Doing::PuttingDown:
             return arm + " puts " + thing + " down.";
@@ -37,7 +39,7 @@ std::string wordsOnTheWay(const Grab& grab, const std::string& arm, const std::s
 }
 
 Grabber::Grabber(const Arm& arm, ArmSession& session, SceneEditor& editor, ScenePhysics& physics, ArmInHand& hand)
-    : arm_(arm), session_(session), editor_(editor), physics_(physics), hand_(hand) {}
+    : arm_(arm), session_(session), editor_(editor), physics_(physics), hand_(hand), chooser_(physics) {}
 
 bool Grabber::canBeTaken(const Part& part) {
     return !part.robot && part.shape != PartShape::Table && !part.isAnchored && !hasMovingPiece(part);
@@ -73,7 +75,7 @@ std::string Grabber::whyNot(bool realArmIsWanted, bool physicsIsWanted) const {
     return physics_.isPlaying() ? "" : kPressPlayFirst;
 }
 
-std::string Grabber::whyNotLetGo() const { return physics_.isPlaying() ? "" : kPressPlayFirst; }
+std::string Grabber::whyNotLetGo() const { return physics_.isPlaying() || chooser_.isOn() ? "" : kPressPlayFirst; }
 
 void Grabber::grab(const Part& thing) {
     editor_.editsEnded();
@@ -85,15 +87,71 @@ void Grabber::letGo() {
     const Part* const robot = hand_.chosen();
     const Part* const thing = thingHeld();
     if (!robot || !thing) return;
+    if (chooser_.isOn()) return chooser_.end();
+    editor_.letGoOfPartToPlace();
+    editor_.notice = {};
+    chooser_.begin(robot->id, thing->id);
+}
+
+void Grabber::pointAt(const std::optional<Vec3>& inRoom) {
+    if (chooser_.pointAt(inRoom) && editor_.notice.isWarning) editor_.notice = {};
+}
+
+bool Grabber::mayLetGoNow() {
+    if (!physics_.isPlaying()) sayWhyNot(kPressPlayFirst);
+    return physics_.isPlaying();
+}
+
+void Grabber::putWhereItPoints() {
+    if (chooser_.isOn() && mayLetGoNow()) chooser_.takeThere(editor_.layout());
+}
+
+void Grabber::putRightHere() {
+    const Part* const robot = hand_.chosen();
+    const Part* const thing = thingHeld();
+    if (!chooser_.isOn() || !robot || !thing || !mayLetGoNow()) return;
+    chooser_.end();
     if (const std::string why = physics_.letGo(robot->id); !why.empty()) editor_.notice = {thing->name + " " + why, true};
 }
 
 void Grabber::stop() {
     asked_.reset();
+    chooser_.end();
     if (hand_.chosen()) physics_.stopGrabbing(hand_.chosen()->id);
 }
 
-void Grabber::follow() {
+std::vector<Part> Grabber::marked() const {
+    const SceneLayout& layout = editor_.layout();
+    std::vector<Part> all;
+    for (const Part& part : layout.parts) {
+        const Grabbing* const by = part.robot ? physics_.grabbingOf(part.id) : nullptr;
+        const std::optional<physics::Pose> goal = by ? by->grab.chosenPlace() : std::nullopt;
+        const Part* const thing = goal ? layout.find(by->thing) : nullptr;
+        if (thing) all.push_back(standingAt(*goal, *thing, layout.floorZ));
+    }
+    return all;
+}
+
+std::optional<Notice> Grabber::hintWhileChoosing() const {
+    const Part* const thing = chooser_.isOn() ? thingHeld() : nullptr;
+    if (!thing) return std::nullopt;
+    if (chooser_.place() && !chooser_.place()->isFree) return Notice{chooser_.place()->whyNot, true};
+    return Notice{"Click where " + thing->name + " shall stand.  R turns it.  Enter puts it down right here.  Esc keeps it.", false};
+}
+
+void Grabber::followChoosing(double now) {
+    if (!chooser_.isOn()) return;
+    const Part* const held = thingHeld();
+    if (!hand_.chosen() || !chooser_.isOf(hand_.chosen()->id)) return chooser_.end();
+    if (physics_.isPlaying() && editor_.notice.text == kPressPlayFirst) editor_.notice = {};
+    const PlaceChooser::Ended ended = chooser_.follow(editor_.layout(), hand_.collision(), now);
+    if (!held || (ended != PlaceChooser::Ended::Slipped && ended != PlaceChooser::Ended::Moved)) return;
+    const char* const how = ended == PlaceChooser::Ended::Slipped ? " slipped in the gripper." : " was moved.";
+    say({held->name + how + " Press \"Let go\" again to choose a place.", true});
+}
+
+void Grabber::follow(double now) {
+    followChoosing(now);
     clearOutdatedWords();
     sayWhatItDoes();
     if (!asked_) return;
@@ -144,6 +202,8 @@ void Grabber::sayWhatItDoes() {
         say({thing->name + " " + grab.whatWentWrong(), before != Grab::Doing::Holding});
     } else if (grab.wasStopped()) {
         say({"The grab was stopped. " + hand_.chosen()->name + " doesn't hold " + thing->name + ".", false});
+    } else if (!grab.hasStayed()) {
+        say({thing->name + " did not stay where " + hand_.chosen()->name + " put it down.", true});
     } else {
         say({thing->name + " is put down.", false});
     }

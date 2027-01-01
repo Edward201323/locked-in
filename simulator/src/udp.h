@@ -8,6 +8,7 @@ struct Sample {
     long long seq = 0;
     double sentAtUnixSeconds = 0;
     Pose measured{};
+    long long session = 0;
 };
 
 class UdpReceiver {

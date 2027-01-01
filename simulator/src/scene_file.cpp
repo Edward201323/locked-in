@@ -139,6 +139,7 @@ void addPart(tinyxml2::XMLElement* scene, const Part& part, const MeshFileNames&
         element->SetAttribute("follows_arm", part.followsArm);
         if (!part.followsArm || !part.joints.empty()) element->SetAttribute("joints", textOf(part.joints).c_str());
         if (!part.motorGoals.empty()) element->SetAttribute("motor_goals", textOf(part.motorGoals).c_str());
+        element->SetAttribute("joints_by", wordFor(part.jointsMadeBy));
         element->SetAttribute("anchored", part.isAnchored);
         if (part.job.kind != ArmJob::Kind::HoldStill) element->SetAttribute("job", kJobNames[static_cast<int>(part.job.kind)]);
         if (part.job.kind == ArmJob::Kind::Recording) element->SetAttribute("recording", part.job.recording.c_str());
@@ -352,6 +353,11 @@ Opening controlFrom(Attributes& attributes) {
 const Range kPlaceBeyondMenu{-5, 5};
 const Range kUpBeyondMenu{0, 10};
 
+bool isSamePose(const std::vector<double>& joints, const std::vector<double>& other) {
+    const double kSameRadians = 1e-4;
+    return std::equal(joints.begin(), joints.end(), other.begin(), other.end(), [&](double a, double b) { return std::fabs(a - b) < kSameRadians; });
+}
+
 void readRobot(const tinyxml2::XMLElement& element, Attributes& attributes, const Reading& reading, Part& part) {
     const auto anglesOfAllJoints = [&](const char* name) {
         return jointsFrom(attributes, name, reading.robot->foldedJoints.size());
@@ -360,6 +366,10 @@ void readRobot(const tinyxml2::XMLElement& element, Attributes& attributes, cons
     part.followsArm = attributes.flag("follows_arm");
     if (!part.followsArm || element.Attribute("joints")) part.joints = anglesOfAllJoints("joints");
     if (element.Attribute("motor_goals")) part.motorGoals = anglesOfAllJoints("motor_goals");
+    const char* const maker = element.Attribute("joints_by");
+    const bool isAtRest = part.motorGoals.empty() && (part.joints.empty() || isSamePose(part.joints, reading.robot->foldedJoints));
+    part.jointsMadeBy = maker ? makerNamed(maker) : isAtRest ? MadeBy::Sliders : MadeBy::Unknown;
+    if (part.jointsMadeBy == MadeBy::Nothing) part.jointsMadeBy = MadeBy::Unknown;
     const bool isFromBeforeLooseRobots = !element.Attribute("anchored");
     part.isAnchored = isFromBeforeLooseRobots || attributes.flag("anchored");
     const bool isFromBeforeColoredRobots = !element.Attribute("painted");
