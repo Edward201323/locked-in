@@ -180,15 +180,14 @@ void ChildProcess::stop() {
     }
     int status = 0;
     kill(pid_, SIGINT);
-    const int kTriesInTwoSeconds = 200;
-    for (int tries = 0; tries < kTriesInTwoSeconds; ++tries) {
-        if (waitpid(pid_, &status, WNOHANG) == pid_) {
-            finish(status);
-            return;
+    const auto patienceEnds = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (waitpid(pid_, &status, WNOHANG) != pid_) {
+        if (std::chrono::steady_clock::now() >= patienceEnds) {
+            kill(pid_, SIGKILL);
+            waitpid(pid_, &status, 0);
+            break;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    kill(pid_, SIGKILL);
-    waitpid(pid_, &status, 0);
     finish(status);
 }

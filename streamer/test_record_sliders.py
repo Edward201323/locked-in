@@ -150,6 +150,21 @@ def finish_a_pose_sent_just_before_the_end(scratch, near, rest):
     print("--exact: a pose sent just before it is told to finish is still reached.")
 
 
+def save_each_sample_at_once(scratch):
+    path, seen = scratch / "cut-short.txt", []
+
+    class LooksAtTheFile:
+        done = False
+
+        def poll(self):
+            seen.append(sum(not line.startswith("#") for line in path.read_text().splitlines()))
+            self.done = len(seen) > 20
+
+    record_sliders.record(path, test_play_on_arm.CAL, LooksAtTheFile(), hz=120, udp_port=18499)
+    assert seen == list(range(21)), f"a recording ended by force would lose samples, the file had {seen}"
+    print("each sample is in the file before the next one, so a recording ended by force keeps them.")
+
+
 def follow_within_speed_and_acceleration():
     hz = 120
     pose, speed, wanted = [0.0] * 6, [0.0] * 6, [1.0, -1.0, 0.5, 0.0, 0.002, 1.0]
@@ -186,6 +201,7 @@ def main():
         record_to_a_whole_path(scratch, before)
         near = go_exactly_where_it_is_sent(scratch, rest)
         finish_a_pose_sent_just_before_the_end(scratch, near, rest)
+        save_each_sample_at_once(scratch)
     print("All record_sliders checks passed.")
 
 
