@@ -19,10 +19,10 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-class RealArmProgram {
+class WouldStopScript {
 public:
     // Without this the program, which does not end when it is interrupted, would hold up the window for two seconds.
-    ~RealArmProgram() { process_.closeInput(); }
+    ~WouldStopScript() { process_.closeInput(); }
 
     bool start(const std::string& script, const std::string& recording, const Arm& arm, std::string& error) {
         setenv("SO101_JOINTS", linesOfJoints(arm).c_str(), 1);
@@ -100,7 +100,7 @@ std::optional<Surroundings> surroundingsOf(const RecordingToTry& recording, std:
     return found;
 }
 
-RealArmTrial findStop(RealArmProgram& program, const RecordingToTry& recording, const Arm& arm, const std::atomic<bool>& cancelled) {
+RealArmTrial findStop(WouldStopScript& program, const RecordingToTry& recording, const Arm& arm, const std::atomic<bool>& cancelled) {
     pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
     std::string error;
     const std::optional<Surroundings> around = surroundingsOf(recording, error);
@@ -143,7 +143,7 @@ RealArmTrial findStop(RealArmProgram& program, const RecordingToTry& recording, 
 }
 
 FindStop beginRealArmTrial(const std::string& script, const RecordingToTry& recording, const Arm& arm) {
-    const auto program = std::make_shared<RealArmProgram>();
+    const auto program = std::make_shared<WouldStopScript>();
     std::string error;
     if (!program->start(script, recording.file, arm, error)) return [error](const std::atomic<bool>&) { return RealArmTrial{std::nullopt, error}; };
     return [program, recording, arm](const std::atomic<bool>& cancelled) { return findStop(*program, recording, arm, cancelled); };
