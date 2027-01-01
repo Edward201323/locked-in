@@ -9,6 +9,7 @@
 #include <limits>
 #include <set>
 #include <sstream>
+#include <utility>
 
 
 #include "recorded_samples.h"
@@ -514,6 +515,7 @@ void WorldRecorder::told(int partId, const ArmLead& lead, MadeBy maker) {
     const bool isNew = before == toldBefore_.end() || before->second.joints != lead.joints || before->second.isMeasured != lead.isMeasured ||
                        before->second.loosensGently != lead.loosensGently;
     if (!isNew) return;
+    if (partId == follower_ && firstPoseMadeBy_) noteMaker(partId, *std::exchange(firstPoseMadeBy_, std::nullopt));
     noteMaker(partId, maker);
     if (lead.stepsUntilNext && stepsUntilNextBefore_[partId] != *lead.stepsUntilNext) {
         stepsUntilNextBefore_[partId] = *lead.stepsUntilNext;

@@ -4,6 +4,8 @@ import bisect
 import contextlib
 import dataclasses
 import datetime
+import functools
+import itertools
 import json
 import math
 import pathlib
@@ -11,6 +13,7 @@ import signal
 import socket
 import sys
 import time
+from collections.abc import Callable
 
 from joint_zeros import MARGIN_TICKS, HowItWasMade, zeros_now
 from stream_angles import (
@@ -51,26 +54,38 @@ PACKET_RETRIES = 3
 MAX_DROPOUTS = 2
 WAITING_LAG_TICKS = round(6 * TICKS_PER_DEGREE)
 STALL_SECONDS = 1.5
-STALL_TICKS = 3
 WAITING_VOLTS = 4.2
 MAX_SAG_WAIT_SECONDS = 1.0
 RETURN_TRIES = 3
 REST_MOTORS_SECONDS = 1.5
 SETTLE_TICKS = 6
+GENTLE_SQUEEZE_TICKS = WAITING_LAG_TICKS - SETTLE_TICKS
 MAX_ARRIVAL_SECONDS = 3.0
 MAKERS_ON_THE_ARM_ITSELF = {b"hand", b"sliders"}
 JAW = JOINTS.index("gripper")
 JAW_MOVED_TICKS = round(1.5 * TICKS_PER_DEGREE)
+CAME_FREE_TICKS = TICKS_PER_DEGREE
+JAW_SWEEP_TICKS = round(3 * TICKS_PER_DEGREE)
 LET_GO_TICKS = round(6 * TICKS_PER_DEGREE)
 JAW_CLOSES_AFTER = 0.5
+PUT_BACK_TICKS = round(3 * TICKS_PER_DEGREE)
 BACK_OFF_METRES, RISE_METRES = 0.07, 0.05
 BACK_OFF_METRES_PER_STEP = 0.0015
+MOST_TICKS_TO_LIFT = round(10 * TICKS_PER_DEGREE)
 SHOULDER_METRES, UPPER_ARM_METRES, FOREARM_METRES = 0.1194, 0.1160, 0.1350
-FINGERTIP, GRIPPER_BODY, JAW_HINGE = (0.165, 0.015), (0.080, 0.040), (0.075, 0.015)
-JAW_METRES, JAW_HALF_WIDTH, JAW_SWING, JAW_WHEN_SHUT = 0.091, 0.012, math.radians(122.2), math.radians(-10)
+GRIPPER_CORNERS_MILLIMETRES = (
+    (60, -3, -12), (60, 12, 2), (66, 1, 28), (67, 23, -22), (67, 28, 19), (68, -35, 13),
+    (68, -34, -15), (68, 30, -14), (69, -12, -24), (72, 10, 28), (86, 31, -17), (92, -13, -24),
+    (94, 30, 16), (98, -35, 14), (104, -35, -12), (165, -11, 0),
+)
+JAW_CORNERS_FROM_ITS_HINGE_MILLIMETRES = (
+    (-10, 2, 22), (-9, 3, -22), (-4, -9, 24), (-3, -9, -23), (0, 10, -23), (0, 10, 25),
+    (6, -10, 25), (21, 5, -18), (59, -6, 7), (69, -14, -2), (74, -20, 8), (79, -25, 3),
+)
+JAW_HINGE_MILLIMETRES, JAW_SWING = (84.5, 20), math.radians(122.2)
 UPPER_ARM_AT_ZERO, FOREARM_AT_ZERO, FINGERS_AT_ZERO = (math.radians(degrees) for degrees in (76, 2.2, 0))
-ELBOW_CLEAR_METRES, WRIST_CLEAR_METRES, HAND_CLEAR_METRES = 0.045, 0.050, 0.030
-ROUNDING_METRES = 0.002
+ELBOW_WRIST_AND_HAND_CLEAR_METRES = 0.045, 0.050, 0.030
+ROUNDING_METRES = 0.001
 MOST_TICKS_PER_BACK_OFF_STEP = round(5 * TICKS_PER_DEGREE)
 BENDING_JOINTS = ("shoulder_lift", "elbow_flex", "wrist_flex")
 REPORT_PROGRESS = False
@@ -320,6 +335,42 @@ def write_log_line(log, text: str) -> None:
         pass
 
 
+@dataclasses.dataclass
+class Grip:
+    is_shut: bool = False
+    has_shut: bool = False
+    widest: int = 0
+    squeeze: int = 0
+    width: int = 0
+    last_jaw: int = 0
+    last_goal: int = 0
+    while_shut: list[tuple[list[int], list[int]]] = dataclasses.field(default_factory=list)
+
+    def follow(self, goal: list[int], measured: list[int]) -> None:
+        twice_wider, twice_narrower = sorted((measured[JAW], self.last_jaw))
+        self.last_jaw, self.last_goal = measured[JAW], goal[JAW]
+        if self.is_shut and twice_wider > self.width + CAME_FREE_TICKS and goal[JAW] > self.width:
+            self.is_shut, self.widest = False, goal[JAW]
+        if not self.is_shut and goal[JAW] >= self.widest:
+            self.widest, self.while_shut = goal[JAW], []
+            return
+        self.while_shut.append((goal, measured))
+        if self.is_shut:
+            self.squeeze, self.width = min(self.squeeze, goal[JAW]), min(self.width, twice_narrower)
+        elif goal[JAW] < self.widest - JAW_MOVED_TICKS or twice_wider > goal[JAW] + SETTLE_TICKS:
+            self.is_shut = self.has_shut = True
+            self.squeeze, self.width = goal[JAW], twice_narrower
+        elif self.has_shut and goal[JAW] <= twice_narrower <= self.width:
+            self.is_shut = True
+
+    def began_to_shut(self) -> bool:
+        return not self.is_shut and self.last_goal < self.widest
+
+    def taken_from(self) -> tuple[list[int], list[int]]:
+        before_it_was_squeezed = list(itertools.takewhile(lambda place: place[0][JAW] > self.width, self.while_shut))
+        return before_it_was_squeezed[-1] if before_it_was_squeezed else self.while_shut[0]
+
+
 class PatientDriver(Driver):
     def __init__(self, bus, calibration: dict, udp_port: int = PORT, log=None, patient: bool = True) -> None:
         super().__init__(bus, calibration, udp_port)
@@ -330,6 +381,8 @@ class PatientDriver(Driver):
         self.playback_place = None
         self.stop = None
         self.zeros = zeros_now()
+        self.grip = Grip()
+        self.stuck_opening = None
 
     def read(self) -> list[int]:
         self.measured = super().read()
@@ -360,8 +413,10 @@ class PatientDriver(Driver):
 
     def send(self, pose: list[int]) -> None:
         self.goal = pose
+        pose = self.no_wider_than_it_gets(pose)
         try:
             self.send_once(pose)
+            self.grip.follow(pose, self.measured)
             steps_without_moving = steps_waited_for_supply = 0
             least_lag = math.inf
             while self.patient:
@@ -372,7 +427,7 @@ class PatientDriver(Driver):
                 if not behind and not wait_for_supply:
                     return
                 if behind:
-                    if lag < least_lag - STALL_TICKS:
+                    if lag < least_lag:
                         least_lag, steps_without_moving = lag, 0
                     else:
                         steps_without_moving += 1
@@ -382,17 +437,28 @@ class PatientDriver(Driver):
                     steps_waited_for_supply += 1
                 self.steps_waited += 1
                 self.send_once(pose)
+                self.grip.follow(pose, self.measured)
         except Exception as error:
+            if self.stuck_opening is not None and isinstance(error, Blocked) and pose[JAW] - self.measured[JAW] > WAITING_LAG_TICKS:
+                self.stuck_opening.append(self.measured[JAW] + SETTLE_TICKS)
             if self.log:
                 write_log_line(self.log, f"FAILED with {type(error).__name__}: {error} | {self.describe()}")
             raise
 
-    def rest_motors(self) -> None:
+    def no_wider_than_it_gets(self, pose: list[int]) -> list[int]:
+        if not self.stuck_opening or len(self.stuck_opening) < 2:
+            return pose
+        return with_jaw(pose, min(pose[JAW], max(self.stuck_opening)))
+
+    def rest_motors(self) -> list[int]:
         here = self.read()
+        here = with_jaw(here, min(here[JAW], max(self.goal[JAW], here[JAW] - GENTLE_SQUEEZE_TICKS)))
         for _ in range(round(REST_MOTORS_SECONDS * CONTROL_HZ)):
             self.send_once(here)
+        return here
 
     def wait_for_arrival(self, pose: list[int]) -> None:
+        pose = self.no_wider_than_it_gets(pose)
         for _ in range(round(MAX_ARRIVAL_SECONDS * CONTROL_HZ)):
             if farthest(self.measured, pose) <= SETTLE_TICKS:
                 return
@@ -449,8 +515,8 @@ def follow_patiently(driver: PatientDriver, path: list[list[int]], stop: StopReq
             if times_stuck >= RETURN_TRIES:
                 return sent, error
             print(f"Slow {move_name}: {error}. Resting the motors, then trying again...", flush=True)
-            driver.rest_motors()
-            path[sent + 1 : sent + 1] = in_steps(driver.measured, [path[sent]], step_for(ARRIVE_DEGREES_PER_SECOND))[1:]
+            rested = driver.rest_motors()
+            path[sent + 1 : sent + 1] = in_steps(rested, [path[sent]], step_for(ARRIVE_DEGREES_PER_SECOND))[1:]
     return sent, None
 
 
@@ -476,29 +542,6 @@ def side(value: int, reference: int) -> int:
 
 def with_jaw(pose: list[int], jaw: int) -> list[int]:
     return [*pose[:JAW], jaw]
-
-
-@dataclasses.dataclass
-class Grips:
-    is_shut: bool = False
-    have_closed: bool = False
-    widest: int = 0
-    narrowest: int = 0
-
-
-def grips_in(track: list[list[int]]) -> Grips:
-    grips = Grips(widest=track[0][JAW])
-    for pose in track:
-        jaw = pose[JAW]
-        if grips.is_shut:
-            grips.narrowest = min(grips.narrowest, jaw)
-            if jaw > grips.narrowest + JAW_MOVED_TICKS:
-                grips.is_shut, grips.widest = False, jaw
-        else:
-            grips.widest = max(grips.widest, jaw)
-            if jaw < grips.widest - JAW_MOVED_TICKS:
-                grips.is_shut, grips.have_closed, grips.narrowest = True, True, jaw
-    return grips
 
 
 @dataclasses.dataclass
@@ -536,12 +579,17 @@ class Bends:
     def heights(self, roll: float, jaw: float) -> tuple[float, float, float]:
         _, wrist = self.wrist()
         elbow = SHOULDER_METRES + UPPER_ARM_METRES * math.sin(self.upper_arm)
-        opened = JAW_WHEN_SHUT + jaw * JAW_SWING
-        jaw_tip = JAW_HINGE[0] + JAW_METRES * math.cos(opened), JAW_HINGE[1] + JAW_METRES * math.sin(opened)
+        turn = jaw * JAW_SWING
+        corners = list(GRIPPER_CORNERS_MILLIMETRES)
+        for out, up, aside in JAW_CORNERS_FROM_ITS_HINGE_MILLIMETRES:
+            ahead = JAW_HINGE_MILLIMETRES[0] + out * math.cos(turn) - up * math.sin(turn)
+            corners.append((ahead, JAW_HINGE_MILLIMETRES[1] + out * math.sin(turn) + up * math.cos(turn), aside))
         level = math.cos(self.fingers)
-        hand = min(ahead * math.sin(self.fingers) - aside * abs(level) for ahead, aside in (FINGERTIP, GRIPPER_BODY))
-        jaw_side = jaw_tip[1] * level * math.cos(roll) - JAW_HALF_WIDTH * abs(level)
-        return elbow, wrist, wrist + min(hand, jaw_tip[0] * math.sin(self.fingers) + jaw_side)
+        hand = min(
+            ahead * math.sin(self.fingers) + level * (towards_jaw * math.cos(roll) + aside * math.sin(roll))
+            for ahead, towards_jaw, aside in corners
+        )
+        return elbow, wrist, wrist + hand / 1000
 
     def with_wrist_at(self, out: float, up: float) -> "Bends | None":
         up -= SHOULDER_METRES
@@ -560,10 +608,18 @@ def heights_of(pose: list[int], calibration: dict, zeros: dict[str, float]) -> t
     return Bends.of(pose, calibration, zeros).heights(roll + math.radians(zeros["wrist_roll"]), jaw)
 
 
-def keeps_clear(path: list[list[int]], ends: list[list[int]], calibration: dict, zeros: dict[str, float]) -> bool:
-    clear = ELBOW_CLEAR_METRES, WRIST_CLEAR_METRES, HAND_CLEAR_METRES
-    lowest_allowed = [min(heights) - ROUNDING_METRES for heights in zip(clear, *(heights_of(pose, calibration, zeros) for pose in ends))]
-    return all(height >= lowest for pose in path for height, lowest in zip(heights_of(pose, calibration, zeros), lowest_allowed))
+def too_low(pose: list[int], start: list[int], calibration: dict, zeros: dict[str, float]) -> bool:
+    heights = zip(heights_of(pose, calibration, zeros), heights_of(start, calibration, zeros), ELBOW_WRIST_AND_HAND_CLEAR_METRES)
+    return any(height < min(before, clear) - ROUNDING_METRES for height, before, clear in heights)
+
+
+def dips_to_the_table(path: list[list[int]], calibration: dict, zeros: dict[str, float]) -> bool:
+    for heights, clear in zip(zip(*(heights_of(pose, calibration, zeros) for pose in path)), ELBOW_WRIST_AND_HAND_CLEAR_METRES):
+        highest_before = itertools.accumulate(heights, max)
+        highest_after = reversed(list(itertools.accumulate(reversed(heights), max)))
+        if any(height < min(clear, *peaks) - ROUNDING_METRES for height, *peaks in zip(heights, highest_before, highest_after)):
+            return True
+    return False
 
 
 def backed_off(pose: list[int], calibration: dict, zeros: dict[str, float]) -> list[list[int]]:
@@ -577,7 +633,7 @@ def backed_off(pose: list[int], calibration: dict, zeros: dict[str, float]) -> l
             out, up = out + along * BACK_OFF_METRES_PER_STEP, up + upwards * BACK_OFF_METRES_PER_STEP
             moved = bends.with_wrist_at(out, up)
             reached = moved and moved.given_to(pose, calibration, zeros)
-            if not reached or farthest(reached, path[-1]) > MOST_TICKS_PER_BACK_OFF_STEP or not keeps_clear([reached], [pose], calibration, zeros):
+            if not reached or farthest(reached, path[-1]) > MOST_TICKS_PER_BACK_OFF_STEP or too_low(reached, pose, calibration, zeros):
                 out, up = Bends.of(path[-1], calibration, zeros).wrist()
                 break
             path.append(reached)
@@ -593,12 +649,34 @@ def in_steps(start: list[int], path: list[list[int]], max_step: int) -> list[lis
     return steps
 
 
+def widest_clear(pose: list[int], jaw: int, start: list[int], calibration: dict, zeros: dict[str, float]) -> int:
+    widest = pose[JAW]
+    for wider in [*range(widest + JAW_SWEEP_TICKS, jaw, JAW_SWEEP_TICKS), jaw]:
+        if too_low(with_jaw(pose, wider), start, calibration, zeros):
+            break
+        widest = max(widest, wider)
+    return widest
+
+
+def lifted(pose: list[int], start: list[int], calibration: dict, zeros: dict[str, float]) -> list[int]:
+    if not too_low(pose, start, calibration, zeros):
+        return pose
+    high_enough = min(heights_of(start, calibration, zeros)[2], ELBOW_WRIST_AND_HAND_CLEAR_METRES[2]) + ROUNDING_METRES
+    for ticks, *ways in itertools.product(range(4, MOST_TICKS_TO_LIFT, 4), *[(0, -1, 1)] * len(BENDING_JOINTS)):
+        turns = dict(zip(BENDING_JOINTS, ways))
+        turned = [tick + ticks * turns.get(joint, 0) for joint, tick in zip(JOINTS, pose)]
+        is_in_reach = all(tick in (before, end) for before, tick, end in zip(pose, turned, clamp_to_range(turned, calibration)))
+        if is_in_reach and not too_low(turned, start, calibration, zeros) and heights_of(turned, calibration, zeros)[2] >= high_enough:
+            return turned
+    return pose
+
+
 class WayHome:
     def __init__(self, driver: PatientDriver, track: list[list[int]], sent: int, stop: StopRequests, straight: bool = False) -> None:
         self.driver, self.track, self.sent, self.stop = driver, track[: sent + 1], sent, stop
         self.home, self.straight = track[0], straight
-        self.widest = max(pose[JAW] for pose in self.track)
-        self.taken_at = self.opening = None
+        driver.stuck_opening = []
+        self.taken_at = self.taken_from = self.opening = self.least_opening = None
         self.stages = [self.plan]
 
     def go(self) -> None:
@@ -616,42 +694,54 @@ class WayHome:
                 times_stuck += 1
                 if times_stuck < RETURN_TRIES:
                     print(f"Slow getting back: {error}. Resting the motors, then trying again...", flush=True)
-                    self.driver.rest_motors()
+                    self.stages.insert(0, self.driver.rest_motors)
                     continue
                 if self.stages[0] != self.put_back:
                     raise
                 print(f"Could not put it back where it was taken: {error}. Letting go of it here...", file=sys.stderr, flush=True)
-            self.stages.pop(0)
-            times_stuck = 0
+            if self.stages.pop(0) != self.driver.rest_motors:
+                times_stuck = 0
 
     def plan(self) -> None:
-        measured = self.driver.read()
-        goal = self.driver.goal or measured
-        grips = grips_in(self.track)
-        width = measured[JAW]
-        opens_again = not grips.is_shut and goal[JAW] - grips.narrowest > MAX_LAG_TICKS
-        squeezes = grips.have_closed and not opens_again and goal[JAW] < width - SETTLE_TICKS
+        grip = self.driver.grip
+        for _ in range(2):
+            measured = self.driver.read()
+            grip.follow(self.driver.goal or measured, measured)
         shut = to_ticks([0] * len(JOINTS), self.driver.calibration)[JAW]
-        holds = width > shut + JAW_MOVED_TICKS and (squeezes or grips.is_shut)
-        if farthest(measured[:JAW], self.home[:JAW]) <= SHORTCUT_TICKS:
+        holds_something = grip.is_shut and grip.width > shut + JAW_MOVED_TICKS
+        is_beside_rest = farthest(measured[:JAW], self.home[:JAW]) <= SHORTCUT_TICKS
+        was_taken_elsewhere = grip.is_shut and farthest(grip.taken_from()[0][:JAW], self.home[:JAW]) > SHORTCUT_TICKS
+        if is_beside_rest and not (was_taken_elsewhere and self.squeezes_something()):
             self.stages += [self.arrive]
-        elif not grips.have_closed:
-            self.stages += [self.go_straight if self.straight else self.retrace_all, self.arrive]
-        elif holds:
-            self.note_where_it_was_taken(width + (SETTLE_TICKS if squeezes else JAW_MOVED_TICKS))
+        elif not grip.has_shut:
+            if grip.began_to_shut():
+                way = [self.back_off, self.go_straight] if self.straight else [self.open_up, self.retrace_with_the_jaw_open]
+            else:
+                way = [self.go_straight] if self.straight else [self.retrace_all]
+            self.stages += [*way, self.arrive]
+        elif holds_something or is_beside_rest:
+            self.note_where_it_was_taken(grip)
             print("The gripper still holds something. Putting it back where it was taken...", flush=True)
             self.stages += [self.put_back, self.back_off, self.go_straight, self.arrive]
         else:
             self.stages += [self.back_off, self.go_straight, self.arrive]
 
-    def note_where_it_was_taken(self, width: int) -> None:
-        places = range(self.sent, -1, -1)
-        self.taken_at = next((place for place in places if self.track[place][JAW] > width), 0)
-        self.opening = self.track[self.taken_at][JAW]
+    def squeezes_something(self) -> bool:
+        jaw = self.driver.read()[JAW]
+        time.sleep(0.1)
+        return min(jaw, self.driver.read()[JAW]) > self.driver.goal[JAW] + SETTLE_TICKS
+
+    def note_where_it_was_taken(self, grip: Grip) -> None:
+        goal, self.taken_from = grip.taken_from()
+        self.squeeze = max(grip.squeeze, grip.width - GENTLE_SQUEEZE_TICKS)
+        open_places = [place for place in range(self.sent + 1) if self.track[place][JAW] > grip.width]
+        self.taken_at = min(open_places or [0], key=lambda place: (farthest(self.track[place][:JAW], goal[:JAW]), -place))
+        opening = self.track[self.taken_at][JAW]
         for place in range(self.taken_at, -1, -1):
-            if self.track[place][JAW] < self.opening:
+            if self.track[place][JAW] < opening:
                 break
-            self.opening = self.track[place][JAW]
+            opening = self.track[place][JAW]
+        self.opening, self.least_opening = max(opening, grip.width + LET_GO_TICKS), grip.width + JAW_MOVED_TICKS
 
     def start(self) -> list[int]:
         measured = self.driver.read()
@@ -659,7 +749,8 @@ class WayHome:
         goal = self.driver.goal or measured
         pose = [g if abs(g - m) <= WAITING_LAG_TICKS else m for g, m in zip(goal, measured)]
         longest_lag = WAITING_LAG_TICKS if self.driver.patient else MAX_LAG_TICKS
-        return with_jaw(pose, max(goal[JAW], measured[JAW] - longest_lag + SETTLE_TICKS))
+        squeezed = max(goal[JAW], measured[JAW] - longest_lag + SETTLE_TICKS)
+        return with_jaw(pose, min(squeezed, max(pose[JAW], measured[JAW])))
 
     @contextlib.contextmanager
     def patiently(self):
@@ -671,28 +762,43 @@ class WayHome:
 
     def put_back(self) -> None:
         with self.patiently():
-            self.retrace(self.taken_at, jaw_stays=True)
-            for _ in range(CONTROL_HZ // 2):
-                self.driver.send(self.driver.goal)
+            pose = self.retrace(self.taken_at, lambda place: self.squeeze)
+            for step in range(round(MAX_ARRIVAL_SECONDS * CONTROL_HZ)):
+                places = list(zip(self.driver.measured, pose, self.taken_from))[:JAW]
+                short = max(abs(here - min(max(here, min(goal, before)), max(goal, before))) for here, goal, before in places)
+                if short <= PUT_BACK_TICKS and step >= CONTROL_HZ // 2:
+                    return
+                self.driver.send(pose)
+            raise Blocked(f"the arm has stopped {short / TICKS_PER_DEGREE:.0f} degrees short of it")
 
     def retrace_all(self) -> None:
         self.retrace(0)
 
     def retrace_with_the_jaw_open(self) -> None:
-        self.retrace(0, jaw_stays=True)
+        jaw, known = self.start()[JAW], (self.driver.calibration, self.driver.zeros)
 
-    def retrace(self, end: int, jaw_stays: bool = False) -> None:
+        def jaw_at(place: int) -> int:
+            there = with_jaw(self.track[place], min(self.track[place][JAW], jaw))
+            return widest_clear(there, jaw, there, *known)
+
+        self.retrace(0, jaw_at)
+
+    def retrace(self, end: int, jaw_at: Callable[[int], int] | None = None) -> list[int]:
         driver, track = self.driver, self.track
         pose = self.start()
         measured = driver.measured
+        jaw_at = jaw_at and functools.cache(jaw_at)
+        if jaw_at:
+            pose = with_jaw(pose, min(max(jaw_at(self.sent), min(pose[JAW], measured[JAW])), max(pose[JAW], measured[JAW])))
         passed = [place for place in range(end, self.sent) if farthest(track[place][:JAW], measured[:JAW]) <= SHORTCUT_TICKS]
         index = passed[0] if passed else self.sent
-        blocked_goal, jaw = track[index], pose[JAW]
-        is_held = [abs(goal - position) > WAITING_LAG_TICKS for goal, position in zip(blocked_goal, measured)]
+        blocked_goal = track[index]
+        is_held = [abs(goal - position) > WAITING_LAG_TICKS for goal, position in zip(blocked_goal[:JAW], measured)]
+        is_held.append(blocked_goal[JAW] - measured[JAW] > GENTLE_SQUEEZE_TICKS)
 
         def aim(place: int) -> list[int]:
             aims = [position if held else goal for goal, position, held in zip(track[place], measured, is_held)]
-            return with_jaw(aims, jaw) if jaw_stays else aims
+            return with_jaw(aims, jaw_at(place)) if jaw_at else aims
 
         def let_go_of_passed(place: int) -> None:
             for k, held in enumerate(is_held):
@@ -714,13 +820,27 @@ class WayHome:
             self.sent = index
             pose = step_toward(pose, aim(index), max_step)
             driver.send(pose)
+        return pose
+
+    def open_up(self) -> None:
+        pose = self.start()
+        known = self.driver.calibration, self.driver.zeros
+        end_of_jaw = to_ticks([1] * len(JOINTS), self.driver.calibration)[JAW]
+        grip, measured = self.driver.grip, self.driver.measured[JAW]
+        width, least = (measured, measured + JAW_MOVED_TICKS) if grip.began_to_shut() else (grip.width, self.least_opening or 0)
+        opened = with_jaw(pose, min(end_of_jaw, max(pose[JAW], least)))
+        start = with_jaw(pose, measured)
+        opened = lifted(opened, start, *known)
+        jaw = min(end_of_jaw, self.opening or max(opened[JAW], width + LET_GO_TICKS))
+        wide_open = with_jaw(opened, widest_clear(opened, jaw, start, *known))
+        self.back_away([with_jaw(opened, pose[JAW]), opened, wide_open])
 
     def back_off(self) -> None:
-        pose = self.start()
-        jaw = self.opening or min(self.widest, self.driver.measured[JAW] + LET_GO_TICKS)
-        opened = with_jaw(pose, max(pose[JAW], jaw))
-        path = in_steps(pose, [opened, *backed_off(opened, self.driver.calibration, self.driver.zeros)], step_for(FOLD_DEGREES_PER_SECOND))
-        error = self.follow(path, "backing off")
+        self.open_up()
+        self.back_away(backed_off(self.start(), self.driver.calibration, self.driver.zeros))
+
+    def back_away(self, corners: list[list[int]]) -> None:
+        error = self.follow(in_steps(self.start(), corners, step_for(FOLD_DEGREES_PER_SECOND)), "backing off")
         if error:
             print(f"Could not back off all the way: {error}.", file=sys.stderr, flush=True)
 
@@ -732,7 +852,7 @@ class WayHome:
             path = [pose]
             for corner in corners:
                 path += glide_path(path[-1], corner, FOLD_DEGREES_PER_SECOND)
-            if keeps_clear(path, [path[0], path[-1]], self.driver.calibration, self.driver.zeros):
+            if not dips_to_the_table(path, self.driver.calibration, self.driver.zeros):
                 break
         else:
             print("No way straight back to rest stays clear of the table. Going back the way it came instead...", flush=True)
