@@ -295,7 +295,7 @@ private:
     ArmSession session_;
 };
 
-const std::string kPlaying = "Playing 8.0 s of recording.\n", kAtRest = "Back at rest.\n";
+const std::string kPlaying = "Playing 8.0 s of recording.\n", kAtRest = "Back at rest.\n", kReleased = "Torque is off; the arm is free to move by hand.\n";
 const std::string kNotReleased = "Could not confirm that torque is off on: gripper.\nIf the arm is stiff, unplug its power supply.\n";
 const std::string kInterrupted = "Traceback (most recent call last):\n  File \"play_on_arm.py\", line 9, in <module>\n    import numpy\nKeyboardInterrupt\n";
 
@@ -318,7 +318,7 @@ void testEveryLineOfTheRealArm(const std::string& folder, const ArmAndScene& wit
         const size_t end = line.find(": ");
         const std::string said = replaced(line.substr(end + 2), "\\n", "\n");
         cases.push_back({said, line.substr(0, end) == "problem",
-                         std::make_unique<PretendRun>(folder, with, collision, Source::PlayOnArm, kPlaying, said + "\n" + kAtRest, 1)});
+                         std::make_unique<PretendRun>(folder, with, collision, Source::PlayOnArm, kPlaying, said + "\n" + kAtRest + kReleased, 1)});
     }
     CHECK_MSG(cases.size() > 50, std::to_string(cases.size()));
     for (const Case& each : cases) {
@@ -335,7 +335,7 @@ void testEveryLineOfTheRealArm(const std::string& folder, const ArmAndScene& wit
 
 void testWhatTheEndOfARunSays(const std::string& folder, const ArmAndScene& with, ArmCollision& collision) {
     test("session: at the end of a run it says where the arm is: back at rest, not moved at all, or not back at rest, and whether its motors are off");
-    const std::string notMoved = "The arm was not moved", notAtRest = "The arm did NOT get back to rest.", motorsOff = "its motors are off";
+    const std::string notMoved = "The arm was not moved", notAtRest = "The arm did NOT get back to rest.", motorsOff = "and its motors are off", notKnown = "It is not known whether its motors are off.";
     const std::string folding = "The arm is not folded at rest. Folding it there first, slowly...\n", follows = "Motors on. The arm follows the sliders.\n";
     const std::string noArm = "No USB serial port found. Is the arm's controller board plugged in?\n", crash = "Traceback (most recent call last):\nValueError: broken\n";
     const Source play = Source::PlayOnArm, drive = Source::DriveArm;
@@ -370,9 +370,16 @@ void testWhatTheEndOfARunSays(const std::string& folder, const ArmAndScene& with
         {"the sliders' arm at rest, and the motors may be stiff", drive, follows, false, kAtRest + kNotReleased, 0, true, {"back at rest", "off on: gripper."}, {motorsOff, notAtRest}},
         {"stopped, and the motors may be stiff", play, kPlaying, true, kAtRest + kNotReleased, 1, true, {"Stopped early.", "back at rest", "off on: gripper."}, {motorsOff, notAtRest}},
         {"lost, and the motors may be stiff", play, kPlaying, false, "The servos are not answering, so the arm cannot be driven back to rest.\n" + kNotReleased, 1, true, {"not answering", notAtRest, "off on: gripper."}, {motorsOff}},
-        {"why it stopped, after a slow way home", play, kPlaying, false, "Stopped: gripper is 30 degrees behind its goal. Something may be in its way.\nSlow getting back: gripper is 12 degrees behind its goal. Resting the motors, then trying again...\n" + kAtRest, 1, true, {"Stopped: gripper is 30", motorsOff}, {"Slow", notAtRest}},
-        {"stopped by nobody here", play, kPlaying, false, "Stopping early.\n" + kAtRest, 1, true, {"Stopping early.", motorsOff}, {notAtRest}},
-        {"played", play, kPlaying, false, kAtRest, 0, false, {"Played wave.", motorsOff}, {notAtRest, notMoved}},
+        {"why it stopped, after a slow way home", play, kPlaying, false, "Stopped: gripper is 30 degrees behind its goal. Something may be in its way.\nSlow getting back: gripper is 12 degrees behind its goal. Resting the motors, then trying again...\n" + kAtRest + kReleased, 1, true, {"Stopped: gripper is 30", motorsOff}, {"Slow", notAtRest}},
+        {"stopped by nobody here", play, kPlaying, false, "Stopping early.\n" + kAtRest + kReleased, 1, true, {"Stopping early.", motorsOff}, {notAtRest}},
+        {"played", play, kPlaying, false, kAtRest + kReleased, 0, false, {"Played wave.", motorsOff}, {notAtRest, notMoved, notKnown}},
+        {"killed at rest before it lets go", play, kPlaying, true, kAtRest, 137, true, {"The arm is back at rest.", notKnown}, {notAtRest, motorsOff}},
+        {"the sliders' script ended at rest without letting go", drive, follows, false, kAtRest, 0, true, {"The arm is back at rest.", notKnown}, {notAtRest, motorsOff}},
+        {"stopped, but it can't begin anyway", play, "", true, "No calibration at calibration.json. Run streamer/calibrate_leader.py first.\n", 1, true, {"No calibration at", notMoved}, {notAtRest, motorsOff}},
+        {"stopped, but it is broken anyway", play, "", true, crash, 1, true, {"ValueError: broken", notMoved}, {notAtRest, motorsOff}},
+        {"stopped right after a real problem", play, "", true, noArm + kInterrupted, 1, true, {"No USB serial port found", notMoved}, {notAtRest, "KeyboardInterrupt"}},
+        {"stopped after Playing, but before the motors are on", play, kPlaying, true, "Cancelled; the arm was not moved.\n" + kReleased, 1, false, {notMoved}, {notAtRest}},
+        {"the sliders' script killed as the motors go on", drive, "RANGES -1 1 -1 1 -1 1 -1 1 -1 1 0 1\nPOSE 0 0 0 0 0 0\n", true, "", 137, true, {notAtRest}, {notMoved, motorsOff}},
     };
     std::vector<std::unique_ptr<PretendRun>> runs;
     for (const Case& each : cases) runs.push_back(std::make_unique<PretendRun>(folder, with, collision, each.kind, each.first, each.then, each.exitCode));
