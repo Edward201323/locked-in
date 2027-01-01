@@ -18,6 +18,8 @@ SUITES = [
     ("forward kinematics", [[PYTHON, str(SIM / "check_fk.py")]]),
     ("inverse kinematics", [[str(BUILD / "simulator"), "--check-ik", "1000"]]),
     ("stream_angles", [[PYTHON, str(ROOT / "streamer" / "test_stream_angles.py")]]),
+    ("joint zeros", [[PYTHON, str(ROOT / "streamer" / "test_joint_zeros.py")]]),
+    ("finding the zeros", [[PYTHON, str(SIM / "test_find_zeros.py")]]),
     ("replay controls", [[PYTHON, str(ROOT / "streamer" / "test_replay_controls.py")]]),
     ("armed recording", [[PYTHON, str(ROOT / "streamer" / "test_record_armed.py")]]),
     ("slider recording", [[PYTHON, str(ROOT / "streamer" / "test_record_sliders.py")]]),
@@ -46,14 +48,17 @@ SUITES = [
     ("cables", [[PYTHON, str(SIM / "test_cables.py")]]),
     ("several arms", [[PYTHON, str(SIM / "test_arms.py")]]),
     ("grab", [[PYTHON, str(SIM / "test_grab.py")]]),
+    ("letting go", [[PYTHON, str(SIM / "test_letting_go.py")]]),
     ("recordings", [[PYTHON, str(SIM / "test_recordings.py")]]),
+    ("map", [[PYTHON, str(ROOT / "tests" / "test_map.py")]]),
     ("waits", [[PYTHON, str(ROOT / "tests" / "test_waits.py")]]),
     ("turns", [[PYTHON, str(ROOT / "tests" / "test_turn.py")]]),
     ("alone", [[PYTHON, str(SIM / "test_menu.py"), "--alone"], [PYTHON, str(SIM / "test_play.py"), "--alone"]]),
 ]
 SKIPPED_WITH_NO_MENU = (
     "menu", "layout", "worlds", "default worlds", "traced view", "lens blur", "play physics", "arm physics",
-    "loose arms", "things that open", "controls", "touches", "color and mass", "several arms", "grab", "recordings", "alone",
+    "loose arms", "things that open", "controls", "touches", "color and mass", "several arms", "grab", "letting go",
+    "recordings", "alone",
 )
 NEED_THE_GRAPHICS_CHIP_ALONE = ("path tracer", "alone")
 

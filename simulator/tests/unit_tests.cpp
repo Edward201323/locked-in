@@ -25,6 +25,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "arm_model_tests.h"
 #include "camera.h"
 #include "default_world_tests.h"
 #include "grab_tests.h"
@@ -41,6 +42,7 @@
 #include "normals.h"
 #include "normalstore.h"
 #include "png.h"
+#include "penetration.h"
 #include "process.h"
 #include "placement_tests.h"
 #include "recorded_tests.h"
@@ -2515,11 +2517,73 @@ void testWayHomeFromAnywhere(Random& random) {
     CHECK_MSG(again < poses / 10, std::to_string(again) + " had to be planned again");
 }
 
+ArmStep goUntilStill(SimulatedArm& arm, const Pose& goal, const PosePenetrationMetres& depth) {
+    ArmStep step;
+    for (int n = 0; n < 900 && !step.arrived; ++n) {
+        step = stepToward(arm, goal, 1 / 60.0, depth);
+        CHECK(depth(arm.pose) <= 0);
+    }
+    return step;
+}
+
+void testComingOffACorner() {
+    test("pretend arm: pushed against something it can still leave it past a small corner, and never goes into it");
+    const PosePenetrationMetres wallWithCorner = [](const Pose& pose) {
+        const double opened = std::max(0.0, -pose[2]) / kRadiansPerDegree;
+        return 0.01 * (pose[1] - 0.5) + 0.00003 * std::min(1.0, opened / 0.1) - 0.001 * std::max(0.0, opened - 0.1);
+    };
+    SimulatedArm arm;
+    CHECK(!goUntilStill(arm, {0, 1.0, 0, 0, 0, 0}, wallWithCorner).arrived);
+    Pose opened = arm.pose;
+    opened[2] = -0.5;
+    CHECK(goUntilStill(arm, opened, wallWithCorner).arrived);
+
+    test("pretend arm: it leaves past the corner also where something else waits beyond the place it is sent to");
+    const PosePenetrationMetres withSecondWall = [&](const Pose& pose) {
+        return std::max(wallWithCorner(pose), 0.05 * (-pose[2] - 0.7 * kRadiansPerDegree));
+    };
+    SimulatedArm between;
+    CHECK(!goUntilStill(between, {0, 1.0, 0, 0, 0, 0}, withSecondWall).arrived);
+    Pose openedLess = between.pose;
+    openedLess[2] = -0.5 * kRadiansPerDegree;
+    CHECK(goUntilStill(between, openedLess, withSecondWall).arrived);
+
+    test("pretend arm: it also goes to a place on the corner, where there is less room than where it stands");
+    SimulatedArm beside{{0, 0.495, 0, 0, 0, 0}, {}};
+    Pose openedLeast = beside.pose;
+    openedLeast[2] = -0.12 * kRadiansPerDegree;
+    CHECK(goUntilStill(beside, openedLeast, wallWithCorner).arrived);
+
+    test("pretend arm: folded, whichever joint is pushed until it stops, the elbow still opens");
+    SelfAvoidingArm model;
+    const Pose rest{0.02762, -1.62795, 1.66861, 1.37402, 1.5075, 0.13022};
+    model.self.ignoreContactsAlreadyIn(model.linkPoses(rest), kClearanceMetres);
+    const PosePenetrationMetres depth = [&](const Pose& pose) {
+        return kClearanceMetres - model.self.nearest(model.linkPoses(pose), kClearanceMetres + kKeptFreeForTheWayOutMetres).distanceMetres;
+    };
+    int stopped = 0;
+    for (int joint = 0; joint < 6; ++joint) {
+        for (const double way : {-1.0, 1.0}) {
+            SimulatedArm folded{rest, {}};
+            Pose goal = rest;
+            goal[joint] = joint == 5 ? (way > 0 ? 1 : 0) : std::clamp(rest[joint] + way, -1.63, 2.4);
+            if (joint == 2 && way < 0) continue;
+            stopped += !goUntilStill(folded, goal, depth).arrived;
+            goal = folded.pose;
+            goal[2] = rest[2] - 0.9;
+            CHECK_MSG(goUntilStill(folded, goal, depth).arrived, "joint " + std::to_string(joint) + (way > 0 ? " up" : " down") +
+                      ": the elbow stays at " + std::to_string(folded.pose[2] / kRadiansPerDegree));
+        }
+    }
+    CHECK_MSG(stopped > 2, std::to_string(stopped) + " were stopped");
+}
+
 void testSimulatedArm() {
     Random random(51);
     testSpeedOfPretendArm(random);
     testTurningRoundIsNotArriving();
     testBlockedJointWaits();
+    testComingOffACorner();
     testStraightWayHome();
     testWayHomeFromAnywhere(random);
 }
@@ -2530,7 +2594,7 @@ void testRealJointMap() {
     ArmToModelJoint maps[6];
     CHECK_MSG(loadJointMap(TEST_JOINT_MAP, kStreamJoints, maps, error), error);
     const double scales[6] = {1, 1, 1, 1, 1, 122.2 * kRadiansPerDegree};
-    const double offsetsDegrees[6] = {0, -8.5, -6.4, 2, 15, -10};
+    const double offsetsDegrees[6] = {0, -12, -6.4, -1.2, 15, -10};
     for (int k = 0; k < 6; ++k) {
         CHECK_NEAR(maps[k].scale, scales[k], 1e-12);
         CHECK_NEAR(maps[k].offsetRadians, offsetsDegrees[k] * kRadiansPerDegree, 1e-12);
@@ -2538,7 +2602,7 @@ void testRealJointMap() {
     CHECK_NEAR((maps[5].offsetRadians + maps[5].scale * 0) / kRadiansPerDegree, -10, 1e-9);
     CHECK_NEAR((maps[5].offsetRadians + maps[5].scale * 1) / kRadiansPerDegree, 112.2, 1e-9);
     const double shoulderLift = maps[1].offsetRadians + maps[1].scale * (-94.2 * kRadiansPerDegree);
-    CHECK_NEAR(shoulderLift / kRadiansPerDegree, -102.7, 1e-9);
+    CHECK_NEAR(shoulderLift / kRadiansPerDegree, -106.2, 1e-9);
 }
 
 void testUntidyJointMap(const std::string& folder) {
@@ -3154,6 +3218,16 @@ void testFieldsOfSample(UdpLink& link) {
     CHECK(link.receiver.received == 1 && link.receiver.lost == 0 && link.receiver.malformed == 0);
 }
 
+void testSessionOfSample(UdpLink& link) {
+    test("udp: a sample says which session it is of, and one without says none");
+    link.send("7 1.5 1 1 1 1 1 1 4611686018427387905");
+    CHECK(link.drainFor(1, 0) == 1);
+    CHECK(link.latest.session == 4611686018427387905);
+    link.send("8 1.5 1 1 1 1 1 1");
+    CHECK(link.drainFor(1, 0) == 1);
+    CHECK(link.latest.session == 0);
+}
+
 void testNewestSampleIsKept(UdpLink& link) {
     test("udp: several at once are counted, and the newest is the one kept");
     link.send("1 1.5 1 1 1 1 1 1");
@@ -3256,6 +3330,7 @@ void testUdp() {
     testUnreadableDatagrams(link);
     testOtherWaysOfWritingSamples(link);
     testBurst(link);
+    testSessionOfSample(link);
 }
 
 uint32_t bigEndian(const std::string& bytes, size_t at) {
@@ -3977,6 +4052,7 @@ int main(int argc, char** argv) {
         {"self collision", [&] { testSelfCollision(scratch); }},
         {"simulated arm", [&] { testSimulatedArm(); }},
         {"joint map", [&] { testJointMap(scratch); }},
+        {"arm model", [&] { testArmModel(scratch); }},
         {"camera", [&] { testCamera(); }},
         {"udp", [&] { testUdp(); }},
         {"png", [&] { testPng(scratch); }},

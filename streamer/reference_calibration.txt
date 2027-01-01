@@ -1,0 +1,12 @@
+# The calibration of 5 December 2026. An angle of 0 is the middle of each joint's travel in it, and the simulator's arm
+# stops where its joints end. The wrist roll's numbers are a full turn: where it really ends is not known.
+#
+# Never put a newer calibration here: rest and old recordings count from this one, so the real arm would go to other poses.
+#
+# joint          id  homing_offset  range_min  range_max
+shoulder_pan      1           -917        789       3333
+shoulder_lift     2           1830        861       3023
+elbow_flex        3           -612        826       3041
+wrist_flex        4          -1268        790       3133
+wrist_roll        5          -1106          0       4095
+gripper           6          -1528       2040       3430

@@ -30,6 +30,7 @@ from simulator_run import (
 from menu_tests_tables_and_arms import ArmUse, check_arm_stays_while_in_use
 
 FULL_EFFORT_DEGREES = 10
+WRIST_IS_TOLD_AT_MOST_DEGREES = 101.2
 ARM_BASE_METRES = TABLE_TOP_METRES
 OPEN_GRIPPER, SHUT_GRIPPER = 0.35, 0.0
 JOINT_FIELDS = ("Shoulder pan", "Shoulder lift", "Elbow", "Wrist flex", "Wrist roll", "Gripper")
@@ -55,7 +56,7 @@ def pose_reaching(x: float, y: float, up: float, lean: float = 0, gripper: float
         )
         return [*(100 * (tip - np.array([x, y, up]))), 0.05 * (leans - lean)]
     found = least_squares(off, (0, 20, 20, 60))
-    assert found.cost < 0.02 and abs(found.x[3]) < 95, (x, y, up, lean, found)
+    assert found.cost < 0.02 and abs(found.x[3]) < WRIST_IS_TOLD_AT_MOST_DEGREES, (x, y, up, lean, found)
     return [*found.x, -13, gripper]
 
 
@@ -490,7 +491,7 @@ sys.exit(code)
 
 def the_arm_is_sent_the_same(check, root, port):
     tips_over = [
-        "slide Shoulder lift 0.9", "slide Elbow 0.2", "slide Wrist flex 0.5", *WAIT_UNTIL_ARM_ARRIVES,
+        "slide Shoulder lift 0.97", "slide Elbow 0.27", "slide Wrist flex 0.45", *WAIT_UNTIL_ARM_ARRIVES,
         "wait 1", "click-on Back to rest",
         "wait 0.3", "wait-for chosen_moving 0 20",
     ]

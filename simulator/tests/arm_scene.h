@@ -32,7 +32,7 @@ inline const ArmFiles& armFiles() {
     static const ArmFiles files = [] {
         ArmFiles read;
         std::string error;
-        if (!loadArm(TEST_URDF, TEST_JOINT_MAP, read.arm, error)) {
+        if (!loadArm(TEST_URDF, TEST_JOINT_MAP, TEST_CALIBRATION, read.arm, error)) {
             std::printf("%s\n", error.c_str());
             std::exit(1);
         }

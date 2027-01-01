@@ -3,6 +3,7 @@
 import contextlib
 import io
 import math
+import os
 import pathlib
 import signal
 import socket
@@ -14,6 +15,7 @@ import unittest.mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from joint_zeros import line_of_zeros  # noqa: E402
 import stream_angles  # noqa: E402
 import test_record_armed  # noqa: E402
 
@@ -49,8 +51,8 @@ def write_recording(path: pathlib.Path, poses: list[list[float]], hz: float = 10
 def said_when_stopped_after_writing(path: pathlib.Path, samples: int, udp_port: int) -> str:
     open_file, left = pathlib.Path.open, samples
 
-    def opened(self, mode="r"):
-        file = open_file(self, mode)
+    def opened(self, mode="r", *more, **options):
+        file = open_file(self, mode, *more, **options)
         write = file.write
 
         def write_and_stop(text):
@@ -79,14 +81,17 @@ def check_replay(recording, poses):
         child = subprocess.Popen([sys.executable, SCRIPT, "--udp-port", port, "replay", str(recording), *options],
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         got, began = [], time.perf_counter()
-        while child.poll() is None:
-            try:
-                got.append(stream_angles.parse_sample(sock.recv(1024).decode()) + (time.time(),))
-            except TimeoutError:
-                pass
-            if until and time.perf_counter() - began > until:
-                child.send_signal(signal.SIGINT)
-                until = None
+        try:
+            while child.poll() is None:
+                try:
+                    got.append(stream_angles.parse_sample(sock.recv(1024).decode()) + (time.time(),))
+                except TimeoutError:
+                    pass
+                if until and time.perf_counter() - began > until:
+                    child.send_signal(signal.SIGINT)
+                    until = None
+        finally:
+            child.kill()
         took = time.perf_counter() - began
         try:
             while True:
@@ -235,7 +240,7 @@ def check_recorder(folder, port):
     said = recorder.communicate(timeout=5)[0]
     lines = saved.read_text().splitlines()
     header = [line for line in lines if line.startswith("#")]
-    check("a recording begins with four lines of header", len(header) == 4 and lines[:4] == header, header[:2])
+    check("a recording begins with five lines of header", len(header) == 5 and lines[:5] == header, header[:2])
     check("... its format", header[0] == "# so101-angles v1", header[0])
     check(
         "... its columns",
@@ -247,8 +252,9 @@ def check_recorder(folder, port):
         header[2].startswith("# recorded 20") and header[2].endswith("at 100 Hz"),
         header[2],
     )
-    check("... and the calibration in use", header[3].startswith("# calibration: {"), header[3][:30])
-    rows = [line.split() for line in lines[4:]]
+    check("... the joint zeros", header[3] + "\n" == line_of_zeros(), header[3])
+    check("... and the calibration in use", header[4].startswith("# calibration: {"), header[4][:30])
+    rows = [line.split() for line in lines[5:]]
     check("every sample has nine fields", rows and all(len(row) == 9 for row in rows), len(rows))
     check("numbered from 0", [int(row[0]) for row in rows] == list(range(len(rows))))
     gaps = [float(b[1]) - float(a[1]) for a, b in zip(rows, rows[1:])]
@@ -312,6 +318,10 @@ def check_sample_format():
         stream_angles.format_sample(0, 0, [0.123456789] * 6).split()[2] == "0.12346",
     )
     check("a ninth field, as a recording has, is ignored", stream_angles.parse_sample(text + " 0.250")[2] == back)
+    for session in ("", "4611686018427387905"):
+        with unittest.mock.patch.dict(os.environ, {"SO101_SESSION": session}):
+            sent = stream_angles.for_simulator(text).decode()
+        check(f"what goes to the simulator ends with the number of the session it started: {session or 'none'}", sent.split() == [*text.split(), *session.split()], sent)
     for bad in ("", "1 2 3", "x 1 0 0 0 0 0 0", "1 1 0 0 0 0 0 zero"):
         try:
             stream_angles.parse_sample(bad)

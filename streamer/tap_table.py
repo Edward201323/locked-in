@@ -69,7 +69,7 @@ SPOTS = [
     Spot(15, 160, 20, 0),
 ]
 CHECK_SPOTS = [Spot(40, 130, 10, 0), Spot(10, 320, 60, 0)]
-UNSURE = (3.0, 3.0, 5.0)
+UNSURE = (1.7, 0.6, 0.9)
 UNSURE_WITHOUT_END_STOPS = (3.0, 3.0, 5.0)
 FIXED = 1e-3
 TAPS = pathlib.Path(__file__).resolve().parent / "taps"

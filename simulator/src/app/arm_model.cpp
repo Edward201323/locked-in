@@ -1,9 +1,31 @@
 #include "arm_model.h"
 
+#include <cmath>
+
 const char* const kStreamedJointNames[kJointCount] = {"shoulder_pan", "shoulder_lift", "elbow_flex",
                                                       "wrist_flex",   "wrist_roll",    "gripper"};
 
-bool loadArm(const std::string& urdfPath, const std::string& jointMapPath, Arm& arm, std::string& error) {
+namespace {
+
+const int kMarginTicks = 20;
+const int kWristRoll = 4;
+constexpr Pose kLowestOfUnmeasured{0, 0, 0, 0, -2.74, 0}, kHighestOfUnmeasured{0, 0, 0, 0, 2.84, 1};
+
+void endWhereTheRealArmEnds(Arm& arm, const double halfTravels[kJointCount]) {
+    arm.lowestTold = kLowestOfUnmeasured;
+    arm.highestTold = kHighestOfUnmeasured;
+    for (int k = 0; k < kWristRoll; ++k) {
+        const ArmToModelJoint& map = arm.jointMaps[k];
+        const double halfDrawn = std::fabs(map.scale) * halfTravels[k];
+        arm.robot.joints[map.modelJoint].measuredStops = Stops{map.offsetRadians - halfDrawn, map.offsetRadians + halfDrawn};
+        arm.highestTold[k] = halfTravels[k] - kMarginTicks * kRadiansPerTick;
+        arm.lowestTold[k] = -arm.highestTold[k];
+    }
+}
+
+}
+
+bool loadArm(const std::string& urdfPath, const std::string& jointMapPath, const std::string& calibrationPath, Arm& arm, std::string& error) {
     if (!loadUrdf(urdfPath, arm.robot, error)) return false;
     for (int k = 0; k < kJointCount; ++k) {
         arm.jointMaps[k].modelJoint = arm.robot.findJoint(kStreamedJointNames[k]);
@@ -16,7 +38,11 @@ bool loadArm(const std::string& urdfPath, const std::string& jointMapPath, Arm& 
         if (arm.robot.links[i].name == kTipLinkName) arm.tipLink = static_cast<int>(i);
         if (arm.robot.links[i].name == kGripperLinkName) arm.gripperLink = static_cast<int>(i);
     }
-    return loadJointMap(jointMapPath, kStreamedJointNames, arm.jointMaps, error);
+    double halfTravels[kJointCount];
+    if (!loadJointMap(jointMapPath, kStreamedJointNames, arm.jointMaps, error)) return false;
+    if (!loadHalfTravels(calibrationPath, kStreamedJointNames, halfTravels, error)) return false;
+    endWhereTheRealArmEnds(arm, halfTravels);
+    return true;
 }
 
 Pose poseFromDegrees(Pose pose) {
@@ -27,10 +53,11 @@ Pose poseFromDegrees(Pose pose) {
 void setPose(const Arm& arm, const Pose& pose, ArmOnScreen& armOnScreen) {
     armOnScreen.pose = pose;
     armOnScreen.modelJoints = modelJointsFor(arm, pose);
+    armOnScreen.madeBy = MadeBy::Unknown;
 }
 
 ArmOnScreen armWith(const Arm& arm, const std::vector<double>& modelJoints) {
-    ArmOnScreen armOnScreen{{}, modelJoints};
+    ArmOnScreen armOnScreen{{}, modelJoints, MadeBy::Unknown};
     for (int k = 0; k < kJointCount; ++k) armOnScreen.pose[k] = poseValueFor(arm, k, modelJoints);
     return armOnScreen;
 }

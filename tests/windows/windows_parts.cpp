@@ -221,6 +221,14 @@ bool UdpReceiver::open(int port, std::string& error) {
     return true;
 }
 
+template <class AnySample>
+auto readSession(const char* text, AnySample& sample, int) -> decltype(sample.session, void()) {
+    std::sscanf(text, "%*s %*s %*s %*s %*s %*s %*s %*s %lld", &sample.session);
+}
+
+template <class AnySample>
+void readSession(const char*, AnySample&, long) {}
+
 int UdpReceiver::drain(Sample& latest) {
     int count = 0;
     char text[512];
@@ -237,6 +245,7 @@ int UdpReceiver::drain(Sample& latest) {
             ++malformed;
             continue;
         }
+        readSession(text, sample, 0);
         if (expectedSeq_ >= 0 && sample.seq > expectedSeq_) lost += sample.seq - expectedSeq_;
         expectedSeq_ = sample.seq + 1;
         latest = sample;

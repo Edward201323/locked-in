@@ -12,25 +12,20 @@ import statistics
 import sys
 import time
 
+from joint_zeros import HowItWasMade, line_of_zeros, with_zeros_of_now
+
 HOST, PORT = "127.0.0.1", 18400
 JOINTS = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper")
 CALIBRATION_FILE = pathlib.Path(
     os.environ.get("SO101_CALIBRATION")
     or pathlib.Path.home() / ".cache/huggingface/lerobot/calibration/teleoperators/so_leader/my_leader_arm.json"
 )
-# Never put a newer calibration here: rest and old recordings count from this one, so the real arm would go to other poses.
 REFERENCE_CALIBRATION = {
-    joint: {"id": servo_id, "drive_mode": 0, "homing_offset": offset, "range_min": range_min, "range_max": range_max}
-    for servo_id, (joint, offset, range_min, range_max) in enumerate(
-        (
-            ("shoulder_pan", -917, 789, 3333),
-            ("shoulder_lift", 1830, 861, 3023),
-            ("elbow_flex", -612, 826, 3041),
-            ("wrist_flex", -1268, 790, 3133),
-            ("wrist_roll", -1106, 0, 4095),
-            ("gripper", -1528, 2040, 3430),
-        ),
-        1,
+    joint: {"id": int(servo_id), "drive_mode": 0, "homing_offset": int(offset), "range_min": int(range_min), "range_max": int(range_max)}
+    for joint, servo_id, offset, range_min, range_max in (
+        line.split()
+        for line in (pathlib.Path(__file__).resolve().parent / "reference_calibration.txt").read_text().splitlines()
+        if line and not line.startswith("#")
     )
 }
 TICKS_PER_TURN = 4096
@@ -50,6 +45,10 @@ GRIPPER_DEGREES = 122
 
 def format_sample(seq: int, t: float, values: list[float]) -> str:
     return f"{seq} {t:.6f} " + " ".join(f"{v:.5f}" for v in values)
+
+
+def for_simulator(sample: str) -> bytes:
+    return f"{sample} {os.environ.get('SO101_SESSION', '')}".strip().encode()
 
 
 def parse_sample(text: str) -> tuple[int, float, list[float]]:
@@ -170,7 +169,7 @@ def recording_header(how_it_was_made: str, calibration: dict) -> str:
 
 
 def recorded_now(hz: float) -> str:
-    return f"# recorded {time.strftime('%Y-%m-%dT%H:%M:%S%z')} at {hz:g} Hz\n"
+    return f"# recorded {time.strftime('%Y-%m-%dT%H:%M:%S%z')} at {hz:g} Hz\n{line_of_zeros()}"
 
 
 def new_recording_path(name: str) -> pathlib.Path:
@@ -193,9 +192,10 @@ def live(args: argparse.Namespace) -> int:
     bus, calibration = open_bus(port)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     target = (HOST, args.udp_port)
+    header = recording_header(recorded_now(args.hz), calibration)
     recording = record_path.open("x") if record_path else None
     if recording:
-        recording.write(recording_header(recorded_now(args.hz), calibration))
+        recording.write(header)
 
     print(f"Reading {port} at {args.hz:g} Hz, sending to {HOST}:{args.udp_port}. Ctrl-C to stop.")
     if recording:
@@ -220,7 +220,7 @@ def live(args: argparse.Namespace) -> int:
             read_ms = (now - read_started) * 1000
             values = [math.radians(reading[joint]) for joint in JOINTS[:5]] + [reading["gripper"] / 100]
 
-            sock.sendto(format_sample(sent, sample_time, values).encode(), target)
+            sock.sendto(for_simulator(format_sample(sent, sample_time, values)), target)
             if waiting_for_go and (waiting_for_go.poll() or waiting_for_go.closed):
                 if waiting_for_go.closed:
                     break
@@ -277,7 +277,11 @@ def load_session(path: pathlib.Path) -> list[tuple[float, list[float]]]:
             samples.append((sample_time, values))
     if not samples:
         sys.exit(f"{path} has no samples.")
-    return samples
+    with path.open("rb") as file:
+        how = HowItWasMade(file)
+    if not how.is_readable:
+        sys.exit(f"The joint zeros or the angles in {path} cannot be read, so its poses are not known.")
+    return with_zeros_of_now(samples, how)
 
 
 def way_back(poses: list[list[float]], hz: float) -> list[list[float]]:
@@ -393,7 +397,7 @@ class Playback:
         print(f"AT {min(self.times[self.index], self.duration):.2f} {self.duration:.2f} {state}", flush=True)
 
     def send_pose(self) -> None:
-        self.socket.sendto(format_sample(self.sent, time.time(), self.poses[self.index]).encode(), self.simulator_address)
+        self.socket.sendto(for_simulator(format_sample(self.sent, time.time(), self.poses[self.index])), self.simulator_address)
         self.sent += 1
 
     def advance(self) -> bool:

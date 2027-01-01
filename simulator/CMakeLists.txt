@@ -91,7 +91,10 @@ add_executable(simulator
   src/app/recorded_world.cpp
   src/app/world_player.cpp
   src/app/grab.cpp
+  src/app/grab_placing.cpp
+  src/app/grab_shapes.cpp
   src/app/grabber.cpp
+  src/app/place_chooser.cpp
   src/app/arm_model.cpp
   src/app/arm_sections.cpp
   src/app/arm_session.cpp
@@ -118,6 +121,7 @@ add_executable(simulator
   src/app/piece_work.cpp
   src/app/playing.cpp
   src/app/properties.cpp
+  src/app/recorded_samples.cpp
   src/app/recording_check.cpp
   src/app/recordings_section.cpp
   src/app/recording_list.cpp
@@ -204,6 +208,7 @@ target_compile_definitions(simulator PRIVATE
   GLFW_INCLUDE_NONE
   DEFAULT_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
   DEFAULT_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
+  DEFAULT_CALIBRATION="${STREAMER_DIR}/reference_calibration.txt"
   DEFAULT_FONT="${CMAKE_CURRENT_SOURCE_DIR}/assets/font.pgm"
   DEFAULT_NORMALS="${NORMALS_FILE}"
   DEFAULT_ROOM_PHOTO="${CMAKE_CURRENT_SOURCE_DIR}/assets/small_empty_room_1_white_2k.hdr"
@@ -228,6 +233,7 @@ add_executable(simulator_tests
   tests/openable_part_tests.cpp
   tests/part_touches_tests.cpp
   tests/placement_tests.cpp
+  tests/arm_model_tests.cpp
   tests/recorded_tests.cpp
   tests/session_tests.cpp
   tests/touching_tests.cpp
@@ -238,12 +244,16 @@ add_executable(simulator_tests
   src/app/arm_jobs.cpp
   src/app/recorded_world.cpp
   src/app/grab.cpp
+  src/app/grab_placing.cpp
+  src/app/grab_shapes.cpp
   src/app/arm_model.cpp
   src/app/arm_session.cpp
   src/app/arm_session_motion.cpp
   src/app/led_arm.cpp
   src/app/part_touches.cpp
   src/app/piece_work.cpp
+  src/app/place_chooser.cpp
+  src/app/recorded_samples.cpp
   src/app/recording_check.cpp
   src/app/recording_list.cpp
   src/app/scene_list.cpp
@@ -296,11 +306,13 @@ target_compile_definitions(simulator_tests PRIVATE
   GLFW_INCLUDE_NONE
   TEST_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
   TEST_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
+  TEST_CALIBRATION="${STREAMER_DIR}/reference_calibration.txt"
   TEST_NORMALS="${NORMALS_FILE}"
   TEST_DEFAULT_WORLDS="${CMAKE_CURRENT_SOURCE_DIR}/default_worlds"
   TEST_DEMO="${STREAMER_DIR}/recordings/demo.txt"
   DEFAULT_URDF=""
   DEFAULT_JOINT_MAP=""
+  DEFAULT_CALIBRATION=""
   DEFAULT_FONT=""
   DEFAULT_NORMALS=""
   DEFAULT_ROOM_PHOTO=""
@@ -365,6 +377,7 @@ target_compile_options(physics_tests PRIVATE -Wall -Wextra)
 target_compile_definitions(physics_tests PRIVATE
   TEST_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
   TEST_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
+  TEST_CALIBRATION="${STREAMER_DIR}/reference_calibration.txt"
   TEST_DEMO="${STREAMER_DIR}/recordings/demo.txt"
   TEST_REAL_SAG="${CMAKE_CURRENT_SOURCE_DIR}/tests/real_sag.txt"
   TEST_REAL_RUNS="${CMAKE_CURRENT_SOURCE_DIR}/tests/real_runs.txt"
@@ -398,6 +411,7 @@ target_include_directories(physics_film PRIVATE tests)
 target_compile_definitions(physics_film PRIVATE
   TEST_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
   TEST_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
+  TEST_CALIBRATION="${STREAMER_DIR}/reference_calibration.txt"
 )
 target_link_libraries(physics_film PRIVATE physics pathtracer tinyxml2::tinyxml2
   "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation")
@@ -435,6 +449,7 @@ target_include_directories(moving_pictures PRIVATE src)
 target_compile_definitions(moving_pictures PRIVATE
   TEST_URDF="${CMAKE_CURRENT_SOURCE_DIR}/model/so101_new_calib.urdf"
   TEST_JOINT_MAP="${CMAKE_CURRENT_SOURCE_DIR}/joint_map.txt"
+  TEST_CALIBRATION="${STREAMER_DIR}/reference_calibration.txt"
   NORMALS="${NORMALS_FILE}"
   DEMO_RECORDING="${STREAMER_DIR}/recordings/demo.txt"
 )

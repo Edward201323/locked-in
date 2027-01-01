@@ -6,11 +6,11 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 
+from joint_zeros import JOINT_MAP, rows_of
 from stream_angles import JOINTS
 
 SIMULATOR = pathlib.Path(__file__).resolve().parent.parent / "simulator"
 URDF = SIMULATOR / "model" / "so101_new_calib.urdf"
-JOINT_MAP = SIMULATOR / "joint_map.txt"
 TIP = "gripper_frame_link"
 TOUCHING_LINKS = ("gripper_link", "moving_jaw_so101_v1_link")
 LIFT, ELBOW, FLEX, ROLL = (JOINTS.index(name) for name in ("shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll"))
@@ -190,10 +190,6 @@ def fit(shape: ArmShape, touches: np.ndarray, unsure: np.ndarray) -> Fit:
 
 
 def read_joint_map(path: pathlib.Path) -> tuple[np.ndarray, np.ndarray]:
-    rows = {}
-    for line in path.read_text().splitlines():
-        if line.strip() and not line.startswith("#"):
-            joint, scale, offset = line.split()
-            rows[joint] = float(scale), float(offset)
+    rows = rows_of(path.read_text())
     scales, offsets = zip(*(rows[joint] for joint in JOINTS))
     return np.array(scales), np.array(offsets)

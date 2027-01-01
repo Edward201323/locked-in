@@ -54,6 +54,7 @@ public:
     double penetrationWithMarginMetres(const std::vector<double>& modelJoints) const;
     double surfacePenetrationWithMarginMetres(const std::vector<Mat4>& linkPosesInArm) const;
     double selfPenetrationWithMarginMetres(const std::vector<Mat4>& linkPosesInArm) const;
+    std::function<double(const std::vector<Mat4>& linkPosesInArm)> selfPenetrationAsItIsNow() const;
 
     std::vector<Vec3> outlinePointsInWorld(const std::vector<double>& modelJoints) const;
 

@@ -121,7 +121,7 @@ def pose_on_screen(check, root, port):
     )
     check(
         "the arm at rest is just clear of the table",
-        -0.01 < number(on, "arm_depth") <= 0,
+        -0.012 < number(on, "arm_depth") <= 0,
         f"{number(on, 'arm_depth') * 1000:.2f} mm",
     )
     check(
@@ -131,7 +131,7 @@ def pose_on_screen(check, root, port):
     )
 
     refused = run["refused"]
-    check.equal("the table says no, over the view", run["refused_at_once"]["toast"], "The table is in the way")
+    check.equal("its own gripper under the shoulder says no, over the view", run["refused_at_once"]["toast"], "The arm is in its own way")
     check(
         "the shoulder barely moves",
         degrees(abs(numbers(refused, "led_pose")[LIFT] - REST_POSE[LIFT])) < 3,

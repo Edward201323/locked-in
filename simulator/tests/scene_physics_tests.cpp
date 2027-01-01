@@ -511,7 +511,7 @@ const SceneWithArm& anchoredArmScene() {
     return scene;
 }
 
-const Pose kAhead{0, 20, 10, 60, 0, 0.3};
+const Pose kAhead{0, 23.5, 10, 63.2, 0, 0.3};
 const int kBoxId = 77;
 const double kFastestSweepDegreesPerSecond = 47;
 
@@ -635,14 +635,14 @@ void testPickingUp() {
     const auto poseOf = [](double pan, double lift, double elbow, double flex, double gripper) {
         return Pose{pan, lift, elbow, flex, -13, gripper};
     };
-    const auto overBall = [&](double gripper) { return poseOf(32.27, -5.29, 21.67, 81.52, gripper); };
-    const auto atBall = [&](double gripper) { return poseOf(32.27, 8.63, 34.8, 59.46, gripper); };
-    const auto overCup = [&](double gripper) { return poseOf(-14.25, -0.31, -0.28, 93.5, gripper); };
-    const auto overWall = [&](double gripper) { return poseOf(-14.55, -15.61, 25.65, 80.86, gripper); };
-    const auto atWall = [&](double gripper) { return poseOf(-14.55, 1.33, 25.4, 76.17, gripper); };
-    const auto cupLifted = [&](double gripper) { return poseOf(-14.55, -10.11, 20.18, 84.84, gripper); };
-    const auto cupCarried = [&](double gripper) { return poseOf(-54.01, -6.29, 16.51, 84.68, gripper); };
-    const auto cupPutDown = [&](double gripper) { return poseOf(-54.01, 0.88, 24.95, 74.07, gripper); };
+    const auto overBall = [&](double gripper) { return poseOf(32.27, -1.79, 21.67, 84.72, gripper); };
+    const auto atBall = [&](double gripper) { return poseOf(32.27, 12.13, 34.8, 62.66, gripper); };
+    const auto overCup = [&](double gripper) { return poseOf(-14.25, 3.19, -0.28, 96.70, gripper); };
+    const auto overWall = [&](double gripper) { return poseOf(-14.55, -12.11, 25.65, 84.06, gripper); };
+    const auto atWall = [&](double gripper) { return poseOf(-14.55, 4.83, 25.4, 79.37, gripper); };
+    const auto cupLifted = [&](double gripper) { return poseOf(-14.55, -6.61, 20.18, 88.04, gripper); };
+    const auto cupCarried = [&](double gripper) { return poseOf(-54.01, -2.79, 16.51, 87.88, gripper); };
+    const auto cupPutDown = [&](double gripper) { return poseOf(-54.01, 4.38, 24.95, 77.27, gripper); };
     const std::vector<TimedPose> keys = {
         {0, overBall(kOpen)},
         {1.2, atBall(kOpen)},

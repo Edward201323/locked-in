@@ -1,13 +1,16 @@
 #include "arm_session.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <map>
+#include <random>
 #include <sstream>
 
 #include <GLFW/glfw3.h>
 
 #include "../kinematics.h"
+#include "recorded_samples.h"
 #include "recorded_world.h"
 #include "recording_check.h"
 
@@ -76,6 +79,28 @@ std::string withoutEnterPrompt(const std::string& line) {
     return end == std::string::npos ? "" : line.substr(end + promptEnd.size());
 }
 
+long long newSessionNumber() {
+    std::random_device random;
+    return (static_cast<long long>(random() >> 1) << 32 | random()) | 1;
+}
+
+}
+
+MadeBy makerFor(Source source) {
+    switch (source) {
+        case Source::None:
+            return MadeBy::Nothing;
+        case Source::LiveArm:
+        case Source::RecordByHand:
+            return MadeBy::Hand;
+        case Source::RecordWithSliders:
+        case Source::PoseOnScreen:
+        case Source::DriveArm:
+            return MadeBy::Sliders;
+        case Source::PlayOnScreen:
+        case Source::PlayOnArm:
+            return MadeBy::Recording;
+    }
 }
 
 ArmSession::ArmSession(const Options& options, const Arm& arm, ArmCollision& collision)
@@ -85,7 +110,10 @@ ArmSession::ArmSession(const Options& options, const Arm& arm, ArmCollision& col
           return collision_.penetrationWithMarginMetres(modelJointsFor(arm_, pose));
       }),
       scriptsDir_(options.streamerDir),
-      port_(std::to_string(options.port)) {}
+      port_(std::to_string(options.port)) {
+    sliders.low = arm.lowestTold;
+    sliders.high = arm.highestTold;
+}
 
 bool ArmSession::motorsOn() const {
     return source == Source::DriveArm || source == Source::PlayOnArm;
@@ -191,7 +219,7 @@ bool ArmSession::refusesAsWorldIsChanging() {
 void ArmSession::start(Source kind, const std::string& file) {
     if (refusesWithoutArm() || refusesAsRecordedWorldIsShown()) return;
     if (!file.empty() && refusesAsWorldIsChanging()) return;
-    if (kind == Source::PlayOnArm && !RecordedWorld::mayMoveRealArm(file)) {
+    if (kind == Source::PlayOnArm && !RecordedWorld::mayMoveRealArm(file, arm_)) {
         notice = {nameOf(file) + " was not made on the real arm's own SO-101 by hand or with the sliders, so it stays on the screen.", true};
         return;
     }
@@ -209,7 +237,14 @@ void ArmSession::start(Source kind, const std::string& file) {
     std::string error;
     const bool movesRealArm = kind == Source::DriveArm || kind == Source::PlayOnArm;
     const OnStop onStop = movesRealArm ? OnStop::LetFinish : OnStop::Interrupt;
-    if (!armScript.start(commandFor(kind, file), error, onStop)) {
+    const long long number = newSessionNumber();
+    makerOfSession_[number] = makerFor(kind);
+    setenv("SO101_SESSION", std::to_string(number).c_str(), 1);
+    setenv("SO101_JOINTS", linesOfJoints(arm_).c_str(), 1);
+    const bool hasStarted = armScript.start(commandFor(kind, file), error, onStop);
+    unsetenv("SO101_SESSION");
+    unsetenv("SO101_JOINTS");
+    if (!hasStarted) {
         source = Source::None;
         notice = {error, true};
         return;
@@ -218,6 +253,11 @@ void ArmSession::start(Source kind, const std::string& file) {
     recordingFile = file;
     recordingName = nameOf(file);
     if (kind == Source::PlayOnArm) answerEnterPrompt();
+}
+
+MadeBy ArmSession::makerOf(const Sample& sample) const {
+    const auto session = makerOfSession_.find(sample.session);
+    return session != makerOfSession_.end() ? session->second : MadeBy::Unknown;
 }
 
 void ArmSession::answerEnterPrompt() {
@@ -341,6 +381,12 @@ bool ArmSession::readDataLine(const std::string& line, double frameStart) {
     in >> kind;
     if (kind == "RANGES") {
         for (int k = 0; k < kJointCount; ++k) in >> sliders.low[k] >> sliders.high[k];
+        for (int k = 0; k < kIkJointCount && !motorsOn(); ++k) {
+            const double low = std::max(sliders.low[k], arm_.lowestTold[k]), high = std::min(sliders.high[k], arm_.highestTold[k]);
+            if (low >= high) continue;
+            sliders.low[k] = low;
+            sliders.high[k] = high;
+        }
         return true;
     }
     if (kind == "POSE") {
