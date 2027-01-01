@@ -27,6 +27,7 @@
 #include "choose_files.h"
 #include "frame_stats.h"
 #include "gripper_target.h"
+#include "lens_pictures.h"
 #include "menu.h"
 #include "overlay.h"
 #include "part_handles.h"
@@ -261,6 +262,8 @@ private:
 
     SceneView prepareSceneSeenFrom(const Viewpoint& from, const Frame& frame);
     void renderPicture(Frame& frame, const Viewpoint& from, const SceneView& scene);
+    void takePictureOfView(const Frame& frame, const SceneView& scene, int width, int height);
+    void finishPicturesBeingDrawn();
     void drawPartToPlace(const Frame& frame, const SceneView& scene);
 
     void followSession(const Frame& frame);
@@ -458,6 +461,7 @@ int RunningWindow::run() {
 
     worldPlayer_.end();
     if (captures_.video.filming()) captures_.stopVideo(": the simulator was closed", toast_);
+    finishPicturesBeingDrawn();
     stats_.printSummary(options_, renderer_, receiver_, lastSample_.seq, armWithoutPhysics_.pose);
     glfwTerminate();
     if (testScript_.failed) return kTestScriptFailedExitCode;
@@ -623,9 +627,26 @@ void RunningWindow::renderPicture(Frame& frame, const Viewpoint& from, const Sce
     tracedViews_.noteRequest(frame.renderProgress, from, armOnScreen_.pose, hasGridOnFirstTable(layout_),
                              lightRigIndex_, width, height);
     stats_.pictureDrawn(frame.renderProgress);
-    if (captures_.pictureRequest == PictureRequest::ViewOnly) captures_.savePicture(renderer_, width, height, frame.start, toast_);
+    if (captures_.pictureRequest == PictureRequest::ViewOnly) takePictureOfView(frame, scene, width, height);
+    captures_.saveDrawnPictures(frame.start, toast_);
     worldPlayer_.addToFilm(renderer_, captures_, width, height, toast_);
     if (isPictureNew) drawPartToPlace(frame, scene);
+}
+
+void RunningWindow::takePictureOfView(const Frame& frame, const SceneView& scene, int width, int height) {
+    if (captures_.lens == Lens::Sharp || !whyPictureStaysSharp(sceneControls_).empty()) {
+        captures_.savePicture(renderer_, width, height, frame.start, toast_);
+    } else {
+        captures_.drawPictureThroughLens(sceneControls_, scene, drawItems_, width, height, frame.start, toast_);
+    }
+}
+
+void RunningWindow::finishPicturesBeingDrawn() {
+    if (captures_.picturesBeingDrawn()) glfwHideWindow(window_);
+    while (captures_.picturesBeingDrawn()) {
+        captures_.saveDrawnPictures(glfwGetTime(), toast_);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
 }
 
 void RunningWindow::drawPartToPlace(const Frame& frame, const SceneView& scene) {
