@@ -651,6 +651,7 @@ bool ScenePhysics::record(const std::filesystem::path& file, const SceneLayout& 
         recorder_.reset();
         return false;
     }
+    if (!run_) noteWhatIsLedWithoutPhysics();
     const Part* const arm = placed.arm();
     const MadeBy firstPose = arm ? makerOfPose(*arm) : MadeBy::Nothing;
     if (followerIsLedBy != MadeBy::Nothing) {

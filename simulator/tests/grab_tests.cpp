@@ -1376,6 +1376,14 @@ void testWhoMadeAPoseAfterReset() {
     arm.physics.play(arm.layout);
     CHECK(makersOf(arm, [&] { letTimePass(arm.physics, 0.5); }) == std::set<std::string>{"nothing"});
     CHECK(arm.physics.asItIsNow(arm.layout).arm()->jointsMadeBy == MadeBy::Sliders);
+
+    HeldByTheArm atOnce(inFrontOfTheArm(usualThing(PartShape::Box, {0.03, 0.03, 0.03})));
+    CHECK(atOnce.isHeld);
+    atOnce.physics.reset();
+    CHECK(makersOf(atOnce, [&] {
+        atOnce.physics.play(atOnce.layout);
+        letTimePass(atOnce.physics, 0.5);
+    }) == std::set<std::string>{"nothing"});
 }
 
 struct ChoosingWithAHeldBlock {
