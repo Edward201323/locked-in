@@ -67,7 +67,7 @@ class ThingInReach(test_play_on_arm.FakeBus):
             self.taken_from = self.thing
             self.position[JAW] = THING_WIDTH
         if not self.right_places and "Going back to rest..." in sys.stdout.getvalue():
-            is_told_to_hold = self.taken_from and self.goal[JAW] < THING_WIDTH - play_on_arm.SETTLE_TICKS
+            is_told_to_hold = self.taken_from and self.goal[JAW] <= THING_WIDTH
             self.right_places = [self.taken_from] if is_told_to_hold else [self.thing] + [self.taken_from] * bool(self.taken_from)
 
 
@@ -278,21 +278,29 @@ def keep_clear_of_the_table():
         pose = [REST[0], pick.randint(900, 2900), pick.randint(900, 3000), pick.randint(900, 3000), pick.choice([2030, 3030, pick.randint(1200, 3000)])]
         if 0.01 < height_over_table(points, [*pose, OPEN]) < 0.10:
             poses.append(pose)
-    lowest = 1
-    for pose in poses:
-        bus = play([[*pose, OPEN], [*pose, 2400], [*pose, OPEN]], bus_kind=test_play_on_arm.FakeBus)
-        if "the way it came" in bus.output:
-            continue
-        home = bus.sent[round(3 * SECONDS_PER_MOVE * play_on_arm.CONTROL_HZ) :]
+    moves = [[[*pose, OPEN], [*pose, 2400], [*pose, OPEN]] for pose in poses]
+    opens_into_the_table = [2059, 2679, 2130, 1159, 3862]
+    moves.append([[*REST[:JAW], 3150], [*opens_into_the_table, 2525], [*opens_into_the_table, SHUT_ON_IT]])
+    sinks_on_the_way = [2124, 1724, 2822, 2884, 2541, 2973]
+    sinking = [[2079, 1000, 2400, 2350, 3030, 2221], sinks_on_the_way, sinks_on_the_way]
+    came_back = 0
+    for move, stopped_at in [*((move, None) for move in moves), (sinking, 8)]:
+        holds_it = play_on_arm.farthest(move[0], move[-1]) and move[-1][JAW] == SHUT_ON_IT
+        arm = type("Arm", (ThingInReach,), {"thing_at": tuple(move[-1][:JAW])}) if holds_it else test_play_on_arm.FakeBus
+        bus = play(move, bus_kind=arm, ctrl_c_at=[stopped_at] if stopped_at else [])
+        began = round((stopped_at or len(move) * SECONDS_PER_MOVE) * play_on_arm.CONTROL_HZ)
+        way_there, home = bus.sent[:began:12], bus.sent[began:]
+        lowest_before = min(height_over_table(points, ticks) for ticks in way_there)
         arms = [home[k] for k in range(0, len(home), 12)]
         height = min(height_over_table(points, ticks) for ticks in arms)
-        assert height > 0, f"{pose}: the arm goes {-height * 1000:.0f} mm into the table on the way home"
-        if pose == elbow_below:
+        assert height > min(0, lowest_before) - 0.001, f"{move}: the arm goes {-height * 1000:.0f} mm into the table on the way home"
+        came_back += "the way it came" not in bus.output
+        if move[0][:JAW] == elbow_below:
             tips = [gripper_at(ticks) @ [0, 0, -0.1, 1] for ticks in arms[: play_on_arm.CONTROL_HZ // 12]]
             swung = max(np.linalg.norm(tip - tips[0]) for tip in tips)
-            assert swung < 0.09, f"{pose}: the elbow flips over and swings the fingers {swung * 1000:.0f} mm away"
-        lowest = min(lowest, height)
-    print(f"From {len(poses)} poses the whole arm stays over the table, by {lowest * 1000:.0f} mm at least.")
+            assert swung < 0.09, f"{move}: the elbow flips over and swings the fingers {swung * 1000:.0f} mm away"
+    assert came_back > len(moves) * 0.8, f"only {came_back} of {len(moves)} went home without going back the way they came"
+    print(f"From {len(moves)} poses close to the table no part of the arm goes into it on the way home.")
 
 
 def really_back_off_first():
@@ -308,7 +316,10 @@ def really_back_off_first():
             break
         backs.append(back)
     assert max(backs) > 0.06, f"only backed off {max(backs) * 1000:.0f} mm before it went elsewhere"
-    print("The goals it sends really go straight back from B first.")
+    closing = next(ticks for ticks in home if ticks[JAW] < OPEN - play_on_arm.SETTLE_TICKS)
+    away = np.linalg.norm(gripper_at(closing)[:3, 3] - began[:3, 3])
+    assert away > 0.11, f"the gripper closes only {away * 1000:.0f} mm away from what it let go of"
+    print("The goals it sends really go straight back from B first, and the gripper closes far from there.")
 
 
 CARRIED_UP = [[*PLACE_A, OPEN], [*PLACE_A, SHUT_ON_IT], [*ABOVE_B, SHUT_ON_IT]]
@@ -316,7 +327,7 @@ PUT_DOWN = [*CARRIED_UP, [*PLACE_B, SHUT_ON_IT], [*PLACE_B, OPEN]]
 
 
 def put_back_when_stopped_while_opening():
-    for way, at in ((play, 9.60), (slide, 9.09)):
+    for way, at in ((play, 9.60), (slide, 9.09), (play, 9.67), (slide, 9.11)):
         for trouble in ({"ctrl_c_at": [at]}, {"silent": (at, at + 0.35)}):
             bus = way([*CARRIED_UP, [*ABOVE_B, OPEN]], **trouble)
             check_the_thing_stays(bus, f"{way.__name__}, stopped while opening")
@@ -325,18 +336,20 @@ def put_back_when_stopped_while_opening():
 
 
 def notice_a_gripper_that_hardly_opened():
-    bus = slide([[*PLACE_A, 2510], [*PLACE_A, 2530], [*PLACE_A, 2490], [*ABOVE_B, 2490], [*PLACE_B, 2490], [*PLACE_B, OPEN]])
-    check_the_thing_stays(bus, "opened only 3 degrees wider than the thing")
-    assert play_on_arm.farthest(bus.thing, PLACE_B) <= REACH_TICKS, "it did not stay at B"
-    print("A gripper that only opened 3 degrees wider than the thing counts as well.")
+    for opening, shut in ((2530, 2490), (2525, 2488)):
+        bus = slide([[*PLACE_A, 2505], [*PLACE_A, opening], [*PLACE_A, shut], [*ABOVE_B, shut], [*PLACE_B, shut], [*PLACE_B, OPEN]])
+        check_the_thing_stays(bus, f"opened only to {opening}")
+        assert play_on_arm.farthest(bus.thing, PLACE_B) <= REACH_TICKS, "it did not stay at B"
+    print("A gripper that only opened 2 or 3 degrees wider than the thing counts as well.")
 
 
 def let_go_only_where_it_was_taken():
     lift = 1
     bus = play(CARRIED_UP, wall=(lift, 1450), wall_from=9.1, wall_until_it_says="Resting the motors")
     check_the_thing_stays(bus, "held up for a while on the way back to A")
-    bus = play(CARRIED_UP, wall=(lift, 1450), wall_from=9.1)
-    assert "Could not put it back" in bus.output and "Back at rest." in bus.output and not bus.taken_from
+    for height in (1450, 1582):
+        bus = play(CARRIED_UP, wall=(lift, height), wall_from=9.1)
+        assert "Could not put it back" in bus.output and "Back at rest." in bus.output and not bus.taken_from
     print("It opens only once it is back at A. If it can't get there, it says so and lets go where it is.")
 
 
@@ -345,6 +358,44 @@ class CutOffOnTheWayHome(ThingInReach):
         if name == "Present_Position" and not self.silent and "Going back to rest..." in sys.stdout.getvalue():
             self.silent = self.clock.t, self.clock.t + 0.1
         return super().sync_read(name, normalize, num_retry)
+
+
+def open_wide_enough_to_let_go():
+    for way in (play, slide):
+        bus = way([[*BESIDE_REST, 2510], [*PLACE_A, 2510], [*PLACE_A, SHUT_ON_IT], [*ABOVE_B, SHUT_ON_IT]])
+        check_the_thing_stays(bus, f"{way.__name__}, taken with a gripper that was hardly wider")
+        assert play_on_arm.farthest(bus.thing, PLACE_A) <= REACH_TICKS and not bus.taken_from
+    print("It lets go at A even if the gripper was hardly wider than the thing when it took it.")
+
+
+def put_back_a_thick_thing_it_squeezes_hard():
+    for way in (play, slide):
+        for moves, tight in ((CARRIED_UP[:2], 2221), (CARRIED_UP, 2221), (CARRIED_UP, 2350)):
+            squeezing = [[*pose[:JAW], tight if pose[JAW] == SHUT_ON_IT else pose[JAW]] for pose in moves]
+            bus = way(squeezing)
+            check_the_thing_stays(bus, f"{way.__name__}, shut too tight, to {tight}")
+            assert "Letting go of it here" not in bus.output
+    print("A gripper that can't shut as far as it is told still puts the thing back and goes home.")
+
+
+def keep_hold_while_the_motors_rest():
+    held_up = {"wall": (1, 1450), "wall_from": 9.1, "wall_until_it_says": "Resting the motors"}
+    for trouble in ({}, {"silent": (12.2, 12.3)}):
+        bus = play(CARRIED_UP, **held_up, **trouble)
+        check_the_thing_stays(bus, f"motors rest on the way back to A, {trouble}")
+        carrying = itertools.takewhile(lambda pose: play_on_arm.farthest(pose[:JAW], PLACE_A) > REACH_TICKS, bus.sent[540:])
+        loosest = max(pose[JAW] for pose in carrying)
+        assert loosest < THING_WIDTH - play_on_arm.SETTLE_TICKS, f"the grip loosens to {loosest} while it still carries the thing"
+    print("It keeps its grip while the motors rest, also when the servos fall silent meanwhile.")
+
+
+def wait_for_a_joint_that_creeps():
+    elbow = play_on_arm.JOINTS.index("elbow_flex")
+    lower = [tick - 100 * (k == elbow) for k, tick in enumerate(REST)]
+    with contextlib.redirect_stdout(io.StringIO()):
+        bus, *_, output = test_drive_arm.run("slide", REST, [(1, lower)], 40, weak=(elbow, 0.15))
+    assert "Back at rest." in output and "stopped" not in output, "gave up on an elbow that still moved"
+    print("It waits for a joint as long as that still moves, however slowly.")
 
 
 def survive_a_cut_at_the_very_start():
@@ -386,6 +437,10 @@ def main():
     notice_a_gripper_that_hardly_opened()
     let_go_only_where_it_was_taken()
     survive_a_cut_at_the_very_start()
+    open_wide_enough_to_let_go()
+    keep_hold_while_the_motors_rest()
+    put_back_a_thick_thing_it_squeezes_hard()
+    wait_for_a_joint_that_creeps()
     go_on_gently_and_stop_at_once()
     try_random_moves_and_troubles()
     try_every_short_order()
