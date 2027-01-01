@@ -92,6 +92,7 @@ private:
         Vec3 thingAt;
         std::vector<double> above;
         std::vector<std::vector<double>> way;
+        double holdDegrees = 0;
         bool isTight = false;
     };
     struct Grip {
@@ -139,7 +140,7 @@ private:
     std::vector<Reach> reachesFor(const GrabScene& scene, const std::vector<double>& joints, const Pieces& thing, const std::vector<Grip>& grips) const;
     Load loadOf(const GrabScene& scene) const;
     Squeeze squeezeAt(const GrabScene& scene, const Reach& reach, const Pieces& thing) const;
-    std::string whyItWouldSlip(const GrabScene& scene, const Reach& reach, double top, const Load& load, double leanRadians, bool& isTight) const;
+    std::string whyItWouldSlip(const GrabScene& scene, const Reach& reach, double top, const Load& load, double leanRadians, double& holdDegrees, bool& isTight) const;
     std::string findGrasp(const GrabScene& scene, const std::vector<double>& joints, Grasp& found) const;
     bool fitJaw(const GrabScene& scene, const std::vector<double>& joints, const Pieces& thing, const Grip& grip, double& jaw) const;
     std::optional<std::vector<std::vector<double>>> wayTo(const GrabScene& scene, const std::vector<double>& from,
@@ -224,8 +225,9 @@ private:
     double besideMetres_ = 0, awayMetres_ = 0;
     bool hasStayed_ = true;
     Vec3 heldAt_;
-    double thingWasAt_ = 0;
+    double thingWasAt_ = 0, liftMetres_ = 0;
     Grasp grasp_;
+    bool hasSlipped_ = false;
     int tries_ = 0, corrections_ = 0;
 };
 

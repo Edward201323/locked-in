@@ -46,6 +46,7 @@ inline constexpr ArmMotors kArmMotors{kServo7Volts,
                                         {"gripper", 147}}}};
 
 inline constexpr double kFullVoltageDegrees = 10;
+inline constexpr double kGentleHoldDegrees = 0.6 * kFullVoltageDegrees;
 
 struct Servo {
     physics::Motor motor;
