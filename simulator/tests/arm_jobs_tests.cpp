@@ -2,9 +2,11 @@
 
 #include <chrono>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 
 #include "app/recorded_samples.h"
+#include "app/rehearsal.h"
 #include "app/scene_physics.h"
 #include "scene_with_arm.h"
 
@@ -338,8 +340,35 @@ void testAsRealArm(const Recordings& recordings) {
         CHECK(!each.isPlaying(kFollowerId) && degreesApart(*each.jointsOfFollower(), holds ? aside : folded()) < 1e-9);
     }
     each.jumpTo(0);
+    each.jumpTo(1.5);
+    measured = holding;
+    each.advance(8, jawNow);
+    CHECK_MSG(degreesApart(*each.jointsOfFollower(), folded()) < 1e-9, "nothing was taken on the part that was skipped");
+    each.jumpTo(0);
     each.advance(8);
     CHECK(degreesApart(*each.jointsOfFollower(), folded()) < 1e-9);
+}
+
+void testRehearsal(const std::string& folder) {
+    test("arm jobs: a rehearsal is told where the arm stands in plain numbers, also tiny ones, and its two ways home are read");
+    const Arm& arm = startScene().arm;
+    const std::string script = folder + "/rehearse.sh";
+    std::ofstream(script) << "#!/bin/sh\nshift\ncase \"$*\" in *e*) echo 'no plain number'; exit 1;; esac\n"
+                             "echo '# so101-angles v1'\necho \"0 -0.5 $* 0.000\"\n"
+                             "echo '1 0.0 0.1 0.2 0.3 0.4 0.5 0.0 0.000'\necho '2 0.5 0 0 0 0 0 0 0.000'\n"
+                             "echo '# if_jaw_wider_than 0.25'\necho '0 0.5 0.2 0 0 0 0 0 0.000'\necho '1 1.5 0.3 0 0 0 0 0 0.000'\n";
+    std::filesystem::permissions(script, std::filesystem::perms::owner_all);
+    const std::vector<double> stands = modelJointsFor(arm, {-0.00001, 0.2, 0.3, 0.4, 0.5, 0.6});
+    const Rehearsal done = rehearseOnRealArm(script, "any", stands, arm);
+    CHECK_MSG(done.moves != nullptr, done.trouble);
+    if (!done.moves) return;
+    CHECK(degreesApart(done.moves->jointsAt(0), stands) < 1e-9 && done.moves->seconds() == 1);
+    CHECK(done.moves->ifItHolds().has_value());
+    const RecordedMoves::WayIfItHolds& other = *done.moves->ifItHolds();
+    CHECK(other.beginsAt == 0.5 && other.moves->seconds() == 2);
+    CHECK(other.moves->jointsAt(0.3) == done.moves->jointsAt(0.3) && other.moves->jointsAt(0.5) == done.moves->jointsAt(0.5));
+    CHECK(degreesApart(other.moves->jointsAt(2), modelJointsFor(arm, {0.3, 0, 0, 0, 0, 0})) < 1e-9);
+    CHECK(std::abs(other.widerThan - modelJointsFor(arm, {0, 0, 0, 0, 0, 0.25})[other.jaw]) < 1e-9);
 }
 
 void testSliders(const Recordings& recordings) {
@@ -450,6 +479,7 @@ void testArmJobs(const std::string& folder) {
     testSameRecording(recordings);
     testStarting(recordings);
     testAsRealArm(recordings);
+    testRehearsal(folder);
     testSliders(recordings);
     testSlidersAfterwards(recordings);
     testFollowerInSession(recordings);

@@ -54,7 +54,7 @@ def write(path, samples, header="", footer=""):
 def rehearse(path, start, calibration=T.CAL):
     calibration_file = path.with_suffix(".json")
     calibration_file.write_text(json.dumps(calibration))
-    command = [sys.executable, str(HERE / "rehearse.py"), str(path), *(f"{value:.5f}" for value in start)]
+    command = [sys.executable, str(HERE / "rehearse.py"), str(path), *(f"{value:.15f}" for value in start)]
     done = subprocess.run(command, capture_output=True, text=True, env={**os.environ, "SO101_CALIBRATION": str(calibration_file)})
     return done, moves_in(done.stdout.split("# if_jaw_wider_than")[0])
 
@@ -204,16 +204,16 @@ def check_what_it_refuses(folder):
 
 WATCHED = """
 import glob, os, runpy, sys
-sys.path.insert(0, sys.argv[1])
-import play_on_arm, rehearse, stream_angles
 def watch(event, args):
     if event.startswith("socket.") or event in ("subprocess.Popen", "os.system", "os.posix_spawn", "ctypes.dlopen"): os._exit(9)
-    if event == "open" and (str(args[0]).startswith(PORT) or set(str(args[1])) & set("wax+")): os._exit(9)
+    if event == "open" and (str(args[0]).startswith(("/dev/", "COM", "\\\\\\\\.")) or set(str(args[1])) & set("wax+")): os._exit(9)
 PORT = "/dev/tty.usbmodem"
 glob.glob = lambda pattern: [PORT + "1"] if pattern.startswith(PORT) else []
+sys.addaudithook(watch)
+sys.path.insert(0, sys.argv[1])
+import play_on_arm, rehearse, stream_angles
 {change}
 sys.argv = [sys.argv[0], *sys.argv[2:]]
-sys.addaudithook(watch)
 rehearse.main()
 """
 OTHER_WAYS_TO_THE_MOTORS = (
@@ -237,9 +237,9 @@ def check_it_never_opens_the_real_arm(folder):
 
     def exit_code(calibration, change=""):
         return subprocess.run(
-            [sys.executable, "-c", WATCHED.replace("{change}", change), str(HERE), str(path), *(f"{value:.5f}" for value in T.angles(T.REST))],
+            [sys.executable, "-c", WATCHED.replace("{change}", change), str(HERE), str(path), *(f"{value:.15f}" for value in T.angles(T.REST))],
             capture_output=True, text=True, env={
-                **os.environ, "SO101_CALIBRATION": str(calibration), "PYTHONPATH": os.pathsep.join([str(packages), os.environ.get("PYTHONPATH", "")]),
+                **os.environ, "SO101_CALIBRATION": str(calibration), "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": os.pathsep.join([str(packages), os.environ.get("PYTHONPATH", "")]),
             },
         ).returncode
 

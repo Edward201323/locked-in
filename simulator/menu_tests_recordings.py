@@ -731,6 +731,7 @@ def as_the_real_arm_beside_the_motors(check, root, port):
     check.equal("with Move the real arm on, Play asks first, and nothing plays yet", told("asks"), ("ConfirmArmPlayback", "None", "0", "1"))
     check.equal("... and after Cancel neither arm moves", told("cancelled"), ("Main", "None", "0", "1"))
     check.equal("while the world is recorded the move plays on screen only", told("records_the_world"), ("Main", "None", "1", "1"))
+    check("... with the way there and back of the real arm", number(run["records_the_world"], "jobs_total") > 8.2, run["records_the_world"]["jobs_total"])
     check(
         "no motor is ever switched on, and no program for the real arm starts",
         all(state["motors_on"] == "0" for state in run.states.values()) and "[arm]" not in run.out,

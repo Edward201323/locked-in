@@ -14,8 +14,8 @@ namespace {
 std::optional<RecordedMoves::WayIfItHolds> wayIfItHolds(const Arm& arm, const std::vector<RecordedMoves::Moment>& ifNot,
                                                         std::vector<RecordedMoves::Moment> after, std::optional<double> widerThan) {
     if (!widerThan || after.empty()) return std::nullopt;
-    const double beginsAt = after.front().seconds;
-    const auto partsAt = std::find_if(ifNot.begin(), ifNot.end(), [&](const auto& moment) { return moment.seconds >= beginsAt; });
+    const auto partsAt = std::find_if(ifNot.begin(), ifNot.end(), [&](const auto& moment) { return moment.seconds >= after.front().seconds; });
+    const double beginsAt = partsAt == ifNot.begin() ? 0 : std::prev(partsAt)->seconds;
     after.insert(after.begin(), ifNot.begin(), partsAt);
     Pose jaw{};
     jaw[kGripper] = *widerThan;
@@ -31,7 +31,7 @@ Rehearsal rehearseOnRealArm(const std::string& script, const std::string& record
     std::vector<std::string> command = {script, recording};
     for (const double value : armWith(arm, joints).pose) {
         char word[32];
-        std::snprintf(word, sizeof word, "%.17g", value);
+        std::snprintf(word, sizeof word, "%.15f", value);
         command.push_back(word);
     }
     ChildProcess program;

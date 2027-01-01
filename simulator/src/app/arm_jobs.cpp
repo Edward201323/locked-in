@@ -208,6 +208,7 @@ void ArmJobs::jumpTo(double seconds) {
         arm.skipped = 0;
         if (arm.played && seconds < arm.played->seconds()) arm.plays = std::exchange(arm.played, nullptr);
         if (arm.plays && arm.ifItHeldNothing && seconds < arm.ifItHeldNothing->ifItHolds()->beginsAt) arm.plays = std::exchange(arm.ifItHeldNothing, nullptr);
+        if (arm.plays && arm.plays->ifItHolds() && seconds >= arm.plays->ifItHolds()->beginsAt) arm.ifItHeldNothing = arm.plays;
     }
 }
 

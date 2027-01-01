@@ -62,7 +62,7 @@ class ArmThatObeysAtOnce:
 
 
 def calibration_of_the_real_arm() -> dict:
-    saved = json.loads(CALIBRATION_FILE.read_text()) if CALIBRATION_FILE.exists() else REFERENCE_CALIBRATION
+    saved = json.loads(CALIBRATION_FILE.read_text()) if CALIBRATION_FILE.is_file() else REFERENCE_CALIBRATION
     return saved if was_calibrated(saved) else REFERENCE_CALIBRATION
 
 
@@ -117,7 +117,7 @@ def main() -> None:
     holding = narrowest_jaw_that_holds(calibration)
     ways_part = where_they_part(moves, held := rehearse(args.recording, args.pose, calibration, holding))
     if ways_part < max(len(moves), len(held)):
-        print(f"# if_jaw_wider_than {play_on_arm.to_angles([holding] * len(JOINTS), calibration)[play_on_arm.JAW]:.6f}")
+        print(f"# if_jaw_wider_than {play_on_arm.to_angles([holding - 0.5] * len(JOINTS), calibration)[play_on_arm.JAW]:.6f}")
         say(held[ways_part:])
 
 
