@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -157,8 +158,7 @@ private:
 
     const Arm& arm_;
     ArmCollision& collision_;
-    long long sessionNumber_ = 0;
-    MadeBy sessionIsMadeBy_ = MadeBy::Unknown;
+    std::map<long long, MadeBy> makerOfSession_;
     const PosePenetrationMetres posePenetration_;
     const std::string scriptsDir_;
     const std::string port_;

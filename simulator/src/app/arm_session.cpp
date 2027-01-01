@@ -232,9 +232,9 @@ void ArmSession::start(Source kind, const std::string& file) {
     std::string error;
     const bool movesRealArm = kind == Source::DriveArm || kind == Source::PlayOnArm;
     const OnStop onStop = movesRealArm ? OnStop::LetFinish : OnStop::Interrupt;
-    sessionNumber_ = newSessionNumber();
-    sessionIsMadeBy_ = makerFor(kind);
-    setenv("SO101_SESSION", std::to_string(sessionNumber_).c_str(), 1);
+    const long long number = newSessionNumber();
+    makerOfSession_[number] = makerFor(kind);
+    setenv("SO101_SESSION", std::to_string(number).c_str(), 1);
     const bool hasStarted = armScript.start(commandFor(kind, file), error, onStop);
     unsetenv("SO101_SESSION");
     if (!hasStarted) {
@@ -249,8 +249,8 @@ void ArmSession::start(Source kind, const std::string& file) {
 }
 
 MadeBy ArmSession::makerOf(const Sample& sample) const {
-    const bool isOfThisSession = sample.session != 0 && sample.session == sessionNumber_;
-    return isOfThisSession ? sessionIsMadeBy_ : MadeBy::Unknown;
+    const auto session = makerOfSession_.find(sample.session);
+    return session != makerOfSession_.end() ? session->second : MadeBy::Unknown;
 }
 
 void ArmSession::answerEnterPrompt() {
