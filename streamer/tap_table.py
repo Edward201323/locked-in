@@ -507,8 +507,9 @@ def tap_everywhere(walker: Walker, zeros: Zeros, only_one: bool, touches: list[T
         if number <= len(SPOTS):
             zeros.learn(touches)
             check_the_fit(touches, zeros.found, zeros.unsure)
-            for joint in walker.driver.wait_for_contact():
-                raise Blocked(f"{joint} has let go by itself")
+            let_go = walker.driver.wait_for_contact()
+            if let_go:
+                raise Blocked(f"{let_go[0]} has let go by itself")
     return True
 
 

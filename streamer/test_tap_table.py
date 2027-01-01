@@ -348,6 +348,7 @@ def rest_a_joint_that_hung_though_it_hangs_less_now():
     goal = zeros.ticks_of(zeros.way_down(SPOTS[0], np.array([-5]))[0])
     here = [goal[0], goal[1], goal[2], goal[3] - play_on_arm.WAITING_LAG_TICKS - 1, *goal[4:]]
     driver = unittest.mock.Mock(measured=here, trace=[(0, goal, here, 5)])
+    driver.wait_for_contact.return_value = []
     driver.read.return_value = [*here[:3], here[3] + 1, *here[4:]]
     walker = tap_table.Walker(driver, REST, play_on_arm.StopRequests())
     walker.go(goal)
@@ -409,6 +410,7 @@ def ask_though_it_was_stopped_before_it_hung():
     for moves_while_silent in (0, 8):
         here, steps = pulled_back_by_a_cable(degrees_behind=4)
         driver = unittest.mock.Mock(measured=here, trace=steps)
+        driver.wait_for_contact.return_value = []
         driver.read.return_value = here
 
         def rest():
@@ -427,6 +429,7 @@ def ask_though_it_was_stopped_before_it_hung():
 def ask_though_it_was_pulled_only_while_the_motors_rested():
     here, steps = pulled_back_by_a_cable(degrees_behind=8)
     driver = unittest.mock.Mock(measured=steps[-1][2], trace=steps)
+    driver.wait_for_contact.return_value = []
     driver.rest_motors.side_effect = lambda: setattr(driver, "measured", here)
     walker = tap_table.Walker(driver, here, play_on_arm.StopRequests())
     walker.go(steps[-1][1])
@@ -446,6 +449,7 @@ def keep_asking_after_a_long_silence():
     for silent_while_it_rests in (False, True):
         here, steps = pulled_back_by_a_cable(degrees_behind=8)
         driver = unittest.mock.Mock(measured=here, trace=steps)
+        driver.wait_for_contact.return_value = []
 
         def go_silent():
             driver.trace.append((0, here, here, 5))
