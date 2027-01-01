@@ -8,7 +8,6 @@ WHY = {
 GROUPS = {
     "build": "builds with the Mac's own compiler and Metal, here another build is made",
     "traced view": "needs the graphics chip for almost every check",
-    "lens blur": "needs the graphics chip, which draws each blurred picture",
     "calibration": "needs LeRobot and a Mac's terminal (termios)",
     "turns": "tests tests/turn.sh, which only runs on the Mac",
 }
@@ -26,6 +25,8 @@ FILES_OF_THE_MAC = "tests how the Mac treats files that are locked, open or half
 SPEED = "reads how fast it runs"
 JUST_THEN = "looks for 0.6 s at a list that is read anew every 2 s, and here the recording is in it by then"
 
+BLURS = "needs the graphics chip, which draws each blurred picture"
+
 SCENARIOS = {
     "unit tests: process": "tests how the Mac starts and stops programs",
     "menu: dock_says_branch": MADE_FOR_THE_MAC,
@@ -38,6 +39,18 @@ SCENARIOS = {
     "alone: light": PICTURE,
     "alone: video": "makes a video",
     "play physics: sharp_at_rest": TRACED,
+    "lens blur: sharp_until_asked": BLURS,
+    "lens blur: says_why_it_stays_sharp": BLURS,
+    "lens blur: page_stays_in_place": BLURS,
+    "lens blur: soft_behind_the_gripper": BLURS,
+    "lens blur: focus_goes_with_the_gripper": BLURS,
+    "lens blur: sharp_where_it_says": BLURS,
+    "lens blur: without_the_ball": BLURS,
+    "lens blur: moment_of_the_click": BLURS,
+    "lens blur: loose_arm": BLURS,
+    "lens blur: other_arm_or_the_middle": BLURS,
+    "lens blur: many_clicks": BLURS,
+    "lens blur: in_any_order": BLURS,
     "color and mass: arms_keep_their_colors": PICTURE,
     "placing: in_the_other_look": PICTURE,
     "desk lamp: shadow_falls_where_it_should": PICTURE,
@@ -70,7 +83,10 @@ CHECKS = {
     "unit tests: touching": {"are quick to check": (SPEED, [r"milliseconds < 30"])},
     "path tracer: lens": {
         "a dot out of focus becomes an even disc": (CHIP, [NO_METAL, r"\| chip: f/"]),
-        "a sharp edge before a soft background has no halo": (CHIP, [NO_METAL, r"worstBesideEdge\(plainlyBlurred\(sharp, 6\), sharp\) > 0\.1$"]),
+        "a sharp edge before a soft background has no halo": (CHIP, [
+            # It names no engine, so a second one would be from the processor.
+            NO_METAL, (r"worstBesideEdge\(plainlyBlurred\(sharp, 6\), sharp\) > 0\.1$", 1),
+        ]),
     },
     "armed recording": {"a whole path that file": ("expects paths that begin with /, as on the Mac", [
         r"file: \['([^']+\\\\streamer\\\\recordings\\\\wave\.txt)', '\1', 'C:\\\\a world\\\\recordings\\\\wave\.txt'\]$",

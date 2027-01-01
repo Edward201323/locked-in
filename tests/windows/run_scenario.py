@@ -106,7 +106,7 @@ def watch(simulator_run, pictures) -> None:
     simulator_run.Run = WatchedRun
     usual = simulator_run.simulate
 
-    def simulate(folder, port, steps, args=(), **how):
+    def simulate(folder, port, steps, args=(), *more, **how):
         options = [str(option) for option in args]
         if "--frame-log" in options: needs_a_mac.add(SPEED)
         # The simulator looks for the last / to find the folder of the robot's file.
@@ -115,7 +115,7 @@ def watch(simulator_run, pictures) -> None:
             verb, _, rest = step.partition(" ")
             if verb == "wait-for" and rest.startswith("traced"): needs_a_mac.add(TRACING)
             if verb in STEPS: needs_a_mac.add(STEPS[verb])
-        return usual(folder, port, steps, options, **how)
+        return usual(folder, port, steps, options, *more, **how)
 
     simulator_run.simulate = simulate
 

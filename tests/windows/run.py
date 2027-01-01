@@ -312,7 +312,11 @@ def excuse(job: Job, what: str, seen: str) -> str:
         if part not in what: continue
         if isinstance(why, str): return why
         why, only = why
-        if all(any(re.search(expected, line) for expected in only) for line in (seen or what).splitlines()): return why
+        lines = (seen or what).splitlines()
+        expected = [each if isinstance(each, tuple) else (each, len(lines)) for each in only]
+        found = [[line for line in lines if re.search(pattern, line)] for pattern, _ in expected]
+        too_many = any(len(those) > most for those, (_, most) in zip(found, expected))
+        if not too_many and all(any(line in those for those in found) for line in lines): return why
     return ""
 
 
