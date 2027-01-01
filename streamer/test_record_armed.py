@@ -101,6 +101,20 @@ def check_not_armed(folder, start, arriving):
     check("not armed: it saves from the start", len(saved(path)) > 30, f"{len(saved(path))} samples")
 
 
+def check_ended_by_force(folder, start, arriving):
+    path = pathlib.Path(folder) / "cut-short.txt"
+    arriving(0.1)
+    recorder_ = start(path, armed=False)
+    watched, until = 0, time.perf_counter() + 30
+    while watched < 20 and time.perf_counter() < until:
+        watched += arriving(0.05)
+    recorder_.kill()
+    recorder_.wait(timeout=3)
+    samples = saved(path)
+    check("ended by force: what the arm did until then is saved", watched >= 20 and len(samples) >= watched - 1,
+          f"{len(samples)} samples saved, {watched} seen")
+
+
 def check_which_file_is_recorded():
     asked = []
     record.live = lambda args: asked.append(args.record) or 0
@@ -142,6 +156,8 @@ def main() -> int:
         check_not_armed(folder, start, arriving)
 
     check_which_file_is_recorded()
+    with tempfile.TemporaryDirectory() as folder:
+        check_ended_by_force(folder, start, arriving)
     print("\nAll armed-recording checks passed.")
     return 0
 
