@@ -242,17 +242,17 @@ def stop_when_a_joint_or_the_supply_fails():
 
 
 def go_home_after_a_fault_in_the_program():
-    for name in ("fit", "plan_tap"):
+    for name, after_a_touch in (
+        ("fit", lambda shape, touches, unsure: len(touches) > 1),
+        ("plan_tap", lambda zeros, spot: len(zeros.found.gaps) > 0),
+    ):
         whole = getattr(tap_table, name)
-        calls = []
 
         def breaks(*args):
-            calls.append(args)
-            if len(calls) > limit:
+            if after_a_touch(*args):
                 raise np.linalg.LinAlgError("Singular matrix")
             return whole(*args)
 
-        limit = {"fit": 1, "plan_tap": len(SPOTS) + len(CHECK_SPOTS) + 1}[name]
         with unittest.mock.patch.object(tap_table, name, breaks):
             bus = stopped_and_went_home(f"A fault in {name}", "LinAlgError")
         assert len(bus.saved[0]["touches"]) >= 1

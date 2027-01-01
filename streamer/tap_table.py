@@ -57,9 +57,8 @@ from table_touches import (
 READY = Spot(pan=15, radius=200, lean=20, roll=0)
 READY_MM = 140
 SPOTS = [
-    Spot(15, 160, 20, 0),
-    Spot(45, 200, 10, 0),
     Spot(15, 200, 10, 0),
+    Spot(45, 200, 10, 0),
     Spot(30, 180, 30, 0),
     Spot(0, 180, 30, 0),
     Spot(15, 240, 60, 0),
@@ -67,6 +66,7 @@ SPOTS = [
     Spot(0, 240, 60, 0),
     Spot(0, 280, 30, 0),
     Spot(30, 320, 40, 0),
+    Spot(15, 160, 20, 0),
 ]
 CHECK_SPOTS = [Spot(40, 130, 10, 0), Spot(10, 320, 60, 0)]
 UNSURE = (3.0, 3.0, 5.0)
@@ -83,7 +83,6 @@ CLOSER_MM = 12
 MOST_MM_BELOW_TABLE = 65
 MOST_DEGREES_BEHIND_IN_TAP = 6
 MOST_DEGREES_BEHIND_ON_THE_WAY = 9
-MORE_DEGREES_BEHIND_GOING_HOME = 3
 STARTING_STEPS = 36
 FEEL_STEPS = 24
 TOUCHED_SHARE = 0.45
@@ -93,6 +92,8 @@ GIVES_WAY_IN_ALL_MM = 8
 SLOW_RISE_STEPS = 90
 RISE_TIMES_FASTER = 2
 MOST_SDS_OFF = 2.5
+TAPS_TO_BE_SURER = 6
+MOST_DEGREES_OFF_THEN = 3
 FEWEST_TO_COMPARE = 3
 MISFIT_SDS = 5
 LOWEST_VOLTS = 4.2
@@ -236,24 +237,30 @@ class Walker:
             self.driver.send(self.track[end - 1])
             del self.track[end:]
 
+    def rest_then_go_on_from_here(self) -> None:
+        self.driver.rest_motors()
+        here = self.driver.measured
+        nearest = min(range(len(self.track)), key=lambda place: (farthest(self.track[place], here), -place))
+        self.track[nearest + 1 :] = glide_path(self.track[nearest], here, TRAVEL_DEGREES_PER_SECOND)
+
     def back_to_rest(self, lost_contact: bool) -> None:
         driver = self.driver
-        driver.most_degrees_behind, driver.patient, driver.steps_behind = None, False, 0
-        dropouts, times_stuck, is_stuck = int(lost_contact), 0, False
-        most_behind = farthest(driver.measured, self.track[-1]) / TICKS_PER_DEGREE + MORE_DEGREES_BEHIND_GOING_HOME
-        while len(self.track) > 1:
+        driver.most_degrees_behind, driver.patient, driver.steps_behind = None, True, 0
+        dropouts, times_stuck = int(lost_contact), 0
+        is_stuck = farthest(driver.measured, self.track[-1]) > WAITING_LAG_TICKS
+        while True:
             try:
                 if lost_contact:
                     driver.wait_for_contact()
-                    driver.read()
+                    is_stuck = farthest(driver.read(), self.track[-1]) > WAITING_LAG_TICKS
                     lost_contact = False
                     print("The servos are answering again and still holding the arm.")
                 if is_stuck:
-                    driver.rest_motors()
-                    self.track += glide_path(self.track[-1], driver.measured, TRAVEL_DEGREES_PER_SECOND)
+                    self.rest_then_go_on_from_here()
                     is_stuck = False
-                driver.patient = driver.patient or farthest(driver.measured, self.track[-1]) <= WAITING_LAG_TICKS
-                driver.most_degrees_behind = None if driver.patient else most_behind
+                if len(self.track) == 1:
+                    driver.wait_for_arrival(self.track[0])
+                    return
                 driver.send(self.track[-2])
                 self.track.pop()
             except ConnectionError:
@@ -265,8 +272,7 @@ class Walker:
                 times_stuck += 1
                 if times_stuck >= RETURN_TRIES:
                     raise
-                is_stuck, driver.most_degrees_behind = True, None
-        driver.wait_for_arrival(self.track[0])
+                is_stuck = True
 
 
 def feel(walker: Walker, zeros: Zeros, tap: Tap) -> Touch:
@@ -334,14 +340,14 @@ def check_the_fit(touches: list[Touch], found: Fit, unsure: np.ndarray) -> None:
             raise TapsFailed(f"{joint} seems to be {abs(off):.0f} degrees off, further than the way was checked for. Or something lies on the table.")
 
 
-def asked_poses(zeros: Zeros, home: list[int], spots: list[Spot]) -> tuple[list[list[int]], list[list[int]]]:
+def asked_poses(zeros: Zeros, home: list[int], spots: list[Spot]) -> tuple[list[list[int]], list[list[int]], list[list[int]]]:
     ready = zeros.ticks_of(zeros.way_down(READY, np.array([READY_MM]))[0])
-    above, down = [home, *glide_path(home, ready, TRAVEL_DEGREES_PER_SECOND)], []
+    unfolding, above, down = [home, *glide_path(home, ready, TRAVEL_DEGREES_PER_SECOND)], [], []
     for spot in spots:
         tap = plan_tap(zeros, spot)
         above += [ready, *glide_path(ready, tap.hover, TRAVEL_DEGREES_PER_SECOND)]
         down += tap.approach + tap.down
-    return above, down
+    return unfolding, above, down
 
 
 def ask_simulator(program: pathlib.Path, zeros: Zeros, question: str, poses: list[list[float]]) -> None:
@@ -358,18 +364,22 @@ def ask_simulator(program: pathlib.Path, zeros: Zeros, question: str, poses: lis
 
 
 def check_the_way(zeros: Zeros, home: list[int], spots: list[Spot], program: pathlib.Path) -> None:
-    above, down = asked_poses(zeros, home, spots)
+    unfolding, above, down = asked_poses(zeros, home, spots)
     start = zeros.heights(home)[0]
-    if zeros.heights(*above).min() < start - 2:
+    if zeros.heights(*unfolding, *above).min() < start - 2:
         raise TapsFailed("On its way over the table the gripper would come lower than it lies now.")
-    ask_simulator(program, zeros, "--check-table", [to_angles(pose, zeros.calibration) for pose in above])
-    poses = [to_angles(pose, zeros.calibration) for pose in above]
-    taps = np.array([to_angles(pose, zeros.calibration) for pose in down[::4]])
-    for signs in ((0, 0, 0), *itertools.product((-1, 1), repeat=len(FOUND))):
-        wrong = taps.copy()
-        for joint, sign, unsure in zip(FOUND, signs, zeros.unsure):
-            wrong[:, JOINTS.index(joint)] += math.radians(sign * MOST_SDS_OFF * unsure)
-        poses += wrong.tolist()
+    ask_simulator(program, zeros, "--check-table", [to_angles(pose, zeros.calibration) for pose in unfolding + above])
+    poses = [to_angles(pose, zeros.calibration) for pose in unfolding + above + down[::4]]
+    columns = [JOINTS.index(joint) for joint in FOUND]
+    for number, spot in enumerate(spots):
+        _, above, down = asked_poses(zeros, home, [spot])
+        most_off = MOST_SDS_OFF * zeros.unsure[: len(FOUND)]
+        if number >= TAPS_TO_BE_SURER:
+            most_off = np.minimum(most_off, MOST_DEGREES_OFF_THEN)
+        for signs in itertools.product((-1, 1), repeat=len(FOUND)):
+            wrong = np.array([to_angles(pose, zeros.calibration) for pose in above[::8] + down[::4]])
+            wrong[:, columns] += np.radians(signs * most_off)
+            poses += wrong.tolist()
     ask_simulator(program, zeros, "--check-self", poses)
 
 

@@ -331,18 +331,20 @@ def tools(check, root, port):
     deepest = float(said.split("deepest ")[1].split(" mm")[0])
     check("... and by a believable amount", 5 < deepest < 300, f"{deepest} mm")
     zeros = tap_table.Zeros(tap_table.REFERENCE_CALIBRATION, tap_table.JOINT_MAP, tap_table.UNSURE)
-    for name, question, free in (
+    for name, question, refused in (
         ("the way on which tap_table.py taps the table is free",
-         lambda: tap_table.check_the_way(zeros, tap_table.rest_pose(zeros.calibration), tap_table.SPOTS + tap_table.CHECK_SPOTS, SIMULATOR), True),
+         lambda: tap_table.check_the_way(zeros, tap_table.rest_pose(zeros.calibration), tap_table.SPOTS + tap_table.CHECK_SPOTS, SIMULATOR), ""),
+        ("... and it does not begin close to its base, where zeros that are far off make it touch itself",
+         lambda: tap_table.check_the_way(zeros, tap_table.rest_pose(zeros.calibration), [tap_table.CHECK_SPOTS[0]], SIMULATOR), "is in itself in"),
         ("... and it does not go a way through the table",
-         lambda: tap_table.ask_simulator(SIMULATOR, zeros, "--check-table", [pose for _, pose in samples]), False),
+         lambda: tap_table.ask_simulator(SIMULATOR, zeros, "--check-table", [pose for _, pose in samples]), "is in the table in"),
     ):
         try:
             question()
             said = ""
         except tap_table.TapsFailed as error:
             said = str(error)
-        check(name, said == "" if free else "is in the table in" in said, said[-80:])
+        check(name, refused in said if refused else said == "", said[-80:])
     one_pose = folder / "one pose.txt"
     for spot in (*tap_table.SPOTS[::3], *tap_table.CHECK_SPOTS, tap_table.Spot(0, 200, 20, 90)):
         pose = zeros.ticks_of(zeros.way_down(spot, tap_table.np.array([10]))[0])
