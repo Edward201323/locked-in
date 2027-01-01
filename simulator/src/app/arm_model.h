@@ -5,6 +5,7 @@
 
 #include "../jointmap.h"
 #include "../math3d.h"
+#include "../scene_layout.h"
 #include "../simulated_arm.h"
 #include "../urdf.h"
 
@@ -27,6 +28,7 @@ struct Arm {
 struct ArmOnScreen {
     Pose pose{};
     std::vector<double> modelJoints;
+    MadeBy madeBy = MadeBy::Unknown;
 };
 
 bool loadArm(const std::string& urdfPath, const std::string& jointMapPath, Arm& arm, std::string& error);

@@ -338,9 +338,9 @@ SceneLayout ScenePhysics::asItIsNow(SceneLayout placed) const {
         if (const auto joints = robotJoints_.find(part.id); joints != robotJoints_.end()) part.joints = joints->second;
         if (part.followsArm) part.joints = armJoints().value_or(part.joints);
         part.motorGoals = motorGoalsOf(part);
-        if (part.joints == jointsBefore && part.motorGoals == goalsBefore) continue;
-        part.jointsMadeBy = makerOfPose(part);
-        if (!part.motorGoals.empty()) part.jointsMadeBy = worseOf(part.jointsMadeBy, leadOf(part.id, run_->robots.at(part.id)).madeBy);
+        if (part.joints != jointsBefore) part.jointsMadeBy = makerOfPose(part);
+        const bool hasOtherGoals = !part.motorGoals.empty() && part.motorGoals != goalsBefore;
+        if (hasOtherGoals) part.jointsMadeBy = worseOf(part.jointsMadeBy, leadOf(part.id, run_->robots.at(part.id)).madeBy);
     }
     return placed;
 }

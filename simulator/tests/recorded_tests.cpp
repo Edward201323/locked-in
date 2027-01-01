@@ -524,6 +524,7 @@ void testWhoseLeadIsRecorded(const std::string& folder) {
         CHECK(!record({arm.joints, false, MadeBy::Grab}, false, withPhysics));
         CHECK(record({turned, false, MadeBy::Hand}, false, withPhysics));
         const auto moves = RecordedMoves::from(file, from.arm);
+        CHECK(moves);
         for (size_t i = 0; moves && i < turned.size(); ++i) CHECK_MSG(std::fabs(moves->jointsAt(0)[i] - turned[i]) < 0.002, std::to_string(i));
     }
 }

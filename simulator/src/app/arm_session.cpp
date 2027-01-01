@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <map>
+#include <random>
 #include <sstream>
 
 #include <GLFW/glfw3.h>
@@ -76,6 +77,28 @@ std::string withoutEnterPrompt(const std::string& line) {
     return end == std::string::npos ? "" : line.substr(end + promptEnd.size());
 }
 
+long long newSessionNumber() {
+    std::random_device random;
+    return (static_cast<long long>(random() >> 1) << 32 | random()) | 1;
+}
+
+}
+
+MadeBy makerFor(Source source) {
+    switch (source) {
+        case Source::None:
+            return MadeBy::Nothing;
+        case Source::LiveArm:
+        case Source::RecordByHand:
+            return MadeBy::Hand;
+        case Source::RecordWithSliders:
+        case Source::PoseOnScreen:
+        case Source::DriveArm:
+            return MadeBy::Sliders;
+        case Source::PlayOnScreen:
+        case Source::PlayOnArm:
+            return MadeBy::Recording;
+    }
 }
 
 ArmSession::ArmSession(const Options& options, const Arm& arm, ArmCollision& collision)
@@ -209,7 +232,12 @@ void ArmSession::start(Source kind, const std::string& file) {
     std::string error;
     const bool movesRealArm = kind == Source::DriveArm || kind == Source::PlayOnArm;
     const OnStop onStop = movesRealArm ? OnStop::LetFinish : OnStop::Interrupt;
-    if (!armScript.start(commandFor(kind, file), error, onStop)) {
+    sessionNumber_ = newSessionNumber();
+    sessionIsMadeBy_ = makerFor(kind);
+    setenv("SO101_SESSION", std::to_string(sessionNumber_).c_str(), 1);
+    const bool hasStarted = armScript.start(commandFor(kind, file), error, onStop);
+    unsetenv("SO101_SESSION");
+    if (!hasStarted) {
         source = Source::None;
         notice = {error, true};
         return;
@@ -218,6 +246,11 @@ void ArmSession::start(Source kind, const std::string& file) {
     recordingFile = file;
     recordingName = nameOf(file);
     if (kind == Source::PlayOnArm) answerEnterPrompt();
+}
+
+MadeBy ArmSession::makerOf(const Sample& sample) const {
+    const bool isOfThisSession = sample.session != 0 && sample.session == sessionNumber_;
+    return isOfThisSession ? sessionIsMadeBy_ : MadeBy::Unknown;
 }
 
 void ArmSession::answerEnterPrompt() {

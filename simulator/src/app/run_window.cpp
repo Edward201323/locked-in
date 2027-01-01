@@ -120,6 +120,7 @@ void moveForBench(const Arm& arm, size_t benchFrames, ViewCamera& camera, ArmOnS
 ArmOnScreen armInPose(const Arm& arm, const Pose& pose) {
     ArmOnScreen onScreen;
     setPose(arm, pose, onScreen);
+    onScreen.madeBy = MadeBy::Sliders;
     return onScreen;
 }
 
@@ -298,9 +299,6 @@ private:
 
     const Pose poseAtStart_;
     ArmOnScreen armWithoutPhysics_;
-    MadeBy armIsMadeBy_ = MadeBy::Sliders;
-    MadeBy samplesAreMadeBy_ = MadeBy::Unknown;
-    double sessionSeenAt_ = 0;
     ArmOnScreen armOnScreen_;
     SceneItems sceneItems_;
     std::vector<DrawItem> drawItems_;
@@ -550,17 +548,10 @@ void RunningWindow::choosePlaceInView(bool isInView, const Pointer& pointer, con
 }
 
 void RunningWindow::takeNewSample(const Frame& frame) {
-    const double kSamplesMayComeLateSeconds = 0.5;
-    const bool hasSession = session_.source != Source::None;
-    if (hasSession) sessionSeenAt_ = frame.start;
-    const bool isOver = frame.start - sessionSeenAt_ > kSamplesMayComeLateSeconds;
-    const MadeBy madeNow = hasSession ? makerFor(session_) : isOver ? MadeBy::Unknown : samplesAreMadeBy_;
-    const MadeBy madeBefore = std::exchange(samplesAreMadeBy_, madeNow);
-    const bool armHeldForScreenshot = screenshotDue(options_, stats_, frame.start);
-    const bool newSampleArrived = interactive_ && !armHeldForScreenshot && receiver_.drain(lastSample_) > 0;
-    if (!newSampleArrived) return;
+    if (!interactive_ || screenshotDue(options_, stats_, frame.start)) return;
+    if (receiver_.drain(lastSample_) == 0) return;
     setPose(arm_, lastSample_.measured, armWithoutPhysics_);
-    armIsMadeBy_ = worseOf(madeBefore, madeNow);
+    armWithoutPhysics_.madeBy = session_.makerOf(lastSample_);
     stats_.sampleDrawn(lastSample_);
 }
 
@@ -599,7 +590,7 @@ void RunningWindow::moveArmsAsWanted(const Frame& frame) {
 
 void RunningWindow::followPhysics(Frame& frame) {
     if (session_.source != Source::None) physics_.jobs.leaveFollowerToSession();
-    physics_.leadArm({armWithoutPhysics_.modelJoints, session_.followsRealArm(), armIsMadeBy_});
+    physics_.leadArm({armWithoutPhysics_.modelJoints, session_.followsRealArm(), armWithoutPhysics_.madeBy});
     physics_.prepare(layout_);
     physics_.followClock(frame.start);
     grabber_.follow(frame.start);
@@ -797,7 +788,7 @@ void RunningWindow::standAsPlaced() {
     if ((!isOther && !isPosed) || session_.source != Source::None) return;
     if (joints.empty()) setPose(arm_, poseAtStart_, armWithoutPhysics_);
     if (!joints.empty()) armWithoutPhysics_ = armWith(arm_, joints);
-    armIsMadeBy_ = maker;
+    armWithoutPhysics_.madeBy = maker;
 }
 
 void RunningWindow::placeArmThatCameBack() {

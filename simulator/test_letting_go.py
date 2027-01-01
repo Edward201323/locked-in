@@ -362,7 +362,8 @@ def asks_for_a_slider_in_older_worlds(check, root, port):
     check.ran_clean(run)
     for name in notes:
         files = [recording_file(folder, take, name) for take in ("take-01", "take-02")]
-        seen = [play_on_arm.may_move_arm(file) for file in files]
+        seen = [file.exists() and play_on_arm.may_move_arm(file) for file in files]
+        check.equal(f"{name}: both recordings are there", [file.exists() for file in files], [True, True])
         check.equal(f"{name}: a recording is for the real arm where it is certain that the sliders made the pose, and once they have moved it", seen, [name == "by-sliders", True])
 
 
@@ -379,6 +380,7 @@ def knows_the_pose_it_begins_at(check, root, port):
     check.ran_clean(run)
     for name in arms:
         file = recording_file(folder, "take-01", name)
+        check(f"{name}: the recording is there", file.exists())
         check.equal(f"{name}: a slider moved only after the recording began, so it is for the real arm only if the first pose is too", file.exists() and play_on_arm.may_move_arm(file), name in ("by-sliders", "older-at-rest"))
 
 

@@ -12,23 +12,6 @@ const int kMostPicturesNotTaken = 500;
 
 }
 
-MadeBy makerFor(const ArmSession& session) {
-    switch (session.source) {
-        case Source::None:
-            return MadeBy::Nothing;
-        case Source::LiveArm:
-        case Source::RecordByHand:
-            return MadeBy::Hand;
-        case Source::RecordWithSliders:
-        case Source::PoseOnScreen:
-        case Source::DriveArm:
-            return MadeBy::Sliders;
-        case Source::PlayOnScreen:
-        case Source::PlayOnArm:
-            return MadeBy::Recording;
-    }
-}
-
 WorldPlayer::WorldPlayer(const Arm& arm, ArmSession& session, SceneEditor& editor, ScenePhysics& physics, ArmInHand& hand)
     : arm_(arm), session_(session), editor_(editor), physics_(physics), hand_(hand) {}
 
@@ -183,7 +166,7 @@ void WorldPlayer::end() {
 void WorldPlayer::follow(double now, const SavedView& view, RecordingList& recordings, Toast& toast) {
     const std::string trouble = opening_.finishIfDone();
     if (!trouble.empty()) session_.notice = {trouble, true};
-    physics_.followerIsLedBy = makerFor(session_);
+    physics_.followerIsLedBy = makerFor(session_.source);
     if (shown_ && !physics_.showsRecorded()) close();
     if (isRecording() && !physics_.isRecording()) {
         const std::string name = nameOfRecording();

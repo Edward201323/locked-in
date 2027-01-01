@@ -20,6 +20,7 @@ from stream_angles import (
     REST,
     TICKS_PER_TURN,
     find_port,
+    for_simulator,
     format_sample,
     load_session,
     open_bus,
@@ -248,7 +249,7 @@ class Driver:
             return
         try:
             line = format_sample(self.seq, read_at, to_angles(ticks, self.calibration))
-            self.socket.sendto(line.encode(), self.simulator_address)
+            self.socket.sendto(for_simulator(line), self.simulator_address)
         except OSError:
             pass
         self.seq += 1
