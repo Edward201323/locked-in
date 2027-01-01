@@ -75,19 +75,25 @@ class ArmShape:
             points.append(mesh @ turn_of(numbers(origin.get("rpy"))).T + numbers(origin.get("xyz")))
         return 1000 * np.unique(np.concatenate(points).round(4), axis=0)
 
-    def place(self, link: str, poses: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        if link not in self.joint_above:
-            return np.zeros((len(poses), 3)), np.broadcast_to(np.eye(3), (len(poses), 3, 3))
-        joint, parent, origin, turn, axis = self.joint_above[link]
-        at, turned = self.place(parent, poses)
-        at, turned = at + turned @ origin, turned @ turn
-        return at, turned if joint is None else turned @ turns_about(axis, poses[:, joint])
+    def places(self, links: tuple[str, ...], poses: np.ndarray) -> list[tuple[np.ndarray, np.ndarray]]:
+        known = {}
+
+        def place(link: str) -> tuple[np.ndarray, np.ndarray]:
+            if link not in self.joint_above:
+                return np.zeros((len(poses), 3)), np.broadcast_to(np.eye(3), (len(poses), 3, 3))
+            if link not in known:
+                joint, parent, origin, turn, axis = self.joint_above[link]
+                at, turned = place(parent)
+                at, turned = at + turned @ origin, turned @ turn
+                known[link] = at, turned if joint is None else turned @ turns_about(axis, poses[:, joint])
+            return known[link]
+
+        return [place(link) for link in links]
 
     def lowest_points(self, poses: np.ndarray) -> np.ndarray:
         poses = np.atleast_2d(poses)
         lowest = np.full((len(poses), 3), np.inf)
-        for link, corners in self.touching.items():
-            at, turned = self.place(link, poses)
+        for corners, (at, turned) in zip(self.touching.values(), self.places(TOUCHING_LINKS, poses)):
             heights = at[:, 2, None] + turned[:, 2] @ corners.T
             points = at + np.einsum("ijk,ik->ij", turned, corners[heights.argmin(1)])
             lower = points[:, 2] < lowest[:, 2]
@@ -98,8 +104,7 @@ class ArmShape:
         return self.lowest_points(poses)[:, 2]
 
     def reach(self, poses: np.ndarray) -> np.ndarray:
-        tip, _ = self.place(TIP, poses)
-        wrist, _ = self.place("gripper_link", poses)
+        (tip, _), (wrist, _) = self.places((TIP, "gripper_link"), poses)
         shoulder = self.joint_above["shoulder_link"][2][:2]
         out = tip[:, :2] - shoulder
         radius = np.linalg.norm(out, axis=1)

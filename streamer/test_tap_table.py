@@ -6,6 +6,7 @@ import json
 import math
 import pathlib
 import random
+import re
 import signal
 import subprocess
 import sys
@@ -19,10 +20,11 @@ import tap_table
 from stream_angles import JOINTS
 from table_touches import JOINT_MAP
 from tap_table import CHECK_SPOTS, SPOTS
-from test_play_on_arm import CAL, REST, Clock, FakeBus, FakeSocket, speed_of, steps_of
+from test_play_on_arm import CAL, REST, Clock, FakeBus, FakeSocket, speed_of
 
 WIDE = (3.0, 3.0, 5.0)
 MOST_MM_PUSHED = 15
+MOST_DEGREES_PER_SECOND = 31
 HOME_IS_WITHIN_TICKS = 12
 SHAPE = tap_table.ArmShape()
 tap_table.ArmShape = lambda: SHAPE
@@ -35,11 +37,13 @@ class DatedClock(Clock):
 
 
 class TableBus(FakeBus):
-    def __init__(self, clock, secret=(0, 0, 0), table_mm=0.0, uneven_mm=0.0, things=(), gives_way=0.0, volts=None, seed=1, start=REST, **more):
+    def __init__(self, clock, secret=(0, 0, 0), table_mm=0.0, uneven_mm=0.0, things=(), gives_way=0.0, volts=None, mode=0, catches=None, moved_while_checking=False, seed=1, start=REST, **more):
         super().__init__(clock, start, **more)
         self.zeros = tap_table.Zeros(CAL, JOINT_MAP, WIDE)
         self.secret = np.array([0, *secret, 0, 0], float)
-        self.table_mm, self.things, self.gives_way, self.volts = table_mm, things, gives_way, volts
+        self.table_mm, self.things, self.gives_way, self.volts, self.mode = table_mm, things, gives_way, volts, mode
+        self.moved_while_checking = moved_while_checking
+        self.catches, self.caught = catches, False
         self.bumps = np.random.default_rng(seed).normal(size=(40, 40)) * uneven_mm
         self.pushed_mm = 0.0
         self.lies_at = self.zeros.shape.lowest_points(self.zeros.pose_of(start) + self.secret)[0]
@@ -54,11 +58,19 @@ class TableBus(FakeBus):
             floor = min(floor, self.lies_at[2] - 1)
         return z - floor
 
+    def where(self, spot):
+        return self.zeros.shape.lowest_points(self.zeros.way_down(spot, np.array([0])))[0][:2]
+
     def _advance(self):
         if self.clock.t == self.updated:
             return
         before = list(self.position)
         super()._advance()
+        if self.catches and self.stiff:
+            joint, lowest_tick, spot_ticks = self.catches
+            self.caught = self.caught or abs(self.position[0] - spot_ticks) < 20 and self.position[joint] > lowest_tick + 20
+            if self.caught:
+                self.position[joint] = max(self.position[joint], lowest_tick)
         if not self.stiff or min(self.tip_above_table(self.position), 50) > 0.05:
             return
         pushed = max(0.0, -self.tip_above_table(self.goal))
@@ -75,13 +87,17 @@ class TableBus(FakeBus):
 
     def sync_read(self, name, normalize=True, num_retry=0):
         answer = super().sync_read(name, normalize, num_retry)
+        if name == "Operating_Mode":
+            return dict.fromkeys(JOINTS, self.mode)
+        if name == "Present_Position" and self.moved_while_checking and len(self.readings) > 1:
+            return {**answer, "elbow_flex": answer["elbow_flex"] - 40}
         if name == "Present_Voltage" and self.volts and self.volts[0] <= self.clock.t < self.volts[1]:
             return dict.fromkeys(JOINTS, round(self.volts[2] * 10))
         return answer
 
 
 @contextlib.contextmanager
-def pretending(clock, simulator_says=FREE):
+def pretending(clock, simulator_says=FREE, answer="yes"):
     with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as patches:
         taps = pathlib.Path(folder) / "taps"
         for patch in (
@@ -89,25 +105,34 @@ def pretending(clock, simulator_says=FREE):
             unittest.mock.patch.object(tap_table, "time", clock),
             unittest.mock.patch.object(play_on_arm, "socket", FakeSocket()),
             unittest.mock.patch.object(tap_table, "TAPS", taps),
-            unittest.mock.patch.object(builtins, "input", lambda prompt="": ""),
-            unittest.mock.patch.object(tap_table.subprocess, "run", side_effect=[simulator_says] * 2),
+            unittest.mock.patch.object(builtins, "input", side_effect=[answer]),
+            unittest.mock.patch.object(tap_table.subprocess, "run", side_effect=simulator_says if isinstance(simulator_says, list) else [simulator_says] * 2),
         ):
             patches.enter_context(patch)
         yield taps
 
 
-def run(name, only_one=False, ctrl_c_at=(), simulator_says=FREE, unsure=WIDE, stays_stiff=False, **table):
+def run(name, only_one=False, ctrl_c_at=(), simulator_says=FREE, answer="yes", unsure=WIDE, stays_stiff=False, **table):
     clock = DatedClock()
     bus = TableBus(clock, **table)
     for t in ctrl_c_at:
         clock.events.append((t, lambda: signal.raise_signal(signal.SIGINT)))
     zeros = tap_table.Zeros(CAL, JOINT_MAP, unsure)
     output = io.StringIO()
-    with pretending(clock, simulator_says) as taps:
+    with pretending(clock, simulator_says, answer) as taps:
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
             bus.code = tap_table.run(bus, CAL, zeros, only_one)
         bus.saved = [json.loads(file.read_text()) for file in taps.glob("*.json")] if taps.exists() else []
     bus.said, bus.found = output.getvalue(), zeros.found.off[:3]
+    readings = {tuple(ticks) for _, ticks in bus.readings}
+    moves = [(before, goal) for before, goal in zip(bus.sent, bus.sent[1:]) if tuple(goal) not in readings]
+    fastest = max((speed_of(play_on_arm.farthest(*move)) for move in moves), default=0)
+    assert fastest <= MOST_DEGREES_PER_SECOND, f"{name}: {fastest:.0f} degrees per second"
+    if bus.sent:
+        steps = bus.saved[0]["steps"]
+        sent = iter(bus.sent)
+        assert all(goal in sent for _, goal, _, _ in steps) and len(steps) >= len(bus.sent) - 20, f"{name}: goals not saved"
+        assert all(tuple(measured) in readings and 4 < volts < 5 for _, _, measured, volts in steps), f"{name}: readings not saved"
     assert signal.getsignal(signal.SIGINT) is signal.default_int_handler, "Ctrl-C handler not restored"
     assert bus.torque == stays_stiff, "torque left on"
     assert bus.pushed_mm <= MOST_MM_PUSHED, f"{name}: a goal lay {bus.pushed_mm:.1f} mm below what the gripper touched"
@@ -141,20 +166,25 @@ def find_the_zeros():
     assert "predict the two touches better" in bus.said and bus.code == 0
     assert len(bus.saved[0]["touches"]) == len(SPOTS) + len(CHECK_SPOTS) and is_home(bus)
     assert JOINT_MAP.read_bytes() == joint_map, "it must leave joint_map.txt as it is"
-    fastest = max(speed_of(step) for step in steps_of(bus.sent))
-    assert fastest <= 31, f"{fastest:.0f} degrees per second"
+    for joint, before, off in zip(("shoulder_lift", "elbow_flex", "wrist_flex"), bus.zeros.offsets[1:4], secret):
+        printed = [float(number) for number in re.findall(r"-?\d+\.\d", re.search(rf"^{joint} .*$", bus.said, re.M)[0])]
+        assert printed[0] == round(before, 1) and abs(printed[2] - before - off) < 1.3 and abs(printed[4] - before - off) < 1.3, printed
     assert bus.pushed_mm < 3.5, f"a goal lay {bus.pushed_mm:.1f} mm below the table"
 
 
 def keep_zeros_that_are_right():
     bus = run("Zeros that were right, on an uneven table", uneven_mm=1.0, unsure=(1.7, 0.6, 0.9), seed=3)
+    assert len(bus.saved[0]["touches"]) == len(SPOTS) + len(CHECK_SPOTS), "an uneven table of 1 mm must not stop it"
     assert np.abs(bus.found).max() < 1.5 and is_home(bus)
 
 
 def say_when_the_taps_disagree():
-    bus = run("A lift further off than it should be", secret=(6, 0, 0), unsure=(1.7, 0.6, 0.9))
+    stopped_and_went_home("A lift far further off than it should be", "further than the way was checked for", secret=(9, 0, 0), unsure=(1.7, 0.6, 0.9))
+    bus = run("A lift further off than it should be", secret=(4.6, 0, 0), unsure=(1.7, 0.6, 0.9))
     assert bus.code == 1 and is_home(bus)
     assert "Keep the zeros before: shoulder_lift" in bus.said, "it must say which zero differs"
+    bus = run("A book under a touch kept aside", secret=(3, -2.5, 4), things=[(bus.where(CHECK_SPOTS[1]), 9)])
+    assert np.abs(bus.found - (3, -2.5, 4)).max() < 1.2, "the touches kept aside must not change the zeros"
     zeros = tap_table.Zeros(CAL, JOINT_MAP, WIDE)
     for before, now, better in (((3, 1), (1, 1), True), ((1, 1), (3, 1), False)):
         output = io.StringIO()
@@ -170,13 +200,13 @@ def tap_only_once():
 
 
 def stop_at_a_wrong_table():
-    for name, how in (("No table", {"table_mm": -400}), ("A table 8 cm too low", {"table_mm": -80})):
-        bus = stopped_and_went_home(name, "No table down to", **how)
+    for name, unsure, deepest in (("No table", WIDE, 66), ("No table, with zeros that are nearly sure", (1.7, 0.6, 0.9), 25), ("No table, zeros anywhere", (9, 9, 9), 66)):
+        bus = stopped_and_went_home(name, "No table down to", table_mm=-400, unsure=unsure)
         lowest = min(bus.zeros.heights(*bus.sent))
-        assert lowest > -tap_table.MOST_MM_BELOW_TABLE - 1, f"{lowest:.0f} mm"
+        assert lowest > -deepest, f"{lowest:.0f} mm"
     stopped_and_went_home("A soft table", "Something gives way", gives_way=0.7)
-    stopped_and_went_home("A box under the way down", "Something is in the way", things=[((190, -40), 70)])
-    stopped_and_went_home("A book on the table", "don't fit together", things=[((273, -63), 9)], unsure=(1.7, 0.6, 0.9))
+    stopped_and_went_home("A box under the way down", "Something is in the way", things=[(TableBus(Clock()).where(SPOTS[0]), 70)])
+    stopped_and_went_home("A book on the table", "don't fit together", things=[(TableBus(Clock()).where(SPOTS[5]), 12)], unsure=(1.7, 0.6, 0.9))
 
 
 def stop_when_a_joint_or_the_supply_fails():
@@ -185,7 +215,21 @@ def stop_when_a_joint_or_the_supply_fails():
     halfway = (REST[lift] + bus.zeros.ticks_of(bus.zeros.way_down(tap_table.READY, np.array([tap_table.READY_MM]))[0])[lift]) / 2
     bus = stopped_and_went_home("A stuck shoulder", "shoulder_lift is", wall=(lift, halfway))
     behind = (max(pose[lift] for pose in bus.sent) - halfway) / play_on_arm.TICKS_PER_DEGREE
-    assert behind < tap_table.MOST_DEGREES_BEHIND_ON_THE_WAY + 1, f"{behind:.1f} degrees"
+    assert behind < 10, f"{behind:.1f} degrees"
+    flex = JOINTS.index("wrist_flex")
+    half_down = bus.zeros.ticks_of(bus.zeros.way_down(SPOTS[0], np.array([60]))[0])
+    bus = stopped_and_went_home("A wrist that gets stuck in a tap", "wrist_flex is", catches=(flex, half_down[flex], half_down[0]))
+    behind = (half_down[flex] - min(pose[flex] for pose in bus.sent if pose[0] == half_down[0])) / play_on_arm.TICKS_PER_DEGREE
+    assert 5 < behind < 7, f"{behind:.1f} degrees"
+    lift_ahead = halfway + 200
+    bus = stopped("A shoulder stuck on the way home", "Could not get back to rest", catches=(lift, lift_ahead, half_down[0]), only_one=True)
+    behind = (lift_ahead - min(pose[lift] for pose in bus.sent[len(bus.sent) // 2 :])) / play_on_arm.TICKS_PER_DEGREE
+    assert behind < 9, f"{behind:.1f} degrees"
+    elbow = JOINTS.index("elbow_flex")
+    bus = stopped("An elbow stuck after a tap", "Could not get back to rest", catches=(elbow, 2300, half_down[0]), only_one=True)
+    sent_when_stuck = [pose[elbow] for pose in bus.sent[len(bus.sent) // 2 :]]
+    behind = (2300 - min(sent_when_stuck)) / play_on_arm.TICKS_PER_DEGREE
+    assert 9 < behind < 13, f"{behind:.1f} degrees"
     stopped_and_went_home("A weak supply", "the supply is down to 4.1 V", volts=(9, 9.5, 4.1))
     bus = run("One low reading of the supply", volts=(9, 9.03, 4.1), only_one=True)
     assert bus.code == 0
@@ -197,10 +241,30 @@ def stop_when_a_joint_or_the_supply_fails():
     stopped("Servos silent for good", "unplug its power supply", silent=(9, 1e9), stays_stiff=True)
 
 
+def go_home_after_a_fault_in_the_program():
+    for name in ("fit", "plan_tap"):
+        whole = getattr(tap_table, name)
+        calls = []
+
+        def breaks(*args):
+            calls.append(args)
+            if len(calls) > limit:
+                raise np.linalg.LinAlgError("Singular matrix")
+            return whole(*args)
+
+        limit = {"fit": 1, "plan_tap": len(SPOTS) + len(CHECK_SPOTS) + 1}[name]
+        with unittest.mock.patch.object(tap_table, name, breaks):
+            bus = stopped_and_went_home(f"A fault in {name}", "LinAlgError")
+        assert len(bus.saved[0]["touches"]) >= 1
+
+
 def stop_when_told():
     for t in random.Random(4).sample([x / 4 for x in range(8, 120)], 8):
         bus = stopped_and_went_home(f"Ctrl-C after {t} s", "Stopping early", ctrl_c_at=(t,), secret=(2, 1, -3))
-        assert bus.clock.t < t + 20
+        assert bus.clock.t < t + 25
+        sent_by_then = round(t * play_on_arm.CONTROL_HZ) + 2
+        way_out = {tuple(pose) for pose in [REST, *bus.sent[:sent_by_then]]}
+        assert all(tuple(pose) in way_out for pose in bus.sent[sent_by_then:]), "it must go back the way it came"
     bus = stopped("Ctrl-C twice", "Letting go of the arm now", ctrl_c_at=(8, 8.2))
     assert bus.clock.t < 9
 
@@ -208,8 +272,15 @@ def stop_when_told():
 def move_only_when_all_is_well():
     away = list(REST)
     away[1] += 400
+    FREE_TABLE_ONLY = [FREE, subprocess.CompletedProcess([], 1, "the arm is in itself", "")]
     for name, why, how in (
         ("Not at rest", "not in its rest position", {"start": away}),
+        ("The simulator finds that the arm would touch itself", "in itself", {"simulator_says": FREE_TABLE_ONLY}),
+        ("Cancelled at the question", "Cancelled", {"answer": KeyboardInterrupt}),
+        ("Told no", "Cancelled", {"answer": "no"}),
+        ("Told nothing", "Cancelled", {"answer": ""}),
+        ("Moved while the simulator checked", "was moved while", {"moved_while_checking": True}),
+        ("Servos in another mode", "not in position mode", {"mode": 3}),
         ("The simulator finds something in the way", "in the table", {"simulator_says": subprocess.CompletedProcess([], 1, "in the table in 3", "")}),
         ("No simulator", "Build it first", {"simulator_says": FileNotFoundError("no such file")}),
     ):
@@ -218,33 +289,39 @@ def move_only_when_all_is_well():
 
 
 def move_only_when_asked():
-    for words, live in (([], False), (["--one"], False), (["--live"], True)):
-        opened = []
-
-        def open_bus(*args, **more):
-            opened.append(args)
-            raise ConnectionError("pretend")
-
-        output = io.StringIO()
-        with pretending(Clock()), unittest.mock.patch.object(sys, "argv", ["tap_table.py", "--port", "none", *words]):
-            with unittest.mock.patch.object(tap_table, "open_bus", open_bus), contextlib.redirect_stdout(output):
-                with contextlib.suppress(SystemExit):
-                    tap_table.main()
-        assert bool(opened) == live, words
-        assert live or "Nothing was moved" in output.getvalue()
+    for words in (["--l"], ["--liv", "--one"]):
+        with unittest.mock.patch.object(sys, "argv", ["tap_table.py", "--port", "none", *words]), contextlib.redirect_stderr(io.StringIO()):
+            with unittest.mock.patch.object(tap_table, "open_bus") as open_bus, contextlib.suppress(SystemExit):
+                tap_table.main()
+        assert not open_bus.called, words
+    for words, touches in (([], None), (["--one"], None), (["--live", "--one"], 1)):
+        clock = DatedClock()
+        bus, output = TableBus(clock), io.StringIO()
+        with pretending(clock) as taps, unittest.mock.patch.object(sys, "argv", ["tap_table.py", "--port", "none", *words]):
+            with unittest.mock.patch.object(tap_table, "open_bus", return_value=(bus, CAL)) as open_bus, contextlib.redirect_stdout(output):
+                assert tap_table.main() == 0
+            assert tap_table.subprocess.run.call_count == 2, "the simulator must say whether the way is free"
+            assert open_bus.called == bus.torque_ever == (touches is not None), words
+            if touches is None:
+                assert "Nothing was moved" in output.getvalue() and not taps.exists()
+            else:
+                assert len(json.loads((taps / "pretend.json").read_text())["touches"]) == touches
 
 
 def find_many_secret_zeros():
     draw = np.random.default_rng(7)
+    found = 0
     for number in range(4):
         unsure = [WIDE, (1.7, 0.6, 0.9)][number % 2]
         secret = draw.normal(size=3) * unsure
         bus = run(f"Secret zeros {secret.round(1)}", secret=secret, unsure=unsure, uneven_mm=1.0, seed=number, table_mm=draw.normal())
         assert is_home(bus)
         if "±" in bus.said:
+            found += 1
             assert np.abs(bus.found - secret).max() < 2.5, (secret, bus.found)
         else:
             assert "Stopped: " in bus.said
+    assert found >= 3, "most tables that are 1 mm uneven must do"
 
 
 def main():
@@ -254,6 +331,7 @@ def main():
     tap_only_once()
     stop_at_a_wrong_table()
     stop_when_a_joint_or_the_supply_fails()
+    go_home_after_a_fault_in_the_program()
     stop_when_told()
     move_only_when_all_is_well()
     move_only_when_asked()

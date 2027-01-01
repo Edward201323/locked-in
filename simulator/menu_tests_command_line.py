@@ -343,6 +343,14 @@ def tools(check, root, port):
         except tap_table.TapsFailed as error:
             said = str(error)
         check(name, said == "" if free else "is in the table in" in said, said[-80:])
+    one_pose = folder / "one pose.txt"
+    for spot in (*tap_table.SPOTS[::3], *tap_table.CHECK_SPOTS, tap_table.Spot(0, 200, 20, 90)):
+        pose = zeros.ticks_of(zeros.way_down(spot, tap_table.np.array([10]))[0])
+        write_recording(one_pose, [(1000, tap_table.to_angles(pose, zeros.calibration))] * 2)
+        done = subprocess.run([str(SIMULATOR), "--check-table", str(one_pose)], capture_output=True, text=True)
+        height = zeros.heights(pose)[0]
+        nearest = float(done.stdout.split("nearest ")[1].split(" mm")[0])
+        check(f"tap_table.py puts the gripper as high as the simulator does, at {spot}", abs(nearest - height) < 0.3, f"{height:.1f} and {nearest} mm")
     done = subprocess.run([str(SIMULATOR), "--check-table", "no such recording"], capture_output=True, text=True)
     check(
         "--check-table on a recording that is not there is an error",

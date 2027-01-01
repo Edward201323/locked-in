@@ -2,6 +2,7 @@
 import argparse
 import collections
 import dataclasses
+import itertools
 import json
 import math
 import pathlib
@@ -16,9 +17,12 @@ import numpy as np
 from play_on_arm import (
     CONTROL_HZ,
     MAX_DROPOUTS,
+    RETURN_TRIES,
+    SETTLE_TICKS,
     TICKS_PER_DEGREE,
     WAITING_LAG_TICKS,
     Blocked,
+    NeverFailingOutput,
     PatientDriver,
     ServosRestarted,
     StopRequests,
@@ -79,6 +83,7 @@ CLOSER_MM = 12
 MOST_MM_BELOW_TABLE = 65
 MOST_DEGREES_BEHIND_IN_TAP = 6
 MOST_DEGREES_BEHIND_ON_THE_WAY = 9
+MORE_DEGREES_BEHIND_GOING_HOME = 3
 STARTING_STEPS = 36
 FEEL_STEPS = 24
 TOUCHED_SHARE = 0.45
@@ -87,7 +92,7 @@ GIVES_WAY_MM = 4.5
 GIVES_WAY_IN_ALL_MM = 8
 SLOW_RISE_STEPS = 90
 RISE_TIMES_FASTER = 2
-SDS_OF_WRONG_ZEROS = 2
+MOST_SDS_OFF = 2.5
 FEWEST_TO_COMPARE = 3
 MISFIT_SDS = 5
 LOWEST_VOLTS = 4.2
@@ -112,8 +117,9 @@ class Touch:
 
 
 class CarefulDriver(PatientDriver):
-    def __init__(self, bus, calibration: dict, udp_port: int = PORT) -> None:
+    def __init__(self, bus, calibration: dict, stop: StopRequests, udp_port: int = PORT) -> None:
         super().__init__(bus, calibration, udp_port, patient=False)
+        self.stop = stop
         self.most_degrees_behind = None
         self.steps_of_low_volts = 0
         self.trace = []
@@ -121,8 +127,10 @@ class CarefulDriver(PatientDriver):
     def return_speed(self) -> float:
         return TRAVEL_DEGREES_PER_SECOND
 
-    def send(self, pose: list[int]) -> None:
-        super().send(pose)
+    def send_once(self, pose: list[int]) -> None:
+        if self.stop.presses >= 2:
+            raise KeyboardInterrupt
+        super().send_once(pose)
         self.trace.append((round(time.perf_counter(), 4), list(pose), list(self.measured), self.volts))
         if self.most_degrees_behind is None:
             return
@@ -224,25 +232,40 @@ class Walker:
     def back_to(self, place: int, every: int = 1) -> None:
         while len(self.track) > place + 1:
             self.stop_if_asked()
-            del self.track[max(place + 1, len(self.track) - every) :]
-            self.driver.send(self.track[-1])
+            end = max(place + 1, len(self.track) - every)
+            self.driver.send(self.track[end - 1])
+            del self.track[end:]
 
-    def back_to_rest(self) -> None:
+    def back_to_rest(self, lost_contact: bool) -> None:
         driver = self.driver
-        driver.most_degrees_behind, driver.patient = None, False
-        dropouts = 0
+        driver.most_degrees_behind, driver.patient, driver.steps_behind = None, False, 0
+        dropouts, times_stuck, is_stuck = int(lost_contact), 0, False
+        most_behind = farthest(driver.measured, self.track[-1]) / TICKS_PER_DEGREE + MORE_DEGREES_BEHIND_GOING_HOME
         while len(self.track) > 1:
-            if self.stop.presses >= 2:
-                raise KeyboardInterrupt
-            driver.patient = driver.patient or farthest(driver.measured, self.track[-1]) <= WAITING_LAG_TICKS
             try:
+                if lost_contact:
+                    driver.wait_for_contact()
+                    driver.read()
+                    lost_contact = False
+                    print("The servos are answering again and still holding the arm.")
+                if is_stuck:
+                    driver.rest_motors()
+                    self.track += glide_path(self.track[-1], driver.measured, TRAVEL_DEGREES_PER_SECOND)
+                    is_stuck = False
+                driver.patient = driver.patient or farthest(driver.measured, self.track[-1]) <= WAITING_LAG_TICKS
+                driver.most_degrees_behind = None if driver.patient else most_behind
                 driver.send(self.track[-2])
                 self.track.pop()
             except ConnectionError:
                 dropouts += 1
                 if dropouts > MAX_DROPOUTS:
                     raise
-                driver.wait_for_contact()
+                lost_contact = True
+            except Blocked:
+                times_stuck += 1
+                if times_stuck >= RETURN_TRIES:
+                    raise
+                is_stuck, driver.most_degrees_behind = True, None
         driver.wait_for_arrival(self.track[0])
 
 
@@ -299,13 +322,16 @@ def most_misfit(count: int) -> float:
     return count + MISFIT_SDS * math.sqrt(2 * count)
 
 
-def check_the_fit(touches: list[Touch], found: Fit) -> None:
+def check_the_fit(touches: list[Touch], found: Fit, unsure: np.ndarray) -> None:
     if len(touches) >= FEWEST_TO_COMPARE and found.misfit > most_misfit(len(touches)):
         worst = int(np.abs(found.gaps).argmax())
         raise TapsFailed(
             f"The {len(touches)} touches don't fit together: the one {words(touches[worst].spot)} is {abs(found.gaps[worst]):.0f} mm off."
             " Something may lie on the table, the table may be uneven, or a joint slipped."
         )
+    for joint, off, sd in zip(FOUND, found.off, unsure):
+        if abs(off) > MOST_SDS_OFF * sd:
+            raise TapsFailed(f"{joint} seems to be {abs(off):.0f} degrees off, further than the way was checked for. Or something lies on the table.")
 
 
 def asked_poses(zeros: Zeros, home: list[int], spots: list[Spot]) -> tuple[list[list[int]], list[list[int]]]:
@@ -339,11 +365,11 @@ def check_the_way(zeros: Zeros, home: list[int], spots: list[Spot], program: pat
     ask_simulator(program, zeros, "--check-table", [to_angles(pose, zeros.calibration) for pose in above])
     poses = [to_angles(pose, zeros.calibration) for pose in above]
     taps = np.array([to_angles(pose, zeros.calibration) for pose in down[::4]])
-    for joint, unsure in zip(FOUND, zeros.unsure):
-        for sign in (-1, 0, 1):
-            wrong = taps.copy()
-            wrong[:, JOINTS.index(joint)] += math.radians(sign * SDS_OF_WRONG_ZEROS * unsure)
-            poses += wrong.tolist()
+    for signs in ((0, 0, 0), *itertools.product((-1, 1), repeat=len(FOUND))):
+        wrong = taps.copy()
+        for joint, sign, unsure in zip(FOUND, signs, zeros.unsure):
+            wrong[:, JOINTS.index(joint)] += math.radians(sign * MOST_SDS_OFF * unsure)
+        poses += wrong.tolist()
     ask_simulator(program, zeros, "--check-self", poses)
 
 
@@ -413,7 +439,7 @@ def tap_everywhere(walker: Walker, zeros: Zeros, only_one: bool, touches: list[T
         print(f"Touch {number}: {words(spot)}, {touches[-1].expected_mm:+.1f} mm from where the table should be.", flush=True)
         if number <= len(SPOTS):
             zeros.learn(touches)
-            check_the_fit(touches, zeros.found)
+            check_the_fit(touches, zeros.found, zeros.unsure)
     return True
 
 
@@ -431,17 +457,22 @@ def run(
             "Fold the arm into its rest position. The table must be empty and reach 36 cm ahead of the arm, 20 cm to its right and"
             " 5 cm to its left. Clamp the base, or it tips over. Keep your hands off."
         )
-        input("Press Enter to start (Ctrl-C sends it back to rest; Ctrl-C twice lets go at once)... ")
-        driver = CarefulDriver(bus, calibration, udp_port)
+        if input("Type yes to start (Ctrl-C sends it back to rest; Ctrl-C twice lets go at once)... ").strip().lower() != "yes":
+            raise KeyboardInterrupt
+        driver = CarefulDriver(bus, calibration, stop, udp_port)
         home = driver.read()
         driver.volts_before_start = driver.read_volts()
         if not at_rest(home, calibration):
             print("The arm is not in its rest position. Fold it all the way down and run this again.", file=sys.stderr)
             return 1
         check_the_way(zeros, home, SPOTS + CHECK_SPOTS, simulator)
-        switch_motors_on(bus, home, stop)
+        checked_from, home = home, driver.read()
+        if farthest(home, checked_from) > SETTLE_TICKS:
+            raise TapsFailed("The arm was moved while the simulator checked the way.")
         motors_on = True
+        switch_motors_on(bus, home, stop)
         walker = Walker(driver, home, stop)
+        lost_contact = False
         try:
             finished = tap_everywhere(walker, zeros, only_one, touches)
         except StopAsked:
@@ -450,10 +481,13 @@ def run(
             print(f"\nStopped: {error}", file=sys.stderr)
         except ConnectionError:
             print("\nStopped: the servos stopped answering.", file=sys.stderr)
-            driver.wait_for_contact()
-            print("They are answering again and still holding the arm.")
+            lost_contact = True
+        except ServosRestarted:
+            raise
+        except Exception as error:
+            print(f"\nStopped by a fault in this program: {type(error).__name__}: {error}", file=sys.stderr)
         print("Going back to rest...")
-        walker.back_to_rest()
+        walker.back_to_rest(lost_contact)
         print("Back at rest.")
     except TapsFailed as error:
         print(f"The arm was not moved. {error}", file=sys.stderr)
@@ -470,11 +504,13 @@ def run(
         finished = False
         print("\nThe servos are not answering, so the arm cannot be driven back to rest.", file=sys.stderr)
     finally:
-        if driver and driver.lowest_volts is not None:
-            print(supply_summary(driver))
-        release(bus)
+        if motors_on:
+            release(bus)
+        else:
+            bus.disconnect(disable_torque=False)
         signal.signal(signal.SIGINT, old_handler)
     if motors_on:
+        print(supply_summary(driver))
         save(zeros, driver, touches)
     if not finished:
         print("No zeros were found.")
@@ -486,6 +522,7 @@ def run(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
+        allow_abbrev=False,
         description="Let the real SO-101 tap the table to find the zeros of its shoulder lift, elbow and wrist flex. Without --live it only checks the way."
     )
     parser.add_argument("--live", action="store_true", help="move the real arm")
@@ -512,6 +549,7 @@ def main() -> int:
         bus, calibration = open_bus(args.port or find_port(), handshake=True)
     except (ConnectionError, RuntimeError) as error:
         sys.exit(f"Could not reach all six servos: {error}\nCheck power and cables, and that nothing else is using the arm.")
+    sys.stdout, sys.stderr = NeverFailingOutput(sys.stdout), NeverFailingOutput(sys.stderr)
     return run(bus, calibration, Zeros(calibration, args.joint_map, tuple(args.unsure)), args.one, args.udp_port)
 
 
