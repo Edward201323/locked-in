@@ -17,7 +17,7 @@ struct RecordedSample {
 std::optional<RecordedSample> parseRecordedSample(const std::string& line);
 
 std::string lineOfJointZeros(const Arm& arm);
-std::string linesOfJointMap(const Arm& arm);
+std::string linesOfJoints(const Arm& arm);
 std::vector<RecordedSample> samplesWithZerosOfNow(const std::filesystem::path& recording, const Arm& arm);
 
 class HowItWasMade {

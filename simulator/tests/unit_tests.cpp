@@ -2548,6 +2548,12 @@ void testComingOffACorner() {
     openedLess[2] = -0.5 * kRadiansPerDegree;
     CHECK(goUntilStill(between, openedLess, withSecondWall).arrived);
 
+    test("pretend arm: it also goes to a place on the corner, where there is less room than where it stands");
+    SimulatedArm beside{{0, 0.495, 0, 0, 0, 0}, {}};
+    Pose openedLeast = beside.pose;
+    openedLeast[2] = -0.12 * kRadiansPerDegree;
+    CHECK(goUntilStill(beside, openedLeast, wallWithCorner).arrived);
+
     test("pretend arm: folded, whichever joint is pushed until it stops, the elbow still opens");
     SelfAvoidingArm model;
     const Pose rest{0.02762, -1.62795, 1.66861, 1.37402, 1.5075, 0.13022};

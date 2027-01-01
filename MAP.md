@@ -80,7 +80,7 @@ From here to the part about `streamer/`, paths begin in `simulator/`, or in the 
 - `src/selfcollision.cpp`: the arm against itself.
 - `src/penetration.h`: an arm that is inside something may stay as deep or come out, not go deeper (for `src/ik.cpp` and `src/simulated_arm.cpp`). `src/surface_points.h`: points all over a mesh, for `src/selfcollision.cpp`.
 - `src/app/recording_check.cpp`: whether a recording goes into the table that is set.
-- `src/app/recorded_samples.cpp`: the samples of a recording, for the joint zeros of now. What the sliders made shows the same poses as on the day it was made, so its angles are turned if the zeros have changed since (`HowItWasMade`), but only as far as the real arm reaches; what the real arm made never changes. `../streamer/joint_zeros.py` does the same for the scripts, with the zeros that the simulator began with (`linesOfJointMap`). Neither changes the file.
+- `src/app/recorded_samples.cpp`: the samples of a recording, for the joint zeros of now. What the sliders made shows the same poses as on the day it was made, so its angles are turned if the zeros have changed since (`HowItWasMade`), but only as far as the real arm reaches; what the real arm made never changes. `../streamer/joint_zeros.py` does the same for the scripts, with the zeros and the ends that the simulator began with (`linesOfJoints`). Neither changes the file.
 
 ## The arm: its model and what leads it
 - `model/so101_new_calib.urdf`, `model/assets/`: the arm. `src/urdf.cpp` loads it. `joint_map.txt` and `src/jointmap.cpp`: from the streamed joints to those of the model (the joint zeros; `tools/find_zeros.py` finds them).

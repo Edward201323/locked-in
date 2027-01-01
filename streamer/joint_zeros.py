@@ -14,17 +14,23 @@ MARK = b"# joint zeros"
 STEPS_PER_SECOND = 240
 
 
-def scales_and_zeros() -> dict[str, tuple[float, float]]:
-    text = os.environ.get("SO101_JOINT_ZEROS") or JOINT_MAP.read_text()
+def rows_of(text: str) -> dict[str, list[float]]:
     rows = (line.split("#")[0].split() for line in text.splitlines())
-    found = {row[0]: (float(row[1]), float(row[2])) for row in rows if row}
-    return {joint: found[joint] for joint in ANGLES}
+    return {row[0]: [float(word) for word in row[1:]] for row in rows if row}
 
 
-def told_at_most() -> list[float]:
-    rows = (line.split() for line in REFERENCE_CALIBRATION_FILE.read_text().splitlines())
-    ends = {row[0]: (int(row[3]), int(row[4])) for row in rows if row and row[0] != "#"}
-    return [((ends[joint][1] - ends[joint][0]) / 2 - MARGIN_TICKS) * 2 * math.pi / TICKS_PER_TURN for joint in ANGLES[:4]]
+def scales_and_zeros() -> dict[str, tuple[float, float]]:
+    found = rows_of(os.environ.get("SO101_JOINTS") or JOINT_MAP.read_text())
+    return {joint: (found[joint][0], found[joint][1]) for joint in ANGLES}
+
+
+def told_ends() -> list[tuple[float, float]]:
+    from_simulator = rows_of(os.environ.get("SO101_JOINTS", ""))
+    if from_simulator:
+        return [(from_simulator[joint][2], from_simulator[joint][3]) for joint in ANGLES[:4]]
+    ticks = rows_of(REFERENCE_CALIBRATION_FILE.read_text())
+    most = [((ticks[joint][3] - ticks[joint][2]) / 2 - MARGIN_TICKS) * 2 * math.pi / TICKS_PER_TURN for joint in ANGLES[:4]]
+    return [(-end, end) for end in most]
 
 
 def zeros_now() -> dict[str, float]:
@@ -39,10 +45,17 @@ def whole_number(word: bytes) -> int | None:
     return int(word) if word.isdigit() else None
 
 
+def is_finite(word: bytes) -> bool:
+    try:
+        return math.isfinite(float(word))
+    except ValueError:
+        return True
+
+
 class HowItWasMade:
     def __init__(self, lines) -> None:
         self.zeros = None
-        self.are_zeros_whole = True
+        self.are_zeros_whole = self.are_numbers = True
         self.is_all_by_sliders = False
         self.tied = None
         self.first_told = {}
@@ -50,6 +63,8 @@ class HowItWasMade:
         for line in lines:
             if line.startswith(b"#"):
                 self.read(line)
+            else:
+                self.are_numbers = self.are_numbers and all(map(is_finite, line.split()))
 
     def read(self, line: bytes) -> None:
         if line.startswith(b"# made with the simulator's sliders:"):
@@ -77,7 +92,7 @@ class HowItWasMade:
 
     @property
     def is_readable(self) -> bool:
-        return self.are_zeros_whole and not (self.is_all_by_sliders and any(maker != b"sliders" for _, _, maker in self.makers))
+        return self.are_zeros_whole and self.are_numbers and not (self.is_all_by_sliders and any(maker != b"sliders" for _, _, maker in self.makers))
 
     def read_zeros(self, text: str) -> None:
         words = text[2:].split() if text.startswith(": ") else []
@@ -107,10 +122,10 @@ class HowItWasMade:
 def with_zeros_of_now(samples: list[tuple[float, list[float]]], how: HowItWasMade) -> list[tuple[float, list[float]]]:
     if how.has_zeros_of_now() or not samples:
         return samples
-    turns, most, began = how.turns(), told_at_most(), samples[0][0]
+    turns, ends, began = how.turns(), told_ends(), samples[0][0]
 
     def turned(values: list[float]) -> list[float]:
         angles = [value + turn for value, turn in zip(values, turns)]
-        return [max(-end, min(end, angle)) for angle, end in zip(angles, most)] + angles[len(most):] + values[len(angles):]
+        return [max(low, min(high, angle)) for angle, (low, high) in zip(angles, ends)] + angles[len(ends):] + values[len(angles):]
 
     return [(time, turned(values)) if how.is_by_sliders_at(time - began) else (time, values) for time, values in samples]

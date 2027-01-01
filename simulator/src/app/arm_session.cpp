@@ -240,10 +240,10 @@ void ArmSession::start(Source kind, const std::string& file) {
     const long long number = newSessionNumber();
     makerOfSession_[number] = makerFor(kind);
     setenv("SO101_SESSION", std::to_string(number).c_str(), 1);
-    setenv("SO101_JOINT_ZEROS", linesOfJointMap(arm_).c_str(), 1);
+    setenv("SO101_JOINTS", linesOfJoints(arm_).c_str(), 1);
     const bool hasStarted = armScript.start(commandFor(kind, file), error, onStop);
     unsetenv("SO101_SESSION");
-    unsetenv("SO101_JOINT_ZEROS");
+    unsetenv("SO101_JOINTS");
     if (!hasStarted) {
         source = Source::None;
         notice = {error, true};
@@ -382,8 +382,8 @@ bool ArmSession::readDataLine(const std::string& line, double frameStart) {
     if (kind == "RANGES") {
         for (int k = 0; k < kJointCount; ++k) in >> sliders.low[k] >> sliders.high[k];
         for (int k = 0; k < kIkJointCount; ++k) {
-            sliders.low[k] = std::max(sliders.low[k], arm_.lowestTold[k]);
-            sliders.high[k] = std::min(sliders.high[k], arm_.highestTold[k]);
+            sliders.low[k] = std::clamp(sliders.low[k], arm_.lowestTold[k], arm_.highestTold[k]);
+            sliders.high[k] = std::clamp(sliders.high[k], arm_.lowestTold[k], arm_.highestTold[k]);
         }
         return true;
     }

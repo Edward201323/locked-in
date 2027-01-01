@@ -19,7 +19,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 def start(scratch: pathlib.Path, *arguments: str) -> subprocess.Popen:
     return subprocess.Popen(
         [sys.executable, str(scratch / "record_sliders.py"), *arguments, "--udp-port", "18499"],
-        env={**os.environ, "SO101_JOINT_ZEROS": (HERE.parent / "simulator" / "joint_map.txt").read_text()},
+        env={**os.environ, "SO101_JOINTS": (HERE.parent / "simulator" / "joint_map.txt").read_text()},
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
 

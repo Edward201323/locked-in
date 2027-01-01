@@ -38,17 +38,23 @@ std::string lineOfJointZeros(const Arm& arm) {
     return line + "\n";
 }
 
-std::string linesOfJointMap(const Arm& arm) {
+std::string linesOfJoints(const Arm& arm) {
     std::string lines;
     for (int k = 0; k < kJointCount; ++k) {
-        char text[96];
-        std::snprintf(text, sizeof text, "%s %.15g %.15g\n", kStreamedJointNames[k], arm.jointMaps[k].scale, arm.jointMaps[k].offsetRadians / kRadiansPerDegree);
+        char text[160];
+        std::snprintf(text, sizeof text, "%s %.15g %.15g %.17g %.17g\n", kStreamedJointNames[k], arm.jointMaps[k].scale,
+                      arm.jointMaps[k].offsetRadians / kRadiansPerDegree, arm.lowestTold[k], arm.highestTold[k]);
         lines += text;
     }
     return lines;
 }
 
 void HowItWasMade::read(const std::string& line) {
+    if (const std::optional<RecordedSample> sample = parseRecordedSample(line)) {
+        const bool areNumbers = std::isfinite(sample->seconds) && std::all_of(sample->pose.begin(), sample->pose.end(), [](double angle) { return std::isfinite(angle); });
+        isReadable_ = isReadable_ && areNumbers;
+        return;
+    }
     if (beginsWith(line, "# made with the simulator's sliders:")) isAllBySliders_ = true;
     if (beginsWith(line, kMarkOfZeros)) readZeros(line.substr(kMarkOfZeros.size()));
     if (!beginsWith(line, "#w ")) return;
@@ -88,7 +94,8 @@ void HowItWasMade::readZeros(const std::string& text) {
             break;
         }
         zeros[k] = std::strtod(value.c_str(), &end);
-        found[k] = !*end && std::isfinite(zeros[k]);
+        found[k] = true;
+        isWhole = isWhole && !*end && std::isfinite(zeros[k]);
     }
     isWhole = isWhole && std::all_of(found.begin(), found.end(), [](bool is) { return is; });
     isReadable_ = isReadable_ && isWhole && (!zerosDegrees_ || *zerosDegrees_ == zeros);

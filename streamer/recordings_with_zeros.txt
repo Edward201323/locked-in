@@ -97,8 +97,8 @@ unreadable: two lines of zeros that differ
 turned 1 1: with the sliders to the ends of old, which are past those of the real arm
 # so101-angles v1
 # made with the simulator's sliders: a pretend arm, not measured on the real one
-0 10.0 1.91 1.75 1.69 1.66 1.7 0.3 0.000
-1 11.0 -1.91 -1.75 -1.69 -1.66 1.7 0.3 0.000
+0 10.0 1.93 1.75 1.69 1.72 1.7 0.3 0.000
+1 11.0 -1.93 -1.75 -1.69 -1.83 1.7 0.3 0.000
 ===
 turned 0 1: first by hand, and that is noted before which arm is the real one
 # so101-angles v1
@@ -146,3 +146,25 @@ unreadable: made with the sliders, and then again by hand
 0 10.0 0.1 -1.2 1 1.2 1.7 0.3 0.000
 #w tied 0 0
 #w made_by 0 0 hand
+===
+unreadable: a joint that has a word and then a zero
+# so101-angles v1
+# joint zeros: shoulder_pan 0 shoulder_lift bad shoulder_lift 20 elbow_flex -6.4 wrist_flex -1.2 wrist_roll 15
+# made with the simulator's sliders: a pretend arm, not measured on the real one
+0 10.0 0.1 -1.2 1 1.2 1.7 0.3 0.000
+===
+unreadable: made with the sliders, and one angle is no number
+# so101-angles v1
+# made with the simulator's sliders: a pretend arm, not measured on the real one
+0 10.0 0.1 -1.2 1 1.2 1.7 0.3 0.000
+1 11.0 0.1 nan 1 1.2 1.7 0.3 0.000
+===
+unreadable: from the real arm, and one angle is endless
+# so101-angles v1
+0 10.0 0.1 -1.2 1 1.2 1.7 0.3 0.000
+1 11.0 0.1 -1.1 inf 1.2 1.7 0.3 4.100
+===
+unreadable: from the real arm, and one time is no number
+# so101-angles v1
+0 10.0 0.1 -1.2 1 1.2 1.7 0.3 0.000
+1 nan 0.1 -1.1 1 1.2 1.7 0.3 4.100

@@ -1247,7 +1247,8 @@ void testPuttingSmallThingsBack() {
         if (!seen.isFree) continue;
         const bool isThere = seen.awayMetres < kThereMetres && seen.leanDegrees < kUprightDegrees;
         if (seen.said.empty() && seen.saysItStayed && isThere) continue;
-        CHECK_MSG(seen.leanDegrees > 80 && seen.what.rfind("cylinder", 0) == 0, seen.what + " stands " + millimetres(seen.awayMetres) + " mm away and leans " + number(seen.leanDegrees) + ": " + seen.said);
+        const bool liesBesideIt = std::fabs(seen.leanDegrees - 90) < 10 && seen.awayMetres < 0.05;
+        CHECK_MSG(liesBesideIt && (seen.said.empty() || seen.said == "fell out of the gripper.") && seen.what.rfind("cylinder", 0) == 0, seen.what + " stands " + millimetres(seen.awayMetres) + " mm away and leans " + number(seen.leanDegrees) + ": " + seen.said);
         ++fellOver;
         whichFellOver += seen.what + " stands " + millimetres(seen.awayMetres) + " mm away and leans " + number(seen.leanDegrees) + ": " + seen.said + " | ";
     }

@@ -65,10 +65,13 @@ def check_new_recordings(folder: pathlib.Path) -> None:
     assert math.isclose(math.degrees(later[1] - made[0][1]), 8) and math.isclose(math.degrees(later[3] - made[0][3]), -8.2)
     with_zeros(folder, -12, -1.2)
     assert poses_in(path) == made
-    os.environ["SO101_JOINT_ZEROS"] = joint_zeros.JOINT_MAP.read_text()
+    os.environ["SO101_JOINTS"] = joint_zeros.JOINT_MAP.read_text()
     with_zeros(folder, -20, 7)
     assert poses_in(path) == made, "the file counts more than the zeros that the simulator began with"
-    del os.environ["SO101_JOINT_ZEROS"]
+    path.write_text(SLIDERS + "0 1.0 0.1 1.6 1 1.2 1.7 0.3 0.000\n")
+    os.environ["SO101_JOINTS"] = "shoulder_pan 1 0 -1 1\nshoulder_lift 1 -12 -1 1.5\nelbow_flex 1 -6.4 -1 1\nwrist_flex 1 -1.2 -1 1\nwrist_roll 1 15 -1 1\n"
+    assert poses_in(path) == [[0.1, 1.5, 1, 1, 1.7, 0.3]], "the ends are not those of the simulator"
+    del os.environ["SO101_JOINTS"]
 
 
 def check_ends() -> None:

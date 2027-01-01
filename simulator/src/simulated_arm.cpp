@@ -37,21 +37,19 @@ double poseUnitsPerDegreeOf(int joint) { return joint == kGripper ? kGripperOpen
 
 bool staysClear(double depthMetres, double depthNow) { return isAllowedDepth(depthMetres + kKeptFreeForTheWayOutMetres, depthNow + kKeptFreeForTheWayOutMetres); }
 
-bool isOnItsWayOut(const Pose& pose, const Pose& goal, int joint, double depthMetres, double depthNow, const PosePenetrationMetres& depth) {
+bool isOnItsWayOut(const Pose& pose, int joint, double direction, double depthMetres, double depthNow, const PosePenetrationMetres& depth) {
     if (depthMetres > 0) return false;
-    const double left = goal[joint] - pose[joint];
     for (const double degrees : {0.1, 0.2, 0.4, 0.7, 1.0}) {
-        const double ahead = degrees * poseUnitsPerDegreeOf(joint);
         Pose farther = pose;
-        farther[joint] = ahead < std::fabs(left) ? pose[joint] + std::copysign(ahead, left) : goal[joint];
+        farther[joint] += std::copysign(degrees * poseUnitsPerDegreeOf(joint), direction);
         const double depthThere = depth(farther);
-        if (depthThere > 0 || farther[joint] == goal[joint]) return staysClear(depthThere, depthNow);
         if (staysClear(depthThere, depthNow)) return true;
+        if (depthThere > 0) return false;
     }
     return false;
 }
 
-void holdBackJointsThatGoDeeper(const Pose& current, const Pose& goal, const PosePenetrationMetres& depth, Pose& next, Pose& nextSpeed,
+void holdBackJointsThatGoDeeper(const Pose& current, const PosePenetrationMetres& depth, Pose& next, Pose& nextSpeed,
                                 ArmStep& step) {
     const double depthNow = depth(current);
     if (staysClear(depth(next), depthNow)) return;
@@ -60,7 +58,7 @@ void holdBackJointsThatGoDeeper(const Pose& current, const Pose& goal, const Pos
         if (next[k] == current[k]) continue;
         kept[k] = next[k];
         const double depthKept = depth(kept);
-        if (staysClear(depthKept, depthNow) || isOnItsWayOut(kept, goal, k, depthKept, depthNow, depth)) continue;
+        if (staysClear(depthKept, depthNow) || isOnItsWayOut(kept, k, next[k] - current[k], depthKept, depthNow, depth)) continue;
         if (!step.blocked) step.blockedPose = kept;
         step.blocked = true;
         kept[k] = current[k];
@@ -107,7 +105,7 @@ ArmStep stepToward(SimulatedArm& arm, const Pose& goal, double seconds, const Po
         next[k] = motion.position;
         nextSpeed[k] = motion.speed;
     }
-    if (next != arm.pose) holdBackJointsThatGoDeeper(arm.pose, goal, depth, next, nextSpeed, step);
+    if (next != arm.pose) holdBackJointsThatGoDeeper(arm.pose, depth, next, nextSpeed, step);
     step.moved = next != arm.pose;
     arm.pose = next;
     arm.speed = nextSpeed;

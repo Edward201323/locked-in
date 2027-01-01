@@ -280,7 +280,7 @@ def load_session(path: pathlib.Path) -> list[tuple[float, list[float]]]:
     with path.open("rb") as file:
         how = HowItWasMade(file)
     if not how.is_readable:
-        sys.exit(f"The joint zeros in the first lines of {path} cannot be read, so its poses are not known.")
+        sys.exit(f"The joint zeros or the angles in {path} cannot be read, so its poses are not known.")
     return with_zeros_of_now(samples, how)
 
 
