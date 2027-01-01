@@ -304,6 +304,8 @@ def command_line(check, root, port):
 
 
 def tools(check, root, port):
+    import tap_table
+
     folder = make_folder(root, "tools", {"wave": wave_samples(4)})
     demo = STREAMER / "recordings" / "demo.txt"
     if demo.exists():
@@ -329,6 +331,29 @@ def tools(check, root, port):
     )
     deepest = float(said.split("deepest ")[1].split(" mm")[0])
     check("... and by a believable amount", 5 < deepest < 300, f"{deepest} mm")
+    zeros, far_off = (tap_table.Zeros(tap_table.REFERENCE_CALIBRATION, tap_table.JOINT_MAP, unsure) for unsure in (tap_table.UNSURE, (3, 3, 5)))
+    for name, question, refused in (
+        ("the way on which tap_table.py taps the table is free",
+         lambda: tap_table.check_the_way(zeros, tap_table.rest_pose(zeros.calibration), tap_table.SPOTS + tap_table.CHECK_SPOTS, SIMULATOR), ""),
+        ("... and it does not begin close to its base, where zeros that are far off make it touch itself",
+         lambda: tap_table.check_the_way(far_off, tap_table.rest_pose(zeros.calibration), [tap_table.CHECK_SPOTS[0]], SIMULATOR), "is in itself in"),
+        ("... and it does not go a way through the table",
+         lambda: tap_table.ask_simulator(SIMULATOR, zeros, "--check-table", [pose for _, pose in samples]), "is in the table in"),
+    ):
+        try:
+            question()
+            said = ""
+        except tap_table.TapsFailed as error:
+            said = str(error)
+        check(name, refused in said if refused else said == "", said[-80:])
+    one_pose = folder / "one pose.txt"
+    for spot in (*tap_table.SPOTS[::3], *tap_table.CHECK_SPOTS, tap_table.Spot(0, 200, 20, 90)):
+        pose = zeros.ticks_of(zeros.way_down(spot, tap_table.np.array([10]))[0])
+        write_recording(one_pose, [(1000, tap_table.to_angles(pose, zeros.calibration))] * 2)
+        done = subprocess.run([str(SIMULATOR), "--check-table", str(one_pose)], capture_output=True, text=True)
+        height = zeros.heights(pose)[0]
+        nearest = float(done.stdout.split("nearest ")[1].split(" mm")[0])
+        check(f"tap_table.py puts the gripper as high as the simulator does, at {spot}", abs(nearest - height) < 0.3, f"{height:.1f} and {nearest} mm")
     done = subprocess.run([str(SIMULATOR), "--check-table", "no such recording"], capture_output=True, text=True)
     check(
         "--check-table on a recording that is not there is an error",
