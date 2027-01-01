@@ -31,6 +31,7 @@ from play_on_arm import (
     tell_the_sliders,
     to_angles,
     to_ticks,
+    who_holds,
     write_log_line,
 )
 from stream_angles import HOST, JOINTS, PORT, Commands, find_port, open_bus
@@ -111,8 +112,7 @@ def follow_goals(driver: PatientDriver, goals: Goals, home: list[int], stop: Sto
     except ConnectionError:
         had_trouble = True
         print("Stopped: the servos stopped answering.", file=sys.stderr, flush=True)
-        driver.wait_for_contact()
-        print("They are answering again and still holding the arm.", flush=True)
+        print(f"They are answering again{who_holds(driver.wait_for_contact())}", flush=True)
     if track[-1] != pose:
         track.append(pose)
     return track, had_trouble
@@ -120,8 +120,12 @@ def follow_goals(driver: PatientDriver, goals: Goals, home: list[int], stop: Sto
 
 def retrace_home_patiently(driver: PatientDriver, track: list[list[int]], stop: StopRequests) -> None:
     dropouts = times_stuck = 0
+    has_to_rest = False
     while True:
         try:
+            if has_to_rest:
+                driver.rest_motors()
+                has_to_rest = False
             retrace_home(driver, track, len(track) - 1, stop)
             return
         except ConnectionError:
@@ -134,7 +138,7 @@ def retrace_home_patiently(driver: PatientDriver, track: list[list[int]], stop: 
             if times_stuck >= RETURN_TRIES:
                 raise
             print(f"Slow getting back: {error}. Resting the motors, then trying again...", flush=True)
-            driver.rest_motors()
+            has_to_rest = True
 
 
 def drive(bus, calibration: dict, goals: Goals, udp_port: int = PORT, log=None) -> int:
@@ -146,6 +150,7 @@ def drive(bus, calibration: dict, goals: Goals, udp_port: int = PORT, log=None) 
         if not in_position_mode(bus):
             return 1
         driver = SliderDriver(bus, calibration, udp_port, log)
+        driver.stop = stop
         home = driver.read()
         driver.volts_before_start = driver.read_volts()
         if not at_rest(home, calibration):

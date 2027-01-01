@@ -26,6 +26,7 @@ SUITES = [
     ("play on the arm", [[PYTHON, str(ROOT / "streamer" / "test_play_on_arm.py")]]),
     ("tap the table", [[PYTHON, str(ROOT / "streamer" / "test_tap_table.py")]]),
     ("drive the arm", [[PYTHON, str(ROOT / "streamer" / "test_drive_arm.py")]]),
+    ("a motor lets go", [[PYTHON, str(ROOT / "streamer" / "test_motors_let_go.py")]]),
     ("calibration", [[PYTHON, str(ROOT / "streamer" / "test_calibrate.py")]]),
     ("demonstration", [[PYTHON, str(ROOT / "streamer" / "test_demo.py")]]),
     ("menu", [[PYTHON, str(SIM / "test_menu.py"), "--shared"]]),

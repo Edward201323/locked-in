@@ -265,22 +265,7 @@ class Driver:
         self.lowest_volts = volts if self.lowest_volts is None else min(self.lowest_volts, volts)
         return volts
 
-    def wait_for_contact(self) -> None:
-        # Send no goal here: a servo that has just restarted would jump to it.
-        deadline = time.perf_counter() + CONTACT_SECONDS
-        while True:
-            try:
-                torque = self.bus.sync_read("Torque_Enable", normalize=False, num_retry=PACKET_RETRIES)
-                break
-            except ConnectionError:
-                if time.perf_counter() >= deadline:
-                    raise
-                time.sleep(0.1)
-        if not all(torque.values()):
-            raise ServosRestarted
-        self.next_step = time.perf_counter()
-
-    def send(self, pose: list[int]) -> None:
+    def send(self, pose: list[int], due: list[int] | None = None) -> None:
         self.bus.sync_write("Goal_Position", dict(zip(JOINTS, pose)), normalize=False, num_retry=PACKET_RETRIES)
         self.next_step += 1 / CONTROL_HZ
         delay = self.next_step - time.perf_counter()
@@ -288,12 +273,16 @@ class Driver:
             time.sleep(delay)
         else:
             self.next_step = time.perf_counter()
-        lag, joint = farthest_off(self.read(), pose)
+        lag, joint = farthest_off(self.read(), due or pose)
         self.read_volts()
         self.steps_behind = self.steps_behind + 1 if lag > MAX_LAG_TICKS else 0
         if self.steps_behind >= MAX_LAG_STEPS:
             self.steps_behind = 0
             raise Blocked(f"{joint} is {lag / TICKS_PER_DEGREE:.0f} degrees behind its goal")
+
+
+def who_holds(let_go: list[str]) -> str:
+    return f", but {' and '.join(let_go)} let go of the arm." if let_go else " and still holding the arm."
 
 
 def write_log_line(log, text: str) -> None:
@@ -312,6 +301,8 @@ class PatientDriver(Driver):
         self.steps_sent = self.steps_waited = 0
         self.measured = self.goal = self.volts = None
         self.playback_place = None
+        self.stop = None
+        self.limp = []
 
     def read(self) -> list[int]:
         self.measured = super().read()
@@ -327,8 +318,38 @@ class PatientDriver(Driver):
             f"  waited {self.steps_waited} steps for the arm or the supply"
         )
 
+    def let_go_if_asked_twice(self) -> None:
+        if self.stop and self.stop.presses >= 2:
+            raise KeyboardInterrupt
+
+    def joints_let_go(self) -> list[str]:
+        torque = self.bus.sync_read("Torque_Enable", normalize=False, num_retry=PACKET_RETRIES)
+        let_go = [joint for joint in JOINTS if not torque[joint]]
+        if len(let_go) == len(JOINTS):
+            raise ServosRestarted
+        return let_go
+
+    def wait_for_contact(self) -> list[str]:
+        # Send no goal here: a servo that has just restarted would jump to it.
+        deadline = time.perf_counter() + CONTACT_SECONDS
+        while True:
+            self.let_go_if_asked_twice()
+            try:
+                let_go = self.joints_let_go()
+                break
+            except ConnectionError:
+                if time.perf_counter() >= deadline:
+                    raise
+                time.sleep(0.1)
+        self.next_step = time.perf_counter()
+        return let_go
+
+    def without_the_limp(self, pose: list[int]) -> list[int]:
+        return [here if joint in self.limp else goal for joint, goal, here in zip(JOINTS, pose, self.measured)]
+
     def send_once(self, pose: list[int]) -> None:
-        super().send(pose)
+        self.let_go_if_asked_twice()
+        super().send(pose, self.without_the_limp(pose))
         self.steps_sent += 1
         if self.log and self.steps_sent % CONTROL_HZ == 0:
             write_log_line(self.log, self.describe())
@@ -345,7 +366,7 @@ class PatientDriver(Driver):
             steps_without_moving = steps_waited_for_supply = 0
             last_moved_to = self.measured
             while self.patient:
-                lag, joint = farthest_off(self.measured, pose)
+                lag, joint = farthest_off(self.measured, self.without_the_limp(pose))
                 behind = lag > WAITING_LAG_TICKS
                 supply_is_low = self.volts is not None and self.volts < WAITING_VOLTS
                 wait_for_supply = supply_is_low and steps_waited_for_supply < MAX_SAG_WAIT_SECONDS * CONTROL_HZ
@@ -367,10 +388,15 @@ class PatientDriver(Driver):
                 write_log_line(self.log, f"FAILED with {type(error).__name__}: {error} | {self.describe()}")
             raise
 
-    def rest_motors(self) -> None:
+    def rest_motors(self) -> list[int]:
         here = self.read()
+        told_before, self.limp = self.limp, self.joints_let_go()
         for _ in range(round(REST_MOTORS_SECONDS * CONTROL_HZ)):
             self.send_once(here)
+        self.limp = self.joints_let_go()
+        if self.limp and self.limp != told_before:
+            print(f"{' and '.join(self.limp)} let go and can't be moved. The other motors still hold the arm.", flush=True)
+        return here
 
     def wait_for_arrival(self, pose: list[int]) -> None:
         for _ in range(round(MAX_ARRIVAL_SECONDS * CONTROL_HZ)):
@@ -413,23 +439,28 @@ def on_this_arm(samples: list[tuple[float, list[float]]], before: dict, now: dic
 
 def follow_patiently(driver: PatientDriver, path: list[list[int]], stop: StopRequests, move_name: str) -> tuple[int, Blocked | None]:
     sent = times_stuck = dropouts = 0
+    has_to_rest = False
     while sent < len(path) - 1:
         if stop.presses >= 2:
             raise KeyboardInterrupt
         try:
+            if has_to_rest:
+                rested = driver.rest_motors()
+                path[sent + 1 : sent + 1] = glide_path(rested, path[sent], ARRIVE_DEGREES_PER_SECOND)
+                has_to_rest = False
             driver.send(path[sent + 1])
             sent += 1
         except ConnectionError:
             dropouts += 1
             if dropouts > MAX_DROPOUTS:
                 raise
-            driver.wait_for_contact()
+            has_to_rest = bool(driver.wait_for_contact()) or has_to_rest
         except Blocked as error:
             times_stuck += 1
             if times_stuck >= RETURN_TRIES:
                 return sent, error
             print(f"Slow {move_name}: {error}. Resting the motors, then trying again...", flush=True)
-            driver.rest_motors()
+            has_to_rest = True
     return sent, None
 
 
@@ -444,7 +475,7 @@ def fold_to_rest(driver: PatientDriver, start: list[int], calibration: dict, sto
             retrace_home(driver, path, sent, stop)
             return None
         driver.wait_for_arrival(rest)
-        return rest
+        return None if driver.limp else rest
     finally:
         driver.patient = was_patient
 
@@ -575,24 +606,35 @@ def play_track(driver: PatientDriver, track: list[list[int]], duration: float, s
         print(f"\nStopped: {error}. Something may be in its way.", file=sys.stderr)
     except ConnectionError:
         print(f"\nStopped: the servos stopped answering {sent / CONTROL_HZ:.1f} s in.", file=sys.stderr)
-        driver.wait_for_contact()
-        print("They are answering again and still holding the arm.")
+        print(f"They are answering again{who_holds(driver.wait_for_contact())}")
     driver.playback_place = None
     return sent, asked_to_stop
 
 
 def return_to_rest(driver: PatientDriver, track: list[list[int]], sent: int, stop: StopRequests, straight: bool) -> None:
-    for dropouts in range(MAX_DROPOUTS + 1):
+    dropouts = 0
+    blocked, limp_before = None, []
+    while True:
         try:
+            if blocked:
+                driver.rest_motors()
+                if driver.limp == limp_before:
+                    raise blocked
+                blocked = None
             if straight and go_straight_home(driver, track[0], stop):
                 return
             straight = False
             retrace_home(driver, track, sent, stop)
             return
         except ConnectionError:
-            if dropouts == MAX_DROPOUTS:
+            dropouts += 1
+            if dropouts > MAX_DROPOUTS:
                 raise
             driver.wait_for_contact()
+        except Blocked as error:
+            if blocked:
+                raise
+            blocked, limp_before = error, driver.limp
 
 
 def supply_summary(driver: Driver) -> str:
@@ -621,6 +663,7 @@ def play(
         input("Press Enter to start (Ctrl-C sends it back to rest; Ctrl-C twice lets go at once)... ")
 
         driver = PatientDriver(bus, calibration, udp_port, patient=False)
+        driver.stop = stop
         home = driver.read()
         driver.volts_before_start = driver.read_volts()
         if not at_rest(home, calibration):

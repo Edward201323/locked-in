@@ -17,7 +17,6 @@ import time
 import numpy as np
 
 from play_on_arm import (
-    CONTACT_SECONDS,
     CONTROL_HZ,
     MAX_DROPOUTS,
     RETURN_TRIES,
@@ -40,6 +39,7 @@ from play_on_arm import (
     switch_motors_on,
     to_angles,
     to_ticks,
+    who_holds,
 )
 from stream_angles import HOST, JOINTS, PORT, REFERENCE_CALIBRATION, find_port, format_sample, open_bus, recording_header
 from table_touches import (
@@ -133,27 +133,7 @@ class CarefulDriver(PatientDriver):
     def return_speed(self) -> float:
         return TRAVEL_DEGREES_PER_SECOND
 
-    def let_go_if_asked_twice(self) -> None:
-        if self.stop.presses >= 2:
-            raise KeyboardInterrupt
-
-    def wait_for_contact(self) -> None:
-        deadline = time.perf_counter() + CONTACT_SECONDS
-        while True:
-            self.let_go_if_asked_twice()
-            try:
-                torque = self.bus.sync_read("Torque_Enable", normalize=False)
-                break
-            except ConnectionError:
-                if time.perf_counter() >= deadline:
-                    raise
-                time.sleep(0.1)
-        if not all(torque.values()):
-            raise ServosRestarted
-        self.next_step = time.perf_counter()
-
     def send_once(self, pose: list[int]) -> None:
-        self.let_go_if_asked_twice()
         super().send_once(pose)
         self.trace.append((round(time.perf_counter(), 4), list(pose), list(self.measured), self.volts))
         if self.most_degrees_behind is None:
@@ -297,7 +277,9 @@ class Walker:
             try:
                 self.driver.send_once(here)
             except ConnectionError:
-                self.driver.wait_for_contact()
+                let_go = self.driver.wait_for_contact()
+                if let_go:
+                    here = [now if joint in let_go else before for joint, before, now in zip(JOINTS, here, self.driver.read())]
 
     def rest_then_go_back_through_where_it_was(self) -> None:
         self.steps_until_it_hung = self.steps_until_it_hung or list(self.driver.trace)
@@ -323,11 +305,11 @@ class Walker:
         while True:
             try:
                 if not is_sure_of_contact:
-                    driver.wait_for_contact()
+                    let_go = driver.wait_for_contact()
                     is_stuck = is_stuck or farthest(driver.read(), self.track[-1]) > WAITING_LAG_TICKS
                     is_sure_of_contact = True
                     if lost_contact:
-                        print("The servos are answering again and still holding the arm.")
+                        print(f"The servos are answering again{who_holds(let_go)}")
                 if is_stuck:
                     self.rest_then_go_back_through_where_it_was()
                     is_stuck = False
@@ -525,7 +507,8 @@ def tap_everywhere(walker: Walker, zeros: Zeros, only_one: bool, touches: list[T
         if number <= len(SPOTS):
             zeros.learn(touches)
             check_the_fit(touches, zeros.found, zeros.unsure)
-            walker.driver.wait_for_contact()
+            for joint in walker.driver.wait_for_contact():
+                raise Blocked(f"{joint} has let go by itself")
     return True
 
 
