@@ -6,6 +6,7 @@ import pathlib
 import sys
 
 from menu_state import controls
+from menu_steps import WAIT_FOR_FILES, open_world
 from pictures import png_pixels
 from scene_files import TABLE_TOP_METRES, open_and_wait, part_xml, physics_seconds, places, write_scene
 from simulator_run import STUDIO_STYLE, chosen_scenarios, make_folder, move_recordings_to_world, run_in_turns, simulate
@@ -300,6 +301,126 @@ def keeps_off_it_after_a_recording(check, root, port):
     check("where a recording has left the arm, there is nothing for the real arm", (seen, "recording" in made_by) == ([(False, False)], True), (seen, made_by))
 
 
+SLIDE_WITHOUT_PHYSICS = lambda pan: ["click-on SO-101", "wait 0.1", f"slide Shoulder pan {pan}", "wait 1.2"]
+SHORT_RECORDING = [*RECORD_WORLD, "wait 0.7", *STOP_AND_SAVE, "click-on Reset", "wait 0.2"]
+SAVE_THE_WORLD = ["click-on Save", "wait 0.1", WAIT_FOR_FILES]
+
+
+def keeps_off_it_when_the_pose_comes_back(check, root, port):
+    folder, opened = begin_world(root, "back", [block_xml("a", 0.18, 0.0)], usual=(*arms_xml({ONE: ("sliders",)}), LARGE_TABLE_XML))
+    write_scene(folder, "other", [])
+    run = simulate(folder, port, [
+        *opened, *PLAY, *grab("a"), *deliver((17, -13, TABLE_TOP_CM), "place"), "click-on Pause physics", "wait 0.1", "click-on Keep", "wait 0.4", "state kept",
+        *SLIDE_WITHOUT_PHYSICS(0.4), "state slid", "click-on Undo", "wait 0.3", "state undone", *SHORT_RECORDING,
+        *PLAY, *SLIDE_WITHOUT_PHYSICS(0.6), "click-on Reset", "wait 0.3", "state reset", *SHORT_RECORDING,
+        *SAVE_THE_WORLD, *open_world("other"), *open_world("world"), "wait 0.3", "state reopened", *SHORT_RECORDING,
+        *SLIDE_WITHOUT_PHYSICS(0.45), *SHORT_RECORDING, *SAVE_THE_WORLD, *open_world("other"), *open_world("world"), "wait 0.3", *SHORT_RECORDING,
+        "state end", "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    pans = {name: float(run[name]["arm_poses"].split("|")[0].split(":")[-1].split()[0]) for name in ("kept", "slid", "undone", "reset", "reopened")}
+    check("undo, Reset and opening the world again bring the kept pose back, and the slider had moved it", abs(pans["slid"] - pans["kept"]) > 0.05 and all(abs(pans[name] - pans["kept"]) < 0.002 for name in ("undone", "reset", "reopened")), pans)
+    for take, what in ((1, "undo"), (2, "Reset"), (3, "saving the world and opening it again")):
+        seen = for_the_real_arm(folder, f"take-0{take}")
+        check(f"what Grab led the arm to has nothing for the real arm after {what}", seen == [(False, False)] and makers_in(folder, f"take-0{take}") == ["grab"], (seen, makers_in(folder, f"take-0{take}")))
+    seen = for_the_real_arm(folder, "take-04", "take-05")
+    check("once the sliders have moved it there is something again, also after saving and opening", seen == [(True, True)] * 2, seen)
+
+
+def keeps_off_it_where_a_recording_was_kept(check, root, port):
+    moves = [(1000 + i / 60, [0.3 * min(1, i / 60) + REST_POSE[0], *REST_POSE[1:]]) for i in range(90)]
+    folder = make_folder(root, "kept-recording", {"moves": moves})
+    write_scene(folder, "world", [], usual=(add_job(robot_xml(ONE, 0.0, 0.0, anchored=True), "recording", "moves"), LARGE_TABLE_XML))
+    move_recordings_to_world(folder, "world")
+    run = simulate(folder, port, [
+        *open_and_wait("world"), *ON_SCREEN_ONLY, *PLAY, "wait 3", "click-on Pause physics", "wait 0.1", "click-on Keep", "wait 0.4", "state kept",
+        "click-on SO-101", "wait 0.1", "click-on Sliders", "wait 0.1", *SHORT_RECORDING, *SLIDE_WITHOUT_PHYSICS(0.4), *SHORT_RECORDING, "state end", "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    check.equal("the world is kept as the recording left it", run["kept"]["status"], "Kept. All starts from here now. Undo takes it back.")
+    seen = for_the_real_arm(folder, "take-01", "take-02")
+    check("where a recording has left the arm, there is nothing for the real arm after Keep either, and something again once the sliders move it", seen == [(False, False), (True, True)], seen)
+
+
+POSE_BY_GRAB = "0.4 -1.2 1.0 1.2 1.7692993877991494 0 0.3"
+MOTORS_AIM_AT = "0.4 -1.215 0.985 1.19 1.7692993877991494 0 0.3"
+
+
+def posed_arm(note: str) -> str:
+    return add_job(robot_xml(ONE, 0.0, 0.0, anchored=True), "sliders").replace("/>", f' joints="{POSE_BY_GRAB}" motor_goals="{MOTORS_AIM_AT}"{note}/>')
+
+
+def asks_for_a_slider_in_older_worlds(check, root, port):
+    folder = make_folder(root, "older", {})
+    notes = {"older": "", "by-grab": ' joints_by="grab"', "by-sliders": ' joints_by="sliders"', "by-something-new": ' joints_by="dance"'}
+    for name, note in notes.items(): write_scene(folder, name, [], usual=(posed_arm(note), LARGE_TABLE_XML))
+    run = simulate(folder, port, [
+        "wait 0.2", *(step for name in notes for step in (*open_world(name), *ON_SCREEN_ONLY, *SHORT_RECORDING, *SLIDE_WITHOUT_PHYSICS(0.4), *SHORT_RECORDING, *SAVE_THE_WORLD)),
+        "state end", "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    for name in notes:
+        files = [recording_file(folder, take, name) for take in ("take-01", "take-02")]
+        seen = [play_on_arm.may_move_arm(file) for file in files]
+        check.equal(f"{name}: a recording is for the real arm where it is certain that the sliders made the pose, and once they have moved it", seen, [name == "by-sliders", True])
+
+
+class Posed:
+    def __init__(self, by="grab", before=()): self.by, self.before = by, before
+
+    def ways_on(self) -> dict:
+        slid = Posed("sliders", (*self.before, self.by))
+        return {
+            "slide": slid, "slide and Keep": slid, "slide and Reset": self, "save and open": Posed(self.by),
+            **({"undo": Posed(self.before[-1], self.before[:-1])} if self.before else {}),
+        }
+
+
+def steps_of(action: str, pan: float) -> list:
+    in_physics = [*PLAY, *SLIDE_WITHOUT_PHYSICS(pan)]
+    return {
+        "slide": SLIDE_WITHOUT_PHYSICS(pan), "slide and Reset": [*in_physics, "click-on Reset", "wait 0.3"],
+        "slide and Keep": [*in_physics, "click-on Pause physics", "wait 0.1", "click-on Keep", "wait 0.4"],
+        "save and open": [*SAVE_THE_WORLD, *open_world("other"), *open_world("world"), "wait 0.3"], "undo": ["click-on Undo", "wait 0.3"],
+    }[action]
+
+
+def walk_of_every_two_actions(first: str) -> list:
+    def walk_to_the_next(begin, done):
+        ahead = [(begin, [])]
+        while ahead:
+            now, walk = ahead.pop(0)
+            if len(walk) > 1 and walk[-2][1] == first and (walk[-2][0].by, walk[-1][1]) not in done: return walk
+            if len(walk) < 5: ahead += [(after, [*walk, (now, action, after)]) for action, after in now.ways_on().items()]
+        return []
+
+    walk, done = [], set()
+    while more := walk_to_the_next(walk[-1][2] if walk else Posed(), done):
+        walk += more
+        done |= {(before.by, then) for (before, action, _), (_, then, _) in zip(walk, walk[1:]) if action == first}
+    return walk
+
+
+def every_two_actions_from(first: str):
+    def scenario(check, root, port):
+        folder = make_folder(root, scenario.__name__, {})
+        for name in ("world", "other"): write_scene(folder, name, [], usual=(posed_arm(' joints_by="grab"'), LARGE_TABLE_XML))
+        walk = walk_of_every_two_actions(first)
+        pans = itertools.cycle((0.35, 0.62, 0.42, 0.68, 0.38, 0.58, 0.45))
+        run = simulate(folder, port, [
+            *open_and_wait("world"), *ON_SCREEN_ONLY, *(step for _, action, _ in walk for step in (*steps_of(action, next(pans)), *SHORT_RECORDING)),
+            "state end", "quit",
+        ], STUDIO_STYLE, timeout=300)
+        check.ran_clean(run)
+        files = [recording_file(folder, f"take-{n:02}") for n in range(1, len(walk) + 1)]
+        check.equal(f"{first}: there is a recording after each action", sum(file.exists() for file in files), len(walk))
+        wrong = [[each for _, each, _ in walk[max(0, n - 3):n + 1]] for n, file in enumerate(files) if file.exists() and play_on_arm.may_move_arm(file) != (walk[n][2].by == "sliders")]
+        check(f"{first}: after each of {len(walk)} actions a recording is for the real arm only if the sliders made the pose", not wrong, wrong[:4])
+
+    scenario.__name__ = "every_two_actions_from_" + first.replace(" ", "_").lower()
+    return scenario
+
+
 def ends_with_what_else_is_done(check, root, port):
     folder, opened = begin_world(root, "else", [block_xml("a", 0.18, 0.0), block_xml("b", 0.1, 0.17)])
     choose = lambda state: ["click-on a", "wait 0.1", "click-on Let go", *point_at((17, -13, TABLE_TOP_CM), state)]
@@ -546,7 +667,8 @@ def every_action_while(doing: str, is_paused: bool):
 
 SCENARIOS = [
     brings_it_there, says_why_not, turns_and_ends_by_itself, turns_on_from_the_checked_turn, slips_and_does_not_stay, stays_off_the_real_arm, ends_with_what_else_is_done,
-    keeps_off_it_after_keep, keeps_off_it_after_a_recording,
+    keeps_off_it_after_keep, keeps_off_it_after_a_recording, keeps_off_it_when_the_pose_comes_back, keeps_off_it_where_a_recording_was_kept,
+    asks_for_a_slider_in_older_worlds, *(every_two_actions_from(first) for first in (*Posed().ways_on(), "undo")),
     another_arm_is_chosen, sees_what_moves, sees_the_tied_arm_leave, sees_the_tied_arm_come, is_seen,
     *(every_action_while(doing, is_paused) for doing in ("holding", "choosing", "carrying") for is_paused in (False, True)),
 ]
