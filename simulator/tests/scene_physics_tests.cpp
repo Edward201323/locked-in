@@ -1,6 +1,9 @@
 #include "scene_physics_tests.h"
 
 #include <cstring>
+#include <future>
+
+#include <pthread/qos.h>
 
 #include "app/scene_physics.h"
 #include "part_file.h"
@@ -519,6 +522,15 @@ void testWaitingForPieces(const std::string& folder) {
             physics.prepare(layout);
             return physics.isOn();
         };
+        const Part sameCup = partOfFile(1, cupTrianglesInMillimetres(), folder);
+        const std::future<void> sameWork = std::async(std::launch::async, [&sameCup] {
+            pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+            sameCup.stl->pieces.wait();
+        });
+        const auto isOnOrShouldBeSoon = [&] {
+            return isOnOncePrepared() || sameWork.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+        };
+        while (!isOnOrShouldBeSoon()) std::this_thread::sleep_for(std::chrono::milliseconds(3));
         CHECK(waitUntil(isOnOncePrepared, 20));
         CHECK(!physics.isWaiting() && physics.isPlaying() == !isStep && physics.moved().size() == 2);
         CHECK_NEAR(physics.seconds(), isStep ? kPictureSeconds : 0, 1e-12);

@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 
+import contextlib
 import math
 import os
 import pathlib
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 import play_on_arm
@@ -16,12 +18,26 @@ import test_play_on_arm
 HERE = pathlib.Path(__file__).resolve().parent
 
 
-def start(scratch: pathlib.Path, *arguments: str) -> subprocess.Popen:
-    return subprocess.Popen(
+def start(scratch: pathlib.Path, *arguments: str) -> tuple[subprocess.Popen, str]:
+    child = subprocess.Popen(
         [sys.executable, str(scratch / "record_sliders.py"), *arguments, "--udp-port", "18499"],
         env={**os.environ, "SO101_JOINTS": (HERE.parent / "simulator" / "joint_map.txt").read_text()},
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
+    too_long = threading.Timer(40, child.kill)
+    too_long.daemon = True
+    too_long.start()
+    return child, child.stdout.readline()
+
+
+def finish(child: subprocess.Popen, said_first: str, last_pose: str = "") -> str:
+    with contextlib.suppress(OSError):
+        tell(child, f"{last_pose}q\n")
+    with contextlib.suppress(OSError):
+        child.stdin.close()
+    output = said_first + child.stdout.read()
+    child.wait()
+    return output
 
 
 def tell(child: subprocess.Popen, text: str) -> None:
@@ -34,15 +50,14 @@ def is_near(pose: list[float], other: list[float]) -> bool:
 
 
 def record_a_take(scratch):
-    child = start(scratch, "made-up")
+    child, said_first = start(scratch, "made-up")
     asked = [0.6, -0.4, 0.3, 0.2, 0.5, 0.9]
     time.sleep(0.5)
     tell(child, " ".join(map(str, asked)) + "\n")
     time.sleep(1.2)
     tell(child, "9 9 9 9 9 9\n")
     time.sleep(0.8)
-    tell(child, "q\n")
-    output, _ = child.communicate(timeout=30)
+    output = finish(child, said_first)
     assert child.returncode == 0, output
     lines = output.strip().split("\n")
     assert lines[0].startswith("RANGES") and lines[1].startswith("POSE") and lines[-1].startswith("Saved"), output
@@ -75,10 +90,9 @@ def record_a_take(scratch):
 
 def move_without_saving(scratch, asked):
     before = sorted(f.name for f in (scratch / "recordings").iterdir())
-    child = start(scratch, "--no-save")
+    child, said_first = start(scratch, "--no-save")
     time.sleep(0.4)
-    tell(child, " ".join(map(str, asked)) + "\nq\n")
-    output, _ = child.communicate(timeout=30)
+    output = finish(child, said_first, " ".join(map(str, asked)) + "\n")
     assert child.returncode == 0 and output.strip().split("\n")[-1] == "Finished.", output
     assert sorted(f.name for f in (scratch / "recordings").iterdir()) == before, "--no-save wrote a file"
     print("--no-save: moved the pretend arm, went back to rest, wrote nothing.")
@@ -88,22 +102,21 @@ def move_without_saving(scratch, asked):
 def record_to_a_whole_path(scratch, before):
     taken = scratch / "a world" / "recordings" / "made-up.txt"
     for code, words in ((0, f"Saved {taken}"), (1, "already exists")):
-        child = start(scratch, str(taken))
+        child, said_first = start(scratch, str(taken))
         time.sleep(0.4)
-        output, _ = child.communicate("q\n", timeout=30)
+        output = finish(child, said_first)
         assert child.returncode == code and words in output, output
     assert stream_angles.load_session(taken) and sorted(f.name for f in (scratch / "recordings").iterdir()) == before
     print("a whole path: saved there and nowhere else, and not over what is there.")
 
 
 def go_exactly_where_it_is_sent(scratch, rest):
-    child = start(scratch, "exactly", "--exact")
+    child, said_first = start(scratch, "exactly", "--exact")
     time.sleep(0.4)
     near = [value - math.copysign(0.01, value) for value in rest[:5]] + [rest[5]]
     tell(child, " ".join(f"{value:.5f}" for value in near) + "\n")
     time.sleep(0.3)
-    tell(child, "q\n")
-    output, _ = child.communicate(timeout=30)
+    output = finish(child, said_first)
     assert child.returncode == 0, output
     poses = [values for _, values in stream_angles.load_session(scratch / "recordings" / "exactly.txt")]
     there = [k for k, pose in enumerate(poses) if is_near(pose, near)]
@@ -125,12 +138,11 @@ def go_exactly_where_it_is_sent(scratch, rest):
 
 
 def finish_a_pose_sent_just_before_the_end(scratch, near, rest):
-    child = start(scratch, "home", "--exact")
+    child, said_first = start(scratch, "home", "--exact")
     time.sleep(0.4)
     tell(child, " ".join(f"{value:.5f}" for value in near) + "\n")
     time.sleep(0.3)
-    tell(child, " ".join(f"{value:.5f}" for value in rest) + "\nq\n")
-    output, _ = child.communicate(timeout=30)
+    output = finish(child, said_first, " ".join(f"{value:.5f}" for value in rest) + "\n")
     assert child.returncode == 0, output
     poses = [values for _, values in stream_angles.load_session(scratch / "recordings" / "home.txt")]
     assert any(is_near(pose, near) for pose in poses), "never got to the pose that was sent"

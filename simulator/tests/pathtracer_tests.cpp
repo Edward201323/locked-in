@@ -1461,7 +1461,7 @@ void testRareLight() {
 }
 
 void testToldToStop() {
-    test("picture: told to stop, it stops at once and keeps what it has", [] {
+    test("stopping: told to stop, it stops at once and keeps what it has", [] {
         Settings settings = fewThreads();
         settings.samplesPerPixel = 1 << 20;
         Exposure exposure(smallStudio(), viewOfSmallStudio(1280, 800), settings);

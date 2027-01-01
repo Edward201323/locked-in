@@ -8,9 +8,10 @@ from menu_state import (
     number, numbers, stop_buttons, things,
 )
 from menu_steps import (
-    ADD_BOX, ARM_LABELS, FOCUS_SCENE_NAME, FOCUS_SEARCH, LOW_LEGLESS_TABLE, OPEN_REAL_ARM_SECTION,
-    PHYSICS_BAR_LABELS, PICK_ARM, RAIL_LABELS, VIEW_PAGE_LABELS, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES,
-    WAIT_UNTIL_BALL_LET_GO, labels_with_rail, open_world, play_on_real_arm, play_recording, set_table,
+    ADD_BOX, ARM_LABELS, FOCUS_SCENE_NAME, FOCUS_SEARCH, LOW_LEGLESS_TABLE, OPEN_REAL_ARM_SECTION, PHYSICS_BAR_LABELS,
+    PICK_ARM, RAIL_LABELS, VIEW_PAGE_LABELS, WAIT_FOR_ARM_SCRIPT, WAIT_FOR_ARM_SLIDERS, WAIT_FOR_FILES,
+    WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO, WAIT_UNTIL_REAL_ARM_RESTS, labels_with_rail, open_world, play_on_real_arm, play_recording,
+    set_table,
 )
 from pictures import png_pixels, png_size
 from simulator_run import (
@@ -230,7 +231,9 @@ def tabs(check, root, port):
     folder = make_folder(root, "tabs-motors", {"wave": wave_samples(8)})
     run = simulate(folder, port, [
         *play_on_real_arm(), "wait 2.5", "key tab", "wait 0.2", "state playing",
-        "click-on Stop: back to rest", "wait 0.3", "state stopping", "wait 10", "state stopped", "quit"], STUDIO_STYLE)
+        "click-on Stop: back to rest", "wait 0.3", "state stopping",
+        *WAIT_UNTIL_REAL_ARM_RESTS, "state stopped", "quit",
+    ], STUDIO_STYLE)
     check.ran_clean(run)
     playing = run["playing"]
     check(
@@ -278,7 +281,7 @@ def tabs(check, root, port):
     )
 
     run = simulate(folder, port, [
-        *OPEN_REAL_ARM_SECTION, "click-on Follow live arm", "click-on View", "wait-for source Live 5", "wait 3",
+        *OPEN_REAL_ARM_SECTION, "click-on Follow live arm", "click-on View", WAIT_FOR_ARM_SCRIPT, "wait 1.5",
         "shot top", "wait 0.2", "wheel 700 270 -6", "wait 0.2", "shot down", "wait 0.2", "wheel 700 270 50", "wait 0.2",
         "shot up", "wait 0.2", "wheel 200 200 -6", "wait 0.2", "shot elsewhere", "wait 0.2", "state pinned",
         "quit",
@@ -410,7 +413,7 @@ def stop_keys(check, root, port):
                 (motors(before), motors(after)),
             )
     drive = [
-        "click-on Sliders", "slide Elbow 0.4", "wait 0.1", "click-on Switch the motors on", "wait-for have_ranges 1 5",
+        "click-on Sliders", "slide Elbow 0.4", "wait 0.1", "click-on Switch the motors on", WAIT_FOR_ARM_SLIDERS,
         "slide Elbow 0.4", "wait 0.8",
     ]
     places = {
@@ -468,7 +471,7 @@ def esc_never_closes(check, root, port):
         *(step for name in names[1:] + names[:1] for step in (f"click-on {name}", "wait 0.1", *twice(name))),
         "click-on Keys", "wait 0.1", "state keys_open",
         *twice("keys_away"), "key tab", *twice("hidden"), "key tab", *ADD_BOX, "wait 0.1", "state picked",
-        *twice("let_go"), *OPEN_REAL_ARM_SECTION, "click-on Follow live arm", "wait-for source Live 5", *twice("live"),
+        *twice("let_go"), *OPEN_REAL_ARM_SECTION, "click-on Follow live arm", WAIT_FOR_ARM_SCRIPT, *twice("live"),
         "click-on Stop following", "wait-for source None 5", *PICK_ARM, *play_recording("wave"), "untick Physics",
         "click-on Play physics", "wait 0.3", *twice("recording"), "click-on Reset", "wait 0.1", *twice("page"), "quit",
     ], STUDIO_STYLE)
@@ -630,7 +633,7 @@ def one_stop(check, root, port):
     run = simulate(folder, port, [
         "wait 0.3", *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("wave"), "click-on Keys",
         *look("at first"), "click-on Home", "click-on Play physics", "click-on Keys", *look(asked),
-        "click-on Switch the motors on and play", "wait 1.5", "click-on Keys", *look(on_arm),
+        "click-on Switch the motors on and play", WAIT_FOR_ARM_SCRIPT, "wait 1.5", "click-on Keys", *look(on_arm),
         "click-on Stop: back to rest", "wait 0.1", "state returning",
         "wait-for motors_on 0 30", "wait 0.1", "click-on Keys", *look("with the arm at rest"), *PICK_ARM,
         "untick Move the real arm", "untick Physics", "click-on Keys", *look("before it plays"),
