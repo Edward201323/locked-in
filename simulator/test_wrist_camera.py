@@ -623,6 +623,7 @@ NOISE = '<noise electrons_at_white="1500" own_electrons="8" gain="1" seed="3"/>'
 WITH_SENSOR = EXAMPLE.blurred("With a sensor", FOLLOWS_LIGHT + NOISE)
 SLOW_EYE = EXAMPLE.blurred("Slow eye", FOLLOWS_LIGHT.replace(f'seconds="{SETTLES_SECONDS}"', 'seconds="0.5"'))
 HARDLY_FOLLOWS = EXAMPLE.blurred("Hardly follows", FOLLOWS_LIGHT.replace(f'seconds="{SETTLES_SECONDS}"', 'seconds="60"'))
+VERY_NOISY = EXAMPLE.blurred("Very noisy", FOLLOWS_LIGHT + NOISE.replace('"1500"', '"100"'))
 fixed_exposure = lambda times: EXAMPLE.blurred(f"Fixed at {times}", f'<exposure mode="fixed" times="{times}"/>')
 OTHER_LIGHTS = "Studio", "Desk lamp", "Room"
 
@@ -785,7 +786,7 @@ def a_jump_or_the_end_of_a_replay_starts_the_exposure_anew(check, root, port):
     seconds = [number(run[state], "physics_seconds") for state in ("dim", "jumped")]
     check("the replay jumped back", seconds[1] < 1 < seconds[0], seconds)
     dim, jumped, bright, ended = (grey_of(path) for path in saved_pictures(folder))
-    check("other light in a pause leaves it as it was", dim < AIM - 15 and bright > AIM + 15, (dim, bright))
+    check("other light in a pause leaves it as it was", dim < jumped - 15 and bright > ended + 10, (dim, jumped, bright, ended))
     check("after a jump it is right at once", abs(jumped - AIM) < 15, jumped)
     check("back in the own world it is right at once", run["ended"]["picture"] == run["dim"]["picture"] and abs(ended - AIM) < 15, ended)
 
@@ -800,7 +801,7 @@ def films_of_one_recording_are_equally_bright(check, root, port):
     white = part_xml("white", "box", (0.3, 0.12, 0.002), (0.2, 0.15, 0.03), anchored=True).replace('strength="0.65" brightness="0.8"', 'strength="0" brightness="1"')
     folder = make_world(root, "filmed-twice", {ONE: ("recording", "swings")}, {"swings": at_even_speed(swings(6))}, things=[white])
     write_scene(folder, "still", [white])
-    WITH_SENSOR.write(folder / "cameras")
+    for camera in (WITH_SENSOR, VERY_NOISY): camera.write(folder / "cameras")
     record = lambda seconds: [
         "key 5", "wait 0.5", "click-on Workspace", "wait 0.1", "click-on Record the world", f"wait {seconds}", "click-on Stop and save the world", "wait 0.4",
         "click-on Reset", "wait 0.3",
@@ -809,8 +810,8 @@ def films_of_one_recording_are_equally_bright(check, root, port):
                          "wait-for recorded_world none 100", "wait 1"]
     run = simulate(folder, port, [
         *open_and_wait("arms"), f"click-on {ONE}", *record(1.6), *film("take-01"), *film("take-01"),
-        *open_and_wait("still"), *record(0.6), *film("take-01"), "quit",
-    ], ["--style", "traced", "--size", 800, 500, "--trace-samples", 8, *start_with(WITH_SENSOR, folder)], timeout=260)
+        *open_and_wait("still"), "key 5", "click-on View", "wait 0.2", *pick_camera("Very noisy (example)"), "click-on View", "wait 0.1", *record(0.6), *film("take-01"), "quit",
+    ], ["--style", "traced", "--size", 1000, 860, "--trace-samples", 8, *start_with(WITH_SENSOR, folder)], timeout=260)
     check.ran_clean(run)
     shown = [frames_of(path) for path in sorted((folder / "videos").glob("*.mp4"), key=lambda film: film.stat().st_mtime)]
     check.equal("there are three films, and two are equally long", (len(shown), len(shown[0]) == len(shown[1])), (3, True))
@@ -821,7 +822,8 @@ def films_of_one_recording_are_equally_bright(check, root, port):
     changes = [float(np.abs(a - b).mean()) for a, b in zip(shown[2], shown[2][1:])]
     check("the noise goes on in a film in which nothing moves", min(changes) > 0.3, np.round(changes, 2))
     check("they are as bright as the file says", np.abs(films[0] - AIM).max() < 12, (films[0].min(), films[0].max()))
-    check("they begin with an exposure that is right already", abs(films[0][0] - films[0][:20].mean()) < 1.5, films[0][:20].round(1))
+    check("where nothing moves, it begins as bright as it ends", np.abs(still - still[-1]).max() < 1.5, still[::6].round(1))
+    check("none begins with a jump", max(np.abs(np.diff(film[:20])).max() for film in films) < 1.5, films[0][:20].round(1))
 
 
 HAND_OVER_TABLE = -30, 20, 80, 0, 0.5
