@@ -169,7 +169,9 @@ def check_it_goes_home_too(folder):
     *_, (_, last_second, _, last_goal) = free.seen[:free.ways_home[0]]
     assert abs(last_second - 8) < 0.1 and test_rehearse.farthest(last_goal, test_rehearse.in_degrees(recorded[-1][1])) < 1, (last_second, last_goal)
     way = free.seen[free.ways_home[0]:]
-    assert len(way) > 30 and {second for _, second, _, _ in way} == {last_second}, (len(way), last_second)
+    assert {second for _, second, _, _ in way} == {last_second}, last_second
+    jumps = [test_rehearse.farthest(before[3], after[3]) for before, after in zip(free.seen[free.ways_home[0] - 1:], way)]
+    assert max(jumps) < 5, f"it goes home in small steps: {max(jumps)}"
     assert test_rehearse.farthest(way[-1][3], test_rehearse.REST_DEGREES) < 2, way[-1][3]
 
 

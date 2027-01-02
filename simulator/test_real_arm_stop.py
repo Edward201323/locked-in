@@ -134,17 +134,21 @@ def each_collision_on_the_way_is_told_and_shown(check, root, port):
     begin = [*open_and_wait("cans"), *PICK_ARM, "state untouched", *play_recording("from afar"), *GET_THE_ANSWER, "state told"]
     first_run = simulate(folder, port, [*begin, "quit"], STUDIO_STYLE)
     check.ran_clean(first_run)
-    told = collisions_in(first_run["told"])
-    check.equal("the three cans are told in the order the arm hits them", [next(can for can in CANS if can in words) for words in told], list(CANS))
+    each = collisions_in(first_run["told"])
+    can_in = lambda words: next(can for can in CANS if can in words)
+    cans = [can_in(words) for words in each]
+    check.equal("the three cans are told in the order the arm hits them", list(dict.fromkeys(cans)), list(CANS))
+    check("... each once for a part of the arm", len(set(words.split(", ")[-1] for words in each)) == len(each), each)
+    told = [each[cans.index(can)] for can in dict.fromkeys(cans)]
     check("... each on its part of the way", all(words.startswith(when) for words, when in zip(told, HIT_WHEN.values())), told)
-    check("... and that is beside the recording", told and told[0] in said_in_menu(first_run["told"]) and "3 collisions found" in said_in_menu(first_run["told"]), said_in_menu(first_run["told"]))
+    check("... and that is beside the recording", told and told[0] in said_in_menu(first_run["told"]) and f"{len(each)} collisions found" in said_in_menu(first_run["told"]), said_in_menu(first_run["told"]))
     check.equal("... without a stop", first_run["told"]["stop_check"], "plays")
     if len(told) != len(CANS): return
     looks = range(4)
     run = simulate(folder, port, [
         *begin,
         *(step for n, words in enumerate(told) for step in (*show_collision(words), f"state shown_{n}", "wait 0.3", f"state later_{n}", *CLOSE_IT, f"state closed_{n}", *PICK_ARM)),
-        *show_collision(told[1]), "key space", "wait 1.5", "state plays_on", *CLOSE_IT, *PICK_ARM,
+        *show_collision(told[1]), "key space", "wait 0.1", "wait-for physics paused 30", "state plays_on", *CLOSE_IT, *PICK_ARM,
         "click-on second can", "click-on Delete", *PICK_ARM, *(step for n in looks for step in (f"state look_{n}", "wait 0.05")), *GET_THE_ANSWER, "state without_second",
         "click-on first can", "click-on Delete", "click-on third can", "click-on Delete", *PICK_ARM, *GET_THE_ANSWER, "state without_any", "quit",
     ], STUDIO_STYLE)
@@ -157,11 +161,18 @@ def each_collision_on_the_way_is_told_and_shown(check, root, port):
         check("... and nothing moves on", shown["physics"] == "paused" and shown["physics_seconds"] == later["physics_seconds"], (shown["physics"], shown["physics_seconds"], later["physics_seconds"]))
         check("... and says what it is", words in said_in_menu(shown) + shown["status"], said_in_menu(shown))
         check.equal("closing it brings the world back", places(run[f"closed_{n}"]), places(run["untouched"]))
+    said = [float(re.search(r"after (\d+\.\d) s", words, re.IGNORECASE)[1]) for words in told]
+    at = [float(run[f"shown_{n}"]["physics_seconds"]) for n in looks[:3]]
+    begins, ends = ((FROM_AFAR[n][0] - 1000) for n in (0, -1))
+    pan_then = math.degrees(min(FROM_AFAR, key=lambda sample: abs(sample[0] - 1000 - begins - said[1]))[1][0])
+    check("the seconds count from rest", abs(at[0] - said[0]) < 0.06, (at[0], said[0]))
+    check("... in the recording they are its own", abs(pose_in_degrees(run["shown_1"])[0] - pan_then) < 2, (pose_in_degrees(run["shown_1"])[0], pan_then))
+    check("... and on the way home they count from the end of the recording", abs(at[2] - at[1] - (ends - begins - said[1] + said[2])) < 0.2, (at, said, ends - begins))
     fell = places(run["plays_on"])["second can"]
     check("Play goes on from there, and the can falls", fell.z < places(run["untouched"])["second can"].z - 0.02, fell.words)
     wrong = [run[f"look_{n}"]["collisions"] for n in looks if "second can" in run[f"look_{n}"]["collisions"]]
     check("with a can taken away its collision is never told again", not wrong, wrong)
-    check("... and the other two still are", [next(can for can in CANS if can in words) for words in collisions_in(run["without_second"])] == ["first can", "third can"], run["without_second"]["collisions"])
+    check("... and the other two still are", {can_in(words) for words in collisions_in(run["without_second"])} == {"first can", "third can"}, run["without_second"]["collisions"])
     check("with nothing in the way none is told", run["without_any"]["stop_check"] == "plays" and not collisions_in(run["without_any"]) and "No collision found" in said_in_menu(run["without_any"]), said_in_menu(run["without_any"]))
     check_the_real_arm_is_left_alone(check, run)
 
@@ -396,8 +407,9 @@ def in_every_order(check, root, port, part: int):
     run = simulate(folder, port, [*steps, "quit"], STUDIO_STYLE, timeout=150)
     check.ran_clean(run)
     for name, (answer, _) in wanted.items():
-        told = {run[state]["collisions"] for state in (name, f"{name} answered")}
-        if not told <= ({asked["collisions"], ""} if answer == "stops" else {""}): check("a collision is told only for its own recording", False, (name, told))
+        its = asked["collisions"] if answer == "stops" else ""
+        at_once, answered = (run[state]["collisions"] for state in (name, f"{name} answered"))
+        if at_once not in (its, "") or answered != its: check("the collisions are those of the picked recording", False, (name, at_once, answered))
     wrong = [
         (name, answer, run[f"{name} answered"]["stop_check"], run[name]["recorded_world"])
         for name, (answer, shown) in wanted.items()

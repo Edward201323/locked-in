@@ -116,7 +116,7 @@ public:
         std::vector<Collision> each;
         for (const Collision& one : all) {
             const bool isTriedAgain = one.during != Collision::During::Recording && std::any_of(each.begin(), each.end(), [&](const Collision& before) {
-                return before.during == one.during && before.what == one.what && before.who == one.who && before.kind >= one.kind;
+                return before.during == one.during && before.partHit == one.partHit && before.who == one.who && before.kind >= one.kind;
             });
             if (!isTriedAgain) each.push_back(one);
         }
