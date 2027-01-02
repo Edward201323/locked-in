@@ -54,11 +54,11 @@ class WeakServos(test_play_on_arm.FakeBus):
             cap = speed * TICKS_PER_DEGREE * dt
             self.position[i] += max(-cap, min(cap, (self.goal[i] - self.position[i]) * min(1, 25 * dt)))
 
-    def sync_read(self, name, normalize=True, num_retry=0):
+    def sync_read(self, name, normalize=True, num_retry=0, motors=None):
         if name == "Present_Voltage" and self.sag and self.sag[0] <= self.clock.t < self.sag[1]:
             self._answer()
             return dict.fromkeys(JOINTS, SAGGING_TENTHS_OF_VOLT)
-        return super().sync_read(name, normalize, num_retry)
+        return super().sync_read(name, normalize, num_retry, motors)
 
 
 def run(name, start, steps, quit_at, wall=None, ctrl_c_at=(), silent=None, reboot_at=None, stays_stiff=False,

@@ -38,6 +38,7 @@ struct MotorRun {
     MotorsWentOn wentOn = MotorsWentOn::No;
     bool areReleased = false;
     bool backAtRest = false;
+    bool waitForAHand = false;
     std::string status = "Connecting to the arm...";
     std::string problem;
     std::optional<std::string> problemBeforeTraceback;

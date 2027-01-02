@@ -53,6 +53,7 @@
 #include "scene_tests.h"
 #include "session_tests.h"
 #include "touching_tests.h"
+#include "tries_tests.h"
 #include "view_camera_tests.h"
 #include "selfcollision.h"
 #include "shapes.h"
@@ -4261,6 +4262,7 @@ int main(int argc, char** argv) {
         {"loose", [&] { testLooseScenes(); }},
         {"arm jobs", [&] { testArmJobs(scratch); }},
         {"real arm trial", [&] { testRealArmTrials(scratch); }},
+        {"tries", [&] { testTries(); }},
         {"grab", [&] { testGrab(); }},
         {"recorded", [&] { testRecordedWorlds(scratch); }},
         {"touches", [&] { testPartTouches(); }},

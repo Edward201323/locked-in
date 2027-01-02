@@ -138,6 +138,11 @@ add_executable(simulator
   src/app/rehearsal.cpp
   src/app/collisions.cpp
   src/app/real_arm_trial.cpp
+  src/app/tried_move.cpp
+  src/app/tries_answer.cpp
+  src/app/world_errors.cpp
+  src/app/tries_section.cpp
+  src/app/world_tries.cpp
   src/app/world_trial.cpp
   src/app/recordings_section.cpp
   src/app/recording_list.cpp
@@ -253,6 +258,7 @@ add_executable(simulator_tests
   tests/loose_scene_tests.cpp
   tests/arm_jobs_tests.cpp
   tests/real_arm_trial_tests.cpp
+  tests/tries_tests.cpp
   tests/cable_tests.cpp
   tests/view_camera_tests.cpp
   tests/grab_tests.cpp
@@ -280,6 +286,7 @@ add_executable(simulator_tests
   src/app/arm_model.cpp
   src/app/arm_session.cpp
   src/app/arm_session_motion.cpp
+  src/app/background_work.cpp
   src/app/led_arm.cpp
   src/app/part_touches.cpp
   src/app/piece_work.cpp
@@ -288,6 +295,9 @@ add_executable(simulator_tests
   src/app/rehearsal.cpp
   src/app/collisions.cpp
   src/app/real_arm_trial.cpp
+  src/app/tried_move.cpp
+  src/app/tries_answer.cpp
+  src/app/world_errors.cpp
   src/app/world_trial.cpp
   src/app/recording_check.cpp
   src/app/recording_list.cpp

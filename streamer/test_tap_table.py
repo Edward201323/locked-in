@@ -108,8 +108,10 @@ class TableBus(FakeBus):
         super().sync_write(name, values, normalize, num_retry)
         self.goes_where_it_is += [self.goal == self.readings[-1][1]] * (len(self.sent) - sent)
 
-    def sync_read(self, name, normalize=True, num_retry=0):
-        answer = super().sync_read(name, normalize, num_retry)
+    def sync_read(self, name, normalize=True, num_retry=0, motors=None):
+        answer = super().sync_read(name, normalize, num_retry, motors)
+        if motors:
+            return answer
         if name == "Operating_Mode":
             return dict.fromkeys(JOINTS, self.mode)
         if name == "Present_Position" and self.moved_while_checking and len(self.readings) > 1:

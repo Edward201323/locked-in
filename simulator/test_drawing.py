@@ -113,7 +113,7 @@ def near(pixels: set, others: set, within: int) -> float:
 
 def seen_in_both_views(check, root, port):
     folder, opened = begin(root, "views")
-    out_of_the_way = ["slide Shoulder pan 0.85", *WAIT_UNTIL_ARM_ARRIVES, *FROM_ABOVE]
+    out_of_the_way = ["click-on SO-101", "wait 0.1", "slide Shoulder pan 0.85", *WAIT_UNTIL_ARM_ARRIVES, *FROM_ABOVE]
     run = simulate(folder, port, [
         *opened, *ADD_BOTH, *GRAB_PENCIL, *FROM_ABOVE, *drag_ball(-55, 150), *FROM_THE_SIDE, *drag_ball(0, 74),
         *FROM_ABOVE, *drag_ball(-20, 25), *drag_ball(25, 0), *FROM_THE_SIDE, *drag_ball(0, -40), *out_of_the_way,

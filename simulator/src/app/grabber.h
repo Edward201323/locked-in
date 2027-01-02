@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -22,6 +23,13 @@ public:
     bool isAtWork() const;
     std::string whyNot(bool realArmIsWanted, bool physicsIsWanted) const;
     std::string whyNotLetGo() const;
+
+    struct BeforeGrab {
+        int arm = 0, thing = 0;
+        SceneLayout layout;
+        std::vector<double> followerJoints;
+    };
+    const BeforeGrab* beforeThisGrab() const;
 
     void sayWhyNot(const std::string& why);
     void grab(const Part& thing);
@@ -62,6 +70,7 @@ private:
     ScenePhysics& physics_;
     ArmInHand& hand_;
     std::optional<Asked> asked_;
+    std::map<int, BeforeGrab> before_;
     int seenArm_ = 0;
     Grab::Doing seen_ = Grab::Doing::Nothing;
     Said said_;

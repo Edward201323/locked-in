@@ -34,6 +34,7 @@ public:
     void takeRightHere();
     const std::string& whyNotRightHere() const { return whyNotRightHere_; }
 
+    std::optional<PlaceWish> wish() const;
     const std::optional<ChosenPlace>& place() const { return choosing_ ? choosing_->place : kNowhere; }
 
 private:

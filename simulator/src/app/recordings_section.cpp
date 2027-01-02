@@ -180,6 +180,10 @@ void drawRecordingsOfWorld(Column& column, PageContext& context) {
     drawRecordingActions(fullWidth, context);
     if (menu.renaming) drawNameField(fullWidth, menu, context.session, recordings, context.sceneControls.editor);
     column.y = fullWidth.y + 2;
+    if (const std::string& name = menu.selectedRecording; !name.empty() && !menu.renaming) {
+        const WorldTries& now = context.sceneControls.tries;
+        drawTries(column, context, {0, name}, "Try it in 100 slightly wrong worlds", now.whyNot(), [&](WorldTries& tries) { tries.tryRecording(name, recordings.pathOf(name)); });
+    }
     column.note("To give a recording to an arm, click the arm.");
     if (clicked) {
         menu.selectedRecording = *clicked;

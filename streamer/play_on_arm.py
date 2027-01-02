@@ -15,6 +15,7 @@ import socket
 import sys
 import time
 from collections.abc import Callable
+from typing import NoReturn
 
 from joint_zeros import MARGIN_TICKS, HowItWasMade, zeros_now
 from stream_angles import (
@@ -49,6 +50,7 @@ MAX_LAG_TICKS = round(15 * TICKS_PER_DEGREE)
 MAX_LAG_STEPS = CONTROL_HZ // 4
 CONTACT_SECONDS = 2
 RELEASE_SECONDS = 3
+HOLD_CHECK_SECONDS, ASK_AGAIN_SECONDS, TO_READ_IT_SECONDS = 0.05, 10, 0.5
 CUTOFF_VOLTS = 4.0
 POSITION_MODE = 0
 PACKET_RETRIES = 3
@@ -301,21 +303,6 @@ class Driver:
         self.lowest_volts = volts if self.lowest_volts is None else min(self.lowest_volts, volts)
         return volts
 
-    def wait_for_contact(self) -> None:
-        # Send no goal here: a servo that has just restarted would jump to it.
-        deadline = time.perf_counter() + CONTACT_SECONDS
-        while True:
-            try:
-                torque = self.bus.sync_read("Torque_Enable", normalize=False, num_retry=PACKET_RETRIES)
-                break
-            except ConnectionError:
-                if time.perf_counter() >= deadline:
-                    raise
-                time.sleep(0.1)
-        if not all(torque.values()):
-            raise ServosRestarted
-        self.next_step = time.perf_counter()
-
     def send(self, pose: list[int], due: list[int] | None = None) -> None:
         self.bus.sync_write("Goal_Position", dict(zip(JOINTS, pose)), normalize=False, num_retry=PACKET_RETRIES)
         self.next_step += 1 / CONTROL_HZ
@@ -428,7 +415,7 @@ class PatientDriver(Driver):
         self.log = log
         self.patient = patient
         self.steps_sent = self.steps_waited = 0
-        self.measured = self.goal = self.volts = None
+        self.measured = self.goal = self.told = self.volts = None
         self.playback_place = None
         self.stop = None
         self.zeros = zeros_now()
@@ -455,19 +442,99 @@ class PatientDriver(Driver):
         jaw = self.measured[JAW]
         self.jaw = self.jaw or JawOnThing(jaw)
         self.jaw.follow(jaw, pose[JAW])
-        self.steps_since_torque_check += 1
-        if self.steps_since_torque_check >= TORQUE_CHECK_STEPS:
-            self.check_torque()
         told = with_jaw(pose, self.jaw.gentle_goal(pose[JAW]))
         return told, with_jaw(pose, max(pose[JAW], jaw - GENTLE_SQUEEZE_TICKS)) if self.jaw.holds else pose
 
-    def check_torque(self) -> None:
-        self.steps_since_torque_check = 0
+    def let_go_if_asked_twice(self) -> None:
+        if self.stop and self.stop.presses >= 2:
+            raise KeyboardInterrupt
+
+    def wait_for_contact(self) -> None:
+        # Send no goal here: a servo that has just restarted would jump to it.
+        deadline = time.perf_counter() + CONTACT_SECONDS
+        while True:
+            self.let_go_if_asked_twice()
+            try:
+                torque = self.torque_of_all()
+                break
+            except ConnectionError:
+                if time.perf_counter() >= deadline:
+                    torque = self.torque_of_each()
+                    if all(on is None for on in torque.values()):
+                        raise
+                    break
+                time.sleep(0.1)
+        self.hold_if_one_let_go(torque)
+        self.next_step = time.perf_counter()
+
+    def torque_of_all(self) -> dict[str, int]:
         torque = self.bus.sync_read("Torque_Enable", normalize=False, num_retry=PACKET_RETRIES)
         if not any(torque.values()):
             raise ServosRestarted
-        if not torque[JOINTS[JAW]]:
-            raise Blocked(f"{JOINTS[JAW]} has let go by itself")
+        return torque
+
+    def read_one(self, name: str, joint: str) -> int:
+        # bus.read fails on a motor that reports an alarm, and that may be the one that let go.
+        return self.bus.sync_read(name, motors=joint, normalize=False, num_retry=PACKET_RETRIES)[joint]
+
+    def torque_of_each(self) -> dict[str, int | None]:
+        torque = dict.fromkeys(JOINTS)
+        for joint in JOINTS:
+            with contextlib.suppress(Exception):
+                torque[joint] = self.read_one("Torque_Enable", joint)
+        return torque
+
+    def hold_if_one_let_go(self, torque: dict[str, int | None]) -> None:
+        if not all(torque.values()):
+            self.hold_until_asked_twice(torque)
+
+    def hold_until_asked_twice(self, torque: dict[str, int | None]) -> NoReturn:
+        let_go, silent, unsettled = set(), set(), set(JOINTS)
+        said, ask_again_at, presses = None, 0, 0
+        while presses < 2:
+            lost = {joint for joint in JOINTS if not torque.get(joint)}
+            let_go |= {joint for joint in lost if torque.get(joint) == 0}
+            silent = (silent | lost) - let_go
+            may_have_sagged = let_go | silent - {JOINTS[JAW]}
+            unsettled = {joint for joint in unsettled | lost if not self.stay(joint, joint in may_have_sagged)}
+            to_say = sorted(let_go, key=JOINTS.index), sorted(silent, key=JOINTS.index), presses
+            if to_say != said or time.perf_counter() >= ask_again_at:
+                ask_for_a_hand(to_say[0], to_say[1], self.warmest())
+                if said is None:
+                    presses_before, heard_from = self.stop.presses, time.perf_counter() + TO_READ_IT_SECONDS
+                said, ask_again_at = to_say, time.perf_counter() + ASK_AGAIN_SECONDS
+            time.sleep(HOLD_CHECK_SECONDS)
+            if time.perf_counter() < heard_from:
+                presses_before = self.stop.presses
+            presses = self.stop.presses - presses_before
+            try:
+                torque = self.torque_of_all()
+            except ServosRestarted:
+                raise
+            except Exception:
+                torque = self.torque_of_each()
+        raise KeyboardInterrupt
+
+    def stay(self, joint: str, may_have_sagged: bool) -> bool:
+        # A motor that takes hold again turns to its last goal, so that must be where the joint has sagged to.
+        number = JOINTS.index(joint)
+        most = 0 if may_have_sagged else GENTLE_SQUEEZE_TICKS if number == JAW else WAITING_LAG_TICKS
+        try:
+            here = self.read_one("Present_Position", joint)
+            told = self.told[number] if self.told else here
+            goal = min(max(told, here - most), here + most)
+            if may_have_sagged or goal != told:
+                self.bus.write("Goal_Position", joint, goal, normalize=False, num_retry=PACKET_RETRIES)
+        except Exception:
+            return False
+        return True
+
+    def warmest(self) -> int | None:
+        degrees = []
+        for joint in JOINTS:
+            with contextlib.suppress(Exception):
+                degrees.append(self.read_one("Present_Temperature", joint))
+        return max(degrees, default=None)
 
     def send_in_a_move(self, pose: list[int], may_hold: bool) -> list[int]:
         self.jaw = self.jaw if may_hold else None
@@ -477,8 +544,12 @@ class PatientDriver(Driver):
         return due
 
     def send_once(self, pose: list[int], due: list[int] | None = None) -> None:
-        if self.stop and self.stop.presses >= 2:
-            raise KeyboardInterrupt
+        self.let_go_if_asked_twice()
+        self.steps_since_torque_check += 1
+        if self.steps_since_torque_check >= TORQUE_CHECK_STEPS:
+            self.steps_since_torque_check = 0
+            self.hold_if_one_let_go(self.torque_of_all())
+        self.told = pose
         super().send(pose, due)
         self.steps_sent += 1
         if self.log and self.steps_sent % CONTROL_HZ == 0:
@@ -543,6 +614,18 @@ class PatientDriver(Driver):
             self.send_once(pose)
 
 
+def named(joints: list[str]) -> str:
+    return " and ".join(filter(None, [", ".join(joints[:-1]), joints[-1]]))
+
+
+def ask_for_a_hand(let_go: list[str], silent: list[str], warmest: int | None) -> None:
+    wrong = [f"{named(let_go)} {'has' if len(let_go) == 1 else 'have'} let go"] if let_go else []
+    wrong += [f"{named(silent)} {'has' if len(silent) == 1 else 'have'} stopped answering"] if silent else []
+    print(f"Stopped: {' and '.join(wrong)}. The other motors hold the arm where it is.", flush=True)
+    warmth = "" if warmest is None else f" The warmest motor is at {warmest} degrees Celsius."
+    print(f"Hold the arm with your hand, then press Stop (Ctrl-C) twice, and all motors let go.{warmth}", flush=True)
+
+
 def at_rest(pose: list[int], calibration: dict) -> bool:
     lift, elbow = JOINTS.index("shoulder_lift"), JOINTS.index("elbow_flex")
     return (
@@ -577,10 +660,15 @@ def on_this_arm(samples: list[tuple[float, list[float]]], before: dict, now: dic
 
 def follow_patiently(driver: PatientDriver, path: list[list[int]], stop: StopRequests, move_name: str) -> tuple[int, Blocked | None]:
     sent = times_stuck = dropouts = 0
+    has_to_rest = False
     while sent < len(path) - 1:
         if stop.presses >= 2:
             raise KeyboardInterrupt
         try:
+            if has_to_rest:
+                rested = driver.rest_motors()
+                path[sent + 1 : sent + 1] = in_steps(rested, [path[sent]], step_for(ARRIVE_DEGREES_PER_SECOND))[1:]
+                has_to_rest = False
             driver.send(path[sent + 1])
             sent += 1
         except ConnectionError:
@@ -593,8 +681,7 @@ def follow_patiently(driver: PatientDriver, path: list[list[int]], stop: StopReq
             if times_stuck >= RETURN_TRIES:
                 return sent, error
             print(f"Slow {move_name}: {error}. Resting the motors, then trying again...", flush=True)
-            rested = driver.rest_motors()
-            path[sent + 1 : sent + 1] = in_steps(rested, [path[sent]], step_for(ARRIVE_DEGREES_PER_SECOND))[1:]
+            has_to_rest = True
     return sent, None
 
 

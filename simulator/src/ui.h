@@ -129,6 +129,7 @@ public:
     void scrollIntoView(int id, double visibleHeight, double contentHeight, double top, double bottom);
 
     void scrollUpTo(double y);
+    double roomBelow(double y) const;
     void clip(double x, double y, double w, double h);
     void unclip();
 

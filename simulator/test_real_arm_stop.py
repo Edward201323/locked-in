@@ -93,9 +93,13 @@ def beside(state: dict, words: str) -> str:
     return " ".join(text.words for text in menu_texts(state) if text.words != words and any(abs(text.top - top) < 5 for top in rows))
 
 
-def check_the_real_arm_is_left_alone(check, run) -> None:
+def check_no_motor_starts(check, run) -> None:
     begun = [file.name for file in (run.folder / "streamer").glob("*.begun")]
     check("no motor is switched on, and no program for the real arm starts", not begun and all(state["motors_on"] == "0" for state in run.states.values()), begun)
+
+
+def check_the_real_arm_is_left_alone(check, run) -> None:
+    check_no_motor_starts(check, run)
     told = " ".join(said_in_menu(state) + state["status"] for state in run.states.values()).lower()
     check("nowhere it says that anything is safe", not re.search(r"\bsafe", told))
 

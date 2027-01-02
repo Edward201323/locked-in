@@ -569,6 +569,16 @@ void drawPressers(Column& column, const Part& part, const TouchesShown& touches,
     if (pressers.size() > kMostShown) column.note("and by " + std::to_string(pressers.size() - kMostShown) + " more");
 }
 
+void drawTriesOfThing(Column& column, PageContext& context) {
+    SceneControls& controls = context.sceneControls;
+    const Part thing = *controls.editor.selected();
+    if (controls.grabber.choosing().isOn()) {
+        column.note("Point at a place and press T to try how often " + thing.name + " ends there.");
+        column.y += kGap;
+    }
+    drawTries(column, context, {thing.id}, "Try to grab it", controls.tries.whyNotGrab(thing), [&](WorldTries& tries) { tries.tryGrab(thing); });
+}
+
 void drawPartName(Column& column, double captionTop, BuildState& build, SceneEditor& editor) {
     const double kHeight = 24;
     const double kCaptionRoom = 90;
@@ -641,6 +651,7 @@ void drawProperties(Column& column, PageContext& context) {
         const bool showsLoad = !controls.physics.motorLoadsOf(editor.selected()->id).empty();
         section("Move", [&](Column& lines) { drawMoveSection(lines, context); }, {showsLoad ? "Load" : ""});
     }
+    if (Grabber::canBeTaken(*editor.selected())) section("In 100 slightly wrong worlds", [&](Column& lines) { drawTriesOfThing(lines, context); });
     section("Appearance", [&](Column& lines) {
         if (hasMaterial(*editor.selected())) drawMaterial(lines, build, editor);
         if (hasMovingPiece(*editor.selected())) drawColoredPiece(lines, build, *editor.selected());
