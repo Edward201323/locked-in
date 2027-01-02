@@ -623,7 +623,7 @@ double liftedByTheSameMoves(const std::vector<std::vector<double>>& told, const 
 struct PutDown {
     std::string said;
     double mostDegreesInAStep = 0, mostPushedDegrees = 0, leanDegrees = 90, movedMetres = 1, droppedMetres = 1, stillPushedDegrees = 90, tipAboveMetres = -1;
-    bool stillTouches = true, wasHeld = false, wasLetGo = false;
+    bool stillTouches = true, wasHeld = false, isLost = false, wasLetGo = false;
 };
 
 const double kMostStillPushedDegrees = 6, kLeastTipAboveMetres = 0.015;
@@ -633,7 +633,10 @@ bool isLeftAlone(const PutDown& seen) { return !seen.stillTouches && seen.stillP
 PutDown putDown(HeldByTheArm& arm) {
     PutDown seen;
     seen.wasHeld = arm.isHeld;
-    if (!(seen.said = arm.physics.letGo(kArmId)).empty()) return seen;
+    if (!(seen.said = arm.physics.letGo(kArmId)).empty()) {
+        seen.isLost = arm.grab().doing() != Grab::Doing::Holding;
+        return seen;
+    }
     const int jaw = startScene().arm.jointMaps[kGripper].modelJoint;
     std::vector<double> before = *arm.physics.armJoints();
     std::optional<Vec3> put;
@@ -1158,8 +1161,8 @@ void testPuttingDownWideThings() {
         return putUnderAShelf(beside, 0.001 * wide, 0.001 * high, 0.001 * x, 0.001 * y);
     });
     const auto wasNeverHeld = [](const PutDown& seen) { return !seen.wasHeld; };
-    const auto isKept = [](const PutDown& seen) { return seen.wasHeld && !seen.said.empty(); };
-    const auto slippedOnTheWay = [](const PutDown& seen) { return seen.wasHeld && seen.said.empty() && !seen.wasLetGo; };
+    const auto isKept = [](const PutDown& seen) { return seen.wasHeld && !seen.isLost && !seen.said.empty(); };
+    const auto slippedOnTheWay = [](const PutDown& seen) { return seen.wasHeld && (seen.isLost || (seen.said.empty() && !seen.wasLetGo)); };
     const std::vector<PutDown> anywhere = inThreads<PutDown>(120, [&](size_t i) {
         std::mt19937 random(500 + static_cast<unsigned>(i));
         const double wide = between(random, 0.009, 0.023), high = between(random, 0.01, 0.021), away = between(random, 0.13, 0.24), aside = between(random, -1.3, 1.3);
@@ -1169,9 +1172,9 @@ void testPuttingDownWideThings() {
     const auto keeps = std::count_if(anywhere.begin(), anywhere.end(), isKept), slips = std::count_if(anywhere.begin(), anywhere.end(), slippedOnTheWay);
     const auto missed = std::count_if(anywhere.begin(), anywhere.end(), wasNeverHeld), pickedMissed = std::count_if(under.begin(), under.end(), wasNeverHeld);
     CHECK_MSG(missed <= 6 && pickedMissed == 0, std::to_string(missed) + " of 120 and " + std::to_string(pickedMissed) + " of 20 cans are never held");
-    CHECK_MSG(keeps <= 20 && slips <= 6, std::to_string(keeps) + " of 120 are kept and " + std::to_string(slips) + " slip on the way");
+    CHECK_MSG(keeps <= 16 && slips <= 4, std::to_string(keeps) + " of 120 are kept and " + std::to_string(slips) + " slip on the way");
     for (const PutDown& seen : anywhere) CHECK_MSG(wasNeverHeld(seen) || isKept(seen) || slippedOnTheWay(seen) || isLeftAlone(seen), "a random can is pushed " + number(seen.stillPushedDegrees) + " degrees after the arm let go");
-    const int kLeastLetGo = 15, kMostLost = 1;
+    const int kLeastLetGo = 16, kMostLost = 1;
     const auto lost = std::count_if(under.begin(), under.end(), slippedOnTheWay);
     CHECK_MSG(lost <= kMostLost, std::to_string(lost) + " of these 20 cans slip on the way");
     int letGo = 0;
@@ -1740,7 +1743,7 @@ void testPuttingSmallThingsBack() {
         whichWrong += what + " | ";
     }
     CHECK_MSG(misplaced <= kMostMisplaced && refused <= kMostRefused && fallen <= kMostFallen, whichWrong);
-    std::printf("%d of %zu small things are held, %d of them slid up, %d cylinders tipped over or can't go back.\n", held, all.size(), slidUp, misplaced + refused + fallen);
+    std::printf("%d of %zu small things are held, %d of them slid up, %d cylinders lie or stand elsewhere, %d can't go back, %d fell.\n", held, all.size(), slidUp, misplaced, refused, fallen);
     CHECK_MSG(held >= 310 && slidUp <= 30, std::to_string(held) + " held, " + std::to_string(slidUp) + " slid up");
 }
 
