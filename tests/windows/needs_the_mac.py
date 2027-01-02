@@ -62,6 +62,7 @@ SCENARIOS = {
     "grid: lines_on_a_turned_block": PICTURE,
     "grid: lines_from_the_wrist": PICTURE,
     "letting go: is_seen": PICTURE,
+    "drawing: seen_in_both_views": TRACED,
     "recordings: as_a_video": "makes a video",
     "wrist camera: in_any_order": PICTURE,
     "wrist camera: points_of_the_example": PICTURE,

@@ -108,7 +108,7 @@ std::optional<ScreenPoint> freePlaceOnLineOutwards(const ScreenPoint& onSide, co
 std::vector<SideHandle> sideHandles(const SceneEditor& editor, const ViewOfScene& view) {
     std::vector<SideHandle> handles;
     const Part& part = *editor.selected();
-    if (part.shape == PartShape::Robot) return handles;
+    if (part.shape == PartShape::Robot || hasFixedSize(part)) return handles;
     const Vec3 middleInRoom = transformPoint(worldFromPart(part, view.items.shown.floorZ), {});
     const std::optional<ScreenPoint> middle = view.camera.project(middleInRoom, view.size);
     if (!middle) return handles;

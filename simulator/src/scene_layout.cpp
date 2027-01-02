@@ -7,6 +7,7 @@
 
 #include "control_part.h"
 #include "openable_part.h"
+#include "pad_and_pencil.h"
 #include "scene.h"
 
 namespace {
@@ -95,6 +96,7 @@ double reachInPartsAxes(const Part& part, Vec3 direction) {
     const Vec3 along{half.x * direction.x, half.y * direction.y, half.z * direction.z};
     switch (part.shape) {
         case PartShape::Box:
+        case PartShape::Pad:
         case PartShape::Bin:
             return std::fabs(along.x) + std::fabs(along.y) + std::fabs(along.z);
         case PartShape::Ball:
@@ -119,6 +121,8 @@ double reachInPartsAxes(const Part& part, Vec3 direction) {
         }
         case PartShape::Robot:
             return farthestOf(part.robot->baseOutline, direction);
+        case PartShape::Pencil:
+            return reachOfPencil(direction);
     }
 }
 
@@ -254,6 +258,17 @@ Vec3 stretchOf(const Part& part) {
             along(part.sizeMetres.z, natural.z)};
 }
 
+bool hasFixedSize(const Part& part) { return part.shape == PartShape::Pad || part.shape == PartShape::Pencil; }
+
+Part onStand(Part pencil, const Part& stand) {
+    const Vec3 from = transformPoint(rotationAboutAxis({0, 0, 1}, stand.turnDegrees.z * kRadiansPerDegree), pencilFromStand());
+    pencil.xMetres = stand.xMetres + from.x;
+    pencil.yMetres = stand.yMetres + from.y;
+    pencil.upMetres = stand.upMetres + from.z;
+    pencil.turnDegrees = {0, 0, stand.turnDegrees.z};
+    return pencil;
+}
+
 Range allowedSideOf(const Part& part, int axis) {
     if (isFlatAlong(part, axis)) return {0, 0};
     if (!part.keepsProportions) return sideRangeOf(part, axis);
@@ -296,6 +311,10 @@ double Range::nearestTo(double value) const {
 }
 
 Range sideRangeOf(const Part& part, int axis) {
+    if (hasFixedSize(part)) {
+        const double side = alongAxis(part.shape == PartShape::Pad ? kPadMetres : sizeOfPencil(), axis);
+        return {side, side};
+    }
     if (part.shape == PartShape::Table) return axis == 2 ? kTableHeightMetres : kTableSideMetres;
     if (isOpenable(part)) return {alongAxis(smallestSizeOf(part), axis), kContainerSideMetres.high};
     if (const auto kind = controlKindOf(part.shape)) {
@@ -315,9 +334,9 @@ Range resistanceRangeOf(const Part& part) {
 void giveUsualMaterial(Part& part) {
     const bool isTable = part.shape == PartShape::Table;
     const auto control = controlKindOf(part.shape);
-    part.isAnchored = isTable || control;
+    part.isAnchored = isTable || control || part.shape == PartShape::Pad;
     if (control) part.resistance = physics::resistancesOf(*control).common;
-    makeOf(part, isTable ? kOak : kPlastic);
+    makeOf(part, isTable ? kOak : part.shape == PartShape::Pad ? kPaper : kPlastic);
 }
 
 bool hasMaterial(const Part& part) {
@@ -325,6 +344,7 @@ bool hasMaterial(const Part& part) {
 }
 
 bool isOfferedFor(const PartMaterial& material, const Part& part) {
+    if (part.shape == PartShape::Pad || material.isOnlyForPads) return part.shape == PartShape::Pad && material.isOnlyForPads;
     return hasMaterial(part) && (part.shape == PartShape::Table || !material.isOnlyForTables);
 }
 
@@ -366,6 +386,7 @@ double volumeCubicMetres(const Part& part) {
     };
     switch (part.shape) {
         case PartShape::Box:
+        case PartShape::Pad:
             return box;
         case PartShape::Ball:
             return box * M_PI / 6;
@@ -391,6 +412,8 @@ double volumeCubicMetres(const Part& part) {
             return volumeOf(tableFormOf(size));
         case PartShape::Robot:
             return 0;
+        case PartShape::Pencil:
+            return volumeOfPencil();
     }
 }
 

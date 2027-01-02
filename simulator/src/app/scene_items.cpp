@@ -348,6 +348,12 @@ SceneItems makeSceneItems(const Arm& arm, const MeshFiles& meshFiles, const Scen
     return items;
 }
 
+void showDrawings(const ScenePhysics& physics, SceneItems& items) {
+    for (ItemOfPart& thing : items.parts) {
+        if (thing.piece == PieceOfPart::Sheets) thing.item.material.drawn = physics.pictureOf(thing.partId);
+    }
+}
+
 void followLayout(const SceneLayout& layout, const ScenePhysics& physics, MeshList& meshes, SceneItems& items) {
     const bool showsTheSame = items.shown == layout && haveSameParts(items.moved, physics.moved()) &&
                               haveSameParts(items.opened, physics.opened()) &&
@@ -358,6 +364,7 @@ void followLayout(const SceneLayout& layout, const ScenePhysics& physics, MeshLi
     } else if (someAreMoved) {
         movePartsToWherePhysicsHasThem(physics, meshes, items);
     }
+    showDrawings(physics, items);
 }
 
 Mat4 placeOf(const Part& part, const SceneItems& items) {

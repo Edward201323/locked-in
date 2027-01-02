@@ -1085,6 +1085,14 @@ void testChip() {
 }
 }
 
+void testShadersCompile() {
+    test("metal: the shaders compile", [] {
+        std::string why;
+        MetalExposure::available(&why);
+        CHECK_MSG(why.find("do not compile") == std::string::npos, why);
+    });
+}
+
 void testEngines(const std::string& meshes, bool broken) {
     std::string why;
     const bool chip = MetalExposure::available(&why);

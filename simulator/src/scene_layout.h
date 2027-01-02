@@ -16,7 +16,7 @@ struct PartColor {
 };
 Vec3 screenRgbOf(const PartColor& color);
 
-enum class PartShape { Box, Ball, Cylinder, Cup, Bin, BoxWithLid, CabinetWithDoor, CabinetWithDrawer, Button, Switch, Knob, Stl, Table, Robot };
+enum class PartShape { Box, Ball, Cylinder, Cup, Bin, BoxWithLid, CabinetWithDoor, CabinetWithDrawer, Button, Switch, Knob, Stl, Table, Robot, Pad, Pencil };
 
 struct Opening {
     double share = 0;
@@ -127,6 +127,8 @@ constexpr Range kFriction{0, 1};
 constexpr Range kBounce{0, 1};
 constexpr Range kGravityMetresPerSecond2{0, 25};
 Range resistanceRangeOf(const Part& part);
+bool hasFixedSize(const Part& part);
+Part onStand(Part pencil, const Part& stand);
 Range sideRangeOf(const Part& part, int axis);
 Range allowedSideOf(const Part& part, int axis);
 Vec3 sizeWithSide(const Part& part, int axis, double metres);

@@ -75,6 +75,8 @@ LookKind kindFor(Pattern pattern) {
         return kPlain;
     case Pattern::WoodGrain:
         return kWood;
+    case Pattern::SharpenedWood:
+        return kSharpenedWood;
     case Pattern::Brushed:
         return kBrushedMetal;
     case Pattern::Oak:
@@ -85,6 +87,8 @@ LookKind kindFor(Pattern pattern) {
         return kPrintedThing;
     case Pattern::Cable:
         return kCable;
+    case Pattern::Paper:
+        return kDrawnPaper;
     }
 }
 
@@ -170,7 +174,7 @@ std::shared_ptr<const World> StudioSet::arrange(const std::vector<DrawItem>& ite
         if (!shape) return;
         const auto [known, isNew] = shapeNumbers.try_emplace(shape.get(), 0);
         if (isNew) known->second = world->add(shape);
-        world->place(known->second, item.model, look, item.partId);
+        world->place(known->second, item.model, look, item.partId, item.material.drawn);
     };
     for (const DrawItem& item : items) {
         if (item.role == Role::Platform) {

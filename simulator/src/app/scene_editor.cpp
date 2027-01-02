@@ -8,6 +8,7 @@
 #include "../control_part.h"
 #include "../moving_piece.h"
 #include "../openable_part.h"
+#include "../pad_and_pencil.h"
 #include "../styles/studio/light_rig.h"
 
 const std::string kSavesOnceStill = "The world is saved as soon as its arm stands still.";
@@ -99,6 +100,10 @@ ShapeStart startOf(PartShape shape) {
             const char* const name = shape == PartShape::Button ? "button" : shape == PartShape::Switch ? "switch" : "knob";
             return {name, baseOfControl(kind, physics::sizesOf(kind).common)};
         }
+        case PartShape::Pad:
+            return {"pad", kPadMetres};
+        case PartShape::Pencil:
+            return {"pencil", sizeOfPencil()};
         case PartShape::Table:
             return {"table", kNewTableMetres};
         case PartShape::Robot:
@@ -661,18 +666,19 @@ bool SceneEditor::addPart(Part part, double nearX, double nearY) {
     return addPlaced(part.name, placed);
 }
 
-bool SceneEditor::addPlaced(const std::string& name, const std::optional<Part>& placed) {
+bool SceneEditor::addPlaced(const std::string& name, const std::optional<Part>& placed, const std::optional<Part>& stand) {
     if (!placed) {
         notice = {"There is no free place for " + name + ". Move or delete something first.", true};
         return false;
     }
     SceneLayout after = layout_;
+    if (stand) after.parts.push_back(*stand);
     after.parts.push_back(*placed);
     if (armForbids(after)) return false;
     rememberForUndo(kWholeEdit);
     layout_ = after;
     selectedId_ = placed->id;
-    ++nextId_;
+    nextId_ += stand ? 2 : 1;
     return true;
 }
 
@@ -697,15 +703,69 @@ std::optional<Part> SceneEditor::placedInReachOf(const Part& arm, Part part) {
     return placement_.onFreePlace(layout_, part, kNearFrontCorner.x, kNearFrontCorner.y, wishes);
 }
 
+std::optional<Part> SceneEditor::standOf(const Part& part) const {
+    if (part.shape != PartShape::Pencil) return std::nullopt;
+    Part stand;
+    stand.id = nextId_ + 1;
+    stand.shape = PartShape::Bin;
+    stand.sizeMetres = kStandOfPencilMetres;
+    stand.name = nameFor("pencil-stand");
+    giveUsualMaterial(stand);
+    stand.color = kWhiteFrame;
+    stand.isAnchored = true;
+    return stand;
+}
+
+std::optional<Part> SceneEditor::placedForDrawing(const Part& arm, Part padOrStand) {
+    const Range kFromShoulderMetres{0.18, 0.20}, kEasyPanDegrees{-95, 95};
+    const double kApartDegrees = 50;
+    const std::vector<Joint>& joints = arm.robot->robot->joints;
+    const auto shoulder = std::find_if(joints.begin(), joints.end(), [](const Joint& joint) { return joint.name == "shoulder_pan"; });
+    const Vec3 middle = transformPoint(worldFromPart(arm, layout_.floorZ) * shoulder->origin, {});
+    const auto degreesAt = [&](double x, double y) { return std::round(std::atan2(y - middle.y, x - middle.x) / kRadiansPerDegree); };
+    const auto isForDrawing = [&](const Part& other) { return (other.shape == PartShape::Pad || other.shape == PartShape::Pencil) && (other.shape == PartShape::Pad) != (padOrStand.shape == PartShape::Pad); };
+    const auto isApart = [&](double degrees) {
+        return std::none_of(layout_.parts.begin(), layout_.parts.end(), [&](const Part& other) {
+            return isForDrawing(other) && std::fabs(std::remainder(degreesAt(other.xMetres, other.yMetres) - degrees, 360)) < kApartDegrees;
+        });
+    };
+    Placement::Wishes wishes;
+    wishes.isGood = [&](double x, double y) {
+        return kFromShoulderMetres.holds(std::hypot(x - middle.x, y - middle.y)) &&
+               kEasyPanDegrees.holds(std::remainder(degreesAt(x, y) - arm.turnDegrees.z, 360)) && isApart(degreesAt(x, y));
+    };
+    wishes.turnAt = degreesAt;
+    const double ahead = arm.turnDegrees.z * kRadiansPerDegree, reach = (kFromShoulderMetres.low + kFromShoulderMetres.high) / 2;
+    return placement_.onFreePlace(layout_, padOrStand, middle.x + reach * std::cos(ahead), middle.y + reach * std::sin(ahead), wishes);
+}
+
+bool SceneEditor::addForDrawing(const Part& part) {
+    const Part& arm = layout_.arm() ? *layout_.arm() : *emptyScene_.arm();
+    std::optional<Part> stand = standOf(part);
+    Part stands = stand ? *stand : part;
+    if (!stand) stands.id = nextId_;
+    std::optional<Part> placed = placedForDrawing(arm, stands);
+    if (!placed) placed = placement_.onFreePlace(layout_, stands, kNearFrontCorner.x, kNearFrontCorner.y);
+    if (!stand || !placed) return addPlaced(part.name, placed);
+    Part pencil = onStand(part, *placed);
+    pencil.id = nextId_;
+    if (const std::string why = whyItCannotStand(pencil, *placed); !why.empty()) {
+        notice = {why, true};
+        return false;
+    }
+    return addPlaced(pencil.name, pencil, placed);
+}
+
 std::optional<Part> SceneEditor::newPartOf(PartShape shape) {
-    if (!hasRoomFor(1) || (shape == PartShape::Robot && !hasRoomForRobot()) || refusesAsWorldIsLocked()) return std::nullopt;
+    if (!hasRoomFor(shape == PartShape::Pencil ? 2 : 1) || (shape == PartShape::Robot && !hasRoomForRobot()) || refusesAsWorldIsLocked()) return std::nullopt;
     const ShapeStart start = startOf(shape);
     Part part;
     part.shape = shape;
     part.sizeMetres = start.sizeMetres;
     part.keepsProportions = shape == PartShape::Ball;
     part.name = nameFor(start.name);
-    part.isPainted = shape != PartShape::Table && shape != PartShape::Robot;
+    const bool isBare = shape == PartShape::Table || shape == PartShape::Robot || shape == PartShape::Pad;
+    part.isPainted = !isBare;
     giveUsualMaterial(part);
     if (shape == PartShape::Robot) {
         part.robot = robot_;
@@ -715,7 +775,7 @@ std::optional<Part> SceneEditor::newPartOf(PartShape shape) {
         if (part.followsArm && !isTaken(start.name)) part.name = start.name;
         placement_.setArmJoints(followerJoints());
     }
-    if (shape != PartShape::Table && shape != PartShape::Robot) part.color = nextColor();
+    if (!isBare) part.color = nextColor();
     if (hasMovingPiece(part)) {
         while (isSameColor(part.color, kWhiteFrame)) part.color = nextColor();
         part.opening.color = std::exchange(part.color, kWhiteFrame);
@@ -724,6 +784,7 @@ std::optional<Part> SceneEditor::newPartOf(PartShape shape) {
 }
 
 bool SceneEditor::addWhereItIsUseful(const Part& part) {
+    if (part.shape == PartShape::Pad || part.shape == PartShape::Pencil) return addForDrawing(part);
     const Part* const arm = layout_.arm();
     const Part& armAtStart = *emptyScene_.arm();
     Place near = kNearFrontCorner;
@@ -775,7 +836,7 @@ void SceneEditor::switchGrid() {
 
 void SceneEditor::copySelected() {
     const Part* const original = selected();
-    if (!original || !hasRoomFor(1) || (original->robot && !hasRoomForRobot()) || refusesToChange()) return;
+    if (!original || !hasRoomFor(original->shape == PartShape::Pencil ? 2 : 1) || (original->robot && !hasRoomForRobot()) || refusesToChange()) return;
     if (original->stl && !hasRoomForTriangles(original->stl->mesh.triangleCount())) {
         notice = {tooBigTogether("Another " + original->name), true};
         return;
@@ -793,6 +854,11 @@ void SceneEditor::copySelected() {
                                  ? original->name
                                  : withoutNumber(original->name);
     copy.name = nameFor(base);
+    if (copy.shape == PartShape::Pencil) {
+        copy.turnDegrees = {};
+        addForDrawing(copy);
+        return;
+    }
     addPart(copy, copy.xMetres, copy.yMetres);
 }
 

@@ -31,7 +31,7 @@ const char* const kMeshFileEnd = ".stl";
 const size_t kMostBytesInSceneFile = 1000000;
 const size_t kLongestName = 60;
 const char* const kShapeNames[] = {"box", "ball", "cylinder", "cup", "bin", "box_with_lid", "cabinet_with_door", "cabinet_with_drawer",
-                                   "button", "switch", "knob", "stl", "table", "so101"};
+                                   "button", "switch", "knob", "stl", "table", "so101", "pad", "pencil"};
 const char* const kMovesNames[] = {"light", "normal", "stiff"};
 const char* const kJobNames[] = {"hold_still", "sliders", "recording"};
 const char* const kHingeSideNames[] = {"right", "left"};
@@ -319,7 +319,7 @@ MaterialLook lookFrom(const tinyxml2::XMLElement& element, Attributes& attribute
 }
 
 Vec3 sizeFrom(Attributes& attributes, const Part& part) {
-    if (part.shape != PartShape::Table && !isOpenable(part) && !isControl(part)) return attributes.vector(kSizeNames, kAnySide);
+    if (part.shape != PartShape::Table && !isOpenable(part) && !isControl(part) && !hasFixedSize(part)) return attributes.vector(kSizeNames, kAnySide);
     const auto side = [&](int axis) {
         const Range allowed = sideRangeOf(part, axis);
         return attributes.number(kSizeNames[axis], {allowed.low / kRoundingSlack, allowed.high * kRoundingSlack});
