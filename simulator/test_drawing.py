@@ -15,6 +15,7 @@ from test_play_arm import ON_SCREEN_ONLY
 LARGE_TABLE_XML = part_xml("table", "table", (0.9, 0.9, TABLE_TOP_METRES), (0.2, 0.0, 0.0), material="Wood", anchored=True)
 WINDOW_POINTS = 1280
 PAD_HEIGHT_CM = 1.0
+PAD_WIDTH_MM, PAD_DEPTH_MM = 148, 210
 POINT_IN_PENCIL_CM = (0, -2.195, -8.287)
 WAIT_UNTIL_TRACED = "wait-for traced done 60"
 ADD_BOTH = [
@@ -39,7 +40,6 @@ def drag_ball(x: float, y: float) -> list[str]:
 
 
 def on_table_mm(mark, pad) -> tuple[float, float]:
-    PAD_WIDTH_MM, PAD_DEPTH_MM = 148, 210
     right, up, turn = mark[0] - PAD_WIDTH_MM / 2, PAD_DEPTH_MM / 2 - mark[1], math.radians(pad.turns[2])
     return 10 * pad.middle[0] + right * math.cos(turn) - up * math.sin(turn), 10 * pad.middle[1] + right * math.sin(turn) + up * math.cos(turn)
 
@@ -109,7 +109,7 @@ def draws_with_the_ball(check, root, port):
         lambda state: on_table_mm(Marks(state).last, pad), lambda state: [1000 * v for v in numbers(state, "ik_target")[:2]],
     ))
     apart = math.degrees(math.acos(dot(went, ball_went) / math.hypot(*went) / math.hypot(*ball_went)))
-    check("the line goes the way the ball went", math.hypot(*went) > 20 and apart < 25, (went, ball_went))
+    check("the line goes the way the ball went", math.hypot(*went) > 20 and apart < 25 and math.dist(went, ball_went) < 12, (went, ball_went))
     check("while physics pauses, nothing is drawn, from wherever it is looked at", vars(marks["paused"]) == vars(marks["still_paused"]), marks)
     check("lifted, it draws nothing more", vars(marks["lifted"]) == vars(marks["moved_above"]), marks)
     check.equal("Reset gives an empty pad", marks["reset"].strokes, 0)
@@ -118,16 +118,23 @@ def draws_with_the_ball(check, root, port):
 def lines_on_paper(picture) -> tuple[int, set]:
     SIDE, DARKER, PAPER, MOST_COLOR = 5, 10, 150, 24
     width, height, rows = png_pixels(picture)
-    beside_menu = menu_width_points() * width // WINDOW_POINTS
+    menu_from = (WINDOW_POINTS - menu_width_points()) * width // WINDOW_POINTS
     is_paper = lambda x, y: (pixel := rows[y][3 * x:3 * x + 3]) and min(pixel) > PAPER and max(pixel) - min(pixel) < MOST_COLOR
     found = set()
     for y in range(SIDE, height - SIDE):
-        for x in range(beside_menu + SIDE, width - SIDE):
+        for x in range(SIDE, menu_from - SIDE):
             green = rows[y][3 * x + 1]
             for one, other in (((x - SIDE, y), (x + SIDE, y)), ((x, y - SIDE), (x, y + SIDE))):
                 beside = min(rows[one[1]][3 * one[0] + 1], rows[other[1]][3 * other[0] + 1])
                 if green + DARKER < beside and is_paper(*one) and is_paper(*other): found.add((x, y))
     return width, found
+
+
+def is_inside(spot, corners) -> bool:
+    sides = [
+        (b[0] - a[0]) * (spot[1] - a[1]) - (b[1] - a[1]) * (spot[0] - a[0]) for a, b in zip(corners, corners[1:] + corners[:1])
+    ]
+    return all(side > 0 for side in sides) or all(side < 0 for side in sides)
 
 
 def near(pixels: set, others: set, within: int) -> float:
@@ -146,24 +153,40 @@ def seen_in_both_views(check, root, port):
         "click-on Reset", "wait 0.3", WAIT_UNTIL_TRACED, "shot traced_empty", "wait 0.3",
         "click-on View", "click-on Studio", "wait 0.5", "shot studio_empty", "wait 0.3",
         "quit",
-    ], STUDIO_STYLE)
+    ], STUDIO_STYLE, timeout=240)
     check.ran_clean(run)
     state_after(check, run)
     pad = things(run["both"])["pad-1"]
     eye = Eye(run["seen"])
     begin_, end = (eye.on_screen(point_cm(run[name])[:2] + [pad.middle[2] + PAD_HEIGHT_CM / 2]) for name in ("pressed", "drawn"))
+    found = {name: lines_on_paper(folder / f"{name}.png") for name in ("studio", "traced", "studio_empty", "traced_empty")}
+    middle, inner = [pad.middle[0], pad.middle[1]], (PAD_WIDTH_MM / 20 - 1, PAD_DEPTH_MM / 20 - 1)
+    turn = math.radians(pad.turns[2])
+    corners = [
+        eye.on_screen([
+            middle[0] + a * inner[0] * math.cos(turn) - b * inner[1] * math.sin(turn),
+            middle[1] + a * inner[0] * math.sin(turn) + b * inner[1] * math.cos(turn),
+            pad.middle[2] + PAD_HEIGHT_CM / 2,
+        ])
+        for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+    ]
+    on_pad = {
+        name: {(x, y) for x, y in lines if is_inside((x * WINDOW_POINTS / width, y * WINDOW_POINTS / width), corners)}
+        for name, (width, lines) in found.items()
+    }
     for name in ("studio", "traced"):
-        width, lines = lines_on_paper(folder / f"{name}.png")
+        width, _ = found[name]
         scale = width / WINDOW_POINTS
         along = [[scale * (a + (b - a) * share / 20) for a, b in zip(begin_, end)] for share in range(21)]
-        marked = sum(near({(round(x), round(y))}, lines, round(3 * scale)) for x, y in along)
+        marked = sum(near({(round(x), round(y))}, on_pad[name], round(3 * scale)) for x, y in along)
         check(f"{name}: the line is where the point went", math.dist(begin_, end) > 15 and marked >= 19, (marked, begin_, end))
-        beside = [(x, y) for x, y in lines if min(math.dist((x, y), at) for at in along) < 60 * scale]
-        astray = [at for at in beside if min(math.dist(at, other) for other in along) > 8 * scale]
-        check(f"{name}: beside it the paper is bare", len(astray) < 0.1 * len(beside), (len(astray), len(beside)))
-        _, left = lines_on_paper(folder / f"{name}_empty.png")
-        remains = sum(near({(round(x), round(y))}, left, round(3 * scale)) for x, y in along)
-        check(f"{name}: after Reset the pad is empty", remains <= 1, remains)
+        astray = [at for at in on_pad[name] if min(math.dist(at, other) for other in along) > 8 * scale]
+        check(f"{name}: beside it the paper is bare", len(astray) < 0.1 * len(on_pad[name]), (len(astray), len(on_pad[name])))
+        left = len(on_pad[f"{name}_empty"])
+        check(f"{name}: after Reset the pad is empty", left < 0.02 * len(on_pad[name]), (left, len(on_pad[name])))
+    within = round(1.5 * found["studio"][0] / WINDOW_POINTS)
+    both = near(on_pad["studio"], on_pad["traced"], within), near(on_pad["traced"], on_pad["studio"], within)
+    check("both views show the line in the same place", min(both) > 0.9, both)
 
 
 SCENARIOS = [from_the_toolbox, draws_with_the_ball, seen_in_both_views]

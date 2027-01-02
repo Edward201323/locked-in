@@ -172,7 +172,7 @@ void testLiftingLeavesNoLine() {
 }
 
 struct Strength {
-    double newtons = 0, widthMm = 0, darkness = 0, ballBelowTouchMm = 0, shareMarked = 0;
+    double newtons = 0, widthMm = 0, darkness = 0, ballBelowTouchMm = 0, longestGapMm = 0;
 };
 
 Strength strengthOfLine(double asked) {
@@ -189,16 +189,18 @@ Strength strengthOfLine(double asked) {
     for (const drawing::Stroke& stroke : scene.strokes()) for (const drawing::Touch& touch : stroke.touches) newtons.push_back(touch.newtons);
     strength.newtons = std::accumulate(newtons.begin(), newtons.end(), 0.0) / std::max<size_t>(1, newtons.size());
     const auto before = drawing::blankPad(), now = scene.physics.pictureOf(PadScene::kPad);
-    const int kFromCell = 1100, kToCell = 1900, kHalfOfBand = 2;
+    const int kFromCell = 1100, kToCell = 1900, kHalfOfBand = 2, kEasilySeenGreys = 25;
+    double gapMm = 0;
     for (int x = kFromCell; x < kToCell; ++x) {
-        long darker = 0, weighted = 0;
+        long darker = 0, weighted = 0, darkest = 0;
         for (int y = 0; y < kCells.height; ++y) {
             const int by = before->grey(0, x, y) - now->grey(0, x, y);
             strength.widthMm += by > 0 ? kCellMm / (kToCell - kFromCell) : 0;
-            darker += by, weighted += by * y;
+            darker += by, weighted += by * y, darkest = std::max<long>(darkest, by);
         }
+        gapMm = darkest >= kEasilySeenGreys ? 0 : gapMm + kCellMm;
+        strength.longestGapMm = std::max(strength.longestGapMm, gapMm);
         if (darker <= 0) continue;
-        strength.shareMarked += 1.0 / (kToCell - kFromCell);
         for (int y = weighted / darker - kHalfOfBand; y <= weighted / darker + kHalfOfBand; ++y) strength.darkness += (before->grey(0, x, y) - now->grey(0, x, y)) / (2.0 * kHalfOfBand + 1) / (kToCell - kFromCell);
     }
     return strength;
@@ -209,7 +211,7 @@ void testPressingHarder() {
     const auto results = sideBySide<Strength>(2, [](int i) { return strengthOfLine(i ? 3.0 : 0.3); });
     const std::string both = number(results[0].newtons) + " N: " + number(results[0].widthMm) + " mm, " + number(results[0].darkness) + "; " +
                              number(results[1].newtons) + " N: " + number(results[1].widthMm) + " mm, " + number(results[1].darkness);
-    for (const Strength& each : results) CHECK_MSG(each.shareMarked > 0.9 && each.widthMm > 0.1, both + ", marked " + number(each.shareMarked));
+    for (const Strength& each : results) CHECK_MSG(each.longestGapMm < 1 && each.widthMm > 0.1, both + ", gap " + number(each.longestGapMm) + " mm");
     CHECK_MSG(results[1].ballBelowTouchMm > results[0].ballBelowTouchMm + 1, number(results[0].ballBelowTouchMm) + " " + number(results[1].ballBelowTouchMm));
     CHECK_MSG(results[0].newtons > 0.1 && results[1].newtons > 2 * results[0].newtons, both);
     CHECK_MSG(results[1].widthMm > 1.15 * results[0].widthMm, both);
@@ -364,6 +366,7 @@ void testResetAndAgain() {
     why = moves(scene);
     CHECK_MSG(why.empty(), why);
     CHECK(isFromItsStrokesWithAFreshPoint(scene));
+    CHECK(isSamePicture(*first, *scene.physics.pictureOf(PadScene::kPad)));
     why = moves(other);
     CHECK_MSG(why.empty(), why);
     CHECK(isSamePicture(*first, *other.physics.pictureOf(PadScene::kPad)));
@@ -410,6 +413,15 @@ void testTriesTakeItAsGrabDoes() {
     CHECK_MSG(plan.move.has_value(), plan.whyNot);
     if (!plan.move) return;
     const PlayedMove played_ = played(*plan.move, WorldErrors{}, arm, Keep::Ends, cancelled);
+    TriedMove falls = *plan.move;
+    Part& above = *falls.start.find(PadScene::kPencil);
+    const Vec3 middle = transformPoint(scene.roomFromPaper(), {});
+    above.xMetres = middle.x, above.yMetres = middle.y, above.upMetres = middle.z - scene.layout().floorZ + 0.005;
+    PadScene onScreen;
+    onScreen.physics.play(falls.start);
+    onScreen.pass(1);
+    CHECK_MSG(!onScreen.strokes().empty(), "the pencil that falls in the tried world never touches the pad");
+    played(falls, WorldErrors{}, arm, Keep::WholeWay, cancelled);
     CHECK(scene.strokes() == drawn && !drawn.empty());
     CHECK_MSG(played_.isInGripper && played_.liftedMetres > 0.02, played_.trouble + " " + number(played_.liftedMetres));
 }
