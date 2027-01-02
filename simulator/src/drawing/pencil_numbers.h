@@ -12,6 +12,7 @@ constexpr double kRoughnessExponent = 0.5;
 
 namespace drawing::guessed {
 
+constexpr double kHardestNewtons = 50;
 constexpr double kSharpFlatRadiusMm = 0.12;
 constexpr double kConeRadiusPerHeight = 0.2;
 constexpr double kPadStiffnessNewtonsPerMm4 = 600;

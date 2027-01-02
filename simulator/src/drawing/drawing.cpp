@@ -10,11 +10,14 @@ namespace drawing {
 namespace {
 
 constexpr double kMarksInTipRadius = 4;
+constexpr double kPressThatCounts = 1.03;
 constexpr double kGraphiteStepsPerLayer = 8000;
 constexpr int kGreySteps = 4096;
 constexpr double kFarthestMm = 1e6;
 
 bool isOnPad(const Touch& at) { return at.xMm >= 0 && at.xMm <= kPadWidthMm && at.yMm >= 0 && at.yMm <= kPadHeightMm; }
+
+double betweenMarksMm(const TipContact& contact) { return contact.radiusMm() / kMarksInTipRadius; }
 
 float highestPressureOnGrain(float megapascals) {
     constexpr float stiffness = static_cast<float>(guessed::kGrainStiffnessMPa);
@@ -66,10 +69,12 @@ Drawing::Drawing(std::shared_ptr<const Grain> grain)
 void Drawing::touch(int tool, Touch touch) {
     const bool isTouching = touch.newtons > 0 && std::isfinite(touch.newtons) && std::fabs(touch.xMm) < kFarthestMm && std::fabs(touch.yMm) < kFarthestMm;
     if (!isTouching) return lift(tool);
+    touch.newtons = std::min(touch.newtons, guessed::kHardestNewtons);
     Pencil& pencil = pencils_[tool];
     if (!pencil.onPad) {
         if (!isOnPad(touch)) return;
-        pencil.onPad = OnPad{strokes_.size()};
+        pencil.onPad.emplace();
+        pencil.onPad->stroke = strokes_.size();
         strokes_.push_back({tool, {touch}});
         markBetween(pencil, touch, touch);
         return;
@@ -106,72 +111,88 @@ void Drawing::markBetween(Pencil& pencil, const Touch& from, const Touch& to) {
     const double acrossMm = to.xMm - from.xMm, downMm = to.yMm - from.yMm;
     const double lengthMm = std::sqrt(acrossMm * acrossMm + downMm * downMm);
     const auto cellsOver = [&](double mm) { return lengthMm > 0 ? static_cast<int>(std::floor(guessed::kSmearedMm * mm / lengthMm * kCellsPerMm + 0.5)) : 0; };
-    const Smear smear{cellsOver(acrossMm), cellsOver(downMm)};
-    double& next = pencil.onPad->toNextMarkMm;
-    while (next <= lengthMm) {
-        const double share = lengthMm > 0 ? next / lengthMm : 0;
+    OnPad& onPad = *pencil.onPad;
+    while (onPad.toNextMarkMm <= lengthMm) {
+        const double share = lengthMm > 0 ? onPad.toNextMarkMm / lengthMm : 0;
         const Touch at{from.xMm + share * acrossMm, from.yMm + share * downMm, from.newtons + share * (to.newtons - from.newtons)};
         if (!isOnPad(at)) return;
-        const TipContact contact = pencil.tip.contactUnder(at.newtons);
-        const double untilNextMm = std::max(kCellMm, contact.radiusMm() / kMarksInTipRadius);
-        mark(pencil.tip, contact, at, smear, untilNextMm);
-        pencil.tip.slide(at.newtons, untilNextMm);
-        pencil.onPad->widestMm = contact.radiusMm();
-        next += untilNextMm;
+        if (onPad.hardestNewtons > 0) {
+            pressHarder(pencil, at.newtons);
+            pencil.tip.slide(at.newtons, betweenMarksMm(pencil.tip.contactUnder(at.newtons)));
+        }
+        onPad.marked = {at.xMm, at.yMm, cellsOver(acrossMm), cellsOver(downMm)};
+        onPad.hardestNewtons = 0;
+        pressHarder(pencil, at.newtons);
+        onPad.toNextMarkMm += betweenMarksMm(pencil.tip.contactUnder(at.newtons));
     }
-    next -= lengthMm;
-    if (!isOnPad(to)) return;
-    const TipContact contact = pencil.tip.contactUnder(to.newtons);
-    const double widerMm = contact.radiusMm() - pencil.onPad->widestMm;
-    if (widerMm < kCellMm / 2) return;
-    mark(pencil.tip, contact, to, smear, widerMm);
-    pencil.onPad->widestMm = contact.radiusMm();
+    onPad.toNextMarkMm -= lengthMm;
+    if (isOnPad(to)) pressHarder(pencil, to.newtons);
 }
 
-void Drawing::mark(const PencilTip& tip, const TipContact& contact, const Touch& at, const Smear& smear, double untilNextMm) {
+void Drawing::pressHarder(Pencil& pencil, double newtons) {
+    double& hardest = pencil.onPad->hardestNewtons;
+    if (newtons <= hardest * kPressThatCounts) return;
+    const Place& place = pencil.onPad->marked;
+    const TipContact contact = pencil.tip.contactUnder(newtons);
     const double radius = contact.radiusMm() * std::sqrt(guessed::kTipLongerThanWide) * kCellsPerMm;
-    const double middleColumn = at.xMm * kCellsPerMm - 0.5, middleRow = at.yMm * kCellsPerMm - 0.5;
+    const double middleColumn = place.xMm * kCellsPerMm - 0.5, middleRow = place.yMm * kCellsPerMm - 0.5;
     const CellArea under{std::max(0, static_cast<int>(std::ceil(middleColumn - radius))), std::max(0, static_cast<int>(std::ceil(middleRow - radius))),
                          std::min(kPadColumns, static_cast<int>(std::floor(middleColumn + radius)) + 1),
                          std::min(kPadRows, static_cast<int>(std::floor(middleRow + radius)) + 1)};
-    if (under.isEmpty()) return;
-    const int columns = under.right - under.left;
-    pressed_.resize(static_cast<size_t>(columns) * (under.bottom - under.top));
-    const float harderPerMm = static_cast<float>(guessed::kHarderOnOneSide / (std::sqrt(2 * guessed::kTipLongerThanWide) * contact.radiusMm()));
-    float even = 0, uneven = 0;
-    float* pressed = pressed_.data();
+    addGraphite(pencil.tip, contact, place, under, added_);
+    if (hardest > 0) addGraphite(pencil.tip, pencil.tip.contactUnder(hardest), place, under, addedBefore_);
+    size_t cell = 0;
     for (int row = under.top; row < under.bottom; ++row) {
-        const float down = static_cast<float>((row - middleRow) * kCellMm), firstAcross = static_cast<float>((under.left - middleColumn) * kCellMm);
-        for (int column = 0; column < columns; ++column) {
-            const float across = firstAcross + column * static_cast<float>(kCellMm);
-            const float megapascals = contact.megapascalsAt(across, down);
-            even += megapascals;
-            uneven += *pressed++ = megapascals > 0 ? megapascals * tip.evennessAt(across, down) * (1 + harderPerMm * (across + down)) : 0;
-        }
-    }
-    const float carryingAll = uneven > 0 ? even / uneven : 0;
-    const float stepsPerMegapascal = static_cast<float>(kGraphiteStepsPerLayer * guessed::kDarkeningPerCoverage * measured::kCoveredPerTouchedArea /
-                                                        measured::kHardnessMPa * untilNextMm / (2 * contact.radiusMm()));
-    constexpr float stiffness = static_cast<float>(guessed::kGrainStiffnessMPa), perHeight = stiffness / Grain::kHighest;
-    constexpr float onSpotShare = static_cast<float>(1 - guessed::kDustShare);
-    constexpr float dustPerSquare = static_cast<float>(guessed::kDustShare / guessed::kDustLikeContactAtMPa);
-    pressed = pressed_.data();
-    for (int row = under.top; row < under.bottom; ++row) {
-        const uint16_t* const heights = grain_->row(row);
-        const uint16_t* const ahead = grain_->row(std::clamp(row + smear.rows, 0, kPadRows - 1));
-        const uint16_t* const behind = grain_->row(std::clamp(row - smear.rows, 0, kPadRows - 1));
         uint16_t* const graphite = &graphite_[static_cast<size_t>(row) * kPadColumns];
-        for (int column = under.left; column < under.right; ++column) {
-            const float megapascals = *pressed++ * carryingAll;
-            if (megapascals <= 0) continue;
-            const int height = (heights[column] + ahead[std::clamp(column + smear.columns, 0, kPadColumns - 1)] +
-                                behind[std::clamp(column - smear.columns, 0, kPadColumns - 1)]) / 3;
-            const float onSpot = pressureWithinCell(highestPressureOnGrain(megapascals) - stiffness + perHeight * height);
-            const float caught = grain_->holdOfSpot(row, column) * (onSpotShare * onSpot + dustPerSquare * megapascals * megapascals);
-            graphite[column] = static_cast<uint16_t>(std::min(65535.0f, graphite[column] + std::floor(stepsPerMegapascal * caught + 0.5f)));
+        for (int column = under.left; column < under.right; ++column, ++cell) {
+            const int more = added_[cell] - (hardest > 0 ? addedBefore_[cell] : 0);
+            graphite[column] = static_cast<uint16_t>(std::min(65535, graphite[column] + std::max(0, more)));
         }
     }
     changed_.add(under);
+    hardest = newtons;
+}
+
+void Drawing::addGraphite(const PencilTip& tip, const TipContact& contact, const Place& place, const CellArea& under, std::vector<int>& added) {
+    added.clear();
+    pressed_.clear();
+    const double middleColumn = place.xMm * kCellsPerMm - 0.5, middleRow = place.yMm * kCellsPerMm - 0.5;
+    const float harderPerMm = static_cast<float>(guessed::kHarderOnOneSide / (std::sqrt(2 * guessed::kTipLongerThanWide) * contact.radiusMm()));
+    float even = 0, uneven = 0;
+    for (int row = under.top; row < under.bottom; ++row) {
+        const float down = static_cast<float>((row - middleRow) * kCellMm);
+        for (int column = under.left; column < under.right; ++column) {
+            const float across = static_cast<float>((column - middleColumn) * kCellMm);
+            const float megapascals = contact.megapascalsAt(across, down);
+            even += megapascals;
+            pressed_.push_back(megapascals > 0 ? megapascals * tip.evennessAt(across, down) * (1 + harderPerMm * (across + down)) : 0);
+            uneven += pressed_.back();
+        }
+    }
+    const float carryingAll = uneven > 0 ? even / uneven : 0;
+    const float* pressed = pressed_.data();
+    const float stepsPerMegapascal = static_cast<float>(kGraphiteStepsPerLayer * guessed::kDarkeningPerCoverage * measured::kCoveredPerTouchedArea /
+                                                        measured::kHardnessMPa * betweenMarksMm(contact) / (2 * contact.radiusMm()));
+    constexpr float stiffness = static_cast<float>(guessed::kGrainStiffnessMPa), perHeight = stiffness / Grain::kHighest;
+    constexpr float onSpotShare = static_cast<float>(1 - guessed::kDustShare);
+    constexpr float dustPerSquare = static_cast<float>(guessed::kDustShare / guessed::kDustLikeContactAtMPa);
+    for (int row = under.top; row < under.bottom; ++row) {
+        const uint16_t* const heights = grain_->row(row);
+        const uint16_t* const ahead = grain_->row(std::clamp(row + place.smearedRows, 0, kPadRows - 1));
+        const uint16_t* const behind = grain_->row(std::clamp(row - place.smearedRows, 0, kPadRows - 1));
+        for (int column = under.left; column < under.right; ++column) {
+            const float megapascals = *pressed++ * carryingAll;
+            if (megapascals <= 0) {
+                added.push_back(0);
+                continue;
+            }
+            const int height = (heights[column] + ahead[std::clamp(column + place.smearedColumns, 0, kPadColumns - 1)] +
+                                behind[std::clamp(column - place.smearedColumns, 0, kPadColumns - 1)]) / 3;
+            const float onSpot = pressureWithinCell(highestPressureOnGrain(megapascals) - stiffness + perHeight * height);
+            const float caught = grain_->holdOfSpot(row, column) * (onSpotShare * onSpot + dustPerSquare * megapascals * megapascals);
+            added.push_back(static_cast<int>(std::min(65535.0f, stepsPerMegapascal * caught + 0.5f)));
+        }
+    }
 }
 
 Picture Drawing::picture(int cellsPerPixel) const {

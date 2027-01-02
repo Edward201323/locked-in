@@ -229,17 +229,50 @@ void testSpeedOfStroke() {
 }
 
 void testPressInPlace() {
-    test("drawing: pressing harder in place makes the dot darker and wider, and pressing on as before leaves it");
-    Drawing pad = emptyPad();
+    test("drawing: pressing harder in place makes the dot darker and wider, however finely the press rises");
+    const auto dotOf = [](const std::vector<double>& presses) {
+        Drawing pad = emptyPad();
+        for (const double newtons : presses) pad.touch(kPencil, {50, 50, newtons});
+        return Look(pad);
+    };
     const Box dot{49, 49, 51, 51};
-    pad.touch(kPencil, {50, 50, 0.2});
-    const double light = Look(pad).darkness(dot);
-    for (const double newtons : {1.0, 3.0}) pad.touch(kPencil, {50, 50, newtons});
-    const Look hard(pad);
-    CHECK(light > 0);
-    CHECK(hard.darkness(dot) > 2 * light);
-    for (int step = 0; step < 500; ++step) pad.touch(kPencil, {50, 50, step % 2 ? 3.0 : 2.8});
-    CHECK(Look(pad).darkness(dot) == hard.darkness(dot));
+    const auto widthOf = [](const Look& look) {
+        int rows = 0;
+        for (double y = 49; y < 51; y += drawing::kCellMm) rows += !look.isBare({49, y, 51, y + drawing::kCellMm});
+        return rows;
+    };
+    const Look light = dotOf({0.2}), hard = dotOf({3}), lightThenHard = dotOf({0.2, 3});
+    CHECK(light.darkness(dot) > 0);
+    CHECK(hard.darkness(dot) > 2 * light.darkness(dot));
+    CHECK(widthOf(hard) > widthOf(light));
+    CHECK(widthOf(lightThenHard) >= widthOf(hard));
+    CHECK_NEAR(lightThenHard.darkness(dot) / hard.darkness(dot), 1, 0.05);
+    std::vector<double> rising, backAndForth = {0.2, 3};
+    for (int step = 0; step <= 64; ++step) rising.push_back(0.2 + 2.8 * step / 64);
+    CHECK_NEAR(dotOf(rising).darkness(dot) / hard.darkness(dot), 1, 0.05);
+    for (int step = 0; step < 200; ++step) backAndForth.push_back(step % 2 ? 3 : 0.2);
+    CHECK(dotOf(backAndForth).darkness(dot) == lightThenHard.darkness(dot));
+
+    test("drawing: a press that changes quickly along a line looks the same with few and with many touches");
+    std::vector<double> dark;
+    for (const int touchesEach : {1, 10}) {
+        Drawing pad = emptyPad();
+        pad.touch(kPencil, {50, 50, 0.2});
+        for (int touch = 1; touch <= 500 * touchesEach; ++touch) {
+            const double along = static_cast<double>(touch) / touchesEach, share = std::fabs(std::remainder(along, 2.0));
+            pad.touch(kPencil, {50 + 0.04 * along, 50, 0.2 + 2.8 * share});
+        }
+        dark.push_back(Look(pad).darkness({49, 49, 71, 51}));
+    }
+    CHECK_NEAR(dark[1] / dark[0], 1, 0.05);
+
+    test("drawing: a press no pencil carries leaves a mark no wider than a pencil's");
+    Drawing pad = emptyPad();
+    for (const double newtons : {1e6, 1e300}) pad.touch(kPencil, {74, 105, newtons});
+    pad.touch(kPencil, {80, 105, 1e6});
+    const Look look(pad);
+    CHECK(look.darkness({75, 104.9, 79, 105.1}) > 20);
+    CHECK(look.isBare({0, 0, 148, 102}) && look.isBare({0, 108, 148, 210}));
 }
 
 void testEveryPixelSize() {
@@ -247,7 +280,7 @@ void testEveryPixelSize() {
     Drawing pad = emptyPad();
     drawLine(pad, {20, 209.9, 2}, {100, 209.9, 2});
     drawLine(pad, {147.9, 20, 2}, {147.9, 100, 2});
-    for (const int cellsPerPixel : {1, 3, 5, 27}) {
+    for (const int cellsPerPixel : {1, 3, 5, 7, 27}) {
         const Picture drawn = pad.picture(cellsPerPixel), bare = emptyPad().picture(cellsPerPixel);
         const int besides = 60 * drawing::kCellsPerMm / cellsPerPixel;
         const size_t below = static_cast<size_t>(drawn.height - 1) * drawn.width + besides, right = static_cast<size_t>(besides + 1) * drawn.width - 1;

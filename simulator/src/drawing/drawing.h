@@ -51,12 +51,15 @@ public:
     void update(Picture& picture, const CellArea& changed) const;
 
 private:
+    struct Place {
+        double xMm = 0, yMm = 0;
+        int smearedColumns = 0, smearedRows = 0;
+    };
     struct OnPad {
         size_t stroke = 0;
-        double toNextMarkMm = 0, widestMm = 0;
-    };
-    struct Smear {
-        int columns = 0, rows = 0;
+        double toNextMarkMm = 0;
+        Place marked;
+        double hardestNewtons = 0;
     };
     struct Pencil {
         PencilTip tip;
@@ -64,12 +67,14 @@ private:
     };
 
     void markBetween(Pencil& pencil, const Touch& from, const Touch& to);
-    void mark(const PencilTip& tip, const TipContact& contact, const Touch& at, const Smear& smear, double untilNextMm);
+    void pressHarder(Pencil& pencil, double newtons);
+    void addGraphite(const PencilTip& tip, const TipContact& contact, const Place& place, const CellArea& under, std::vector<int>& added);
 
     std::shared_ptr<const Grain> grain_;
     std::vector<Stroke> strokes_;
     std::map<int, Pencil> pencils_;
     std::vector<uint16_t> graphite_;
+    std::vector<int> added_, addedBefore_;
     std::vector<float> pressed_;
     CellArea changed_;
 };
