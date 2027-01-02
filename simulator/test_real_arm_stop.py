@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import collections
+import itertools
 import math
 import os
 import pathlib
@@ -205,7 +206,7 @@ def the_question_before_the_motors_tells_the_collisions(check, root, port):
     ], STUDIO_STYLE)
     check.ran_clean(run)
     asked, told = run["asked"], collisions_in(run["asked"])
-    check("the question says how many collisions there are, and the first", told and asked["status"].startswith(f"{len(told)} collisions found. The first: {told[0]} The real arm's motors go on and it goes stiff."), asked["status"])
+    check("the question says how many collisions there are, and the first", told and asked["status"].startswith(f"{len(told)} collisions found. The first: {told[0]} The real arm goes stiff, "), asked["status"])
     check_the_real_arm_is_left_alone(check, run)
 
 
@@ -213,15 +214,17 @@ def the_question_fits_a_small_window(check, root, port):
     things = [POST_XML, *cans_xml()]
     folder = make_world(root, "small", things, {"into it": INTO_IT, "from afar": FROM_AFAR})
     button = "Switch the motors on and play"
-    for name in ("into it", "from afar"):
+    for name, width in itertools.product(("into it", "from afar"), (400, 700)):
         run = simulate(folder, port, [
             *open_and_wait("small"), *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM,
-            *play_recording(name), *GET_THE_ANSWER, "click-on Play physics", "wait 0.1", "state asked", "click-on Cancel", "quit",
-        ], [*STUDIO_STYLE, "--size", 700, 300])
+            *play_recording(name), *GET_THE_ANSWER, "click-on Play physics", "wait 0.1", "state asked", "key tab", "wait 0.3", "state menu_hidden",
+            "key tab", "wait 0.3", "click-on Cancel", "quit",
+        ], [*STUDIO_STYLE, "--size", width, 300])
         check.ran_clean(run)
-        where = [(text.top, text.bottom) for text in menu_texts(run["asked"]) if text.words == button]
         check(f"{name}: the arm would hit something, or this checks nothing", collisions_in(run["asked"]), run["asked"]["status"])
-        check("... and the button is in the window", len(where) == 1 and where[0][0] >= 0 and where[0][1] <= 300, (where, run["asked"]["status"]))
+        for state in ("asked", "menu_hidden"):
+            where = [(text.top, text.bottom) for text in everything_written(run[state]) if text.words == button]
+            check(f"... and the button is in the window {width} wide, {state}", len(where) == 1 and where[0][0] >= 0 and where[0][1] <= 300, (where, run[state]["status"]))
         check_the_real_arm_is_left_alone(check, run)
 
 
@@ -236,8 +239,8 @@ def the_question_before_the_motors_tells_it(check, root, port):
     check.ran_clean(run)
     into_it, past_it = run["asked_into_it"], run["asked_past_it"]
     check.equal("Play asks as ever", (into_it["page"], past_it["page"]), ("ConfirmArmPlayback",) * 2)
-    check("the question begins with the stop", STOPS_AT.fullmatch(into_it["stop_words"]) and into_it["status"].startswith(into_it["stop_words"] + " ") and "The real arm's motors go on and it goes stiff." in into_it["status"] and "unknown" not in into_it["status"] + past_it["status"], into_it["status"])
-    check("... and is as ever without one", past_it["status"].startswith("The real arm's motors go on and it goes stiff."), past_it["status"])
+    check("the question begins with the stop", STOPS_AT.fullmatch(into_it["stop_words"]) and into_it["status"].startswith(into_it["stop_words"] + " ") and "The real arm goes stiff, " in into_it["status"] and "unknown" not in into_it["status"] + past_it["status"], into_it["status"])
+    check("... and is as ever without one", past_it["status"].startswith("The real arm goes stiff, "), past_it["status"])
     check_the_real_arm_is_left_alone(check, run)
 
 

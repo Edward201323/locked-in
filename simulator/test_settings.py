@@ -153,7 +153,7 @@ def a_slow_start_leaves_time_to_read(check, root, port):
     said = {number(state, "time") - first_picture_is_there: state["toast"] for state in run.states.values()}
     while_read = [CANT_BE_USED in words for after, words in said.items() if 0 < after < 3.5]
     check("what can't be used is said from the first picture on, for about four seconds", len(while_read) > 5 and all(while_read), said)
-    check("... and then the usual hint", {words.startswith("Click a thing") for after, words in said.items() if 4.2 < after < 6} == {True}, said)
+    check("... and then nothing is said", {words == "" for after, words in said.items() if 4.2 < after < 6} == {True}, said)
 
 
 def an_error_at_the_start_comes_first(check, root, port):

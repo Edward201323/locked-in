@@ -674,7 +674,7 @@ def first_touch_only_asks(check, root, port):
             f"{name}: it asks",
             (
                 "Switch the motors on" in controls(asked)
-                and asked["status"].startswith("The real arm's motors go on and it goes stiff.")
+                and asked["status"].startswith("The real arm goes stiff, ")
             ),
             asked["status"],
         )
@@ -1780,7 +1780,7 @@ def says_which_and_what(check, root, port):
     check.ran_clean(run)
     check(
         "the question names the recording",
-        run["asked"]["page"] == "ConfirmArmPlayback" and "then it plays wave." in run["asked"]["status"],
+        run["asked"]["page"] == "ConfirmArmPlayback" and "then plays wave." in run["asked"]["status"],
         run["asked"]["status"],
     )
     check(

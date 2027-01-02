@@ -292,7 +292,7 @@ def drive_the_arm(check, root, port):
     )
     check(
         "... with a warning in amber that the motors come on",
-        asks["status"].startswith("The real arm's motors go on and it goes stiff.") and asks["status_is_warning"] == "1",
+        asks["status"].startswith("The real arm goes stiff, ") and asks["status_is_warning"] == "1",
         asks["status"],
     )
     check.equal("... and two answers", asks["controls"], labels_with_rail("Cancel|Switch the motors on"))
@@ -470,7 +470,7 @@ def play_on_the_arm(check, root, port):
     )
     check(
         "... with the warning in amber",
-        asks["status"].startswith("The real arm's motors go on and it goes stiff.") and asks["status_is_warning"] == "1",
+        asks["status"].startswith("The real arm goes stiff, ") and asks["status_is_warning"] == "1",
         asks["status"],
     )
     check.equal("... and two answers", asks["controls"], labels_with_rail("Cancel|Switch the motors on and play"))

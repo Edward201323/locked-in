@@ -1149,7 +1149,7 @@ def the_one_that_is_checked_is_played(check, root, port):
             (
                 into_table("low")
                 and not into_table("high")
-                and run["asked_high"]["status"].startswith("The real arm's motors go on and it goes stiff.")
+                and run["asked_high"]["status"].startswith("The real arm goes stiff, ")
             ),
             (run["asked_low"]["status"], run["asked_high"]["status"]),
         )

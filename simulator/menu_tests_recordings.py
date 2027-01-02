@@ -817,7 +817,7 @@ def build_and_recordings(check, root, port):
     ], STUDIO_STYLE)
     check.ran_clean(run)
     usual_question = re.escape(
-        "The real arm's motors go on and it goes stiff. If needed it folds to rest, then it plays low. Keep your hands clear. "
+        "The real arm goes stiff, folds to rest if needed, then plays low. Keep your hands clear. "
         "Stop sends it back to rest."
     )
     check(

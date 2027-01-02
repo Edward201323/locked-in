@@ -106,7 +106,7 @@ std::string surroundingsQuestion(const SceneLayout& layout) {
 
 std::string motorQuestion(const MenuState& menu, const SceneEditor& editor) {
     const auto questionUntil = [](const std::string& whatItDoes) {
-        return "The real arm's motors go on and it goes stiff. If needed it folds to rest, then it " + whatItDoes + ". Keep your hands clear. Stop sends it back to rest.";
+        return "The real arm goes stiff, folds to rest if needed, then " + whatItDoes + ". Keep your hands clear. Stop sends it back to rest.";
     };
     if (menu.page == Page::ConfirmDriveArm) {
         const std::string question = questionUntil("follows the sliders and the ball");

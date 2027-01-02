@@ -14,7 +14,7 @@ NOT_ON_SCREEN = {"printf", "fprintf", "NewComment", "include"}
 NOT_ON_SCREEN_FILES = {"app/command_checks.cpp", "drawing/pencil_numbers.h", "urdf.cpp"}
 NOT_ON_SCREEN_TEXTS = {"cannot read the menu font ... (make it with simulator/tools/make_font.py)"}
 QUESTION_BEFORE_THE_MOTORS = (
-    "The real arm's motors go on and it goes stiff. If needed it folds to rest, then it .... "
+    "The real arm goes stiff, folds to rest if needed, then .... "
     "Keep your hands clear. Stop sends it back to rest."
 )
 MAY_BE_LONGER = {QUESTION_BEFORE_THE_MOTORS}
