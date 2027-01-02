@@ -28,6 +28,7 @@
 #include "arm_model_tests.h"
 #include "camera.h"
 #include "default_world_tests.h"
+#include "drawing_tests.h"
 #include "grab_tests.h"
 #include "ik.h"
 #include "jointmap.h"
@@ -4266,9 +4267,11 @@ int main(int argc, char** argv) {
         {"openable", [&] { testOpenableParts(scratch); }},
         {"control part", [&] { testControlParts(scratch); }},
         {"session", [&] { testSession(scratch); }},
+        {"drawing", [&] { testDrawing(); }},
     };
     const std::vector<std::string> askedNames(argv + 1, argv + argc);
     if (askedNames == std::vector<std::string>{"--speed"}) testSpeedOfTouching();
+    if (askedNames == std::vector<std::string>{"--speed-of-drawing"}) testSpeedOfDrawing();
     for (const auto& suite : suites) {
         const auto isAsked = [&](const std::string& word) { return contains(suite.first, word); };
         if (askedNames.empty() || std::any_of(askedNames.begin(), askedNames.end(), isAsked)) suite.second();
