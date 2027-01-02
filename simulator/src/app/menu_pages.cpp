@@ -418,18 +418,18 @@ void drawKeysPage(Column& column, PageContext& context) {
     };
     const KeyHelp keys[] = {{"Space", "Play or pause"},
                             {"1 to 5", "Home, front, side, top, wrist"},
-                            {"W A S D", "Move the camera (Shift: faster)"},
-                            {"Drag", "Look around, or move a thing"},
+                            {"W A S D", "Move (Shift: faster)"},
+                            {"Drag", "Look around, move a thing"},
                             {"R", "Turn the thing you put down"},
-                            {"T", "Try a place in 100 wrong worlds"},
+                            {"T", "Try a place in 100 worlds"},
                             {"G", "10 cm grid on what is picked"},
                             {"Delete", "Delete what is picked"},
                             {"Cmd Z", "Undo"},
                             {"Cmd S", "Save the world"},
-                            {"P", "Picture (Shift: whole window)"},
+                            {"P", "Picture (Shift: window)"},
                             {"V", "Start or stop a video"},
                             {"Tab", "Hide or show the menu"},
-                            {"Esc", "Let go, cancel, stop the real arm"}};
+                            {"Esc", "Cancel, stop the real arm"}};
     const double kLineHeight = 20, kActionLeft = 78, kBetween = 9;
     const double kCloseWidth = 60, kCloseHeight = 30, kTitleHeight = 22;
     Ui& ui = column.ui;
