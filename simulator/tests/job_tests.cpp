@@ -607,7 +607,7 @@ void testPaperWithoutLight() {
 
 DrawItem boardAt(Vec3 place, MeshList& meshes) {
     DrawItem board;
-    board.meshIndex = meshes.add(makeSlab({0.1, 0.1, 0.01, 0.003, 0.002}));
+    board.meshIndex = meshes.add(makeSlab({0.2, 0.2, 0.01, 0.003, 0.002}));
     board.model = translation(place);
     board.role = Role::Object;
     board.material = {{0.5, 0.5, 0.5}, 0.6, 0, Pattern::None};
