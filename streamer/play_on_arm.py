@@ -1229,10 +1229,12 @@ def play(
         print("\nThe servos are not answering, so the arm cannot be driven back to rest.", file=sys.stderr)
         return 1
     finally:
-        if driver and driver.lowest_volts is not None:
-            print(supply_summary(driver))
-        release(bus)
-        signal.signal(signal.SIGINT, old_handler)
+        try:
+            if driver and driver.lowest_volts is not None:
+                print(supply_summary(driver))
+        finally:
+            release(bus)
+            signal.signal(signal.SIGINT, old_handler)
 
 
 def recording_file(session: str | None) -> pathlib.Path:

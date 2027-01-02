@@ -173,10 +173,12 @@ def drive(bus, calibration: dict, goals: Goals, udp_port: int = PORT, log=None) 
         print("The servos are not answering, so the arm cannot be driven back to rest.", file=sys.stderr)
         return 1
     finally:
-        if driver and driver.lowest_volts is not None:
-            print(supply_summary(driver), flush=True)
-        release(bus)
-        signal.signal(signal.SIGINT, old_handler)
+        try:
+            if driver and driver.lowest_volts is not None:
+                print(supply_summary(driver), flush=True)
+        finally:
+            release(bus)
+            signal.signal(signal.SIGINT, old_handler)
 
 
 def main() -> int:

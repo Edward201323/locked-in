@@ -167,7 +167,7 @@ def run(seed, with_log):
             unittest.mock.patch.object(scservo_sdk.port_handler.PortHandler, "getCurrentTime", lambda _: motors.clock.t * 1000),
             unittest.mock.patch.multiple(stream_angles, CALIBRATION_FILE=saved, watched=motor_log.watched if with_log else lambda bus, _: bus),
             unittest.mock.patch.object(play_on_arm, "time", motors.clock),
-            unittest.mock.patch.object(motor_log, "time", motors.clock),
+            unittest.mock.patch.multiple(motor_log, time=motors.clock, CLOSING_SECONDS=60),
             unittest.mock.patch.dict(os.environ, SO101_MOTOR_LOGS=str(logs)),
             unittest.mock.patch("builtins.input", lambda _: ""),
             contextlib.redirect_stdout(said),
@@ -216,7 +216,7 @@ def log_what_lies_in_the_motors():
         tempfile.TemporaryDirectory() as folder,
         unittest.mock.patch.object(scservo_sdk.port_handler.serial, "Serial", cable_to(motors)),
         unittest.mock.patch.object(scservo_sdk.port_handler.PortHandler, "getCurrentTime", lambda _: motors.clock.t * 1000),
-        unittest.mock.patch.object(motor_log, "time", motors.clock),
+        unittest.mock.patch.multiple(motor_log, time=motors.clock, CLOSING_SECONDS=60),
         unittest.mock.patch.dict(os.environ, SO101_MOTOR_LOGS=folder),
     ):
         saved = pathlib.Path(folder) / "my_leader_arm.json"

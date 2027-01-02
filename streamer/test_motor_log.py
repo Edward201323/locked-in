@@ -515,7 +515,8 @@ def survive_being_killed():
         child = subprocess.Popen([sys.executable, __file__, "--until-killed"], stdout=subprocess.PIPE, text=True)
         seconds = [tuple(map(float, child.stdout.readline().split())) for _ in range(ROWS_BEFORE_IT_IS_KILLED)]
         gives_up_at = time.monotonic() + 60
-        while time.monotonic() < gives_up_at and sum(row[0] == "read" for row in only_log_in(folder)[1]) < ROWS_BEFORE_IT_IS_KILLED:
+        written = lambda: "".join(path.read_text(encoding="utf8") for path in folder.glob("*/*.jsonl")).count('["read",')
+        while time.monotonic() < gives_up_at and written() < ROWS_BEFORE_IT_IS_KILLED:
             time.sleep(0.1)
         child.kill()
         child.wait()

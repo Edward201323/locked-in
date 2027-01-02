@@ -608,6 +608,36 @@ def play_without_a_network(rec, whole_run):
     assert bus.sent == whole_run, "a failing socket changed what the arm was sent"
 
 
+class FailsToSayTheSupply(io.StringIO):
+    def __init__(self, error):
+        super().__init__()
+        self.error = error
+
+    def write(self, text):
+        if text.startswith("Supply voltage"):
+            raise self.error
+        return super().write(text)
+
+
+def let_go_though_a_message_fails(program):
+    for error in (OSError("the pipe is closed"), MemoryError("no memory")):
+        clock = play_on_arm.time = Clock()
+        bus = FakeBus(clock, REST)
+        play_on_arm.socket = FakeSocket()
+        said = FailsToSayTheSupply(error)
+        try:
+            with contextlib.redirect_stdout(said):
+                program(bus, clock)
+        except type(error) as raised:
+            assert raised is error
+        else:
+            raise AssertionError("no message about the supply came")
+        finally:
+            signal.signal(signal.SIGINT, signal.default_int_handler)
+        assert bus.torque_ever and not bus.torque, f"the motors stay on after {type(error).__name__} in the message about the supply"
+    print("\nThe motors are let go also when the message before that fails.")
+
+
 def fold_to_rest_first():
     lying = [2046, 1500, 2500, 2800, 2010, 2045]
     rest = play_on_arm.rest_pose(CAL)
@@ -680,6 +710,7 @@ def main():
     hold_still()
     lose_contact_with_the_servos(rec)
     play_without_a_network(rec, whole_run)
+    let_go_though_a_message_fails(lambda bus, clock: play_on_arm.play(bus, CAL, rec, 1))
     fold_to_rest_first()
     report_to_the_menu(rec, whole_run)
     find_the_way_back_when_it_is_blocked(rec, track)

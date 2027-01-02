@@ -384,6 +384,7 @@ def main():
     stop_with_ctrl_c()
     stay_still_unless_asked()
     lose_contact_with_the_servos()
+    test_play_on_arm.let_go_though_a_message_fails(lambda bus, clock: drive_arm.drive(bus, CAL, PretendSliders(clock, [(1.0, ARM_RAISED)], 4.0)))
     come_home_after_wandering()
     read_poses_from_the_simulator()
     wait_for_a_slow_elbow()
