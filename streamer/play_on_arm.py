@@ -312,7 +312,7 @@ class Driver:
         self.bus.sync_write("Goal_Position", dict(zip(JOINTS, pose)), normalize=False, num_retry=PACKET_RETRIES)
         self.next_step += 1 / CONTROL_HZ
         delay = self.next_step - time.perf_counter()
-        self.note_step(max(0, -delay))
+        self.note_step(1 / CONTROL_HZ - delay)
         if delay > 0:
             time.sleep(delay)
         else:
@@ -1276,6 +1276,8 @@ def main() -> int:
         sys.exit(f"Could not reach all six servos: {error}\nCheck power and cables, and that nothing else is using the arm.")
     log_what_is_said(bus)
     keep_a_copy(bus, path)
+    if (world := path.parent.parent / "scene.xml").is_file() and path.parent.name == "recordings":
+        keep_a_copy(bus, world)
     samples = on_this_arm(samples, before, calibration)
     return play(bus, calibration, samples, args.speed, args.udp_port, args.from_anywhere)
 

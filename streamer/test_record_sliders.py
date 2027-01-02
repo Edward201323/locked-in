@@ -194,7 +194,7 @@ def main():
     follow_within_speed_and_acceleration()
     with tempfile.TemporaryDirectory() as folder:
         scratch = pathlib.Path(folder)
-        for script in ("record_sliders.py", "drive_arm.py", "play_on_arm.py", "stream_angles.py", "joint_zeros.py", "reference_calibration.txt"):
+        for script in ("record_sliders.py", "drive_arm.py", "play_on_arm.py", "stream_angles.py", "joint_zeros.py", "motor_log.py", "reference_calibration.txt"):
             (scratch / script).write_text((HERE / script).read_text())
         asked, rest = record_a_take(scratch)
         before = move_without_saving(scratch, asked)

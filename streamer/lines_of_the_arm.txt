@@ -28,6 +28,7 @@ fine: Torque is off; the arm is free to move by hand.
 fine: The log of the motors can't be written: less than 1 GB is free.
 fine: The log of the motors gets only positions and volts: the other values can't be read fast enough here.
 fine: The log of the motors ended early: [Errno 28] No space left on device.
+fine: The log of the motors has no copy of wave.txt: [Errno 28] No space left on device.
 problem: Stopped: elbow_flex is 12 degrees behind its goal. Something may be in its way.
 problem: Stopped: the servos stopped answering 2.5 s in.
 problem: Stopped: the servos stopped answering.

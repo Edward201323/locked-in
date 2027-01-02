@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 import contextlib
 import io
+import itertools
 import json
 import os
 import pathlib
+import random
 import sys
 import tempfile
 import time
@@ -12,7 +14,10 @@ import unittest.mock
 import scservo_sdk.port_handler
 
 import motor_log
+import play_on_arm
 import stream_angles
+import test_motor_log
+import test_play_on_arm
 from stream_angles import JOINTS, REFERENCE_CALIBRATION
 
 PING, READ, WRITE, SYNC_READ, SYNC_WRITE = 0x01, 0x02, 0x03, 0x82, 0x83
@@ -35,6 +40,8 @@ class PretendMotors:
             memory[31:33] = two_bytes(joint["homing_offset"], 11)
             memory[18], memory[33] = 4, 0
         self.silent, self.spoils_next, self.questions = set(), 0, []
+        self.late_question, self.late_answer = None, b""
+        self.breaks = self.error = None
 
     def tell(self, number, **values):
         places = {"position": (56, 15), "speed": (58, 15), "load": (60, 10), "goal_in_motor": (67, 15), "current": (69, 15)}
@@ -48,6 +55,14 @@ class PretendMotors:
     def answer(self, packet):
         number, _, instruction, *said, _ = packet[2:]
         self.questions.append((instruction, *said[:2]))
+        answer, late = self.answer_to(number, instruction, said), self.late_answer
+        self.late_answer = b""
+        if len(self.questions) == self.late_question:
+            self.late_answer = answer
+            return late
+        return late + answer
+
+    def answer_to(self, number, instruction, said):
         if instruction == SYNC_READ:
             first, size, *numbers = said
             return b"".join(self.packet_of(each, self.memory[each][first : first + size]) for each in numbers)
@@ -79,12 +94,16 @@ def cable_to(motors):
 
         def __init__(self, *_, **__):
             self.coming, self.ready_at = b"", 0.0
+            motors.serial = self
 
         @property
         def in_waiting(self):
             return len(self.coming) if time.perf_counter() >= self.ready_at else 0
 
         def read(self, size=1):
+            if motors.breaks and motors.breaks(self.coming):
+                error, motors.breaks = motors.error, None
+                raise error
             now = self.coming[: min(size, self.in_waiting)]
             self.coming = self.coming[len(now) :]
             return now
@@ -156,11 +175,17 @@ def log_what_lies_in_the_motors():
         time.sleep(0.02)
         in_degrees = bus.sync_read("Present_Position", num_retry=1)
         one = bus.sync_read("Present_Position", motors="elbow_flex", normalize=False, num_retry=3)
+        for name in ("shoulder_pan", "wrist_roll"):
+            motors.memory[REFERENCE_CALIBRATION[name]["id"]][40] = 1
+        bus.looked_at -= 10
+        motors.questions.clear()
+        held, asked = bus.sync_read("Torque_Enable", normalize=False, num_retry=3), list(motors.questions)
         bus.disconnect(disable_torque=False)
         header, rows = log()
     check("the program gets the positions that LeRobot itself reads, in ticks and in degrees", (in_degrees, in_ticks) == (plain[True], plain[False]), (in_degrees, in_ticks, plain))
     check("... the volts, too, and one motor alone", volts == {j: truth[j]["volts"] for j in JOINTS} and one == {"elbow_flex": truth["elbow_flex"]["position"]}, (volts, one))
     check("... with one question on the cable instead of two", questions == [(SYNC_READ, 56, 15)], questions)
+    check("... and which motors hold", held == {joint: int(joint in ("shoulder_pan", "wrist_roll")) for joint in JOINTS} and asked == [(SYNC_READ, 40, 31)], (held, asked))
     reading = {name: values[0] for name, values in motor_log.columns_of(header, rows, "reading").items()}
     wrong = {name: reading[name] for name in truth["gripper"] if reading[name] != [truth[joint][name] for joint in JOINTS]}
     check("the log has every value that lies in the motors", not wrong, wrong)
@@ -179,29 +204,119 @@ def get_over_spoiled_and_missing_answers():
         motors.questions.clear()
         after_a_spoiled_one = bus.sync_read("Present_Position", normalize=False, num_retry=3)
         check("a spoiled answer is asked for once more", after_a_spoiled_one == dict.fromkeys(JOINTS, 0) and len(motors.questions) == 2, (after_a_spoiled_one, motors.questions))
+        time.sleep(0.02)
+        bus.sync_read("Present_Position", normalize=False, num_retry=3)
 
-        def questions_until_it_gives_up(read):
+        def questions_until_it_gives_up(read, retries):
             time.sleep(0.02)
             motors.questions.clear()
             with contextlib.suppress(ConnectionError):
-                read("Present_Position", normalize=False, num_retry=3)
+                read("Present_Position", normalize=False, num_retry=retries)
                 raise AssertionError("an arm of which one motor is silent was read")
             return len(motors.questions)
 
         motors.silent = {3}
-        with_log, without = questions_until_it_gives_up(bus.sync_read), questions_until_it_gives_up(bus.bus.sync_read)
-        check("with a silent motor it gives up after as many questions as without the log", with_log == without == 4, (with_log, without))
+        asked = [[questions_until_it_gives_up(read, retries) for retries in (3, 0)] for read in (bus.sync_read, bus.bus.sync_read)]
+        check("with a silent motor it gives up after as many questions as without the log", asked == [[4, 1], [4, 1]], asked)
         motors.silent = set()
         time.sleep(0.02)
         motors.tell(3, position=1234)
         check("and goes on when it answers again", bus.sync_read("Present_Position", normalize=False, num_retry=3)["elbow_flex"] == 1234)
         bus.disconnect(disable_torque=False)
         _, rows = log()
-    check("the log says what failed", sum(row[0] == "failed" for row in rows) == 3, [row for row in rows if row[0] == "failed"])
+    check("the log says what failed", sum(row[0] == "failed" for row in rows) == 4, [row for row in rows if row[0] == "failed"])
     check("... and goes on afterwards", rows[-1][0] == "reading", rows[-1])
+
+
+def start_well_after_late_answers_and_faults():
+    motors = PretendMotors()
+    with opened(motors, handshake=False) as (bus, _, _):
+        asked_while_opening = len(motors.questions)
+    for question, is_late in itertools.product(range(1, asked_while_opening + 1), (True, False)):
+        motors = PretendMotors()
+        motors.late_question = question if is_late else None
+        motors.error = None if is_late else OSError("one fault")
+        motors.breaks = None if is_late else lambda _: len(motors.questions) == question
+        for number, memory in motors.memory.items():
+            motors.tell(number, volts=46, position=1000 + number)
+            memory[33] = 1
+        with opened(motors, handshake=False) as (bus, _, _):
+            try:
+                said = tuple(bus.sync_read(name, normalize=False) for name in ("Operating_Mode", "Torque_Enable", "Present_Voltage", "Present_Position"))
+            except ConnectionError as error:
+                said = error
+        truth = (dict.fromkeys(JOINTS, 1), dict.fromkeys(JOINTS, 0), dict.fromkeys(JOINTS, 46), {joint: 1000 + REFERENCE_CALIBRATION[joint]["id"] for joint in JOINTS})
+        what = "an answer that comes late" if is_late else "a fault"
+        check(f"{what}, at question {question} of {asked_while_opening} at the start, spoils no later answer", said == truth, said)
+
+
+def end_as_without_log(error, address, after_goals, motor):
+    def outcome(with_log):
+        motors = PretendMotors()
+        for number, memory in motors.memory.items():
+            motors.tell(number, volts=46, position=test_play_on_arm.REST[number - 1])
+        goals = []
+        answer_to = motors.answer_to
+
+        def follow(number, instruction, said):
+            answer = answer_to(number, instruction, said)
+            if instruction == SYNC_WRITE:
+                goals.append(bytes(said))
+                for memory in motors.memory.values():
+                    memory[56:58] = memory[42:44]
+            if len(goals) >= after_goals and not motors.error and instruction == SYNC_READ and said[0] == address:
+                motors.error = error("one fault")
+                motors.breaks = lambda coming: coming[:3] == bytes([0xFF, 0xFF, motor])
+            return answer
+
+        motors.answer_to = follow
+        clock = test_motor_log.Clock()
+        with unittest.mock.patch.object(play_on_arm, "time", clock), unittest.mock.patch.object(motor_log, "time", clock), opened(motors) as (bus, _, said):
+            with unittest.mock.patch("builtins.input", lambda _: ""), contextlib.redirect_stderr(said):
+                try:
+                    code = play_on_arm.play(bus if with_log else bus.bus, REFERENCE_CALIBRATION, test_motor_log.short_recording(1)[::3], 1)
+                except BaseException as caught:
+                    code = type(caught).__name__
+        assert motors.error and not motors.breaks, "the fault did not happen"
+        return code, goals, [memory[40] for memory in motors.memory.values()]
+
+    return outcome(False), outcome(True)
+
+
+def pass_on_every_fault():
+    luck = random.Random(1)
+    play_on_arm.socket = test_play_on_arm.FakeSocket()
+    with unittest.mock.patch.dict(globals(), SECONDS_A_BYTE=0):
+        for error in (OSError, ConnectionError, ValueError, RuntimeError, KeyboardInterrupt):
+            for address, after_goals in ((56, luck.randrange(3, 100)), (40, 90)):
+                motor = luck.randrange(1, 7)
+                without, with_log = end_as_without_log(error, address, after_goals, motor)
+                what = f"{error.__name__} while motor {motor} answers about {'its position' if address == 56 else 'its torque'}"
+                check(f"{what}: the program ends as without the log, after {len(without[1])} goals", with_log == without, (without[0], len(without[1]), without[2], with_log[0], len(with_log[1]), with_log[2]))
+
+
+def let_go_after_a_fault_while_holding():
+    for error in (OSError, ConnectionError, RuntimeError):
+        left_on = []
+        for with_log in (False, True):
+            motors = PretendMotors()
+            with opened(motors) as (watched, _, said):
+                bus = watched if with_log else watched.bus
+                bus.enable_torque(num_retry=3)
+                watched.motors_are_on, watched.looked_at = True, -10
+                motors.error, motors.breaks = error("one fault"), lambda coming: coming[:3] == b"\xff\xff\x02"
+                with contextlib.suppress(error):
+                    bus.sync_read("Torque_Enable", normalize=False, num_retry=3)
+                with contextlib.redirect_stderr(said), unittest.mock.patch.object(play_on_arm, "time", test_motor_log.Clock()):
+                    play_on_arm.release(bus)
+            left_on.append([memory[40] for memory in motors.memory.values()])
+        check(f"{error.__name__} while the arm is held: as many motors are switched off as without the log", left_on[0] == left_on[1], left_on)
 
 
 if __name__ == "__main__":
     log_what_lies_in_the_motors()
     get_over_spoiled_and_missing_answers()
+    start_well_after_late_answers_and_faults()
+    pass_on_every_fault()
+    let_go_after_a_fault_while_holding()
     print("\nAll checks of the motor log on a pretend cable passed.")
