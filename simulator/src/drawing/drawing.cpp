@@ -10,6 +10,7 @@ namespace drawing {
 namespace {
 
 constexpr double kMarkEveryMm = kCellMm;
+constexpr double kRoundingMm = 1e-6;
 constexpr double kPressThatCounts = 1.03;
 constexpr double kGraphiteStepsPerLayer = 8000;
 constexpr int kGreySteps = 4096;
@@ -110,8 +111,8 @@ void Drawing::markBetween(Pencil& pencil, const Touch& from, const Touch& to) {
     const double lengthMm = std::sqrt(acrossMm * acrossMm + downMm * downMm);
     const auto cellsOver = [&](double mm) { return lengthMm > 0 ? static_cast<int>(std::floor(guessed::kSmearedMm * mm / lengthMm * kCellsPerMm + 0.5)) : 0; };
     OnPad& onPad = *pencil.onPad;
-    while (onPad.toNextMarkMm <= lengthMm) {
-        const double share = lengthMm > 0 ? onPad.toNextMarkMm / lengthMm : 0;
+    while (onPad.toNextMarkMm <= lengthMm + kRoundingMm) {
+        const double share = lengthMm > 0 ? std::clamp(onPad.toNextMarkMm / lengthMm, 0.0, 1.0) : 0;
         const Touch at{from.xMm + share * acrossMm, from.yMm + share * downMm, from.newtons + share * (to.newtons - from.newtons)};
         if (!isOnPad(at)) return;
         if (onPad.hardestNewtons > 0) {

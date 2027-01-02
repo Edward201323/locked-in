@@ -294,6 +294,21 @@ void testPressInPlace() {
         for (const double newtons : {0.3, 1.0, 3.0}) CHECK_MSG(darkAt(1.1 * newtons) > darkAt(newtons), number(lengthMm) + " " + number(newtons));
     }
 
+    test("drawing: a short stroke looks the same in one step and in many");
+    for (const double lengthMm : {0.1, 0.25, 0.5, 0.75, 1.0}) {
+        for (const double degrees : {0.0, 30.0, 90.0}) {
+            std::vector<double> dark;
+            for (const int steps : {1, 10, 25, 70}) {
+                Drawing pad = emptyPad();
+                const double turn = degrees * 3.14159265358979 / 180;
+                for (int step = 0; step <= steps; ++step)
+                    pad.touch(kPencil, {50 + lengthMm * std::cos(turn) * step / steps, 50 + lengthMm * std::sin(turn) * step / steps, 2});
+                dark.push_back(Look(pad).darkness(dot));
+            }
+            for (const double each : dark) CHECK_MSG(std::fabs(each / dark[0] - 1) < 0.02, number(lengthMm) + " " + number(degrees));
+        }
+    }
+
     test("drawing: a press no pencil carries leaves a mark no wider than a pencil's");
     Drawing pad = emptyPad();
     for (const double newtons : {1e6, 1e300}) pad.touch(kPencil, {74, 105, newtons});
