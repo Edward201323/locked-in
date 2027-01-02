@@ -2,3 +2,4 @@
 
 void testEnding();
 int enlargePicturesUntilEnded();
+int sayTimesWhileChipNeverFinishes();

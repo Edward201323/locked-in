@@ -1,6 +1,7 @@
 #include "enlarging_at_work.h"
 
 #include <fcntl.h>
+#include <pthread.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -18,21 +19,26 @@ const std::chrono::seconds kLongestHoldUp(1);
 
 std::atomic<bool> isEnding{false};
 int signalsIn = -1, signalsOut = -1;
+const pthread_t mainThread = pthread_self();
 
 std::shared_timed_mutex& atWork() {
     static std::shared_timed_mutex& mutex = *new std::shared_timed_mutex;
     return mutex;
 }
 
-void passOn(int signal) {
-    const int errorBefore = errno;
-    const char number = static_cast<char>(signal);
-    (void)!write(signalsIn, &number, 1);
-    errno = errorBefore;
-}
-
 [[noreturn]] void waitForTheEnd() {
     for (;;) pause();
+}
+
+void stopMainThreadAndPassOn(int signal) {
+    const int errorBefore = errno;
+    if (pthread_main_np()) {
+        const char number = static_cast<char>(signal);
+        (void)!write(signalsIn, &number, 1);
+        waitForTheEnd();
+    }
+    pthread_kill(mainThread, signal);
+    errno = errorBefore;
 }
 
 void endWhenNothingIsAtWork() {
@@ -48,7 +54,7 @@ void endWhenNothingIsAtWork() {
 void handOver(int signal) {
     struct sigaction action;
     if (sigaction(signal, nullptr, &action) != 0 || action.sa_handler != SIG_DFL) return;
-    action.sa_handler = passOn;
+    action.sa_handler = stopMainThreadAndPassOn;
     action.sa_flags = SA_RESTART;
     sigaction(signal, &action, nullptr);
 }

@@ -1571,6 +1571,7 @@ void testExposure() {
 
 int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--enlarge-until-ended") == 0) return enlargePicturesUntilEnded();
+    if (argc > 1 && std::strcmp(argv[1], "--say-times-while-chip-never-finishes") == 0) return sayTimesWhileChipNeverFinishes();
     const bool broken = argc > 1 && std::strcmp(argv[1], "--broken") == 0;
     if (argc > 1 + broken) g_only = argv[1 + broken];
 #ifdef TEST_MESHES
