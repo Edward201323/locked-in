@@ -70,8 +70,6 @@ struct Room {
     float2 tableCentreMetres, tableHalfSizeMetres;
     float paperFloorZMetres, tableTopZMetres;
     float paperFlatRadiusMetres, paperCurveRadiusMetres, paperWallHeightMetres;
-    float wallLampBrightness;
-    float3 wallLight;
     int lightRigIndex;
     int hasPhoto;
     int photoTexelsAcross[3];
