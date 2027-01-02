@@ -2015,12 +2015,12 @@ def nothing_is_out_of_reach(check, root, port):
             "Home (1)", "Front (2)", "Side (3)", "Top (4)", "Wrist (5)", "Light", "Daylight", lamp,
             "Picture (P)", "Video (V)", "Show touches",
         ], []),
-        "Settings": (["click-on Settings"], ["Move the real arm", "Traced", "Studio", "Sharp", "f/8", "f/4", "Wrist camera"], []),
         "the desk lamp": (
             [f"click-on Light: {lamp}", "click-on Home", f"click-on {lamp}"],
             ["Lamp X", "Lamp Y", "Lamp up", "Put it back"],
             [],
         ),
+        "Settings": (["click-on Settings"], ["Move the real arm", "Traced", "Studio", "Sharp", "f/8", "f/4", "Wrist camera"], []),
         "the keys": (["click-on Keys"], ["Close", "Hide menu"], ["click-on Close"]),
     }
     run = simulate(folder, port, [

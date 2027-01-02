@@ -543,7 +543,7 @@ def wrist_view(check, root, port):
             STUDIO_STYLE + ["--size", *size],
         )
         words = [text.words for text in menu_texts(run["row"])]
-        row = words[words.index("Camera") + 1:words.index("Style")]
+        row = words[words.index("Camera") + 1:words.index("Light")]
         check.equal(
             f"{size[0]} x {size[1]}: no choice of the camera is cut off",
             row,

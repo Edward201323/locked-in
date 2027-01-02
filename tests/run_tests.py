@@ -66,7 +66,8 @@ SUITES = [
     ("alone", [[PYTHON, str(SIM / "test_menu.py"), "--alone"], [PYTHON, str(SIM / "test_play.py"), "--alone"]]),
 ]
 SKIPPED_WITH_NO_MENU = (
-    "menu", "layout", "settings", "worlds", "default worlds", "traced view", "lens blur", "wrist camera", "play physics", "arm physics",
+    "settings",
+    "menu", "layout", "worlds", "default worlds", "traced view", "lens blur", "wrist camera", "play physics", "arm physics",
     "loose arms", "things that open", "controls", "real arm stop", "wrong worlds", "touches", "color and mass", "several arms", "grab", "letting go",
     "recordings", "alone",
 )
