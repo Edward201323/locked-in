@@ -24,6 +24,7 @@ std::string wordsOnTheWay(const Grab& grab, const std::string& arm, const std::s
             return grab.triesAgain() ? failed + " goes to it again." : arm + " goes to " + thing + ".";
         case Grab::Doing::ComingDown:
             return arm + " comes down to " + thing + ".";
+        case Grab::Doing::ComingClose:
         case Grab::Doing::Closing:
             return arm + " closes its gripper on " + thing + ".";
         case Grab::Doing::Lifting:

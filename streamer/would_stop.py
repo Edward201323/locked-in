@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import contextlib
 import sys
 
 import play_on_arm
@@ -7,6 +8,7 @@ from rehearse import (
     ArmThatObeysAtOnce,
     ClockThatNeverWaits,
     DoesNotPlay,
+    TheWayHome,
     calibration_of_the_real_arm,
     obedient_jaw,
     play_without_the_real_arm,
@@ -26,6 +28,11 @@ class ArmInPhysics(ArmThatObeysAtOnce):
         self.position = dict(self.goal)
         self.seconds_of_recording = 0.0
         self.goals_to_the_start = self.goals_played = 0
+        self.is_on_its_way_home = False
+
+    def sets_off_home(self) -> None:
+        self.is_on_its_way_home = True
+        print("way_home", file=sys.__stdout__, flush=True)
 
     def sync_read(self, register: str, **_) -> dict[str, int]:
         if register != "Present_Position":
@@ -52,10 +59,19 @@ class WatchedDriver(play_on_arm.PatientDriver):
         try:
             super().send(*args, **kwargs)
         except play_on_arm.Blocked as why:
+            if self.bus.is_on_its_way_home:
+                raise
             raise StopsHere(f"{self.bus.seconds_of_recording:.6f} {why}") from None
 
 
-class NoWayHome:
+class WatchedWayHome(TheWayHome):
+    def go(self) -> None:
+        self.driver.bus.sets_off_home()
+        with contextlib.suppress(play_on_arm.Blocked):
+            super().go()
+
+
+class StaysWhereTheRecordingEnds:
     def __init__(self, *_, **__) -> None:
         pass
 
@@ -63,18 +79,19 @@ class NoWayHome:
         pass
 
 
-def verdict_on(recording: str, calibration: dict) -> str:
+def verdict_on(recording: str, calibration: dict, way_home: type) -> str:
     arm = ArmInPhysics(ClockThatNeverWaits(), calibration)
     the_real_one = play_on_arm.glide_path
 
     def glide_path(*args) -> list[list[int]]:
         path = the_real_one(*args)
-        arm.goals_to_the_start = len(path)
+        if not arm.is_on_its_way_home:
+            arm.goals_to_the_start = len(path)
         return path
 
     try:
         play_without_the_real_arm(
-            recording, arm, calibration, PatientDriver=WatchedDriver, WayHome=NoWayHome, glide_path=glide_path
+            recording, arm, calibration, PatientDriver=WatchedDriver, WayHome=way_home, glide_path=glide_path
         )
     except DoesNotPlay as why:
         sys.exit(str(why))
@@ -85,15 +102,16 @@ def verdict_on(recording: str, calibration: dict) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Let play_on_arm.py play a recording on an arm in physics, and say when it would stop. It prints each goal and the time until which it holds, and reads back where the arm is then."
+        description="Let play_on_arm.py play a recording on an arm in physics, and say when it would stop. It prints each goal and the time until which it holds, and reads back where the arm is then. The goals after the line way_home bring the arm back to rest."
     )
     parser.add_argument("recording")
-    parser.add_argument("--again", action="store_true", help="after the answer, play it again for each line that comes in")
+    parser.add_argument("--again", action="store_true", help="after the answer, play it again for each line that comes in. The arm then stays where the recording ends")
     args = parser.parse_args()
     calibration = calibration_of_the_real_arm()
-    print(verdict_on(args.recording, calibration), flush=True)
+    way_home = StaysWhereTheRecordingEnds if args.again else WatchedWayHome
+    print(verdict_on(args.recording, calibration, way_home), flush=True)
     while args.again and sys.stdin.readline():
-        print(verdict_on(args.recording, calibration), flush=True)
+        print(verdict_on(args.recording, calibration, way_home), flush=True)
 
 
 if __name__ == "__main__":

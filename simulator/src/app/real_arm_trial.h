@@ -6,8 +6,10 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "arm_model.h"
+#include "collisions.h"
 #include "recorded_world.h"
 #include "world_errors.h"
 
@@ -22,6 +24,8 @@ std::string inWords(const StopOfRealArm& stop);
 struct RealArmTrial {
     std::optional<StopOfRealArm> stop;
     std::string trouble;
+    std::vector<Collision> collisions;
+    std::shared_ptr<const RecordedWorld> wholeWay;
     std::shared_ptr<const RecordedWorld> playedToTheEnd;
     std::set<int> pressedButtons;
 };

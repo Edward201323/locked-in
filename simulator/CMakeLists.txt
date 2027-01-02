@@ -126,6 +126,7 @@ add_executable(simulator
   src/app/recorded_samples.cpp
   src/app/recording_check.cpp
   src/app/rehearsal.cpp
+  src/app/collisions.cpp
   src/app/real_arm_trial.cpp
   src/app/tried_move.cpp
   src/app/tries_answer.cpp
@@ -272,6 +273,7 @@ add_executable(simulator_tests
   src/app/place_chooser.cpp
   src/app/recorded_samples.cpp
   src/app/rehearsal.cpp
+  src/app/collisions.cpp
   src/app/real_arm_trial.cpp
   src/app/tried_move.cpp
   src/app/tries_answer.cpp

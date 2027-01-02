@@ -6,6 +6,7 @@
 #include <set>
 #include <vector>
 
+#include "collisions.h"
 #include "recorded_world.h"
 #include "scene_physics.h"
 #include "world_errors.h"
@@ -23,14 +24,16 @@ public:
     WorldTrial(const WorldTrial&) = delete;
     WorldTrial& operator=(const WorldTrial&) = delete;
 
-    void goOn(int steps, const std::vector<double>& armGoal, long stepOfOthers);
+    void goOn(int steps, const std::vector<double>& armGoal, long stepOfOthers, CollisionWatch* watch = nullptr);
     void goOnAsTold(long step);
     void goOnLeading(int arm, const ArmLead& lead);
     std::vector<double> armJoints() const;
     const SceneBodies& bodies() const { return bodies_; }
     const std::set<int>& pressedButtons() const { return pressed_; }
 
-    void noteAt(long step);
+    void noteAt(long step) { noteIn(*seen_, step); }
+    void noteIn(RecordedWorld& notes, long step) const;
+    std::shared_ptr<RecordedWorld> emptyNotes() const;
     std::shared_ptr<const RecordedWorld> takeWhatHappened() { return std::move(seen_); }
 
 private:

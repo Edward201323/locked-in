@@ -81,7 +81,7 @@ private:
         ++now_;
     }
     void noteBegin(Grab::Doing doing) {
-        if (doing == Grab::Doing::Closing) move_.closes = now_;
+        if (doing == Grab::Doing::ComingClose) move_.closes = now_;
         if (doing == Grab::Doing::Lifting) move_.lifts = now_;
         if (doing == Grab::Doing::Opening) move_.opens = now_;
     }

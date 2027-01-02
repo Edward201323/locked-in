@@ -70,12 +70,13 @@ std::vector<ExplorerRow> allRows(const MenuState& menu, const SceneEditor& edito
         const Kind kind = kindOf(part.shape);
         const bool isPicked = &part == picked;
         const bool overlaps = editor.isInsideAnother(part.id);
+        const bool isHit = editor.isMarkedAsHit(part.id);
         const bool isOpen = menu.build.robotsShowingJoints.count(part.id) > 0;
-        TreeRow look{part.name, part.name, overlaps ? "overlaps" : part.robot ? jobWords(part.job) : kind.name, kind.icon, 1};
+        TreeRow look{part.name, part.name, overlaps ? "overlaps" : isHit ? "gets hit" : part.robot ? jobWords(part.job) : kind.name, kind.icon, 1};
         if (part.robot) look.isOpen = isOpen;
         look.isAtWork = part.robot && !overlaps && jobs.isPlaying(part.id);
         look.selected = isPicked && !joint;
-        look.warns = overlaps;
+        look.warns = overlaps || isHit;
         rows.push_back({look, part.id});
         if (!part.robot || (!isOpen && !withClosedRobots)) continue;
         for (int k = 0; k < kJointCount; ++k) {
@@ -160,9 +161,10 @@ void drawExplorer(Column& column, PageContext& context) {
         build.scrollsToPicked = build.search.empty();
     }
     if (std::exchange(build.scrollsToPicked, false)) {
-        const auto picked = std::find_if(rows.begin(), rows.end(), [](const auto& row) { return row.look.selected; });
-        const double rowTop = (picked - rows.begin()) * kTreeRowHeight;
-        if (picked != rows.end()) {
+        const auto hit = std::find_if(rows.begin(), rows.end(), [&](const auto& row) { return editor.isMarkedAsHit(row.partId); });
+        const auto shown = hit != rows.end() ? hit : std::find_if(rows.begin(), rows.end(), [](const auto& row) { return row.look.selected; });
+        const double rowTop = (shown - rows.begin()) * kTreeRowHeight;
+        if (shown != rows.end()) {
             ui.scrollIntoView(kTreeScroll, height, contentHeight, rowTop, rowTop + kTreeRowHeight + 2 * kListEdge);
         }
     }

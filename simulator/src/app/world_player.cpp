@@ -56,7 +56,8 @@ void WorldPlayer::show(const fs::path& file, How how) {
                     arm = arm_](const std::atomic<bool>&) -> BackgroundWork::Finish {
         std::string error;
         std::shared_ptr<const RecordedWorld> recorded;
-        if (RecordedWorld::isIn(file)) {
+        const bool hasItsOwnWorld = RecordedWorld::isIn(file);
+        if (hasItsOwnWorld) {
             recorded = RecordedWorld::from(file, robot, firstId, error);
         } else if (const auto moves = RecordedMoves::from(file.string(), arm)) {
             recorded = RecordedWorld::ofMoves(*moves, around);
@@ -64,23 +65,40 @@ void WorldPlayer::show(const fs::path& file, How how) {
         } else {
             error = "nothing is recorded in it";
         }
-        return [this, file, how, name, recorded, error] {
-            if (recorded && whyNotShow().empty()) return begin(file, how, recorded);
+        return [this, file, how, name, recorded, hasItsOwnWorld, error] {
+            if (recorded && whyNotShow().empty()) {
+                begin(file, how, recorded);
+                shown_->isAnotherWorld = hasItsOwnWorld;
+                return;
+            }
             session_.notice = {"Could not show " + name + ": " + (recorded ? whyNotShow() : error), true};
         };
     });
 }
 
 void WorldPlayer::showEndOf(const fs::path& file, const std::shared_ptr<const RecordedWorld>& trial) {
+    showMoment(file, trial, {How::RealArmTrial, trial->seconds(), ""});
+}
+
+void WorldPlayer::showCollision(const fs::path& file, const std::shared_ptr<const RecordedWorld>& wholeWay, const Collision& collision) {
+    showMoment(file, wholeWay, {How::Collision, collision.step * physics::World::kStepSeconds, inWords(collision), collision.partHit});
+}
+
+void WorldPlayer::showMoment(const fs::path& file, const std::shared_ptr<const RecordedWorld>& world, const Moment& moment) {
     if (isOpening() || !whyNotShow().empty()) return;
     session_.notice = {};
     editor_.notice = {};
-    opening_.start("Opening " + file.stem().string() + "...", [this, file, trial](const std::atomic<bool>&) -> BackgroundWork::Finish {
-        return [this, file, trial] {
+    opening_.start("Opening " + file.stem().string() + "...", [this, file, world, moment](const std::atomic<bool>&) -> BackgroundWork::Finish {
+        return [this, file, world, moment] {
             if (!whyNotShow().empty()) return;
             close();
-            begin(file, How::RealArmTrial, trial);
-            physics_.goTo(shownSeconds());
+            begin(file, moment.how, world);
+            shown_->collisionInWords = moment.inWords;
+            shown_->collisionAt = moment.seconds;
+            if (moment.how == How::Collision) editor_.markAsHit(moment.partHit);
+            if (const Part* const arm = editor_.layout().arm()) editor_.select(arm->id);
+            physics_.goTo(moment.seconds);
+            physics_.pause();
         };
     });
 }
@@ -92,13 +110,14 @@ void WorldPlayer::showSlightlyWrong(const std::string& whatHappens, const std::s
     editor_.notice = {};
     begin({}, How::SlightlyWrong, world);
     shown_->whatHappens = whatHappens;
+    shown_->isAnotherWorld = true;
 }
 
 void WorldPlayer::begin(const fs::path& file, How how, std::shared_ptr<const RecordedWorld> recorded) {
     if (session_.source != Source::None) session_.stop();
     physics_.reset();
     const int armBefore = hand_.chosen() ? hand_.chosen()->id : 0;
-    shown_ = Shown{file, how, recorded, armBefore};
+    shown_ = Shown{file, how, recorded, armBefore, ""};
     editor_.borrow(how == How::RunAgain ? ScenePhysics::startOf(*recorded) : recorded->scene.layout);
     if (how == How::RunAgain) {
         physics_.runAgain(recorded, editor_.layout());
@@ -161,6 +180,8 @@ std::string WorldPlayer::news() const {
             return nameOfShown() + " runs again: the same start and the same moves, and physics does the rest." + back;
         case How::RealArmTrial:
             return "This is where the real arm would stop while it plays " + nameOfShown() + ", as the simulator works it out." + back;
+        case How::Collision:
+            return shown_->collisionInWords + " This is the first touch, and Play shows what follows. The time bar counts from rest, so it says " + minutesAndSeconds(shown_->collisionAt) + "." + back;
         case How::SlightlyWrong:
             return "This is one of the 100 slightly wrong worlds. In it " + shown_->whatHappens + "." + back;
         case How::Film:
@@ -176,6 +197,8 @@ std::string WorldPlayer::label() const {
             return "Replay of " + nameOfShown();
         case How::RunAgain:
             return nameOfShown() + " runs again";
+        case How::Collision:
+            return "\"" + nameOfShown() + "\" on the real arm, worked out";
         case How::RealArmTrial:
             return nameOfShown() + " on the real arm, worked out";
         case How::SlightlyWrong:

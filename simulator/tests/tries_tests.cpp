@@ -243,7 +243,7 @@ void testNamesOfFailures() {
     slippery.frictionOnPlastic = 0.001;
     CHECK_MSG(seen(slippery).how == "block slipped out of the gripper", seen(slippery).how);
     std::set<std::string> beside;
-    for (int way = 0; way < 8; ++way) beside.insert(seen({0.016 * std::cos(way * M_PI / 4), 0.016 * std::sin(way * M_PI / 4)}).how);
+    for (int way = 0; way < 8; ++way) beside.insert(seen({0.024 * std::cos(way * M_PI / 4), 0.024 * std::sin(way * M_PI / 4)}).how);
     CHECK(beside.count("a finger landed on block"));
     PlayedMove thrown = right;
     thrown.isInGripper = false;
@@ -458,7 +458,10 @@ void testCancelling() {
             const int number = ++played;
             if (number == 10) cancelled = true;
             while (number > 10 && !cancelled) std::this_thread::yield();
-            return RealArmTrial{std::nullopt, "", ended(layout, {physics::poseOf(worldFromPart(*layout.find(kBlock), layout.floorZ))}), {kBlock}};
+            RealArmTrial trial;
+            trial.playedToTheEnd = ended(layout, {physics::poseOf(worldFromPart(*layout.find(kBlock), layout.floorZ))});
+            trial.pressedButtons = {kBlock};
+            return trial;
         };
     };
     std::vector<PlayAsRealArm> realArms;
