@@ -176,12 +176,12 @@ void dragWithTool(ToolInHand& inHand, const Pointer& pointer, const ViewCamera& 
 void drawPartMarks(Ui& ui, const SceneEditor& editor, const ViewOfScene& view, const Pointer& pointer,
                    const ToolInHand& inHand) {
     const Color kPicked{1, 1, 1, 0.9f};
-    const Color kInsideAnother{1, 0.25f, 0.18f, 1};
+    const Color kInTheWay{1, 0.25f, 0.18f, 1};
     const Part* const selected = editor.selected();
     for (const Part& part : editor.layout().parts) {
-        const bool isInside = editor.isInsideAnother(part.id);
-        if (isInside || &part == selected) {
-            drawBox(ui, boxAround(part, view), view, isInside ? kInsideAnother : kPicked);
+        const bool isInTheWay = editor.isInsideAnother(part.id) || editor.isMarkedAsHit(part.id);
+        if (isInTheWay || &part == selected) {
+            drawBox(ui, boxAround(part, view), view, isInTheWay ? kInTheWay : kPicked);
         }
     }
     drawHandles(ui, inHand, pointer, editor, view);

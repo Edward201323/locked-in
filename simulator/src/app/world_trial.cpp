@@ -36,18 +36,26 @@ ArmLead WorldTrial::leadOf(int part, const SceneRobot& robot, const ArmLead& arm
     return told.value_or(*robot.leadAsPlaced);
 }
 
-void WorldTrial::goOn(int steps, const std::vector<double>& armGoal, long stepOfOthers) {
+void WorldTrial::goOn(int steps, const std::vector<double>& armGoal, long stepOfOthers, CollisionWatch* watch) {
     const ArmLead arm{armGoal, false, MadeBy::Recording, steps, true};
     for (int step = 0; step < steps; ++step) {
         for (auto& [part, robot] : bodies_.robots) robot.arm.beforeStep(bodies_.world, leadOf(part, robot, arm, stepOfOthers + step));
         bodies_.world.step();
+        if (watch) watch->afterStep(bodies_.world);
     }
 }
 
 std::vector<double> WorldTrial::armJoints() const { return arm_->jointsIn(bodies_.world); }
 
-void WorldTrial::noteAt(long step) {
-    const auto partOf = [&](int id) -> RecordedWorld::OfPart& { return seen_->parts[seen_->indexOf(id)]; };
+std::shared_ptr<RecordedWorld> WorldTrial::emptyNotes() const {
+    const auto notes = std::make_shared<RecordedWorld>();
+    notes->parts.resize(seen_->parts.size());
+    notes->scene = seen_->scene;
+    return notes;
+}
+
+void WorldTrial::noteIn(RecordedWorld& notes, long step) const {
+    const auto partOf = [&](int id) -> RecordedWorld::OfPart& { return notes.parts[notes.indexOf(id)]; };
     for (const auto& [part, body] : bodies_.bodyOfPart) {
         Track& place = partOf(part).place;
         place.add(step, numbersOf(bodies_.world.pose(body), place));
@@ -59,5 +67,5 @@ void WorldTrial::noteAt(long step) {
         opening.add(step, std::move(opened));
     }
     for (const auto& [part, robot] : bodies_.robots) partOf(part).joints.add(step, robot.arm.jointsIn(bodies_.world));
-    seen_->steps = step;
+    notes.steps = step;
 }

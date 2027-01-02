@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -77,6 +78,7 @@ void resetForNewSelection(Ui& ui, PageContext& context) {
     const SceneEditor& editor = context.sceneControls.editor;
     const std::vector<std::string>& recordings = context.recordings.names;
     const int id = editor.lampIsPicked() ? SceneEditor::kLamp : editor.selected() ? editor.selected()->id : 0;
+    if (std::exchange(build.shownHit, editor.partMarkedAsHit()) != editor.partMarkedAsHit()) build.scrollsToPicked = true;
     if (build.shownSelection == id) return;
     build.shownSelection = id;
     build.scrollsToPicked = true;
