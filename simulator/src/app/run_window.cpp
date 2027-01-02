@@ -339,6 +339,7 @@ private:
     Grabber grabber_;
     WorldPlayer worldPlayer_;
     StopCheck stopCheck_;
+    WorldTries tries_;
     SceneControls sceneControls_;
     FrameStats stats_;
 
@@ -401,8 +402,9 @@ RunningWindow::RunningWindow(const Options& options, const Arm& arm, const MeshF
       grabber_(arm, session_, editor_, physics_, hand_),
       worldPlayer_(arm, session_, editor_, physics_, hand_),
       stopCheck_(arm, session_, editor_, options.streamerDir),
+      tries_(arm, session_, editor_, physics_, hand_, grabber_, options.streamerDir),
       sceneControls_{camera_, wristCameras_, renderer, captures_, lightRigIndex_, toast_, arm, collisionOfPlacedArm, armOnScreen_,
-                     editor_, physics_, touches_, hand_, grabber_, worldPlayer_, stopCheck_, options.streamerDir},
+                     editor_, physics_, touches_, hand_, grabber_, worldPlayer_, stopCheck_, tries_, options.streamerDir},
       stats_(startWantedSourceThenClock()),
       linkPoses_(forwardKinematics(arm.robot, armOnScreen_.modelJoints)),
       linkPosesInRoom_(inRoom(linkPoses_)),
@@ -803,6 +805,7 @@ void RunningWindow::followWhatMenuAsked(const Frame& frame) {
     const std::string recordedBefore = worldPlayer_.isRecording() ? worldPlayer_.nameOfRecording() : "";
     worldPlayer_.follow(frame.start, sceneControls_.currentView(), recordings_, toast_);
     stopCheck_.follow(frame.start);
+    tries_.follow(worldPlayer_);
     if (!recordedBefore.empty() && !worldPlayer_.isRecording()) menu_.selectedRecording = recordedBefore;
     placeArmThatCameBack();
     followLeaving(menu_, session_, sceneControls_);

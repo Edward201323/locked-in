@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <future>
 #include <memory>
 #include <vector>
@@ -24,3 +25,4 @@ private:
 };
 
 const Part* partWithoutPieces(const SceneLayout& layout);
+void waitForPiecesOf(const SceneLayout& layout, const std::atomic<bool>& cancelled);

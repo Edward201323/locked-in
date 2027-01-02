@@ -103,6 +103,16 @@ void WorldPlayer::showMoment(const fs::path& file, const std::shared_ptr<const R
     });
 }
 
+void WorldPlayer::showSlightlyWrong(const std::string& whatHappens, const std::shared_ptr<const RecordedWorld>& world) {
+    if (isOpening() || !whyNotShow().empty()) return;
+    close();
+    session_.notice = {};
+    editor_.notice = {};
+    begin({}, How::SlightlyWrong, world);
+    shown_->whatHappens = whatHappens;
+    shown_->isAnotherWorld = true;
+}
+
 void WorldPlayer::begin(const fs::path& file, How how, std::shared_ptr<const RecordedWorld> recorded) {
     if (session_.source != Source::None) session_.stop();
     physics_.reset();
@@ -172,6 +182,8 @@ std::string WorldPlayer::news() const {
             return "This is where the real arm would stop while it plays " + nameOfShown() + ", as the simulator works it out." + back;
         case How::Collision:
             return shown_->collisionInWords + " This is the first touch, and Play shows what follows. The time bar counts from rest, so it says " + minutesAndSeconds(shown_->collisionAt) + "." + back;
+        case How::SlightlyWrong:
+            return "This is one of the 100 slightly wrong worlds. In it " + shown_->whatHappens + "." + back;
         case How::Film:
             return "Saving " + nameOfShown() + " as a video, " + clock() + ".";
     }
@@ -189,6 +201,8 @@ std::string WorldPlayer::label() const {
             return "\"" + nameOfShown() + "\" on the real arm, worked out";
         case How::RealArmTrial:
             return nameOfShown() + " on the real arm, worked out";
+        case How::SlightlyWrong:
+            return "A slightly wrong world";
         case How::Film:
             return "Saving " + nameOfShown();
     }

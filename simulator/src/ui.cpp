@@ -357,6 +357,11 @@ void Ui::scrollUpTo(double y) {
     scroll.at += y - scroll.area.y;
 }
 
+double Ui::roomBelow(double y) const {
+    const Box& area = scrolls_.at(scrolling_.back()).area;
+    return area.y + area.h - y;
+}
+
 void Ui::endScroll(double contentHeight, double& wheel) {
     const double kPointsPerWheelStep = 24;
     const double kLeastThumbHeight = 24;
