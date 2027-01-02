@@ -623,7 +623,7 @@ double liftedByTheSameMoves(const std::vector<std::vector<double>>& told, const 
 struct PutDown {
     std::string said;
     double mostDegreesInAStep = 0, mostPushedDegrees = 0, leanDegrees = 90, movedMetres = 1, droppedMetres = 1, stillPushedDegrees = 90, tipAboveMetres = -1;
-    bool stillTouches = true, wasLetGo = false;
+    bool stillTouches = true, wasHeld = false, wasLetGo = false;
 };
 
 const double kMostStillPushedDegrees = 6, kLeastTipAboveMetres = 0.015;
@@ -632,6 +632,7 @@ bool isLeftAlone(const PutDown& seen) { return !seen.stillTouches && seen.stillP
 
 PutDown putDown(HeldByTheArm& arm) {
     PutDown seen;
+    seen.wasHeld = arm.isHeld;
     if (!(seen.said = arm.physics.letGo(kArmId)).empty()) return seen;
     const int jaw = startScene().arm.jointMaps[kGripper].modelJoint;
     std::vector<double> before = *arm.physics.armJoints();
@@ -1157,6 +1158,7 @@ void testPuttingDownWideThings() {
         return putUnderAShelf(beside, 0.001 * wide, 0.001 * high, 0.001 * x, 0.001 * y);
     });
     const auto isKept = [](const PutDown& seen) { return !seen.said.empty(); };
+    const auto wasNeverHeld = [](const PutDown& seen) { return !seen.wasHeld; };
     const auto slippedOnTheWay = [&](const PutDown& seen) { return !isKept(seen) && !seen.wasLetGo; };
     const std::vector<PutDown> anywhere = inThreads<PutDown>(120, [&](size_t i) {
         std::mt19937 random(500 + static_cast<unsigned>(i));
@@ -1165,13 +1167,19 @@ void testPuttingDownWideThings() {
         return putUnderAShelf(shelves[i % 4], wide, high, away * std::cos(aside), away * std::sin(aside));
     });
     const auto keeps = std::count_if(anywhere.begin(), anywhere.end(), isKept), slips = std::count_if(anywhere.begin(), anywhere.end(), slippedOnTheWay);
+    const auto missed = std::count_if(anywhere.begin(), anywhere.end(), wasNeverHeld), pickedMissed = std::count_if(under.begin(), under.end(), wasNeverHeld);
+    CHECK_MSG(missed <= 6 && pickedMissed == 0, std::to_string(missed) + " of 120 and " + std::to_string(pickedMissed) + " of 20 cans are never held");
     CHECK_MSG(keeps <= 20 && slips <= 6, std::to_string(keeps) + " of 120 are kept and " + std::to_string(slips) + " slip on the way");
     for (const PutDown& seen : anywhere) CHECK_MSG(isKept(seen) || slippedOnTheWay(seen) || isLeftAlone(seen), "a random can is pushed " + number(seen.stillPushedDegrees) + " degrees after the arm let go");
+    const int kLeastLetGo = 15;
+    int letGo = 0;
     for (size_t i = 0; i < under.size(); ++i) {
         if (isKept(under[i]) || slippedOnTheWay(under[i])) continue;
         const bool standsIfItShould = kCans[i].beside.highMetres > kLow.highMetres || under[i].leanDegrees < kMostLeanDegrees;
+        ++letGo;
         CHECK_MSG(isLeftAlone(under[i]) && standsIfItShould, "can " + std::to_string(i) + ": " + under[i].said + (under[i].stillTouches ? " touches something," : "") + " still pushed " + std::to_string(under[i].stillPushedDegrees) + " degrees, tip above " + std::to_string(under[i].tipAboveMetres) + ", leans " + std::to_string(under[i].leanDegrees));
     }
+    CHECK_MSG(letGo >= kLeastLetGo, "only " + std::to_string(letGo) + " of these 20 cans are let go");
 }
 
 struct LetGo {
@@ -1674,7 +1682,7 @@ void testTakingThingsToChosenPlaces() {
 void testPuttingSmallThingsBack() {
     test("grab: a small thing can be put back where it stood, unless it slid up so far that the fingers reach as low as it does");
     const double kThereMetres = 0.005, kUprightDegrees = 5, kBesideItMetres = 0.05;
-    const int kMostWrong = 9;
+    const int kMostMisplaced = 7, kMostRefused = 4, kMostFallen = 3;
     static const Vec3 kFingertipsInGripper{0, 0, -0.1055};
     struct PutBack {
         std::string what, said;
@@ -1713,7 +1721,7 @@ void testPuttingSmallThingsBack() {
         seen.leanDegrees = degreesFromUpright(arm.thingAt());
         return seen;
     });
-    int held = 0, slidUp = 0, wrong = 0;
+    int held = 0, slidUp = 0, misplaced = 0, refused = 0, fallen = 0;
     std::string whichWrong;
     for (const PutBack& seen : all) {
         if (!seen.isHeld) continue;
@@ -1726,11 +1734,11 @@ void testPuttingSmallThingsBack() {
                                              : seen.what + " is held, " + millimetres(seen.tipsAboveItsBottomMetres) + " mm above the fingertips, and its own place is refused";
         const bool saysThatItFell = seen.said == "fell out of the gripper.";
         CHECK_MSG(seen.what.rfind("cylinder", 0) == 0 && (!seen.isFree || saysThatItFell || seen.awayMetres < kBesideItMetres), what);
-        ++wrong;
+        ++(!seen.isFree ? refused : saysThatItFell ? fallen : misplaced);
         whichWrong += what + " | ";
     }
-    CHECK_MSG(wrong <= kMostWrong, whichWrong);
-    std::printf("%d of %zu small things are held, %d of them slid up, %d cylinders tipped over or can't go back.\n", held, all.size(), slidUp, wrong);
+    CHECK_MSG(misplaced <= kMostMisplaced && refused <= kMostRefused && fallen <= kMostFallen, whichWrong);
+    std::printf("%d of %zu small things are held, %d of them slid up, %d cylinders tipped over or can't go back.\n", held, all.size(), slidUp, misplaced + refused + fallen);
     CHECK_MSG(held >= 310 && slidUp <= 30, std::to_string(held) + " held, " + std::to_string(slidUp) + " slid up");
 }
 
@@ -1939,7 +1947,12 @@ void testAmongCloseNeighbours() {
 }
 
 // The block is wedged under two lips that nothing can lift, so each try slips, and tall boxes stand on both sides.
-double pushedWhileOpeningAfterAMiss(double gapMetres, double highMetres) {
+struct OpenedAfterAMiss {
+    bool isTried = false, hasOpened = false, hasEnded = false;
+    double pushedMetres = 0;
+};
+
+OpenedAfterAMiss openingAfterAMiss(double gapMetres, double highMetres) {
     Part block = usualThing(PartShape::Box, {0.03, 0.08, 0.03});
     block.xMetres = shoulderInRoom().x + 0.2;
     block.yMetres = shoulderInRoom().y;
@@ -1965,32 +1978,108 @@ double pushedWhileOpeningAfterAMiss(double gapMetres, double highMetres) {
     physics.play(layout);
     letTimePass(physics, 1);
     const std::string refused = physics.grab(*layout.arm(), kThingId, startScene().arm, [&](const std::vector<Mat4>& links) { return collision.selfPenetrationWithMarginMetres(links); });
-    if (!refused.empty()) return -1;
+    OpenedAfterAMiss seen;
+    seen.isTried = refused.empty();
+    if (!seen.isTried) return seen;
     const Grab& grab = physics.grabbingOf(kArmId)->grab;
     const double until = physics.seconds() + 60;
-    double pushed = 0;
     while (grab.isMoving() && physics.seconds() < until) {
         const bool isOpening = grab.doing() == Grab::Doing::Opening;
+        seen.hasOpened |= isOpening;
         const Vec3 before[] = {placeOf(physics.moved().at(others[2].id)), placeOf(physics.moved().at(others[3].id))};
         physics.letTimePass(physics::World::kStepSeconds);
         for (int i = 0; isOpening && i < 2; ++i) {
             const Vec3 by = placeOf(physics.moved().at(others[2 + i].id)) - before[i];
-            pushed += std::hypot(by.x, by.y);
+            seen.pushedMetres += std::hypot(by.x, by.y);
         }
     }
-    return pushed;
+    seen.hasEnded = !grab.isMoving();
+    return seen;
 }
 
 void testOpeningAfterAMiss() {
     test("grab: a gripper that missed a thing opens where it has room, and hardly pushes the tall things next door");
     const double kUsuallyPushedMetres = 0.0035, kHighMetres = 0.05, kLeastGapMetres = 0.0585, kFurtherMetres = 0.00025;
-    std::vector<double> pushed = inThreads<double>(12, [&](size_t i) { return pushedWhileOpeningAfterAMiss(kLeastGapMetres + kFurtherMetres * static_cast<double>(i), kHighMetres); });
-    pushed.erase(std::remove_if(pushed.begin(), pushed.end(), [](double by) { return by < 0; }), pushed.end());
+    const std::vector<OpenedAfterAMiss> all = inThreads<OpenedAfterAMiss>(12, [&](size_t i) { return openingAfterAMiss(kLeastGapMetres + kFurtherMetres * static_cast<double>(i), kHighMetres); });
+    std::vector<double> pushed;
+    for (const OpenedAfterAMiss& seen : all) {
+        if (!seen.isTried) continue;
+        CHECK_MSG(seen.hasOpened && seen.hasEnded, seen.hasOpened ? "the arm still moves after a minute" : "the gripper never opens");
+        pushed.push_back(seen.pushedMetres);
+    }
     CHECK_MSG(pushed.size() >= 8, "only " + std::to_string(pushed.size()) + " of 12 are tried");
     if (pushed.empty()) return;
     std::sort(pushed.begin(), pushed.end());
     const double middle = pushed[pushed.size() / 2];
     CHECK_MSG(middle < kUsuallyPushedMetres, "the middle one of " + std::to_string(pushed.size()) + " is pushed by " + number(1000 * middle) + " mm");
+}
+
+struct SlidWhileItCame {
+    std::string said;
+    double slidMetres = 0, pushedMetres = 0;
+    bool isHeld = false;
+};
+
+// The block slides down a smooth board, away from the arm, until a low stop holds it.
+SlidWhileItCame grabWhatSlidesOutwards(double awayMetres, double slidesMetres) {
+    const double kTiltDegrees = 0.5, kAboveMetres = 0.0003, kStopMetres = 0.004;
+    const Vec3 kBoard{0.2, 0.2, 0.01};
+    Part block = usualThing(PartShape::Box, {0.03, 0.03, 0.03});
+    block.xMetres = shoulderInRoom().x + awayMetres;
+    block.yMetres = shoulderInRoom().y;
+    Part board = usualThing(PartShape::Box, kBoard), stop = usualThing(PartShape::Box, {kStopMetres, 0.012, kStopMetres});
+    board.id = kThingId + 1;
+    board.name = "board";
+    board.friction = 0;
+    stop.id = kThingId + 2;
+    stop.name = "stop";
+    board.isAnchored = stop.isAnchored = true;
+    board.turnDegrees.y = block.turnDegrees.y = kTiltDegrees;
+    board.xMetres = block.xMetres;
+    board.yMetres = stop.yMetres = block.yMetres;
+    const double top = board.upMetres + kBoard.z;
+    block.upMetres = top + kBoard.x / 2 * std::sin(kTiltDegrees * kRadiansPerDegree) + kAboveMetres;
+    stop.upMetres = top;
+    stop.xMetres = block.xMetres + (block.sizeMetres.x + kStopMetres) / 2 + slidesMetres;
+    const SceneLayout layout = sceneWith(block, {board, stop});
+    const ArmCollision collision(startScene().arm, startScene().meshes, layout);
+    ScenePhysics physics;
+    physics.leadArm({modelJointsFor(startScene().arm, kFoldedPose), false});
+    physics.play(layout);
+    letTimePass(physics, 0.05);
+    const auto isAt = [&] { return placeOf(physics.moved().at(kThingId)); };
+    const Vec3 stood = isAt();
+    SlidWhileItCame seen;
+    seen.said = physics.grab(*layout.arm(), kThingId, startScene().arm, [&](const std::vector<Mat4>& links) { return collision.selfPenetrationWithMarginMetres(links); });
+    if (!seen.said.empty()) return seen;
+    const Grab& grab = physics.grabbingOf(kArmId)->grab;
+    const double until = physics.seconds() + 60;
+    std::optional<Vec3> lay;
+    while (grab.isMoving() && physics.seconds() < until) {
+        const Grab::Doing doing = grab.doing();
+        const Vec3 now = isAt();
+        if (doing == Grab::Doing::GoingThere || doing == Grab::Doing::Leaving) lay = now;
+        if (doing == Grab::Doing::GoingThere && seen.pushedMetres == 0) seen.slidMetres = now.x - stood.x;
+        if (lay && doing == Grab::Doing::Closing) seen.pushedMetres = std::max(seen.pushedMetres, std::hypot(now.x - lay->x, now.y - lay->y));
+        physics.letTimePass(physics::World::kStepSeconds);
+    }
+    seen.isHeld = grab.doing() == Grab::Doing::Holding;
+    seen.said = grab.whatWentWrong();
+    return seen;
+}
+
+void testThingsThatSlideOutOfReach() {
+    test("grab: a block that slides to the edge of the reach while the arm comes is held, and is pushed by hardly more than 6 mm");
+    const double kMostPushedMetres = 0.008, kNearlyMetres = 0.001;
+    const std::vector<double> slides{0.004, 0.006, 0.008, 0.01};
+    const size_t kPlaces = 6;
+    const std::vector<SlidWhileItCame> all =
+        inThreads<SlidWhileItCame>(slides.size() * kPlaces, [&](size_t i) { return grabWhatSlidesOutwards(0.238 + 0.001 * static_cast<double>(i % kPlaces), slides[i / kPlaces]); });
+    for (size_t i = 0; i < all.size(); ++i) {
+        const std::string what = "block " + std::to_string(i) + " slid " + number(1000 * all[i].slidMetres) + " mm and was pushed " + number(1000 * all[i].pushedMetres) + " mm: " + all[i].said;
+        CHECK_MSG(std::fabs(all[i].slidMetres - slides[i / kPlaces]) < kNearlyMetres, what);
+        CHECK_MSG(all[i].isHeld && all[i].pushedMetres < kMostPushedMetres, what);
+    }
 }
 
 void testAtTheEdgeOfReach() {
@@ -2041,7 +2130,7 @@ void testTinyCansStayUpright() {
         thing.xMetres = shoulderInRoom().x + away * std::cos(aside);
         thing.yMetres = shoulderInRoom().y + away * std::sin(aside);
         const HeldByTheArm arm(thing);
-        return !arm.isHeld || arm.hasSlipped || degreesFromUpright(arm.thingAt()) > kMostLeanDegrees;
+        return !arm.isHeld || arm.hasSlipped || arm.grab().doing() != Grab::Doing::Holding || degreesFromUpright(arm.thingAt()) > kMostLeanDegrees;
     });
     const auto tipped = std::count(isTipped.begin(), isTipped.end(), 1);
     CHECK_MSG(tipped <= kMostTipped, std::to_string(tipped) + " of " + std::to_string(kCans) + " tip over or fall");
@@ -2450,6 +2539,7 @@ void testGrab() {
     testBetweenNeighbours();
     testAmongCloseNeighbours();
     testOpeningAfterAMiss();
+    testThingsThatSlideOutOfReach();
     testAtTheEdgeOfReach();
     testTinyCansStayUpright();
     testSecondTryAfterASlip();
