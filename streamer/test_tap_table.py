@@ -349,7 +349,7 @@ def rest_a_joint_that_hung_though_it_hangs_less_now():
     zeros = tap_table.Zeros(CAL, JOINT_MAP, WIDE)
     goal = zeros.ticks_of(zeros.way_down(SPOTS[0], np.array([-5]))[0])
     here = [goal[0], goal[1], goal[2], goal[3] - play_on_arm.WAITING_LAG_TICKS - 1, *goal[4:]]
-    driver = unittest.mock.Mock(measured=here, trace=[(0, goal, here, 5)])
+    driver = unittest.mock.Mock(measured=here, trace=[(0, goal, here, 5)], sagged=set())
     driver.read.return_value = [*here[:3], here[3] + 1, *here[4:]]
     walker = tap_table.Walker(driver, REST, play_on_arm.StopRequests())
     walker.go(goal)
@@ -410,7 +410,7 @@ def hold_still_until_someone_frees_what_was_pulled_back():
 def ask_though_it_was_stopped_before_it_hung():
     for moves_while_silent in (0, 8):
         here, steps = pulled_back_by_a_cable(degrees_behind=4)
-        driver = unittest.mock.Mock(measured=here, trace=steps)
+        driver = unittest.mock.Mock(measured=here, trace=steps, sagged=set())
         driver.read.return_value = here
 
         def rest():
@@ -428,7 +428,7 @@ def ask_though_it_was_stopped_before_it_hung():
 
 def ask_though_it_was_pulled_only_while_the_motors_rested():
     here, steps = pulled_back_by_a_cable(degrees_behind=8)
-    driver = unittest.mock.Mock(measured=steps[-1][2], trace=steps)
+    driver = unittest.mock.Mock(measured=steps[-1][2], trace=steps, sagged=set())
     driver.rest_motors.side_effect = lambda: setattr(driver, "measured", here)
     walker = tap_table.Walker(driver, here, play_on_arm.StopRequests())
     walker.go(steps[-1][1])
@@ -444,10 +444,23 @@ def ask_though_it_was_pulled_only_while_the_motors_rested():
     assert asked == [True] * 4, "what is pressed before the question is read is no answer"
 
 
+def ask_though_another_motor_let_go():
+    here, steps = pulled_back_by_a_cable(degrees_behind=4)
+    pulled, _ = tap_table.pulled_back(steps, here)
+    for sagged, asks in (({"wrist_roll", "gripper"} - {pulled}, True), ({pulled}, False)):
+        driver = unittest.mock.Mock(measured=here, trace=steps, sagged=sagged)
+        driver.read.return_value = here
+        walker = tap_table.Walker(driver, here, play_on_arm.StopRequests())
+        walker.go(steps[-1][1])
+        with unittest.mock.patch.object(tap_table, "enter_pressed", side_effect=[False, False, True]) as answer:
+            walker.back_to_rest(lost_contact=False)
+        assert (answer.call_count == 3) == asks and driver.rest_motors.called, f"{pulled} was pulled back, {sagged} let go"
+
+
 def keep_asking_after_a_long_silence():
     for silent_while_it_rests in (False, True):
         here, steps = pulled_back_by_a_cable(degrees_behind=8)
-        driver = unittest.mock.Mock(measured=here, trace=steps)
+        driver = unittest.mock.Mock(measured=here, trace=steps, sagged=set())
 
         def go_silent():
             driver.trace.append((0, here, here, 5))
@@ -645,6 +658,7 @@ SCENARIOS = (
     hold_still_until_someone_frees_what_was_pulled_back,
     ask_though_it_was_stopped_before_it_hung,
     ask_though_it_was_pulled_only_while_the_motors_rested,
+    ask_though_another_motor_let_go,
     keep_asking_after_a_long_silence,
     hear_enter_and_nothing_else,
     tell_a_pull_from_a_turn,

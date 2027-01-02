@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Collection
 
 import numpy as np
 
@@ -222,12 +223,12 @@ def enter_pressed() -> bool:
     return False
 
 
-def pulled_back(steps: list[tuple], here: list[int]) -> tuple[str, int] | None:
+def pulled_back(steps: list[tuple], here: list[int], sagged: Collection[str] = ()) -> tuple[str, int] | None:
     if not steps:
         return None
     goals, readings = (np.array([step[column] for step in steps]) for column in (1, 2))
     for joint, name in enumerate(JOINTS):
-        if abs(goals[-1, joint] - here[joint]) < BEHIND_TICKS:
+        if name in sagged or abs(goals[-1, joint] - here[joint]) < BEHIND_TICKS:
             continue
         ahead = np.sign(goals[-1, joint] - here[joint])
         goal, reading = ahead * (goals[:, joint] - here[joint]), ahead * (readings[:, joint] - here[joint])
@@ -243,7 +244,6 @@ class Walker:
         self.driver, self.stop = driver, stop
         self.track, self.was_at = [home], [home]
         self.steps_until_it_hung = self.pulled = None
-        self.steps_before_it_was_held = 0
 
     def stop_if_asked(self) -> None:
         if self.stop.presses:
@@ -282,10 +282,10 @@ class Walker:
                 self.driver.wait_for_contact()
 
     def rest_then_go_back_through_where_it_was(self) -> None:
-        self.steps_until_it_hung = self.steps_until_it_hung or self.driver.trace[self.steps_before_it_was_held :]
-        self.pulled = self.pulled or pulled_back(self.steps_until_it_hung, self.driver.measured)
+        self.steps_until_it_hung = self.steps_until_it_hung or list(self.driver.trace)
+        self.pulled = self.pulled or pulled_back(self.steps_until_it_hung, self.driver.measured, self.driver.sagged)
         self.driver.rest_motors()
-        self.pulled = self.pulled or pulled_back(self.steps_until_it_hung, self.driver.measured)
+        self.pulled = self.pulled or pulled_back(self.steps_until_it_hung, self.driver.measured, self.driver.sagged)
         if self.pulled:
             self.hold_still_until_freed(*self.pulled)
         self.steps_until_it_hung = self.pulled = None
@@ -295,15 +295,13 @@ class Walker:
             self.track += glide_path(before, after, TRAVEL_DEGREES_PER_SECOND)
         self.was_at = list(self.track)
 
-    def back_to_rest(self, lost_contact: bool, has_sagged: bool = False) -> None:
+    def back_to_rest(self, lost_contact: bool) -> None:
         driver = self.driver
         driver.most_degrees_behind, driver.patient, driver.steps_behind = None, True, 0
         dropouts, times_stuck = int(lost_contact), 0
         is_sure_of_contact = False
-        if has_sagged:
-            self.steps_before_it_was_held = len(driver.trace)
-        self.pulled = pulled_back(driver.trace[self.steps_before_it_was_held :], driver.measured)
-        is_stuck = has_sagged or self.pulled is not None or farthest(driver.measured, self.track[-1]) > WAITING_LAG_TICKS
+        self.pulled = pulled_back(driver.trace, driver.measured, driver.sagged)
+        is_stuck = bool(driver.sagged) or self.pulled is not None or farthest(driver.measured, self.track[-1]) > WAITING_LAG_TICKS
         while True:
             try:
                 if not is_sure_of_contact:
@@ -561,7 +559,7 @@ def run(
             walker.back_to_rest(lost_contact)
         except MotorLetGo:
             finished = False
-            hold_then_go_home(driver, lambda: walker.back_to_rest(lost_contact=False, has_sagged=True))
+            hold_then_go_home(driver, lambda: walker.back_to_rest(lost_contact=False))
         print("Back at rest.")
     except TapsFailed as error:
         print(f"The arm was not moved. {error}", file=sys.stderr)
