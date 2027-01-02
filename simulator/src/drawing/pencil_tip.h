@@ -30,6 +30,7 @@ public:
     PencilTip() { shapeFace(); }
 
     TipContact contactUnder(double newtons) const;
+    double betweenMarksMm() const { return kBetweenMarksInFlatRadius * flatMm_; }
     float evennessAt(float xMm, float yMm) const {
         const float u = xMm * static_cast<float>(1 / guessed::kFaceBumpMm) + 1024, v = yMm * static_cast<float>(1 / guessed::kFaceBumpMm) + 1024;
         const int left = static_cast<int>(u), top = static_cast<int>(v);
@@ -41,6 +42,7 @@ public:
 
 private:
     static constexpr int kFaceBumps = 32;
+    static constexpr double kBetweenMarksInFlatRadius = 0.4;
     static constexpr double kFaceShapedEveryMm = 0.25;
 
     void shapeFace();

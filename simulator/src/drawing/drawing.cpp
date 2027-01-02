@@ -9,15 +9,12 @@ namespace drawing {
 
 namespace {
 
-constexpr double kMarksInTipRadius = 4;
 constexpr double kPressThatCounts = 1.03;
 constexpr double kGraphiteStepsPerLayer = 8000;
 constexpr int kGreySteps = 4096;
 constexpr double kFarthestMm = 1e6;
 
 bool isOnPad(const Touch& at) { return at.xMm >= 0 && at.xMm <= kPadWidthMm && at.yMm >= 0 && at.yMm <= kPadHeightMm; }
-
-double betweenMarksMm(const TipContact& contact) { return contact.radiusMm() / kMarksInTipRadius; }
 
 float highestPressureOnGrain(float megapascals) {
     constexpr float stiffness = static_cast<float>(guessed::kGrainStiffnessMPa);
@@ -118,12 +115,12 @@ void Drawing::markBetween(Pencil& pencil, const Touch& from, const Touch& to) {
         if (!isOnPad(at)) return;
         if (onPad.hardestNewtons > 0) {
             pressHarder(pencil, at.newtons);
-            pencil.tip.slide(at.newtons, betweenMarksMm(pencil.tip.contactUnder(at.newtons)));
+            pencil.tip.slide(at.newtons, pencil.tip.betweenMarksMm());
         }
         onPad.marked = {at.xMm, at.yMm, cellsOver(acrossMm), cellsOver(downMm)};
         onPad.hardestNewtons = 0;
         pressHarder(pencil, at.newtons);
-        onPad.toNextMarkMm += betweenMarksMm(pencil.tip.contactUnder(at.newtons));
+        onPad.toNextMarkMm += pencil.tip.betweenMarksMm();
     }
     onPad.toNextMarkMm -= lengthMm;
     if (isOnPad(to)) pressHarder(pencil, to.newtons);
@@ -172,7 +169,7 @@ void Drawing::addGraphite(const PencilTip& tip, const TipContact& contact, const
     const float carryingAll = uneven > 0 ? even / uneven : 0;
     const float* pressed = pressed_.data();
     const float stepsPerMegapascal = static_cast<float>(kGraphiteStepsPerLayer * guessed::kDarkeningPerCoverage * measured::kCoveredPerTouchedArea /
-                                                        measured::kHardnessMPa * betweenMarksMm(contact) / (2 * contact.radiusMm()));
+                                                        measured::kHardnessMPa * tip.betweenMarksMm() / (2 * contact.radiusMm()));
     constexpr float stiffness = static_cast<float>(guessed::kGrainStiffnessMPa), perHeight = stiffness / Grain::kHighest;
     constexpr float onSpotShare = static_cast<float>(1 - guessed::kDustShare);
     constexpr float dustPerSquare = static_cast<float>(guessed::kDustShare / guessed::kDustLikeContactAtMPa);

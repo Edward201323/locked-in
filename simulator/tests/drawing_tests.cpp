@@ -266,6 +266,23 @@ void testPressInPlace() {
     }
     CHECK_NEAR(dark[1] / dark[0], 1, 0.05);
 
+    test("drawing: a press that goes up and down is never darker than the hardest one held");
+    const Box around{49, 49, 71, 51};
+    Drawing held = emptyPad();
+    drawLine(held, {50, 50, 3.1}, {70, 50, 3.1}, 0.032);
+    const double darkHeld = Look(held).darkness(around);
+    for (const double stepMm : {0.01, 0.032, 0.2}) {
+        Drawing changing = emptyPad();
+        for (int step = 0; step * stepMm <= 20; ++step) changing.touch(kPencil, {50 + step * stepMm, 50, step % 2 ? 3 : 0.2});
+        CHECK_MSG(Look(changing).darkness(around) < 1.01 * darkHeld, number(stepMm));
+    }
+    for (const double first : {0.2, 1.0, 3.0}) {
+        Drawing risen = emptyPad(), hardFromStart = emptyPad();
+        for (const Touch& at : {Touch{50, 50, first}, {50, 50, 3}, {50.06, 50, 3}}) risen.touch(kPencil, at);
+        for (const Touch& at : {Touch{50, 50, 4}, {50.06, 50, 4}}) hardFromStart.touch(kPencil, at);
+        CHECK_MSG(Look(risen).darkness(dot) < Look(hardFromStart).darkness(dot), number(first));
+    }
+
     test("drawing: a press no pencil carries leaves a mark no wider than a pencil's");
     Drawing pad = emptyPad();
     for (const double newtons : {1e6, 1e300}) pad.touch(kPencil, {74, 105, newtons});
@@ -282,6 +299,7 @@ void testEveryPixelSize() {
     drawLine(pad, {147.9, 20, 2}, {147.9, 100, 2});
     for (const int cellsPerPixel : {1, 3, 5, 7, 27}) {
         const Picture drawn = pad.picture(cellsPerPixel), bare = emptyPad().picture(cellsPerPixel);
+        CHECK(drawn.width * cellsPerPixel >= drawing::kPadColumns && drawn.height * cellsPerPixel >= drawing::kPadRows);
         const int besides = 60 * drawing::kCellsPerMm / cellsPerPixel;
         const size_t below = static_cast<size_t>(drawn.height - 1) * drawn.width + besides, right = static_cast<size_t>(besides + 1) * drawn.width - 1;
         int darker = 0;
