@@ -55,7 +55,7 @@ void drawMotorQuestion(Column& column, PageContext& context) {
     const double lowestTop = context.frame.view.height - kButtonHeight - kSectionGap;
     column.y = topAwayFromPress(column.y - kGap + kUsualGap, column.y, lowestTop, menu.motorQuestionPressY);
     const char* const action = driving ? "Switch the motors on" : "Switch the motors on and play";
-    if (!column.wideButton(action, ButtonKind::Plain, !editor.waitingToSave())) return;
+    if (!column.wideButton(action, ButtonKind::Plain, !editor.waitingToSave()) || !menu.moveRealArm) return;
     menu.page = Page::Main;
     if (const Part* const arm = editor.layout().arm()) editor.select(arm->id);
     if (driving) {
@@ -233,8 +233,8 @@ void Column::fieldLabel(const std::string& label) {
     ui.textInRow(left, y, kFieldHeight, label, theme::textSize, theme::ink);
 }
 
-void Column::note(const std::string& words) {
-    y += ui.drawParagraph(left, y, width, words, theme::textSize, theme::dim);
+void Column::note(const std::string& words, Color ink) {
+    y += ui.drawParagraph(left, y, width, words, theme::textSize, ink);
 }
 
 const char* const kServoNames[kJointCount] = {"Shoulder pan", "Shoulder lift", "Elbow",

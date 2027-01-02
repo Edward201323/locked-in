@@ -492,9 +492,9 @@ void forgetRecordings(MenuState& menu) {
 }
 
 void followArmInMenu(MenuState& menu, ArmSession& session, const RecordingList& recordings, const SceneLayout& layout, StopCheck& stopCheck) {
+    if (!session.hasArm()) menu.moveRealArm = false;
+    if (!menu.moveRealArm && (menu.page == Page::ConfirmDriveArm || menu.page == Page::ConfirmPlayOnArm)) menu.page = Page::Main;
     if (!session.hasArm()) {
-        if (menu.page == Page::ConfirmDriveArm || menu.page == Page::ConfirmPlayOnArm) menu.page = Page::Main;
-        menu.moveRealArm = false;
     } else if (session.notice.text == kAddArmFirstWords) {
         session.notice = {};
     }

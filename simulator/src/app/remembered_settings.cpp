@@ -19,6 +19,8 @@ struct NameOfSetting {
 };
 const NameOfSetting kNames[] = {{"picture_quality", "picture quality"}, {"blur", "blur of pictures"}, {"wrist_camera", "wrist camera"}};
 
+const std::streamsize kMostBytes = 65536;
+
 const char* const kLensWords[] = {"sharp", "f/8", "f/4"};
 
 const NameOfSetting& nameOf(Setting setting) { return kNames[static_cast<int>(setting)]; }
@@ -41,10 +43,12 @@ std::optional<std::string> RememberedSettings::read(Setting setting) const {
     std::error_code failed;
     const bool isThere = fs::exists(fileOf(setting), failed);
     if (!isThere && !failed) return std::nullopt;
-    const int kLongestValue = 256;
-    char line[kLongestValue] = "";
-    std::ifstream(fileOf(setting)).getline(line, kLongestValue);
-    return line;
+    std::string value(kMostBytes, '\0');
+    std::ifstream in(fileOf(setting), std::ios::binary);
+    in.read(value.data(), kMostBytes);
+    value.resize(static_cast<size_t>(in.gcount()));
+    if (!value.empty() && value.back() == '\n') value.pop_back();
+    return value;
 }
 
 std::string RememberedSettings::keep(Setting setting, const std::string& value) const {

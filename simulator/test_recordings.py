@@ -586,8 +586,8 @@ def only_what_was_made_on_the_tied_arm_reaches_the_real_one(check, root, port):
         "quit",
     ], STUDIO_STYLE, timeout=150)
     check(
-        "beside a recorded world there is no button for the real arm",
-        not set(REAL_ARM_LABELS.split("|")) & set(controls(run["world_only"])) and "Replay" in controls(run["world_only"]),
+        "beside a recorded world there is no box to move the real arm with, nor a button for it",
+        not {"Move the real arm", *REAL_ARM_LABELS.split("|")} & set(controls(run["world_only"])) and "Replay" in controls(run["world_only"]),
         controls(run["world_only"]),
     )
     check(

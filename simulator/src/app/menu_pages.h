@@ -39,7 +39,7 @@ struct Column {
     void title(const std::string& label);
     void caption(const std::string& label, const std::string& atRight = "", Color inkAtRight = theme::dim);
     void fieldLabel(const std::string& label);
-    void note(const std::string& words);
+    void note(const std::string& words, Color ink = theme::dim);
     void sectionGap() { y += kSectionGap; }
     void searchField(int id, std::string& searchedFor, const std::string& whenEmpty);
 

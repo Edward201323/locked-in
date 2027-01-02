@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -122,6 +123,7 @@ struct MenuState {
     bool physicsWanted = true;
     bool moveRealArm = false;
     bool realArmIsPluggedIn = false;
+    std::map<Setting, std::string> notKept;
     std::string recordingForRealArm;
     double pressY = 0;
     double motorQuestionPressY = 0;
