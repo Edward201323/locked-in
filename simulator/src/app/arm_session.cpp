@@ -25,7 +25,7 @@ std::string lowestVoltage(const std::string& voltageLine) {
     const size_t from = voltageLine.find(before), to = voltageLine.find(" V at its lowest");
     if (from == std::string::npos || to == std::string::npos || to < from + before.size()) return "";
     const std::string volts = voltageLine.substr(from + before.size(), to - from - before.size());
-    const bool isNumber = !volts.empty() && volts.find_first_not_of("0123456789.") == std::string::npos && std::count(volts.begin(), volts.end(), '.') <= 1;
+    const bool isNumber = volts.find_first_of("0123456789") != std::string::npos && volts.find_first_not_of("0123456789.") == std::string::npos && std::count(volts.begin(), volts.end(), '.') <= 1;
     if (!isNumber) return "";
     return " Lowest voltage: " + volts + " V.";
 }

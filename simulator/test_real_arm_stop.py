@@ -248,6 +248,23 @@ def a_press_counts_only_where_the_button_was(check, root, port):
                 motors, {"cut_off": "0", "pressed_cut_off": "0", "pressed_as_it_came": "0", "pressed": "1"})
 
 
+def a_press_waits_until_another_question_is_gone(check, root, port):
+    button = "Switch the motors on"
+    folder = make_world(root, "leaving", [POST_XML], {})
+    run = simulate(folder, port, [
+        *open_and_wait("leaving"), *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, "click-on + Box", "key enter", "click-on SO-101", "wait 0.1",
+        "slide Elbow 0.45", "wait 0.3", "state asked", "close", "wait 0.5", "state leaves",
+        "click 700 261 esc", "wait 0.3", "state pressed_as_it_came", "click 700 261", "wait 0.3", "state pressed", "quit",
+    ], [*STUDIO_STYLE, "--size", 960, 600])
+    check.ran_clean(run)
+    where = {state: [(text.top, text.bottom) for text in everything_written(run[state]) if text.words == button] for state in run.states}
+    for state in ("asked", "pressed_as_it_came"):
+        check(f"{state}: the button is under the press, or this checks nothing", where[state] and where[state][0][0] < 261 < where[state][0][1], where)
+    check("... and another question hid it in between", not where["leaves"] and "quit" in run["leaves"]["status"], run["leaves"]["status"])
+    motors = {state: run[state]["motors_on"] for state in run.states}
+    check.equal("only the second press starts the arm", motors, {"asked": "0", "leaves": "0", "pressed_as_it_came": "0", "pressed": "1"})
+
+
 def the_question_before_the_motors_tells_it(check, root, port):
     folder = make_world(root, "asked", [POST_XML], {"into it": INTO_IT, "past it": PAST_IT})
     run = simulate(folder, port, [
@@ -500,7 +517,7 @@ SCENARIOS = [
     warns_and_shows_the_moment,
     each_collision_on_the_way_is_told_and_shown,
     the_question_before_the_motors_tells_the_collisions,
-    the_question_fits_a_small_window, a_press_counts_only_where_the_button_was,
+    the_question_fits_a_small_window, a_press_counts_only_where_the_button_was, a_press_waits_until_another_question_is_gone,
     the_question_before_the_motors_tells_it,
     the_question_does_not_wait_for_the_answer,
     sliders_drag_the_arm_into_a_post,

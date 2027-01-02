@@ -129,7 +129,8 @@ struct MenuState {
     double motorQuestionPressY = 0;
     double motorQuestionTop = 0;
     std::tuple<bool, double, double> motorQuestionPlace;
-    std::optional<double> motorButtonSeenAt;
+    using QuestionLeftTopWidth = std::tuple<std::string, double, double, double>;
+    std::optional<QuestionLeftTopWidth> motorButton, motorButtonBefore;
     ListScroll recordingScroll;
     bool showsAllCollisions = false;
     bool awaitsTries = false;

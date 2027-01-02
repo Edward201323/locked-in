@@ -52,19 +52,16 @@ void drawMotorQuestion(Column& column, PageContext& context) {
     SceneEditor& editor = context.sceneControls.editor;
     const bool driving = menu.page == Page::ConfirmDriveArm;
     const std::tuple place{context.frame.menuOpen, context.frame.view.width, context.frame.view.height};
-    if (std::exchange(menu.motorQuestionPlace, place) != place) {
-        menu.motorQuestionTop = 0;
-        menu.motorButtonSeenAt.reset();
-    }
+    if (std::exchange(menu.motorQuestionPlace, place) != place) menu.motorQuestionTop = 0;
     column.y = menu.motorQuestionTop = std::max(menu.motorQuestionTop, column.y);
     if (column.tallButton("Cancel", {ButtonKind::Main, true, theme::bigTextSize, "Cancel (Esc)"})) menu.page = Page::Main;
     const double lowestTop = context.frame.view.height - kButtonHeight - kSectionGap;
     column.y = topAwayFromPress(column.y - kGap + kUsualGap, column.y, lowestTop, menu.motorQuestionPressY);
     const char* const action = driving ? "Switch the motors on" : "Switch the motors on and play";
-    const double buttonTop = column.y;
-    const bool canBeRead = buttonTop + kButtonHeight <= context.frame.view.height;
+    const bool canBeRead = column.y + kButtonHeight <= context.frame.view.height;
+    if (canBeRead) menu.motorButton = {menu.pinned.text, column.left, column.y, column.width};
+    const bool wasSeenHere = canBeRead && menu.motorButton == menu.motorButtonBefore;
     const bool isPressed = column.wideButton(action, ButtonKind::Plain, canBeRead && !editor.waitingToSave());
-    const bool wasSeenHere = std::exchange(menu.motorButtonSeenAt, canBeRead ? std::optional(buttonTop) : std::nullopt) == buttonTop;
     if (!isPressed || !wasSeenHere || !menu.moveRealArm) return;
     menu.page = Page::Main;
     if (const Part* const arm = editor.layout().arm()) editor.select(arm->id);

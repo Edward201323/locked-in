@@ -1,6 +1,7 @@
 #include "menu.h"
 
 #include <algorithm>
+#include <utility>
 
 #include <GLFW/glfw3.h>
 
@@ -372,7 +373,6 @@ void askBeforeMotorsGoOn(MenuState& menu, Page question) {
     menu.page = question;
     menu.motorQuestionPressY = menu.pressY;
     menu.motorQuestionTop = 0;
-    menu.motorButtonSeenAt.reset();
     menu.openList = OpenList::None;
 }
 
@@ -509,6 +509,7 @@ void followArmInMenu(MenuState& menu, ArmSession& session, const RecordingList& 
 
 void drawMenu(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSession& session, RecordingList& recordings,
               SceneControls& sceneControls, const GripperTarget& target, double& wheelNotches) {
+    menu.motorButtonBefore = std::exchange(menu.motorButton, std::nullopt);
     const bool busy = mustBeFinishedFirst(currentTask(menu, session));
     if (busy && !menu.wasBusy) menu.section = sectionOfTask(menu, session);
     menu.wasBusy = busy;
