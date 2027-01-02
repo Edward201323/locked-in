@@ -50,7 +50,7 @@ MAX_LAG_TICKS = round(15 * TICKS_PER_DEGREE)
 MAX_LAG_STEPS = CONTROL_HZ // 4
 CONTACT_SECONDS = 2
 RELEASE_SECONDS = 3
-HOLD_CHECK_SECONDS, ASK_AGAIN_SECONDS = 0.05, 10
+HOLD_CHECK_SECONDS, ASK_AGAIN_SECONDS, TO_READ_IT_SECONDS = 0.05, 10, 0.5
 CUTOFF_VOLTS = 4.0
 POSITION_MODE = 0
 PACKET_RETRIES = 3
@@ -480,7 +480,7 @@ class PatientDriver(Driver):
     def torque_of_each(self) -> dict[str, int | None]:
         torque = dict.fromkeys(JOINTS)
         for joint in JOINTS:
-            with contextlib.suppress(OSError, RuntimeError):
+            with contextlib.suppress(Exception):
                 torque[joint] = self.read_one("Torque_Enable", joint)
         return torque
 
@@ -490,7 +490,7 @@ class PatientDriver(Driver):
 
     def hold_until_asked_twice(self, torque: dict[str, int | None]) -> NoReturn:
         let_go, silent, unsettled = set(), set(), set(JOINTS)
-        said, ask_again_at, presses, presses_before = None, 0, 0, 0
+        said, ask_again_at, presses, presses_before, heard_from = None, 0, 0, 0, math.inf
         while presses < 2:
             lost = {joint for joint in JOINTS if not torque[joint]}
             let_go |= {joint for joint in lost if torque[joint] == 0}
@@ -500,13 +500,17 @@ class PatientDriver(Driver):
             to_say = sorted(let_go, key=JOINTS.index), sorted(silent, key=JOINTS.index), presses
             if to_say != said or time.perf_counter() >= ask_again_at:
                 ask_for_a_hand(to_say[0], to_say[1], self.warmest())
-                presses_before = presses_before if said else self.stop.presses
+                heard_from = min(heard_from, time.perf_counter() + TO_READ_IT_SECONDS)
                 said, ask_again_at = to_say, time.perf_counter() + ASK_AGAIN_SECONDS
             time.sleep(HOLD_CHECK_SECONDS)
+            if time.perf_counter() < heard_from:
+                presses_before = self.stop.presses
             presses = self.stop.presses - presses_before
             try:
                 torque = self.torque_of_all()
-            except (OSError, RuntimeError):
+            except ServosRestarted:
+                raise
+            except Exception:
                 torque = self.torque_of_each()
         raise KeyboardInterrupt
 
@@ -520,7 +524,7 @@ class PatientDriver(Driver):
             goal = min(max(told, here - most), here + most)
             if may_have_sagged or goal != told:
                 self.bus.write("Goal_Position", joint, goal, normalize=False, num_retry=PACKET_RETRIES)
-        except (OSError, RuntimeError):
+        except Exception:
             return False
         return True
 

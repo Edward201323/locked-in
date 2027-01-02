@@ -42,6 +42,8 @@ def failing(bus_kind, troubles, takes_hold_again):
             self.misses = []
             self.places = []
             self.presses_to_come = 0
+            self.press_to_come_after_it_asked = self.has_asked = False
+            self.odd_answers_until = 0
             self.look_off_once = set()
             self.holds_again_when_seen = None
             self.jaw_goals = []
@@ -63,6 +65,12 @@ def failing(bus_kind, troubles, takes_hold_again):
             self.jaw_goals.append((self.clock.t, self.goal[JAW]))
 
         def begin(self, at, what, joints=(), seconds=0.0):
+            if what == "a press just after it asked":
+                self.press_to_come_after_it_asked = True
+                return
+            if what == "odd answers":
+                self.odd_answers_until = at + seconds
+                return
             if what == "presses while it asks":
                 self.presses_to_come = 2
                 return
@@ -103,6 +111,12 @@ def failing(bus_kind, troubles, takes_hold_again):
 
         def sync_read(self, name, normalize=True, num_retry=0, motors=None):
             self.answer_from([JOINTS.index(motors)] if motors else range(6))
+            if name == "Torque_Enable" and self.has_asked and self.press_to_come_after_it_asked:
+                self.press_to_come_after_it_asked = False
+                signal.raise_signal(signal.SIGINT)
+            self.has_asked |= name == "Present_Temperature"
+            if self.clock.t < self.odd_answers_until:
+                raise ValueError("an answer that makes no sense")
             if name == "Present_Temperature" and self.presses_to_come:
                 self.presses_to_come -= 1
                 signal.raise_signal(signal.SIGINT)
@@ -277,6 +291,20 @@ def hold_on_when_asked_once():
     print("Once isn't enough, and a stop from before the motor let go doesn't count.")
 
 
+def hold_on_when_a_press_comes_as_it_asks():
+    for script in ("play", "slide", "tap"):
+        bus = let_motors_fail(script, [(4, "a press just after it asked"), (4, "let go", [ROLL])], ctrl_c_at=[20, 30])
+        check_it_was_held(bus, 5, 30, [ROLL], f"{script}, pressed before anyone can have read the request")
+    print("A press from before anyone can have read the request doesn't count either.")
+
+
+def hold_on_when_an_answer_makes_no_sense():
+    for script, seconds in itertools.product(("play", "slide", "tap"), (0.06, 1, 8)):
+        bus = let_motors_fail(script, [(4, "let go", [ROLL]), (6, "odd answers", [], seconds)], ctrl_c_at=[29, 30])
+        check_it_was_held(bus, 5, 30, [ROLL], f"{script}, odd answers for {seconds} s")
+    print("An answer that makes no sense doesn't end the hold.")
+
+
 def name_a_second_motor():
     for script in ("play", "slide"):
         bus = let_motors_fail(script, [(4, "let go", [ROLL]), (16, "let go", [LIFT])], ctrl_c_at=[16.5, 16.5])
@@ -416,6 +444,8 @@ def main():
     hold_the_arm_when_it_folds_first()
     hold_the_arm_when_one_motor_does_not_answer()
     hold_on_when_asked_once()
+    hold_on_when_a_press_comes_as_it_asks()
+    hold_on_when_an_answer_makes_no_sense()
     name_a_second_motor()
     go_on_holding_when_it_works_again()
     leave_a_joint_where_it_sagged_to()
