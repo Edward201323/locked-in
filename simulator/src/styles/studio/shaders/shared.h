@@ -9,6 +9,7 @@ const float PI = 3.14159265;
 const float kGoldenAngle = 2.39996323;
 
 uniform vec3 uTableColor;
+uniform vec3 uPaperColor;
 uniform float uTableTop;
 uniform float uTableThickness;
 uniform float uPaperHeight;
@@ -113,7 +114,7 @@ uniform sampler2D uPaperLight;
 vec3 lightFromBelow(vec3 from, vec3 direction, float coneWidthPerMetre) {
     float toPaper = (from.z - uPaperHeight) / -direction.z;
     vec2 onPaper = from.xy + direction.xy * toPaper - uPaperCentre;
-    vec3 paper = kPaperColor / PI * textureLod(uPaperLight, paperToTexture(onPaper), 5.0).rgb;
+    vec3 paper = uPaperColor / PI * textureLod(uPaperLight, paperToTexture(onPaper), 5.0).rgb;
     float toTable = (from.z - uTableTop) / -direction.z;
     if (toTable < -kTableToleranceMetres) return paper;
     vec2 onTable = onTableFromCentre(from.xy + direction.xy * toTable);

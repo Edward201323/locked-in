@@ -323,11 +323,6 @@ std::string glslConstant(const std::string& name, double value) {
     return "const float " + name + " = " + std::to_string(value) + ";\n";
 }
 
-std::string glslConstant(const std::string& name, Vec3 value) {
-    return "const vec3 " + name + " = vec3(" + std::to_string(value.x) + ", " + std::to_string(value.y) + ", " +
-           std::to_string(value.z) + ");\n";
-}
-
 std::string constantsSharedWithShaders() {
     return glslConstant("kMostSoftboxes", kMostSoftboxes) + glslConstant("kSoftboxPoints", kSoftboxPoints) +
            glslConstant("kFirstPointBelow", kFirstPointBelow) +
@@ -336,7 +331,6 @@ std::string constantsSharedWithShaders() {
            glslConstant("kDomeTilesY", kDomeTilesY) + glslConstant("kEnvironmentLevels", kEnvironmentLevels) +
            glslConstant("kMostReflectionBoxes", kMostReflectionBoxes) +
            glslConstant("kTableCornerRadiusMetres", kTableCornerRadiusMetres) +
-           glslConstant("kPaperColor", kPaperColor) +
            glslConstant("kMostStandBlocks", kMostStandBlocks) +
            glslConstant("kWoodGrain", static_cast<int>(Pattern::WoodGrain)) +
            glslConstant("kOak", static_cast<int>(Pattern::Oak)) +
@@ -660,6 +654,7 @@ void StudioStyle::useScene(unsigned int program) {
     setNumber(program, "uTableTop", ground_.tableTop);
     setNumber(program, "uTableThickness", ground_.tableThickness);
     setVector(program, "uTableColor", ground_.tableColor);
+    setVector(program, "uPaperColor", rig_->paperColor);
     setNumber(program, "uPaperHeight", ground_.paperHeight());
     setPair(program, "uPaperCentre", roomCentre.x, roomCentre.y);
     setPair(program, "uTableCentre", ground_.tableCentre.x, ground_.tableCentre.y);

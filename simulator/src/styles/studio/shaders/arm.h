@@ -443,7 +443,7 @@ vec3 withSurroundingsOfMetalObject(vec3 reflected, vec3 toward, float headOn, fl
     float outsideObjects = smoothstep(0.12, 0.40, unblocked.g);
     below = mix(nearbyArmRadiance, below * unblocked, brighterThanAnyShadow * outsideObjects);
     vec2 onWall = unrolledMeetingWithPaper(vPosition - vec3(uPaperCentre, uPaperHeight), toward);
-    vec3 wall = kPaperColor / PI * textureLod(uPaperLight, paperToTexture(onWall), 5.0).rgb;
+    vec3 wall = uPaperColor / PI * textureLod(uPaperLight, paperToTexture(onWall), 5.0).rgb;
     float radiusOfWall = uPaperFlatRadiusMetres + kPaperCurveRadiusMetres;
     float towardTopOfWall = kPaperCurveRadiusMetres / length(vec2(radiusOfWall, kPaperCurveRadiusMetres));
     float belowTopOfWall = 1.0 - smoothstep(-coneWidthPerMetre, coneWidthPerMetre, toward.z - towardTopOfWall);
