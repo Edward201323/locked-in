@@ -314,6 +314,9 @@ def a_replayed_world_does_not_borrow_the_answer(check, root, port):
         "click-on post", "click-on Delete", *PICK_ARM, *play_recording("into it"), "click-on Record the world", "wait-for physics playing 20", "wait 1", "key space", "wait 0.6",
         "click-on Reset", "wait 0.1", "click-on Undo", "wait 0.1", *PICK_ARM, *GET_THE_ANSWER, "state warns_again",
         *(step.replace("take-01", "take-02") for step in replay), "state replayed_without_post", *CLOSE_IT,
+        *PICK_ARM, *GET_THE_ANSWER, "click-on Workspace", "click-on into it", "click-on Replay", "wait-for recorded_world replay 10", "click-on SO-101", "wait 0.1", "state post_still_there", *CLOSE_IT,
+        "click-on post", "click-on Delete", "click-on Workspace", "click-on into it", "click-on Replay", "wait-for recorded_world replay 10", "click-on SO-101", "wait 0.1", "state post_just_deleted", *CLOSE_IT,
+        "click-on Undo", "wait 0.1",
         *PICK_ARM, *play_recording("past it"), *GET_THE_ANSWER, *replay, "state plays", "wait-for stop_check none 20", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -322,6 +325,8 @@ def a_replayed_world_does_not_borrow_the_answer(check, root, port):
     check("... and not in a replay where the arm plays another one", shows_past_it and "would stop here" not in said_in_menu(run["replayed"]), said_in_menu(run["replayed"]))
     its_words = [said_in_menu(run[state]) for state in ("warns_again", "replayed_without_post")]
     check("nor in a replay of a world where the same recording meets nothing", "into it" in its_words[1] and ["would stop here" in words or "collision" in words for words in its_words] == [True, False], its_words)
+    its_words = [said_in_menu(run[state]) for state in ("post_still_there", "post_just_deleted")]
+    check("nor in a replay right after the post was deleted", ["would stop here" in words or "collision" in words for words in its_words] == [True, False], its_words)
     check.equal("... until the file is another one", run["plays"]["stop_check"], "plays")
 
 

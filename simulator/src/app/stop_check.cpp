@@ -31,11 +31,12 @@ void StopCheck::ask(const std::string& file) {
     const std::optional<FileStamp> stamp = stampOf(file);
     if (!stamp) return forget();
     const bool isSame = question_ && question_->file == file && question_->stamp == *stamp;
+    const bool isSameWorld = question_ && (question_->hasItsOwnWorld || question_->around == editor_.ownLayout());
     if (editor_.isBorrowed()) {
-        if (!isSame && question_ && question_->file == file) forget();
+        if (!(isSame && isSameWorld) && question_ && question_->file == file) forget();
         return;
     }
-    if (isSame && (question_->hasItsOwnWorld || question_->around == editor_.layout())) return;
+    if (isSame && isSameWorld) return;
     const bool hasItsOwnWorld = !isSame && RecordedWorld::isIn(file);
     forget();
     question_ = Question{file, *stamp, hasItsOwnWorld, editor_.layout()};
