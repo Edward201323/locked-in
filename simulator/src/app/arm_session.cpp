@@ -65,6 +65,7 @@ const std::vector<std::pair<std::string, MotorMessage>> kMeaningByBeginning = {
     {"The gripper still holds something", MotorMessage::Progress},
     {"No way straight back to rest", MotorMessage::Progress},
     {"Slow ", MotorMessage::Progress},
+    {"The log of the motors ", MotorMessage::Progress},
     {"Cancelled; the arm was not moved", MotorMessage::NotMoved},
     {"Stopped: ", MotorMessage::Problem},
     {"Could not ", MotorMessage::Problem},

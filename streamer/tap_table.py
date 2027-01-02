@@ -16,6 +16,7 @@ import time
 
 import numpy as np
 
+from motor_log import keep_a_copy, log_what_is_said
 from play_on_arm import (
     CONTROL_HZ,
     MAX_DROPOUTS,
@@ -294,6 +295,7 @@ class Walker:
 
     def back_to_rest(self, lost_contact: bool) -> None:
         driver = self.driver
+        driver.doing = "going back to rest"
         driver.most_degrees_behind, driver.patient, driver.steps_behind = None, True, 0
         dropouts, times_stuck = int(lost_contact), 0
         is_sure_of_contact = False
@@ -363,7 +365,9 @@ def tap_at(walker: Walker, zeros: Zeros, spot: Spot) -> Touch:
     tap = plan_tap(zeros, spot)
     ready = len(walker.track) - 1
     driver.most_degrees_behind = MOST_DEGREES_BEHIND_ON_THE_WAY
+    driver.doing = "on the way"
     walker.glide(tap.hover)
+    driver.doing = "tapping"
     hover = len(walker.track) - 1
     driver.most_degrees_behind = MOST_DEGREES_BEHIND_IN_TAP
     touch = feel(walker, zeros, tap)
@@ -495,6 +499,7 @@ def save(zeros: Zeros, driver: CarefulDriver, touches: list[Touch]) -> None:
 
 def tap_everywhere(walker: Walker, zeros: Zeros, only_one: bool, touches: list[Touch]) -> bool:
     walker.driver.most_degrees_behind = MOST_DEGREES_BEHIND_ON_THE_WAY
+    walker.driver.doing = "on the way"
     walker.glide(zeros.ticks_of(zeros.way_down(READY, np.array([READY_MM]))[0]))
     for number, spot in enumerate(SPOTS[:1] if only_one else SPOTS + CHECK_SPOTS, 1):
         if number > TAPS_TO_BE_SURER and MOST_SDS_OFF * zeros.found.unsure[: len(FOUND)].max() > MOST_DEGREES_OFF_THEN:
@@ -615,6 +620,8 @@ def main() -> int:
     except (ConnectionError, RuntimeError) as error:
         sys.exit(f"Could not reach all six servos: {error}\nCheck power and cables, and that nothing else is using the arm.")
     sys.stdout, sys.stderr = NeverFailingOutput(sys.stdout), NeverFailingOutput(sys.stderr)
+    log_what_is_said(bus)
+    keep_a_copy(bus, args.joint_map)
     return run(bus, calibration, Zeros(calibration, args.joint_map, tuple(args.unsure)), args.one, args.udp_port)
 
 

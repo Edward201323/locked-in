@@ -6,6 +6,7 @@ import sys
 import time
 
 import play_on_arm
+from motor_log import log_what_is_said
 from play_on_arm import (
     JAW,
     SETTLE_TICKS,
@@ -100,6 +101,7 @@ def follow_goals(driver: PatientDriver, goals: Goals, home: list[int], stop: Sto
     track = [home]
     pose = home
     had_trouble = False
+    driver.doing = "following the sliders"
     try:
         while not stop.presses:
             wanted = goals.poll()
@@ -197,6 +199,7 @@ def main() -> int:
         bus, calibration = open_bus(args.port or find_port(), handshake=True)
     except (ConnectionError, RuntimeError) as error:
         sys.exit(f"Could not reach all six servos: {error}. Check power and cables, and that nothing else is using the arm.")
+    log_what_is_said(bus)
     return drive(bus, calibration, Goals(), args.udp_port, log)
 
 

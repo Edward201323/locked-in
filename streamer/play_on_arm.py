@@ -18,6 +18,7 @@ from collections.abc import Callable
 from typing import NoReturn
 
 from joint_zeros import MARGIN_TICKS, HowItWasMade, zeros_now
+from motor_log import keep_a_copy, log_what_is_said, tell_the_log
 from stream_angles import (
     HOST,
     JOINTS,
@@ -267,6 +268,7 @@ class Driver:
         self.bus = bus
         self.calibration = calibration
         self.steps_behind = 0
+        self.doing = "getting ready"
         self.next_step = time.perf_counter()
         self.volts_before_start = self.lowest_volts = None
         self.simulator_address = (HOST, udp_port)
@@ -303,10 +305,14 @@ class Driver:
         self.lowest_volts = volts if self.lowest_volts is None else min(self.lowest_volts, volts)
         return volts
 
+    def note_step(self, seconds_late: float) -> None:
+        pass
+
     def send(self, pose: list[int], due: list[int] | None = None) -> None:
         self.bus.sync_write("Goal_Position", dict(zip(JOINTS, pose)), normalize=False, num_retry=PACKET_RETRIES)
         self.next_step += 1 / CONTROL_HZ
         delay = self.next_step - time.perf_counter()
+        self.note_step(max(0, -delay))
         if delay > 0:
             time.sleep(delay)
         else:
@@ -415,7 +421,8 @@ class PatientDriver(Driver):
         self.log = log
         self.patient = patient
         self.steps_sent = self.steps_waited = 0
-        self.measured = self.goal = self.told = self.volts = None
+        self.measured = self.goal = self.wanted = self.told = self.volts = None
+        self.waits_for = None
         self.playback_place = None
         self.stop = None
         self.zeros = zeros_now()
@@ -423,6 +430,15 @@ class PatientDriver(Driver):
         self.stuck_opening = None
         self.jaw = None
         self.steps_since_torque_check = 0
+
+    def note_step(self, seconds_late: float) -> None:
+        place = self.playback_place[0] if self.playback_place else None
+        held_gently = self.jaw is not None and self.jaw.holds
+        presses = self.stop.presses if self.stop else 0
+        tell_the_log(
+            self.bus, "step", self.doing, self.waits_for, self.wanted or self.told, place, round(seconds_late * 1000, 3),
+            self.grip.is_shut, held_gently, presses,
+        )
 
     def read(self) -> list[int]:
         self.measured = super().read()
@@ -561,7 +577,7 @@ class PatientDriver(Driver):
                 print(f"AT {recording_seconds:.2f} {duration:.2f}", flush=True)
 
     def send(self, pose: list[int], may_hold: bool = False) -> None:
-        self.goal = pose
+        self.goal = self.wanted = pose
         pose = self.no_wider_than_it_gets(pose)
         try:
             due = self.send_in_a_move(pose, may_hold)
@@ -584,6 +600,7 @@ class PatientDriver(Driver):
                 if wait_for_supply:
                     steps_waited_for_supply += 1
                 self.steps_waited += 1
+                self.waits_for = " and ".join([joint] * behind + ["supply"] * wait_for_supply)
                 due = self.send_in_a_move(pose, may_hold)
         except Exception as error:
             if self.stuck_opening is not None and isinstance(error, Blocked) and pose[JAW] - self.measured[JAW] > WAITING_LAG_TICKS:
@@ -591,6 +608,8 @@ class PatientDriver(Driver):
             if self.log:
                 write_log_line(self.log, f"FAILED with {type(error).__name__}: {error} | {self.describe()}")
             raise
+        finally:
+            self.wanted = self.waits_for = None
 
     def no_wider_than_it_gets(self, pose: list[int]) -> list[int]:
         if not self.stuck_opening or len(self.stuck_opening) < 2:
@@ -689,6 +708,7 @@ def fold_to_rest(driver: PatientDriver, start: list[int], calibration: dict, sto
     rest = rest_pose(calibration)
     path = [start] + glide_path(start, rest, FOLD_DEGREES_PER_SECOND)
     was_patient, driver.patient = driver.patient, True
+    driver.doing = "folding to rest"
     try:
         sent, error = follow_patiently(driver, path, stop, "folding to rest")
         if error:
@@ -847,6 +867,7 @@ class WayHome:
     def go(self) -> None:
         dropouts = times_stuck = 0
         while self.stages:
+            self.driver.doing = self.stages[0].__name__.replace("_", " ")
             try:
                 self.stages[0]()
             except ConnectionError:
@@ -1113,6 +1134,7 @@ def play_track(driver: PatientDriver, track: list[list[int]], duration: float, s
                 asked_to_stop = True
                 break
             recording_seconds = max(index - steps_besides_recording, 0) / CONTROL_HZ * speed
+            driver.doing = "playing" if recording_seconds else "going to the start"
             driver.playback_place = (min(recording_seconds, duration), duration)
             driver.send(track[index], may_hold=True)
             sent = index
@@ -1252,6 +1274,8 @@ def main() -> int:
         bus, calibration = open_bus(args.port or find_port(), handshake=True)
     except (ConnectionError, RuntimeError) as error:
         sys.exit(f"Could not reach all six servos: {error}\nCheck power and cables, and that nothing else is using the arm.")
+    log_what_is_said(bus)
+    keep_a_copy(bus, path)
     samples = on_this_arm(samples, before, calibration)
     return play(bus, calibration, samples, args.speed, args.udp_port, args.from_anywhere)
 

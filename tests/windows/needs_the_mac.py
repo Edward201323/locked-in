@@ -9,6 +9,7 @@ GROUPS = {
     "build": "builds with the Mac's own compiler and Metal, here another build is made",
     "traced view": "needs the graphics chip for almost every check",
     "calibration": "needs LeRobot and a Mac's terminal (termios)",
+    "motor log on the cable": "needs LeRobot",
     "turns": "tests tests/turn.sh, which only runs on the Mac",
     "speed of touching": WHY["speed"],
 }

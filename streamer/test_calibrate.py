@@ -1000,4 +1000,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    with unittest.mock.patch.object(stream_angles, "watched", lambda bus, _: bus):
+        sys.exit(main())

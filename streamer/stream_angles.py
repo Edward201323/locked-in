@@ -13,6 +13,7 @@ import sys
 import time
 
 from joint_zeros import HowItWasMade, line_of_zeros, with_zeros_of_now
+from motor_log import watched
 
 HOST, PORT = "127.0.0.1", 18400
 JOINTS = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper")
@@ -156,7 +157,7 @@ def open_bus(port: str, handshake: bool = False):
             "The arm was not moved, because its motors don't hold the saved calibration of the leader arm:"
             " plug in the leader arm, or calibrate it with streamer/calibrate_leader.py."
         )
-    return bus, saved
+    return watched(bus, saved), saved
 
 
 def recording_header(how_it_was_made: str, calibration: dict) -> str:

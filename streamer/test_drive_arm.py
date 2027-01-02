@@ -326,6 +326,7 @@ def write_a_log():
 
 PRINTED_BY_THE_ARM = {
     "play_on_arm.py": None, "drive_arm.py": None, "stream_angles.py": {"find_port", "open_bus", "load_session"},
+    "motor_log.py": {"close", "start_log", "watched"},
 }
 
 

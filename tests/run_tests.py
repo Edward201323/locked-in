@@ -31,6 +31,8 @@ SUITES = [
     ("a motor lets go", [[PYTHON, str(ROOT / "streamer" / "test_motors_let_go.py")]]),
     ("way home", [[PYTHON, str(ROOT / "streamer" / "test_way_home.py")]]),
     ("jaw holds", [[PYTHON, str(ROOT / "streamer" / "test_jaw_holds.py")]]),
+    ("motor log", [[PYTHON, str(ROOT / "streamer" / "test_motor_log.py")]]),
+    ("motor log on the cable", [[PYTHON, str(ROOT / "streamer" / "test_motor_log_cable.py")]]),
     ("calibration", [[PYTHON, str(ROOT / "streamer" / "test_calibrate.py")]]),
     ("demonstration", [[PYTHON, str(ROOT / "streamer" / "test_demo.py")]]),
     ("menu", [[PYTHON, str(SIM / "test_menu.py"), "--shared"]]),
