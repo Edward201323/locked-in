@@ -31,6 +31,7 @@ BLURS = "needs the graphics chip, which draws each blurred picture"
 SCENARIOS = {
     "unit tests: process": "tests how the Mac starts and stops programs",
     "menu: dock_says_branch": MADE_FOR_THE_MAC,
+    "settings: a_slow_start_leaves_time_to_read": "holds the program back with a signal that Windows does not have",
     "menu: build_colors": PICTURE,
     "menu: build_materials": TRACED,
     "menu: grid_on_plastic": PICTURE,

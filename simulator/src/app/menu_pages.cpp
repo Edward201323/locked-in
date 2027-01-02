@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 #include "../styles/studio/light_rig.h"
 #include "home_page.h"
@@ -50,6 +51,8 @@ void drawMotorQuestion(Column& column, PageContext& context) {
     ArmSession& session = context.session;
     SceneEditor& editor = context.sceneControls.editor;
     const bool driving = menu.page == Page::ConfirmDriveArm;
+    const bool isInMenu = context.frame.menuOpen;
+    if (std::exchange(menu.motorQuestionWasInMenu, isInMenu) != isInMenu) menu.motorQuestionTop = 0;
     column.y = menu.motorQuestionTop = std::max(menu.motorQuestionTop, column.y);
     if (column.tallButton("Cancel", {ButtonKind::Main, true, theme::bigTextSize, "Cancel (Esc)"})) menu.page = Page::Main;
     const double lowestTop = context.frame.view.height - kButtonHeight - kSectionGap;

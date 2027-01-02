@@ -127,6 +127,7 @@ struct MenuState {
     double pressY = 0;
     double motorQuestionPressY = 0;
     double motorQuestionTop = 0;
+    bool motorQuestionWasInMenu = false;
     ListScroll recordingScroll;
     bool showsAllCollisions = false;
     bool awaitsTries = false;
