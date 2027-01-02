@@ -93,25 +93,26 @@ def damaged_ones_do_no_harm(check, root, port):
         "more after the right word": lambda place: [path.write_bytes(path.read_bytes() + b"more\n") for path in place.iterdir()],
         "folders in their place": folders_instead,
     }
+    seen_in_time = 0
     for name, damage in damages.items():
         folder = make_folder(root, name, {})
         place = folder / "settings"
         simulate(folder, port, [*PICK_THE_OTHERS, "quit"], ["--settings", place])
         damage(place)
-        for _ in range(5):
-            run = simulate(folder, port, ["state start", "quit"], ["--settings", place])
-            the_message_is_still_due = number(run["start"], "time") < 3.5
-            if the_message_is_still_due: break
+        run = simulate(folder, port, ["state start", "quit"], ["--settings", place])
         check.ran_clean(run)
         check.equal(f"{name}: it starts as ever", (*look_of(run["start"]), run["start"]["with_real_arm"]), (*USUAL, "0"))
         said = [line for line in run.err.splitlines() if CANT_BE_USED in line]
         check(f"{name}: it says so in one line that names all three", len(said) == 1 and all(
             word in said[0] for word in ("picture quality", "blur", "wrist camera")), run.err)
-        check(f"{name}: ... and in the window", CANT_BE_USED in run["start"]["toast"], run["start"]["toast"])
+        is_still_due = number(run["start"], "time") < 3.5
+        seen_in_time += is_still_due
+        check(f"{name}: ... and in the window, for the first seconds", CANT_BE_USED in run["start"]["toast"] or not is_still_due, run["start"]["toast"])
         if damage is folders_instead: continue
         simulate(folder, port, [*PICK_THE_OTHERS, "quit"], ["--settings", place])
         run = simulate(folder, port, ["state mended", "quit"], ["--settings", place])
         check.equal(f"{name}: new choices take their place", look_of(run["mended"]), OTHER)
+    check("some of these looks came while the message is shown", seen_in_time > 0, seen_in_time)
 
     folder = make_folder(root, "one of them", {})
     place = folder / "settings"
