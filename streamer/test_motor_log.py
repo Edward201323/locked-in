@@ -535,13 +535,13 @@ def log_an_arm_that_is_moved_by_hand():
 
     def grows_too_slow(bus):
         real_cable(bus)
-        bus.seconds_a_motor = 0.0003
+        bus.seconds_a_motor = 0.00015
 
     cases = [(cable, *case) for cable in CABLES.items() for case in itertools.product((60, 120, 180), (0, 0.001, 0.0028))]
     for (cable, set_up), rate, seconds_slower in cases:
         counts = [samples_recorded(with_log, set_up, rate, seconds_slower) for with_log in (False, True)]
         assert counts[0] == counts[1] > 100, f"{cable}, {seconds_slower * 1000} ms slower: of {rate} samples a second {counts[0]} were recorded in 2 s, {counts[1]} with the log"
-    counts = [samples_recorded(with_log, grows_too_slow, 120, 0.0052) for with_log in (False, True)]
+    counts = [samples_recorded(with_log, grows_too_slow, 180, 0.00295) for with_log in (False, True)]
     assert counts[1] >= counts[0] - 1, f"a cable that becomes too slow: {counts[0]} samples recorded in 2 s, {counts[1]} with the log"
     print(f"F. Moved by hand, the arm is logged {moving / 5:.0f} times a second, and about once a second while it stands still.")
 
