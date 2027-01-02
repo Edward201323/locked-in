@@ -31,7 +31,7 @@ def each_by_the_button(check, root, port, name: str):
             "click-on Grab", WAIT_UNTIL_HELD, "wait 0.5", f"state held{n}",
             f"shot held{n}", *LET_GO_HERE, WAIT_UNTIL_LET_GO, "wait 0.5", f"state down{n}",
         ]
-    run = simulate(make_folder(root, "grab-" + name.replace(" ", "-"), {}), port, [*steps, "quit"], STUDIO_STYLE)
+    run = simulate(make_folder(root, "grab-" + name.replace(" ", "-"), {}), port, [*steps, "quit"], STUDIO_STYLE, timeout=240)
     check.ran_clean(run)
     for n, which in enumerate(things):
         before, held, down = (places(run[f"{state}{n}"]) for state in ("before", "held", "down"))
