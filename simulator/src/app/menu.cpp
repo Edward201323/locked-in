@@ -372,6 +372,7 @@ void askBeforeMotorsGoOn(MenuState& menu, Page question) {
     menu.page = question;
     menu.motorQuestionPressY = menu.pressY;
     menu.motorQuestionTop = 0;
+    menu.motorButtonSeenAt.reset();
     menu.openList = OpenList::None;
 }
 

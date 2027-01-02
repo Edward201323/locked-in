@@ -69,7 +69,7 @@ const char* const kUsage = R"(Usage: simulator [options]
                              focus N          give text box N the keyboard (2 a recording's name, 200 scene, 201 part,
                                               202 the Explorer's search, 203 the Toolbox's)
                              type TEXT        type TEXT; the special characters are those of --type
-                             click X Y        press the mouse at that point of the window
+                             click X Y [KEY]  press the mouse at that point of the window, and that key in the same picture
                              drag X0 Y0 X1 Y1 press there, drag to the second point, let go
                              dragball DX DY   drag the gripper's ball that far across the window
                              dragpart NAME DX DY  drag that part of the scene that far across the window

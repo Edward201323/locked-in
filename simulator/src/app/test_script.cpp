@@ -180,7 +180,8 @@ bool clickAt(StepRun& run, const std::string& arguments) {
     const std::vector<double> numbers = numbersIn(arguments);
     if (numbers.size() < 2) return false;
     run.scripted.click = Point{numbers[0], numbers[1]};
-    return true;
+    const size_t key = arguments.find_first_not_of(" -.0123456789");
+    return key == std::string::npos || pressKey(run, arguments.substr(key));
 }
 
 bool turnWheel(StepRun& run, const std::string& arguments) {

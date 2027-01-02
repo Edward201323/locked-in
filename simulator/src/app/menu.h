@@ -5,6 +5,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "../renderer.h"
@@ -127,7 +128,8 @@ struct MenuState {
     double pressY = 0;
     double motorQuestionPressY = 0;
     double motorQuestionTop = 0;
-    bool motorQuestionWasInMenu = false;
+    std::tuple<bool, double, double> motorQuestionPlace;
+    std::optional<double> motorButtonSeenAt;
     ListScroll recordingScroll;
     bool showsAllCollisions = false;
     bool awaitsTries = false;

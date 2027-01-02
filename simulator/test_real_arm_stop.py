@@ -226,17 +226,26 @@ def the_question_fits_a_small_window(check, root, port):
             where = [(text.top, text.bottom) for text in everything_written(run[state]) if text.words == button]
             check(f"... and the button is in the window {width} wide, {state}", len(where) == 1 and where[0][0] >= 0 and where[0][1] <= 300, (where, run[state]["status"]))
         check_the_real_arm_is_left_alone(check, run)
-    long_name = "Moving between shelves"
-    folder = make_world(root, "long", things, {long_name: INTO_IT})
+
+
+def a_press_counts_only_where_the_button_was(check, root, port):
+    button, name = "Switch the motors on and play", "Moving between shelves"
+    folder = make_world(root, "long", [POST_XML, *cans_xml()], {name: INTO_IT})
     run = simulate(folder, port, [
-        *open_and_wait("long"), *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, *play_recording(long_name), *GET_THE_ANSWER,
-        "click-on Play physics", "wait 0.1", "key tab", "wait 0.3", "state cut_off", "click 164 294", "wait 0.5", "state pressed", "key tab", "wait 0.3", "state open_again", "quit",
+        *open_and_wait("long"), *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, *play_recording(name), *GET_THE_ANSWER,
+        "click-on Play physics", "wait 0.1", "key tab", "wait 0.3", "state cut_off",
+        "click 164 294", "wait 0.3", "state pressed_cut_off",
+        "click 164 268 tab", "wait 0.3", "state pressed_as_it_came",
+        "click 164 268", "wait 0.3", "state pressed", "quit",
     ], [*STUDIO_STYLE, "--size", 400, 300])
     check.ran_clean(run)
-    bottoms = {state: [text.bottom for text in everything_written(run[state]) if text.words == button] for state in run.states}
-    check("the words on the button are cut off, or this checks nothing", bottoms["cut_off"] and bottoms["cut_off"][0] > 300, bottoms)
-    check("... and whole again in the open menu", bottoms["open_again"] and bottoms["open_again"][0] <= 300, bottoms)
-    check_no_motor_starts(check, run)
+    where = {state: [(text.top, text.bottom) for text in everything_written(run[state]) if text.words == button] for state in run.states}
+    check("the button is cut off below, or this checks nothing", where["cut_off"] and where["cut_off"][0][0] < 300 < where["cut_off"][0][1], where)
+    came = where["pressed_as_it_came"]
+    check("... and whole again in the open menu, under the press", came and came[0][0] < 268 < came[0][1] <= 300, where)
+    motors = {state: run[state]["motors_on"] for state in run.states}
+    check.equal("only a press on a button that was there before starts the arm",
+                motors, {"cut_off": "0", "pressed_cut_off": "0", "pressed_as_it_came": "0", "pressed": "1"})
 
 
 def the_question_before_the_motors_tells_it(check, root, port):
@@ -491,7 +500,7 @@ SCENARIOS = [
     warns_and_shows_the_moment,
     each_collision_on_the_way_is_told_and_shown,
     the_question_before_the_motors_tells_the_collisions,
-    the_question_fits_a_small_window,
+    the_question_fits_a_small_window, a_press_counts_only_where_the_button_was,
     the_question_before_the_motors_tells_it,
     the_question_does_not_wait_for_the_answer,
     sliders_drag_the_arm_into_a_post,
