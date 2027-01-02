@@ -356,13 +356,16 @@ void writePhysics(std::ostream& out, const StateSources& from) {
     const ScenePhysics& physics = from.controls.physics;
     out << "physics=" << (physics.isWaiting() ? "waiting" : physics.isPlaying() ? "playing" : physics.isOn() ? "paused" : "off") << "\n";
     const WorldPlayer& player = from.controls.player;
-    const char* const kHow[] = {"replay", "run_again", "film", "real_arm_trial"};
+    const char* const kHow[] = {"replay", "run_again", "film", "real_arm_trial", "collision"};
     out << "recorded_world=" << (player.isOpening() ? "opening" : player.isShown() ? kHow[static_cast<int>(player.how())] : "none") << "\n";
     out << "recorded_world_name=" << player.nameOfShown() << "\nrecorded_world_seconds=" << player.shownSeconds() << "\n";
     const StopCheck& check = from.controls.stopCheck;
     const RealArmTrial* const trial = check.answer();
     out << "looks_for_stop=" << check.isLooking() << "\ntries_recording=" << check.isTrying() << "\nstop_check=" << (!trial ? "none" : !trial->trouble.empty() ? "trouble" : trial->stop ? "stops" : "plays") << "\n";
     out << "stop_words=" << (trial && trial->stop ? inWords(*trial->stop) : trial ? trial->trouble : "") << "\n";
+    out << "collisions=";
+    for (const Collision& collision : trial ? trial->collisions : std::vector<Collision>{}) out << inWords(collision) << "|";
+    out << "\n";
     out << "world_is_recorded=" << (player.isRecording() ? player.nameOfRecording() : "") << "\n";
     out << "world_recorded_seconds=" << physics.recordedSeconds() << "\n";
     out << "physics_seconds=" << physics.seconds() << "\ntime_speed=" << physics.timeSpeed << "\n";

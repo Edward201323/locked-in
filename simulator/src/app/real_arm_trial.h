@@ -5,8 +5,10 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "arm_model.h"
+#include "collisions.h"
 #include "recorded_world.h"
 
 struct StopOfRealArm {
@@ -18,6 +20,8 @@ struct StopOfRealArm {
 struct RealArmTrial {
     std::optional<StopOfRealArm> stop;
     std::string trouble;
+    std::vector<Collision> collisions;
+    std::shared_ptr<const RecordedWorld> wholeWay;
 };
 
 struct RecordingToTry {

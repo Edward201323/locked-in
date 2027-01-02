@@ -170,6 +170,7 @@ bool SceneEditor::isLocked(const Part& part) const {
 void SceneEditor::borrow(const SceneLayout& shown) {
     if (!own_) own_ = Own{layout_, selectedId_};
     layout_ = shown;
+    hitPart_.reset();
     ++worldsShown_;
     selectNothing();
 }
@@ -179,6 +180,7 @@ void SceneEditor::giveBack() {
     layout_ = own_->layout;
     selectedId_ = own_->selectedId;
     own_.reset();
+    hitPart_.reset();
     ++worldsShown_;
 }
 

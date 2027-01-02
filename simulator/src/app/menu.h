@@ -57,6 +57,7 @@ struct BuildState {
     std::string partNameField;
     std::string partNameBefore;
     int shownSelection = 0;
+    std::optional<int> shownHit;
     bool scrollsToPicked = false;
     std::string numberProblem;
     std::optional<RefusedMass> refusedMass;
@@ -89,6 +90,7 @@ struct CheckedRecording {
     SceneLayout surroundings;
     double intoTableMetres = 0;
     std::string stopInWords;
+    std::string collisionsInWords;
     bool isStopKnown = false;
 };
 
@@ -123,6 +125,7 @@ struct MenuState {
     double motorQuestionPressY = 0;
     double motorQuestionTop = 0;
     ListScroll recordingScroll;
+    bool showsAllCollisions = false;
     BuildState build;
     ToolInHand inHand;
     std::optional<CheckedRecording> checkedRecording;
