@@ -391,6 +391,7 @@ vec3 colorOfPatternAndLeanNormal(inout vec3 normal) {
     vec3 place = inAxesWithZAlongPattern(vLocal * stretch, uPatternAlong);
     float pixelMetres = length(fwidth(place.xy));
     if (uPattern == kWoodGrain) return woodColor(uColor, place, pixelMetres);
+    if (uPattern == kSharpenedWood) return sharpenedWoodColor(uColor, place, pixelMetres);
     if (uPattern == kOak) return oakColor(uColor, place, pixelMetres);
     if (uPattern == kCable) return cableColor(vLocal.x);
     if (uPattern != kBrushed) return uColor;

@@ -10,9 +10,10 @@ namespace drawing {
 namespace {
 
 struct Bumps {
-    double acrossMm, cos, sin;
+    double acrossMm, cos, sin, share = 1;
 };
 constexpr Bumps kBumps[] = {
+    {guessed::kCloudMm, 7.0 / 25, 24.0 / 25, guessed::kCloudShare},
     {guessed::kLongestGrainMm, 4.0 / 5, 3.0 / 5},
     {guessed::kLongestGrainMm / 2, 5.0 / 13, 12.0 / 13},
     {guessed::kLongestGrainMm / 4, 15.0 / 17, 8.0 / 17},
@@ -21,7 +22,7 @@ static_assert(measured::kRoughnessExponent == 0.5);
 
 void addBumps(std::vector<float>& heights, const Bumps& bumps, uint32_t seed) {
     const double felt = std::min(1.0, guessed::kGrainFollowedByTipMm / bumps.acrossMm);
-    const float high = static_cast<float>(felt * std::sqrt(bumps.acrossMm / guessed::kGrainFollowedByTipMm));
+    const float high = static_cast<float>(bumps.share * felt * std::sqrt(bumps.acrossMm / guessed::kGrainFollowedByTipMm));
     const float perCell = static_cast<float>(kCellMm / bumps.acrossMm);
     const float cos = static_cast<float>(bumps.cos) * perCell, sin = static_cast<float>(bumps.sin) * perCell;
     for (int row = 0; row < kPadRows; ++row) {

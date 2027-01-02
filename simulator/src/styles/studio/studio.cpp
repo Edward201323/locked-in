@@ -336,6 +336,7 @@ std::string constantsSharedWithShaders() {
            glslConstant("kTableCornerRadiusMetres", kTableCornerRadiusMetres) +
            glslConstant("kMostStandBlocks", kMostStandBlocks) +
            glslConstant("kWoodGrain", static_cast<int>(Pattern::WoodGrain)) +
+           glslConstant("kSharpenedWood", static_cast<int>(Pattern::SharpenedWood)) +
            glslConstant("kOak", static_cast<int>(Pattern::Oak)) +
            glslConstant("kPrintLines", static_cast<int>(Pattern::PrintLines)) +
            glslConstant("kLinoleum", static_cast<int>(Pattern::Linoleum)) +

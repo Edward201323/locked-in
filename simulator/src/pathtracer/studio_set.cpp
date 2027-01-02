@@ -75,6 +75,8 @@ LookKind kindFor(Pattern pattern) {
         return kPlain;
     case Pattern::WoodGrain:
         return kWood;
+    case Pattern::SharpenedWood:
+        return kSharpenedWood;
     case Pattern::Brushed:
         return kBrushedMetal;
     case Pattern::Oak:

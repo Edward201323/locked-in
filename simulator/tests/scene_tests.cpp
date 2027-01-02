@@ -859,7 +859,7 @@ void testSceneFromBeforeLooks(const std::string& path, SavedScene& opened) {
     std::string error;
     SavedScene ofAll;
     for (const PartMaterial& material : kPartMaterials) {
-        ofAll.layout.parts.push_back(material.isOnlyForPads ? partOf(PartShape::Pad, {0.148, 0.21, 0.01}) : tableOf({0.3, 0.2, 0.05}, 0, 0, 0));
+        ofAll.layout.parts.push_back(material.name == std::string("Paper") ? partOf(PartShape::Pad, {0.148, 0.21, 0.01}) : tableOf({0.3, 0.2, 0.05}, 0, 0, 0));
         makeOf(ofAll.layout.parts.back(), material);
     }
     ofAll.layout.parts.push_back(ofAll.layout.parts[2]);
@@ -1077,8 +1077,9 @@ void testWhichMaterialPartHas() {
     Part table = tableOf({0.6, 0.4, 0.1}, 0, 0, 0);
     Part pad = partOf(PartShape::Pad, {0.148, 0.21, 0.01});
     for (const PartMaterial& material : kPartMaterials) {
-        CHECK_MSG(isOfferedFor(material, pad) == material.isOnlyForPads, material.name);
-        if (material.isOnlyForPads) {
+        const bool isPaper = material.name == std::string("Paper");
+        CHECK_MSG(isOfferedFor(material, pad) == isPaper, material.name);
+        if (isPaper) {
             makeOf(pad, material);
             CHECK_MSG(materialOf(pad) == &material, material.name);
             CHECK_MSG(!isOfferedFor(material, table) && !isOfferedFor(material, box), material.name);

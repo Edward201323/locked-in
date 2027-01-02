@@ -82,7 +82,7 @@ std::vector<PartLook> looksOfControl(const Part& part) {
 
 const Material kGreyBoard{{0.60, 0.55, 0.48}, 0.9, 0};
 const Material kYellowLacquer{{0.93, 0.66, 0.10}, 0.22, 0}, kBlackLacquer{{0.10, 0.10, 0.11}, 0.25, 0}, kGraphite{{0.27, 0.27, 0.28}, 0.38, 0};
-const Material kCedar{{0.83, 0.66, 0.49}, 0.7, 0, Pattern::WoodGrain, {0, 0, 1}};
+const Material kCedar{{0.83, 0.66, 0.49}, 0.7, 0, Pattern::SharpenedWood, {0, 0, 1}};
 
 std::vector<PartLook> looksOfPad(const Part& pad) {
     return {{meshKeyOf(pad, PieceOfPart::Sheets), translation({0, 0, kBoardOfPadMetres / 2}), drawn(pad, pad.color, pad.sizeMetres)},
