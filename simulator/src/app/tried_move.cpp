@@ -42,7 +42,7 @@ public:
         goUntilDone();
         wait(kHoldsSeconds);
         if (cancelled_) return {};
-        if (grab_.doing() != Grab::Doing::Holding) return cannot("is not held even when nothing is wrong: it " + grab_.whatWentWrong());
+        if (grab_.doing() != Grab::Doing::Holding) return cannot("is not held, even when nothing is wrong: it " + grab_.whatWentWrong());
         move_.isHeld = move_.opens = now_;
         if (asked_.place) {
             const GrabPlace place = grab_.lookAtPlace(scene(), lead_, *asked_.place, false);
@@ -51,7 +51,7 @@ public:
             move_.besideMetres = place.besideMetres;
             grab_.putAt(scene(), lead_, place);
             goUntilDone();
-            if (grab_.doing() == Grab::Doing::Holding) return cannot("is not put down even when nothing is wrong: it " + grab_.whatWentWrong());
+            if (grab_.doing() == Grab::Doing::Holding) return cannot("is not put down, even when nothing is wrong: it " + grab_.whatWentWrong());
             wait(kStandsSeconds);
         }
         told_->steps = now_;
@@ -195,14 +195,14 @@ Miss missOf(const PlayedMove& right, const PlayedMove& tried, size_t i) {
     const Change wanted = changeOf(right, i), got = changeOf(tried, i);
     if (!wanted.isAny() && !got.isAny()) return {};
     const double changed = got.metres / kNearMetres + got.leansDegrees / kUprightDegrees + std::fabs(got.opening) / kNearOpening;
-    if (!wanted.isAny()) return {1 + changed, part.name + " was moved, though it should stay as it was"};
+    if (!wanted.isAny()) return {1 + changed, part.name + " was moved by mistake"};
     if (wanted.wasPressed && !got.wasPressed) return {1, part.name + " was not pressed"};
     if (std::fabs(wanted.opening) > kHardlyOpened) {
         const double off = std::fabs(got.opening - wanted.opening) / std::fabs(wanted.opening);
         if (off > kNearOpening) return {off / kNearOpening, howItOpened(part, wanted.opening, got.opening)};
     }
     if (const double unasked = std::fabs(got.opening - wanted.opening); std::fabs(wanted.opening) <= kHardlyOpened && unasked > kHardlyOpened) {
-        return {unasked / kHardlyOpened, part.name + " was " + (isControl(part) ? "moved" : got.opening > wanted.opening ? "opened" : "closed") + ", though it should not be"};
+        return {unasked / kHardlyOpened, part.name + " was " + (isControl(part) ? "moved" : got.opening > wanted.opening ? "opened" : "closed") + " by mistake"};
     }
     if (right.world->parts[i].place.isEmpty()) return {};
     const physics::Pose there = poseAtEnd(*right.world, i), ended = poseAtEnd(*tried.world, i);
@@ -245,7 +245,7 @@ PlannedMove planned(const Arm& arm, const GrabToTry& grab, const std::atomic<boo
 PlannedMove planned(const Arm& arm, SceneLayout start, const std::vector<double>& followerJoints, const RecordingPaths& pathOf, const std::atomic<bool>& cancelled) {
     for (Part& part : start.parts) {
         if (part.robot && part.job.kind == ArmJob::Kind::Recording && playsAsRealArm(part.job))
-            return {std::nullopt, part.name + " shall play as the real arm. Here only the arm that follows the real one can, and only when no other arm plays."};
+            return {std::nullopt, part.name + " can't be tried as the real arm. Untick that first."};
         part.job.loops = part.job.asRealArm = false;
     }
     ArmJobs jobs;
@@ -291,7 +291,7 @@ PlannedMove planned(const Arm& arm, const RecordingToTry& recording, const std::
     } else {
         const auto moves = RecordedMoves::from(recording.file, arm);
         if (!moves) return {std::nullopt, "Nothing is recorded in it."};
-        if (!follower) return {std::nullopt, "There is no arm here that follows the real one."};
+        if (!follower) return {std::nullopt, "No SO-101 here follows the real arm."};
         auto told = std::make_shared<RecordedWorld>();
         told->scene.layout = move.start;
         told->parts.resize(move.start.parts.size());
@@ -355,5 +355,5 @@ std::string whyNothingToTry(const TriedMove& move, const PlayedMove& right) {
     for (size_t i = 0; i < move.start.parts.size(); ++i) {
         if (!move.start.parts[i].robot && changeOf(right, i).isAny()) return "";
     }
-    return "It moves nothing when nothing is wrong, so there is nothing to compare.";
+    return "It moves nothing, so there is nothing to compare.";
 }

@@ -389,7 +389,7 @@ void testBrokenPartFiles(const std::string& folder, const std::vector<Triangle>&
         {"", "is empty"},
         {"hello", "is not a valid STL file"},
         {std::string(500, 'x'), "is not an STL file, or it is damaged"},
-        {whole.substr(0, 400), "is cut short: it should have 12 triangles, but only 6 are there"},
+        {whole.substr(0, 400), "is cut short: 6 of 12 triangles are there"},
         {asciiStl(box).substr(0, 900), "is cut short: its end is missing"},
         {asciiStl(box).substr(0, asciiStl(box).find("endsolid")), "is cut short: its end is missing"},
         {asciiStl(box).replace(asciiStl(box).find("vertex") + 7, 2, "a "), "is not a valid STL file"},
@@ -423,11 +423,11 @@ void testHugePartFiles(const std::string& path, PartFile& file) {
     writeFile(path, header);
     std::filesystem::resize_file(path, kBytesBeforeBinaryTriangles + size_t(50) * triangles);
     CHECK(!readPartFile(path, StlUnits::Unknown, kNotCancelled, file, error));
-    CHECK_MSG(contains(error, "is too big: it has 60,000,000 triangles"), error);
+    CHECK_MSG(contains(error, "is too big: 60,000,000 triangles"), error);
     writeFile(path, "solid huge\n" + std::string(100, ' '));
     std::filesystem::resize_file(path, 3000000000);
     CHECK(!readPartFile(path, StlUnits::Unknown, kNotCancelled, file, error));
-    CHECK_MSG(contains(error, "is too big: it has 3,000 MB") || contains(error, "is not an STL file"), error);
+    CHECK_MSG(contains(error, "is too big: 3,000 MB") || contains(error, "is not an STL file"), error);
     CHECK_MSG(secondsSince(started) < 1, number(secondsSince(started)) + " s");
     std::filesystem::remove(path);
 }

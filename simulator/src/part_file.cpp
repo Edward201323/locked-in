@@ -23,8 +23,7 @@ std::string withThousandsApart(size_t number) {
 }
 
 std::string tooManyTriangles(size_t triangles) {
-    return "is too big: it has " + withThousandsApart(triangles) + " triangles, and a part can have " +
-           withThousandsApart(kMostTrianglesInPart) + " at most. Make it simpler in a 3D program first.";
+    return "is too big: " + withThousandsApart(triangles) + " triangles, at most " + withThousandsApart(kMostTrianglesInPart) + ". Simplify it first.";
 }
 
 std::string troubleBeforeReading(const std::filesystem::path& path, size_t& size) {
@@ -47,13 +46,11 @@ std::string troubleOfSize(const std::string& beginning, size_t size) {
         if (isNoStl) return "is not an STL file, or it is damaged.";
         if (promised > kMostTrianglesInPart) return tooManyTriangles(promised);
         if (present < promised) {
-            return "is cut short: it should have " + withThousandsApart(promised) + " triangles, but only " +
-                   withThousandsApart(present) + " are there.";
+            return "is cut short: " + withThousandsApart(present) + " of " + withThousandsApart(promised) + " triangles are there.";
         }
     }
     if (size > kMostBytesEvenAsText) {
-        return "is too big: it has " + withThousandsApart(size / 1000000) + " MB, and " +
-               withThousandsApart(kMostBytesEvenAsText / 1000000) + " MB is the most. Make it simpler in a 3D program first.";
+        return "is too big: " + withThousandsApart(size / 1000000) + " MB, at most " + withThousandsApart(kMostBytesEvenAsText / 1000000) + " MB. Simplify it first.";
     }
     return "";
 }
@@ -111,8 +108,8 @@ Unit unitFor(double longestSide) {
     const auto resized = [&](double newMetres) {
         char remark[120];
         const char* const format = metres > kPartSideMetres.high
-                                       ? "It was %.0f cm long, so it was made %.0f cm. You can change its size."
-                                       : "It was %.3g cm long, so it was made %.0f cm. You can change its size.";
+                                       ? "It was %.0f cm long, so it was made %.0f cm."
+                                       : "It was %.3g cm long, so it was made %.0f cm.";
         std::snprintf(remark, sizeof remark, format, metres * 100, newMetres * 100);
         return Unit{newMetres / longestSide, remark};
     };
@@ -176,8 +173,7 @@ bool readPartFiles(const std::vector<std::filesystem::path>& paths, StlUnits uni
             return false;
         }
         if (all.triangleCount() + mesh.triangleCount() > kMostTrianglesInPart) {
-            error = "These files are too big together: a part can have " + withThousandsApart(kMostTrianglesInPart) +
-                    " triangles at most. Add them as separate parts.";
+            error = "Too big for one part. Add them as separate parts.";
             return false;
         }
         addTo(all, std::move(mesh));

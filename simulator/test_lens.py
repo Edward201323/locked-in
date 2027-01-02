@@ -403,9 +403,9 @@ def says_why_it_stays_sharp(check, root, port):
     check.ran_clean(run)
     says = lambda name: " ".join(run[name]["texts"].split("|"))
     words = lambda name: re.sub(r"[-\d.]+ [-\d.]+ [-\d.]+ [-\d.]+ ", "", says(name))
-    check("from the wrist it says why", "from the wrist go by the wrist camera" in words("wrist"), words("wrist")[-300:])
-    check("in Studio style it says why", "Only the Traced style can blur" in words("studio"), words("studio")[-300:])
-    check("with a lens it says that the window shows something else", "not quite what the window shows" in words("traced"),
+    check("from the wrist it says why", "No blur in the wrist view." in words("wrist"), words("wrist")[-300:])
+    check("in Studio style it says why", "Blur needs Traced." in words("studio"), words("studio")[-300:])
+    check("where it can blur nothing of this is said", "No blur" not in words("traced") and "Blur needs" not in words("traced"),
           words("traced")[-300:])
     check.equal("the lens is kept for later", (run["wrist"]["lens"], run["home"]["lens"]), ("1", "1"))
     check.equal("such pictures are saved sharp at once", [s.f_number for s in saved_by(run)], [None, None])

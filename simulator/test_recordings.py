@@ -267,7 +267,7 @@ def is_locked_meanwhile(check, root, port):
         (
             run["arm_tried"]["chosen_usable"] == "0"
             and run["arm_tried"]["jobs"] == run["arm_picked"]["jobs"]
-            and "This is the world of a recording" in run["replay"]["status"]
+            and "This is a recording." in run["replay"]["status"]
         ),
         (run["arm_tried"]["chosen_usable"], run["replay"]["status"]),
     )
@@ -296,7 +296,7 @@ def is_locked_meanwhile(check, root, port):
     ], STUDIO_STYLE)
     check.ran_clean(run)
     kept = all(set(places(run[state])) == set(places(run["start"])) for state in ("box", "arm"))
-    refusal = "While a recording is made, the world cannot be changed. Press \"Stop and save\" first."
+    refusal = "The world can't change while it is recorded. Press \"Stop and save\" first."
     check(
         "by hand: all stays, and it says which button ends the recording",
         kept and run["box"]["status"] == refusal,
@@ -305,7 +305,7 @@ def is_locked_meanwhile(check, root, port):
     check.equal(
         "... also of the arm that is recorded",
         run["arm"]["status"],
-        "SO-101 is in use, so it has to stay. Press \"Stop and save\" first.",
+        "SO-101 is in use. Press \"Stop and save\" first.",
     )
     check_played_on_screen(check, run)
 
@@ -448,7 +448,7 @@ def two_arms_never_share_a_name(check, root, port):
     check.equal(
         "a name that another arm has is refused, and it is said why",
         run["taken"]["status"],
-        f"There is already an arm called {ONE}. Pick another name.",
+        f"{ONE} already exists. Pick another name.",
     )
     check(
         "... and the arm keeps its own",

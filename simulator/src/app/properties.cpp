@@ -115,7 +115,6 @@ void drawLamp(Column& column, SceneEditor& editor) {
         editor.moveLampTo(place, kPartX + axis);
     }
     column.y += kLineHeight;
-    column.note("It always shines on the middle.");
     column.y += kGap;
     const bool canGoBack = editor.layout().lampAt && !editor.cannotChange();
     if (column.wideButton("Put it back", ButtonKind::Plain, canGoBack)) editor.putLampBack();
@@ -134,7 +133,7 @@ void drawRotation(Column& column, SceneEditor& editor) {
     column.y += kLineHeight;
 }
 
-void drawTransform(Column& column, SceneEditor& editor, const ArmSession& session) {
+void drawTransform(Column& column, SceneEditor& editor) {
     const bool isRobot = editor.selected()->shape == PartShape::Robot;
     const bool hasOwnSides = !isRobot && !isControl(*editor.selected());
     if (hasOwnSides) drawSize(column, editor);
@@ -153,9 +152,6 @@ void drawTransform(Column& column, SceneEditor& editor, const ArmSession& sessio
         editor.changeSelected(anchored, kWholeEdit);
     }
     column.y += kToggleHeight;
-    if (editor.selected()->followsArm && session.followsRealArm()) {
-        column.note("While it shows the real arm, its base stays where you placed it, anchored or not.");
-    }
 }
 
 void drawMaterial(Column& column, BuildState& build, SceneEditor& editor) {
@@ -404,7 +400,6 @@ void drawControl(Column& column, SceneEditor& editor, const ScenePhysics& physic
     if (part.shape == PartShape::Knob) drawKnobTurn(column, editor, part);
     drawControlSize(column, editor, part);
     drawResistance(column, editor, part);
-    if (part.shape == PartShape::Button) column.note("It springs back when nothing presses it.");
 }
 
 void drawGridBox(Column& column, SceneEditor& editor) {
@@ -470,13 +465,13 @@ void makeWeigh(Part& part, double grams, const Part& before) {
 
 std::string hollowTouchNote(const Part& part) {
     if (!part.stl) return "";
-    if (!part.stl->hasPiecesReady()) return "Where it is hollow is still being worked out.";
+    if (!part.stl->hasPiecesReady()) return "Working out where it is hollow...";
     if (!part.stl->body.get().isInsideKnown) return kInsideUnknownWords;
     const Vec3 stretch = stretchOf(part);
     const double millimetres = part.stl->pieces.get().maxDeviationMetres * std::max({stretch.x, stretch.y, stretch.z}) * 1000;
     const double kLeastMillimetresWorthSaying = 0.25;
     if (millimetres < kLeastMillimetresWorthSaying) return "";
-    return "Where it is hollow, it touches up to " + formatted("%.1f mm", millimetres) + " beside what you see.";
+    return "Its hollow is up to " + formatted("%.1f mm", millimetres) + " off.";
 }
 
 void drawMassField(Column& column, double top, BuildState& build, SceneEditor& editor, const Range& possible, bool canChange) {
@@ -496,7 +491,7 @@ void drawMassField(Column& column, double top, BuildState& build, SceneEditor& e
     editor.changeSelected(changed, kPartMass);
     build.refusedMass.reset();
     if (isRefused) {
-        build.refusedMass = {*editor.selected(), "At this size it can weigh " + formatted("%.10g", possible.low) + " to " +
+        build.refusedMass = {*editor.selected(), "It can weigh " + formatted("%.10g", possible.low) + " to " +
                                                      formatted("%.10g", possible.high) + " g."};
     }
 }
@@ -516,7 +511,7 @@ void drawMass(Column& column, BuildState& build, SceneEditor& editor) {
         [](const Part&) { return ""; }, HowFar::WhollyOrNotAtAll, canChange);
     column.y = bar.y;
     drawMassField(column, top, build, editor, possible, canChange);
-    if (!isPossible) column.note("It is too small to be given a mass in grams.");
+    if (!isPossible) column.note("Too small for a mass in grams.");
     if (build.refusedMass && build.refusedMass->whose == *editor.selected()) column.note(build.refusedMass->words);
 }
 
@@ -573,7 +568,7 @@ void drawTriesOfThing(Column& column, PageContext& context) {
     SceneControls& controls = context.sceneControls;
     const Part thing = *controls.editor.selected();
     if (controls.grabber.choosing().isOn()) {
-        column.note("Point at a place and press T to try how often " + thing.name + " ends there.");
+        column.note("Point at a place and press T to try it.");
         column.y += kGap;
     }
     drawTries(column, context, {thing.id}, "Try to grab it", controls.tries.whyNotGrab(thing), [&](WorldTries& tries) { tries.tryGrab(thing); });
@@ -603,7 +598,7 @@ void drawPartName(Column& column, double captionTop, BuildState& build, SceneEdi
     const bool isTaken = typed != build.partNameBefore && editor.isNameOfAnotherArm(part, typed);
     renamed.name = isTaken ? build.partNameBefore : typed;
     if (!renamed.name.empty()) editor.changeSelected(renamed, kPartNameField);
-    if (isTaken) editor.notice = {"There is already an arm called " + typed + ". Pick another name.", true};
+    if (isTaken) editor.notice = {typed + " already exists. Pick another name.", true};
 }
 
 }
@@ -663,7 +658,7 @@ void drawProperties(Column& column, PageContext& context) {
     if (isOpenable(*editor.selected())) section("Opening", [&](Column& lines) { drawOpening(lines, editor); });
     if (isControl(*editor.selected())) section("Setting", [&](Column& lines) { drawControl(lines, editor, controls.physics); });
     if (!isRobot) section("Weight", [&](Column& lines) { drawWeight(lines, build, editor); });
-    section("Transform", [&](Column& lines) { drawTransform(lines, editor, context.session); });
+    section("Transform", [&](Column& lines) { drawTransform(lines, editor); });
     if (!editor.selected()->followsArm) return;
     section(kRealArmSection, [&](Column& lines) { drawRealArmSection(lines, context); });
 }

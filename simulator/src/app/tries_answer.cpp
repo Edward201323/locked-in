@@ -82,7 +82,7 @@ namespace {
 
 std::string outOfAll(int count, int tries) {
     const FromTo likely = likelyOutOf100(count, tries);
-    return std::to_string(likely.least) + " to " + std::to_string(likely.most) + " of 100 slightly wrong worlds.";
+    return std::to_string(likely.least) + " to " + std::to_string(likely.most) + " of 100 worlds.";
 }
 
 }
@@ -110,11 +110,11 @@ FromTo likelyOutOf100(int count, int tries) {
 std::string inWords(const TriesAnswer& answer) {
     const std::string held = outOfAll(answer.count(Is::AsWanted), static_cast<int>(answer.outcomes.size()));
     if (answer.kind == Kind::Grab) return "Held in " + held;
-    if (answer.kind == Kind::Recording) return "Ended as it should in " + held;
+    if (answer.kind == Kind::Recording) return "Worked in " + held;
     const long beside = std::lround(answer.besideMetres * 100);
-    const std::string spot = beside < 1 ? "where you pointed when you pressed T in " : "on the spot that the arm would take, " + std::to_string(beside) + " cm beside where you pointed when you pressed T, in ";
-    return "Stood " + spot + held + " It landed elsewhere in " + std::to_string(answer.count(Is::Elsewhere)) + ", was dropped in " +
-           std::to_string(answer.count(Is::Dropped)) + " and never lifted in " + std::to_string(answer.count(Is::Failed)) + ".";
+    const std::string spot = beside < 1 ? "there" : std::to_string(beside) + " cm beside";
+    return "Stood " + spot + " in " + held + " Elsewhere " + std::to_string(answer.count(Is::Elsewhere)) + ", dropped " +
+           std::to_string(answer.count(Is::Dropped)) + ", not lifted " + std::to_string(answer.count(Is::Failed)) + ".";
 }
 
 std::string whyItFails(const TriesAnswer& answer) {
@@ -138,7 +138,7 @@ std::string comparedInWords(const TriesAnswer& now, const TriesAnswer& before) {
         byLuck += 2 * ways;
         ways *= static_cast<double>(better + worse - k) / (k + 1);
     }
-    const std::string theLast = "the try before: " + before.name + ", " + std::to_string(before.count(Is::AsWanted)) + " against " + std::to_string(now.count(Is::AsWanted)) + " now.";
+    const std::string theLast = (now.name == before.name ? "the last try" : before.name) + " (" + std::to_string(before.count(Is::AsWanted)) + ", now " + std::to_string(now.count(Is::AsWanted)) + ").";
     if (byLuck >= kHardlyByLuck) return "No clear difference to " + theLast;
     return (better > worse ? "Safer than " : "Less safe than ") + theLast;
 }

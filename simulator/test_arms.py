@@ -296,7 +296,7 @@ def jobs_are_part_of_the_world(check, root, port):
     check.ran_clean(run)
     check(
         "a recording that is gone is said to be",
-        menu_notes(run["picked"], "no such one is not among the recordings of this world. Pick another one."),
+        menu_notes(run["picked"], "no such one is missing. Pick another one."),
         menu_texts(run["picked"]),
     )
     check(

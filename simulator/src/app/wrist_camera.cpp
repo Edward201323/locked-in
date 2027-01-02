@@ -231,8 +231,6 @@ bool readWristCamera(const std::filesystem::path& path, WristCamera& camera, std
         return false;
     }
     read.isExample = example == "yes";
-    const tinyxml2::XMLElement* const note = root->FirstChildElement("note");
-    read.note = note && note->GetText() ? note->GetText() : "";
     CameraLens lens;
     if (!readLens(*root, lens, error) || !readBlur(*root, lens.blur, error) || !readExposure(*root, lens.exposure, error) ||
         !readNoise(*root, lens.noise, error) || !readPlace(*root, read, error)) return false;

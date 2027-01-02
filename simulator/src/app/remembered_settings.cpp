@@ -91,6 +91,6 @@ StartingLook startingLook(const Options& options, const WristCameras& cameras, c
     take(Setting::Blur, useLens);
     if (options.wristCamera.empty()) take(Setting::WristCamera, useCamera);
     else useCamera(options.wristCamera);
-    if (!unusable.empty()) look.trouble = "What was saved in Settings can't be used, so this is as usual: " + unusable + ".";
+    if (!unusable.empty()) look.trouble = "These saved settings can't be used: " + unusable + ".";
     return look;
 }

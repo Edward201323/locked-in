@@ -155,7 +155,7 @@ def says_what_it_could_not_save(check, root, port):
             check.ran_clean(run)
             if what == "all three": check.equal(f"{name}: the choices hold until one quits", look_of(run["after_0"]), OTHER)
             check.equal(f"{name}, {what}: the smallest window says that it isn't saved, and only then",
-                        ["could not be saved" in " ".join(sights_while_scrolling(run, when)) for when in ("before", "after")], [False, True])
+                        ["Not saved:" in " ".join(sights_while_scrolling(run, when)) for when in ("before", "after")], [False, True])
         place.chmod(0o700)
         check(f"{name}: nothing half written stays", not list(folder.rglob("*.new")), list(folder.rglob("*.new")))
 

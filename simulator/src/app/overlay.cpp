@@ -63,7 +63,7 @@ void drawReadings(Ui& ui, const Readings& readings, double viewWidth) {
 }
 
 void drawTracingFailure(Ui& ui, const std::string& failureReason, double viewWidth) {
-    const std::string text = "This is the Studio style. It cannot be traced: " + failureReason + ".";
+    const std::string text = "Shown in Studio. Traced does not run: " + failureReason + ".";
     const double width = std::min(270.0, viewWidth - 20);
     const double left = viewWidth - 10 - width;
     const double top = 70;

@@ -9,5 +9,5 @@ void TippingNews::follow(const ScenePhysics& physics, const SceneLayout& layout,
     const bool somethingElseIsSaid = now < toast.until;
     if (toldCount_ == tipped.size() || somethingElseIsSaid) return;
     const Part* const robot = layout.find(tipped[toldCount_++]);
-    toast = {robot->name + " tipped over. Anchor it to hold it down.", now + kToastSeconds};
+    toast = {robot->name + " tipped over. Anchor it.", now + kToastSeconds};
 }

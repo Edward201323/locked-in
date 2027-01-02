@@ -792,7 +792,7 @@ void testItsWords() {
     one.seconds = 14.26;
     CHECK_MSG(inWords(one) == "After 14.3 s the gripper hits can.", inWords(one));
     CHECK(inWords(std::vector<Collision>{}).empty() && inWords(std::vector<Collision>{one}) == inWords(one));
-    CHECK_MSG(inWords(std::vector<Collision>{one, one, one}) == "The simulator finds 3 collisions. The first: " + inWords(one), inWords(std::vector<Collision>{one, one, one}));
+    CHECK_MSG(inWords(std::vector<Collision>{one, one, one}) == "3 collisions found. The first: " + inWords(one), inWords(std::vector<Collision>{one, one, one}));
 }
 
 void testRandomWays(const std::string& folder) {

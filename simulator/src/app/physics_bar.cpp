@@ -162,5 +162,5 @@ void drawPhysicsBar(Column& column, PageContext& context) {
     const Part* const part = controls.physics.isWaiting() ? partWithoutPieces(controls.editor.layout()) : nullptr;
     if (!part) return;
     column.y += kGap;
-    column.note("Working out where " + part->name + " is hollow. Physics begins by itself then.");
+    column.note("Working out where " + part->name + " is hollow...");
 }

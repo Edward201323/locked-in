@@ -653,16 +653,13 @@ def handles_in_use(check, root, port):
     camera = lambda name: (run[name]["heading_deg"], run[name]["pitch_deg"])
     check(
         "with Select there are no handles",
-        handles_on_screen(run["select"]) == {} and "Dragging turns the camera" in run["select"]["status"],
-        (run["select"]["handles"], run["select"]["status"]),
+        handles_on_screen(run["select"]) == {},
+        run["select"]["handles"],
     )
     check(
-        "Scale has handles, and says what they do",
-        (
-            set(handles_on_screen(run["scale"])) >= {"+x", "+y", "+z"}
-            and "Drag a handle of box-1" in run["scale"]["status"]
-        ),
-        (run["scale"]["handles"], run["scale"]["status"]),
+        "Scale has handles",
+        set(handles_on_screen(run["scale"])) >= {"+x", "+y", "+z"},
+        run["scale"]["handles"],
     )
     check(
         "... but none on the side the part stands on, for that stays where it is",
@@ -675,12 +672,9 @@ def handles_in_use(check, root, port):
         (camera("scale"), camera("beside_handles")),
     )
     check(
-        "Rotate has rings, and says what they do",
-        (
-            {name[0] for name in handles_on_screen(run["rotate"])} == set("xyz")
-            and "Drag a ring around box-1" in run["rotate"]["status"]
-        ),
-        run["rotate"]["status"],
+        "Rotate has rings",
+        {name[0] for name in handles_on_screen(run["rotate"])} == set("xyz"),
+        run["rotate"]["handles"],
     )
     was, now = box("apart").size, box("together").size
     check(
@@ -1693,7 +1687,7 @@ def build_overlaps(check, root, port):
         run["later"]["parts"] == run["picked"]["parts"] == opened["parts"],
         run["later"]["parts"],
     )
-    overlaps = "SO-101 and held are inside each other. Drag one of them out. One more pair overlaps."
+    overlaps = "SO-101 and held overlap. Drag one out. One more pair does."
     check(
         "... and it is said",
         run["picked"]["status"] == "Opened from before. " + overlaps and run["picked"]["status_is_warning"] == "1",

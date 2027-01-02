@@ -280,7 +280,7 @@ def check_renamed_and_deleted(check, folder, port):
     check(
         "a name that is taken is refused, in amber",
         (
-            taken["status"] == "There is already a recording called beta. Pick another name."
+            taken["status"] == "beta already exists. Pick another name."
             and taken["status_is_warning"] == "1"
         ),
         taken["status"],
@@ -325,7 +325,7 @@ def check_renamed_and_deleted(check, folder, port):
         "the Delete key asks first, in amber",
         (
             asks["page"] == "ConfirmDelete"
-            and asks["status"] == "Delete the recording delta? It goes into the Trash, so you can get it back."
+            and asks["status"] == "Delete the recording delta? It goes into the Trash."
             and asks["status_is_warning"] == "1"
         ),
         (asks["page"], asks["status"]),
@@ -463,7 +463,7 @@ def record_by_hand(check, root, port):
     check.equal(
         "the message box counts with it, and says the name it takes",
         counting["status"],
-        "Recording take-01 starts in 3. Get your hands on the arm; nothing is saved until the count reaches zero.",
+        "Recording take-01 starts in 3. Hold the arm.",
     )
     check.equal("the chip says it is getting ready", counting["following"], "Getting ready: take-01")
     check(
@@ -506,7 +506,7 @@ def record_by_hand(check, root, port):
     check.equal("Space stops it", saved["source"], "None")
     check(
         "the message box says it stopped and what was saved",
-        saved["status"].startswith("Recording stopped. Saved take-01, 0:0") and saved["status"].endswith(" long."),
+        saved["status"].startswith("Saved take-01, 0:0") and saved["status"].endswith(" long."),
         saved["status"],
     )
     check(
@@ -569,7 +569,7 @@ def record_by_hand(check, root, port):
     by_button = run["saved_by_button"]
     check(
         "the Stop and save button stops it as Space does",
-        by_button["status"].startswith("Recording stopped. Saved take-02, 0:0"),
+        by_button["status"].startswith("Saved take-02, 0:0"),
         by_button["status"],
     )
     check.equal(
@@ -817,8 +817,8 @@ def build_and_recordings(check, root, port):
     ], STUDIO_STYLE)
     check.ran_clean(run)
     usual_question = re.escape(
-        "This switches the real arm's motors on, and the arm goes stiff. If it is not folded at rest it folds itself "
-        "there first. Keep your hands clear. Then it plays low."
+        "The real arm's motors go on. It folds to rest, then plays low. Keep your hands clear. "
+        "Stop sends it back to rest."
     )
     check(
         "beside a small table a low recording asks as ever",
@@ -828,14 +828,14 @@ def build_and_recordings(check, root, port):
     check(
         "with a wide table the question says that the arm goes into it, and then where the table would stop the real arm",
         re.fullmatch(
-            r"In this recording the arm goes \d+\.\d cm into the table of this world\. "
+            r"It goes \d+\.\d cm into the table of this world\. "
             r"The real arm would stop on its way to the start: [a-z ]+ is \d+ degrees behind its goal\. "
-            r"How the real gripper holds a thing was never measured\. " + usual_question,
+            r"The real grip was never measured\. " + usual_question,
             run["asked_wide"]["status"],
         ),
         run["asked_wide"]["status"],
     )
-    said = r"Here the arm is \d+\.\d cm inside the table of this world\."
+    said = r"The arm is \d+\.\d cm inside the table\."
     check(
         "... and so does the status while it plays on screen",
         re.match(said, run["plays_wide"]["status"]) and run["plays_wide"]["status_is_warning"] == "1",

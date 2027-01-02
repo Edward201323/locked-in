@@ -17,7 +17,7 @@ WorldPlayer::WorldPlayer(const Arm& arm, ArmSession& session, SceneEditor& edito
 
 std::string WorldPlayer::whyNotRecord() const {
     if (isShown() || isOpening()) return "Close the recording first.";
-    if (physics_.isRecording() || session_.recording.phase != RecordingPhase::NotRecording) return "A recording is made already.";
+    if (physics_.isRecording() || session_.recording.phase != RecordingPhase::NotRecording) return "Already recording.";
     if (editor_.isBusy()) return "Wait a moment: " + editor_.busyWith();
     return "";
 }
@@ -172,18 +172,17 @@ std::string WorldPlayer::news() const {
     if (isRecording()) return "Recording the world as " + nameOfRecording() + ", " + minutesAndSeconds(physics_.recordedSeconds()) + (session_.motorsOn() ? ". The real arm moves too." : ". On screen only.");
     if (isOpening()) return opening_.whatItDoes();
     if (!shown_) return "";
-    const std::string back = " Your world is back when you close it.";
     switch (shown_->how) {
         case How::Replay:
-            return "This is " + nameOfShown() + " as it was recorded." + back;
+            return "This is " + nameOfShown() + " as it was recorded.";
         case How::RunAgain:
-            return nameOfShown() + " runs again: the same start and the same moves, and physics does the rest." + back;
+            return nameOfShown() + " runs again with new physics.";
         case How::RealArmTrial:
-            return "This is where the real arm would stop while it plays " + nameOfShown() + ", as the simulator works it out." + back;
+            return "Simulated: here the real arm would stop in " + nameOfShown() + ".";
         case How::Collision:
-            return shown_->collisionInWords + " This is the first touch, and Play shows what follows. The time bar counts from rest, so it says " + minutesAndSeconds(shown_->collisionAt) + "." + back;
+            return "Simulated: " + shown_->collisionInWords + " That is " + minutesAndSeconds(shown_->collisionAt) + " on the time bar.";
         case How::SlightlyWrong:
-            return "This is one of the 100 slightly wrong worlds. In it " + shown_->whatHappens + "." + back;
+            return "One of the 100 slightly wrong worlds: " + shown_->whatHappens + ".";
         case How::Film:
             return "Saving " + nameOfShown() + " as a video, " + clock() + ".";
     }

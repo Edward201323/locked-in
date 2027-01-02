@@ -236,9 +236,9 @@ def all_of_it_is_changed(check, root, port):
             )
         else:
             check(
-                f"{name}: a button cannot be set, and it says why",
-                "It springs back when nothing presses it." in run["start"]["texts"],
-                run["start"]["texts"][-600:],
+                f"{name}: a button cannot be set",
+                not {"On", "Off", "Turned"} & set(controls(run["start"])),
+                run["start"]["controls"],
             )
         least, _, most = SIZE_LIMITS[name]
         check(

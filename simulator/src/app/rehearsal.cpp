@@ -88,7 +88,7 @@ private:
         program_.closeInput();
         program_.stop();
         heard.isGone = true;
-        heard.warnings.push_back("The real arm's program has stopped answering, so the arm here no longer shows what the real one would do.");
+        heard.warnings.push_back("The real arm's program stopped answering. This is no longer what it would do.");
         return heard;
     }
 

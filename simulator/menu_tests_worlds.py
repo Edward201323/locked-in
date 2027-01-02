@@ -182,11 +182,8 @@ def build_files(check, root, port):
     (stls / "letter.stl").write_text("Dear reader, this is not a mesh. " * 9)
     write_stl(stls / "damaged.stl", [((float("nan"), 0, 0), (1, 0, 0), (0, 1, 0))])
     bad = {
-        "huge": (
-            "huge.stl is too big: it has 40,000,000 triangles, and a part can have 1,000,000 at most. Make it "
-            "simpler in a 3D program first."
-        ),
-        "cut-short": "cut-short.stl is cut short: it should have 9 triangles, but only 8 are there.",
+        "huge": "huge.stl is too big: 40,000,000 triangles, at most 1,000,000. Simplify it first.",
+        "cut-short": "cut-short.stl is cut short: 8 of 9 triangles are there.",
         "empty": "empty.stl is empty.",
         "letter": "letter.stl is not an STL file, or it is damaged.",
         "damaged": "damaged.stl is damaged: some of its corners are not numbers.",
@@ -320,7 +317,7 @@ def build_limits(check, root, port):
         "... and so is the file once more",
         (
             len(added_parts(run["fourth_file"])) == 3
-            and run["fourth_file"]["status"] == "big does not fit: the STL parts in this world are too big together."
+            and run["fourth_file"]["status"] == "big does not fit: the STL parts are too big together."
         ),
         run["fourth_file"]["status"],
     )
@@ -420,7 +417,7 @@ def build_scenes(check, root, port):
     taken = run["name_taken"]
     check(
         "another scene is not written over",
-        taken["status"].startswith("There is already a world called my bench.") and taken["scene_unsaved"] == "1",
+        taken["status"].startswith("my bench already exists.") and taken["scene_unsaved"] == "1",
         taken["status"],
     )
     check(

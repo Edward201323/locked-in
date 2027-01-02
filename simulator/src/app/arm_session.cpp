@@ -15,8 +15,8 @@
 #include "recorded_world.h"
 #include "recording_check.h"
 
-const char* const kNoArmWords = "There is no SO-101 here that follows the arm.";
-const char* const kAddArmFirstWords = "There is no SO-101 here that follows the arm. Add one first.";
+const char* const kNoArmWords = "No SO-101 here follows the real arm.";
+const char* const kAddArmFirstWords = "No SO-101 here follows the real arm. Add one first.";
 
 namespace {
 
@@ -179,7 +179,7 @@ bool ArmSession::returningToRest() const {
 
 std::string ArmSession::howToFreeArm() const {
     if (countingDown()) return "Press \"Cancel\" first.";
-    if (returningToRest()) return "It is going back to rest. Wait until it is there.";
+    if (returningToRest()) return "Wait until the arm is at rest.";
     switch (source) {
         case Source::None:
             return "";
@@ -209,7 +209,7 @@ bool ArmSession::refusesWithoutArm() {
 bool ArmSession::refusesAsRecordedWorldIsShown() {
     if (!recordedWorldIsShown()) return false;
     recording.phase = RecordingPhase::NotRecording;
-    notice = {"Close the recording first. What you see is its world.", true};
+    notice = {"Close the recording first.", true};
     return true;
 }
 
@@ -252,7 +252,7 @@ void ArmSession::start(Source kind, const std::string& file) {
     if (refusesWithoutArm() || refusesAsRecordedWorldIsShown()) return;
     if (!file.empty() && refusesAsWorldIsChanging()) return;
     if (kind == Source::PlayOnArm && !RecordedWorld::mayMoveRealArm(file, arm_)) {
-        notice = {nameOf(file) + " was not made on the real arm's own SO-101 by hand or with the sliders, so it stays on the screen.", true};
+        notice = {nameOf(file) + " stays on the screen: it was not made by hand or with the real arm's sliders.", true};
         return;
     }
     notice = {};
@@ -557,9 +557,9 @@ void ArmSession::endRecording(bool failed, double frameStart, RecordingList& rec
     }
     const std::string length = minutesAndSeconds(recordingSeconds(recordingFile));
     toast = {"Stopped: saved " + recordingName + " (" + length + ")", frameStart + kToastSeconds};
-    notice = {"Recording stopped. Saved " + recordingName + ", " + length + " long.", false};
+    notice = {"Saved " + recordingName + ", " + length + " long.", false};
     const bool endsAwayFromRest = source == Source::RecordWithSliders && screenArm.arm.pose != screenArm.restPose;
-    if (endsAwayFromRest) notice.text += " It does not end at rest: the arm found no clear way back.";
+    if (endsAwayFromRest) notice.text += " It does not end at rest.";
 }
 
 Notice ArmSession::screenRunNotice(bool failed) const {

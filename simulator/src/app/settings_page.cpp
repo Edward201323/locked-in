@@ -13,7 +13,7 @@ void keep(PageContext& context, Setting setting, const std::string& value) {
 
 void sayIfNotKept(Column& column, MenuState& menu, Setting setting) {
     const std::string& trouble = menu.notKept[setting];
-    if (!trouble.empty()) column.note("This holds until you quit. It could not be saved: " + trouble + ".", theme::warning);
+    if (!trouble.empty()) column.note("Not saved: " + trouble + ".", theme::warning);
 }
 
 void drawRealArmSwitch(Column& column, const PageContext& context) {
@@ -24,9 +24,7 @@ void drawRealArmSwitch(Column& column, const PageContext& context) {
     const bool canTick = session.hasArm() && isIdle && (menu.moveRealArm || !context.sceneControls.physics.jobs.playSomething());
     column.ui.toggle(column.left, column.y, column.width, "Move the real arm", menu.moveRealArm, canTick);
     column.y += kToggleHeight + 2;
-    column.note("Off at every start. With it on, the sliders, the orange ball and your recordings move the real arm too. "
-                "You are asked before its motors go on.");
-    if (!session.hasArm()) column.note("There is no SO-101 here that follows it.");
+    if (!session.hasArm()) column.note(kNoArmWords);
 }
 
 void drawStyleChoice(Column& column, PageContext& context) {
@@ -40,8 +38,6 @@ void drawStyleChoice(Column& column, PageContext& context) {
     }
     const int picked = column.choice(labels, current);
     sayIfNotKept(column, context.menu, Setting::PictureQuality);
-    column.note("Traced follows the light, with real shadows, glass and reflections. Each picture takes a moment to get clear "
-                "and keeps the graphics chip busy. Studio is simpler, and clear at once.");
     if (picked < 0) return;
     std::string error;
     if (picked != current && !controls.renderer.setStyle(styles[picked].name, error)) {
@@ -62,13 +58,7 @@ void drawLensChoice(Column& column, PageContext& context) {
     }
     sayIfNotKept(column, context.menu, Setting::Blur);
     const std::string whySharp = whyPictureStaysSharp(controls);
-    if (captures.lens == Lens::Sharp) {
-        column.note("f/8 and f/4 blur saved pictures, but only in Traced and not from the wrist.");
-    } else if (!whySharp.empty()) {
-        column.note(whySharp);
-    } else {
-        column.note("Blurred, so not quite what the window shows. The gripper is in focus, or else the middle.");
-    }
+    if (captures.lens != Lens::Sharp && !whySharp.empty()) column.note(whySharp);
 }
 
 std::string wordsOf(const WristCamera& camera) {
@@ -100,9 +90,7 @@ void drawWristCameraChoice(Column& column, PageContext& context) {
     const bool blurs = chosen.lens && (chosen.lens->blur.apertureRadiusMetres > 0 || chosen.lens->blur.shutterSeconds > 0);
     const bool isInStudio = !controls.renderer.progress();
     const bool hasSensor = chosen.lens && (chosen.lens->exposure.isAutomatic() || chosen.lens->exposure.leastTimes != 1 || chosen.lens->noise.electronsAtWhite > 0);
-    if (blurs && isInStudio) column.note("Its blur shows only in Traced.");
-    if (hasSensor && isInStudio) column.note("Its exposure and noise show only in Traced.");
-    if (!chosen.note.empty()) column.note(chosen.note);
+    if ((blurs || hasSensor) && isInStudio) column.note("Some of its effects need Traced.");
     if (!cameras.trouble.empty()) column.note(cameras.trouble);
 }
 

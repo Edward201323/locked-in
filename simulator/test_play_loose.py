@@ -27,7 +27,6 @@ FOLDED_JOINTS = (
 REST_POSE_DEGREES = [1.58, -93.28, 95.60, 78.73, 86.37, 0.13]
 ELBOW_ENDS_AFTER_DEGREES = 1.76
 JOINTS_TOO_FAR_AHEAD = "0 0 0 0 0 0 0.10319929408849242"
-HELD_MESSAGE = "While it shows the real arm, its base stays where you placed it, anchored or not."
 
 
 def robot_xml(name="SO-101", x=0.0, y=0.0, up=TABLE_TOP_METRES, turn=(0, 0, 0), joints=None, anchored=None) -> str:
@@ -43,7 +42,7 @@ def menu_notes(state: dict, words: str) -> bool:
     return words in " ".join(" ".join(text.words for text in menu_texts(state)).split())
 
 
-def tipped_message(name: str) -> str: return f"{name} tipped over. Anchor it to hold it down."
+def tipped_message(name: str) -> str: return f"{name} tipped over. Anchor it."
 
 
 def base_pose(state: dict, name="SO-101") -> np.ndarray:
@@ -385,9 +384,9 @@ def held_while_it_shows_the_real_arm(check, root, port):
             run[name]["places"],
         )
         check(
-            f"{name}: that is said where Anchored is",
-            menu_notes(run[name], HELD_MESSAGE) and "Anchored" in controls(run[name]),
-            menu_texts(run[name]),
+            f"{name}: it can still be anchored",
+            "Anchored" in controls(run[name]),
+            run[name]["controls"],
         )
     check("it is still loose", not is_anchored(run["live"]), run["live"]["materials"])
     check(
@@ -395,7 +394,6 @@ def held_while_it_shows_the_real_arm(check, root, port):
         lean_degrees_of(run["live_again"]) == 0 and lean_degrees_of(run["let_go"]) > 10,
         run["let_go"]["places"],
     )
-    check("... and the note is gone", not menu_notes(run["let_go"], HELD_MESSAGE), menu_texts(run["let_go"]))
     check_tidy(check, "live", run["live"])
 
 

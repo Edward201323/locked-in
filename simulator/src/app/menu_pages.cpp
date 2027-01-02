@@ -168,8 +168,7 @@ void drawTouchKey(Column& column, bool isPhysicsOn) {
     ui.textEndingAt(column.left + holds, column.y, kLineHeight, "Nearly slides", theme::textSize, theme::dim);
     ui.textEndingAt(column.left + column.width, column.y, kLineHeight, "Slides", theme::textSize, theme::dim);
     column.y += kLineHeight + kGap;
-    column.note(isPhysicsOn ? "The longer the line, the harder the push. A touch behind something is faint."
-                            : "You see where things touch once physics is on.");
+    if (!isPhysicsOn) column.note("Shown while physics is on.");
 }
 
 }
@@ -403,10 +402,6 @@ void drawViewPage(Column& column, PageContext& context) {
 
     column.caption("Light");
     drawLightChoice(column, sceneControls);
-    if (studio::lightRigs()[sceneControls.lightRigIndex].lampCanBeMoved) {
-        column.note("Drag the lamp in the scene to move the light.");
-        column.y += kGap;
-    }
     column.y += kSectionGapAfterChoice;
 
     column.caption("Save");
@@ -423,18 +418,18 @@ void drawKeysPage(Column& column, PageContext& context) {
     };
     const KeyHelp keys[] = {{"Space", "Play or pause"},
                             {"1 to 5", "Home, front, side, top, wrist"},
-                            {"W A S D", "Move the camera, faster with Shift"},
+                            {"W A S D", "Move the camera (Shift: faster)"},
                             {"Drag", "Look around, or move a thing"},
-                            {"R", "Turn a thing before you put it down"},
-                            {"T", "Try that place in 100 wrong worlds"},
+                            {"R", "Turn the thing you put down"},
+                            {"T", "Try a place in 100 wrong worlds"},
                             {"G", "10 cm grid on what is picked"},
                             {"Delete", "Delete what is picked"},
                             {"Cmd Z", "Undo"},
                             {"Cmd S", "Save the world"},
-                            {"P", "Save a picture, with Shift the whole window"},
+                            {"P", "Picture (Shift: whole window)"},
                             {"V", "Start or stop a video"},
                             {"Tab", "Hide or show the menu"},
-                            {"Esc", "Let go, or say no. It never closes the window."}};
+                            {"Esc", "Let go, cancel, stop the real arm"}};
     const double kLineHeight = 20, kActionLeft = 78, kBetween = 9;
     const double kCloseWidth = 60, kCloseHeight = 30, kTitleHeight = 22;
     Ui& ui = column.ui;

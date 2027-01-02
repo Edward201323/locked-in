@@ -197,7 +197,7 @@ def turns_and_ends_by_itself(check, root, port):
         "a place that is only free with another turn says so",
         (possible.looks, impossible.looks, impossible.why) == ("free", "red", "SO-101 can't put a down there turned like this."), (possible, impossible),
     )
-    for name, words in (("moved", "a was moved. Press \"Let go\" again to choose a place."), ("opened", "a fell out of the gripper.")):
+    for name, words in (("moved", "a was moved. Press \"Let go\" again."), ("opened", "a fell out of the gripper.")):
         state, chose = run[name], ChosenPlace(run[f"before {name.replace('moved', 'moving').replace('opened', 'opening')}"])
         check.equal(f"{name}: a place was shown before", chose.looks, "free")
         check(
@@ -292,7 +292,7 @@ def slips(check, root, port):
     check(
         "pressed onto the table, the thing slips in the gripper: choosing ends and it says so",
         (pressed["letting_go"], pressed["grab"], pressed["status"])
-        == ("", "holding", "a slipped in the gripper. Press \"Let go\" again to choose a place."),
+        == ("", "holding", "a slipped in the gripper. Press \"Let go\" again."),
         (pressed["letting_go"], pressed["grab"], pressed["status"]),
     )
     state_after(check, run)
@@ -339,7 +339,7 @@ def keeps_off_it_after_keep(check, root, port):
         *PLAY, "click-on SO-101", "wait 0.1", "slide Shoulder pan 0.4", *WAIT_UNTIL_ARM_ARRIVES, *RECORD_WORLD, "wait 0.7", *STOP_AND_SAVE, "state end", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
-    check.equal("the world is kept as it is after the delivery", run["kept"]["status"], "Kept. All starts from here now. Undo takes it back.")
+    check.equal("the world is kept as it is after the delivery", run["kept"]["status"], "Kept. Undo takes it back.")
     seen = for_the_real_arm(folder, "take-01", "take-02")
     check("the kept pose counts as made by Grab", "grab" in makers_in(folder, "take-01"), makers_in(folder, "take-01"))
     check("what Grab led it to has nothing for the real arm after Keep either, and has again once the sliders move it", seen == [(False, False), (True, True)], seen)
@@ -395,7 +395,7 @@ def keeps_off_it_where_a_recording_was_kept(check, root, port):
         "click-on SO-101", "wait 0.1", "click-on Sliders", "wait 0.1", *SHORT_RECORDING, *SLIDE_WITHOUT_PHYSICS(0.4), *SHORT_RECORDING, "state end", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
-    check.equal("the world is kept as the recording left it", run["kept"]["status"], "Kept. All starts from here now. Undo takes it back.")
+    check.equal("the world is kept as the recording left it", run["kept"]["status"], "Kept. Undo takes it back.")
     seen = for_the_real_arm(folder, "take-01", "take-02")
     check("where a recording has left the arm, there is nothing for the real arm after Keep either, and something again once the sliders move it", seen == [(False, False), (True, True)], seen)
 
@@ -487,7 +487,7 @@ def keeps_off_it_after_following_the_arm(check, root, port):
         "click-on Keep", "wait 0.4", "state kept", "click-on SO-101", "wait 0.1", "click-on Sliders", "wait 0.1", "untick Physics", *SHORT_RECORDING, "state end", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
-    check.equal("the world is kept as the recording left it", run["kept"]["status"], "Kept. All starts from here now. Undo takes it back.")
+    check.equal("the world is kept as the recording left it", run["kept"]["status"], "Kept. Undo takes it back.")
     seen = for_the_real_arm(folder, "take-01")
     check("where a recording has left the arm, there is nothing for the real arm, though the screen followed the real one in between", seen == [(False, False)], seen)
 
@@ -506,7 +506,7 @@ def keeps_off_it_after_keep_while_following(check, root, port):
         "click-on SO-101", "wait 0.1", "click-on Sliders", "wait 0.1", *SHORT_RECORDING, "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
-    for name in ("kept", "kept_again"): check.equal(f"{name}: all is kept", run[name]["status"], "Kept. All starts from here now. Undo takes it back.")
+    for name in ("kept", "kept_again"): check.equal(f"{name}: all is kept", run[name]["status"], "Kept. Undo takes it back.")
     pose = lambda name: [float(angle) for angle in run[name]["arm_pose"].split()]
     far = {name: max(abs(one - other) for one, other in zip(pose(name), pose("begin"))) for name in ("kept_again", "undone")}
     check("Undo brings back the pose of Grab", far["undone"] < 0.05 and far["kept_again"] > 0.3, far)
@@ -618,7 +618,7 @@ def ends_with_what_else_is_done(check, root, port):
     check.ran_clean(run)
     for name in ("question", "wrist", "other"): check.equal(f"a place is shown before the {name}", ChosenPlace(run[f"before the {name}"]).looks, "free")
     check("Enter in a question answers only that", (run["question"]["letting_go"], run["deleted"]["grab"], run["deleted"]["recordings"]) == ("", "holding", ""), (run["question"]["letting_go"], run["deleted"]["grab"], run["deleted"]["recordings"]))
-    check.equal("turned by the wrist, the thing was moved", (run["wrist"]["letting_go"], run["wrist"]["status"]), ("", "a was moved. Press \"Let go\" again to choose a place."))
+    check.equal("turned by the wrist, the thing was moved", (run["wrist"]["letting_go"], run["wrist"]["status"]), ("", "a was moved. Press \"Let go\" again."))
     check.equal("b can't be grabbed while a is held", (run["refused"]["grab"], run["refused"]["status"]), ("holding", "SO-101 holds a. Let go of it first."))
     check.equal("the reason for a red place is said, whatever was said before", run["red"]["status"], "That is out of reach for SO-101.")
 

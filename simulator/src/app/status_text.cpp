@@ -21,8 +21,8 @@ std::string rateText(const Readings& readings) {
 std::string countdownText(const ArmSession& session, double frameStart) {
     const int secondsLeft = static_cast<int>(std::ceil(session.recording.countdownEndsAt - frameStart));
     const char* const whatNext = session.recording.kind == Source::RecordByHand
-                                     ? " Get your hands on the arm; nothing is saved until the count reaches zero."
-                                     : " The sliders appear when the count reaches zero.";
+                                     ? " Hold the arm."
+                                     : "";
     return "Recording " + session.recording.name + " starts in " + std::to_string(secondsLeft) + "." + whatNext;
 }
 
@@ -30,22 +30,22 @@ std::string handRecordingText(const ArmSession& session, double frameStart) {
     const std::string& name = session.recordingName;
     if (session.recording.phase != RecordingPhase::Recording) return "Recording " + name + ": connecting to the arm...";
     return "Recording " + name + ", " + minutesAndSeconds(frameStart - session.recording.startedAt) +
-           ". Move the arm by hand. Start and finish folded at rest if you will play it on the real arm.";
+           ". Start and end folded at rest.";
 }
 
 std::string sliderRecordingText(const ArmSession& session, double frameStart) {
     const std::string& name = session.recordingName;
     if (session.returnToRest != ReturnToRest::NotAsked) {
         const char* const whatNext = session.closeRequested
-                                         ? " and the simulator quits. Close the window again to quit now."
+                                         ? ", then quitting. Close again to quit now."
                                          : ".";
-        return "Finishing " + name + ": the arm on screen goes back to rest, then it is saved" + whatNext;
+        return "Saving " + name + " once the arm is at rest" + whatNext;
     }
     std::string length;
     if (session.recording.phase == RecordingPhase::Recording) {
         length = ", " + minutesAndSeconds(frameStart - session.recording.startedAt);
     }
-    return "Recording " + name + length + ". The sliders move the arm on screen; the real arm is not touched.";
+    return "Recording " + name + length + ". On screen only.";
 }
 
 std::string leavingQuestion(const LeavingScene& leaving) {
@@ -60,15 +60,13 @@ std::string leavingQuestion(const LeavingScene& leaving) {
                 return "open " + leaving.sceneToOpen;
         }
     };
-    const std::string kept = " It has " + recordingsInWords(leaving.recordingCount) + ", kept either way.";
-    return "The world is not saved. Save it before you " + whatNext() + "?" + (leaving.recordingCount ? kept : "");
+    return "Save the world before you " + whatNext() + "?";
 }
 
 std::string deletingWorldQuestion(const WorldsState& worlds, const SceneEditor& editor) {
-    const std::string whichOne = worlds.picked == editor.sceneName() ? " It is the one that is open." : "";
+    const std::string open = worlds.picked == editor.sceneName() ? "open " : "";
     const std::string with = worlds.recordingsInWorldToDelete ? " with its " + recordingsInWords(worlds.recordingsInWorldToDelete) : "";
-    return "Delete the world " + worlds.picked + "?" + whichOne + " It goes into the Trash" + with +
-           ", so you can get it back.";
+    return "Delete the " + open + "world " + worlds.picked + "? It goes into the Trash" + with + ".";
 }
 
 std::optional<Notice> scenePageNews(const MenuState& menu, const SceneEditor& editor) {
@@ -98,30 +96,29 @@ std::string surroundingsQuestion(const SceneLayout& layout) {
     for (const Part& part : layout.parts) {
         if (part.shape == PartShape::Table) tables.push_back(&part);
     }
-    if (tables.empty()) return " This world has no table, so the arm is only kept off the floor. Is that how it stands?";
+    if (tables.empty()) return " This world has no table. Is that so for the real arm?";
     if (tables.size() > 1) {
-        return " The arm is kept off the " + std::to_string(tables.size()) +
-               " tables of this world. Is that how it really stands?";
+        return " It keeps off the " + std::to_string(tables.size()) + " tables of this world. Are they really there?";
     }
     const Vec3 size = tables[0]->sizeMetres;
-    return " The arm is kept off the table of this world, " + centimetres(size.x, 0) + " x " + centimetres(size.y, 0) +
-           " cm. Is that the table it stands on?";
+    return " It keeps off a table of " + centimetres(size.x, 0) + " x " + centimetres(size.y, 0) + " cm. Is that the real one?";
 }
 
 std::string motorQuestion(const MenuState& menu, const SceneEditor& editor) {
-    const std::string question =
-        "This switches the real arm's motors on, and the arm goes stiff. If it is not folded at rest it folds itself "
-        "there first. Keep your hands clear.";
+    const auto questionUntil = [](const std::string& whatItDoes) {
+        return "The real arm's motors go on. It folds to rest, then " + whatItDoes + ". Keep your hands clear. Stop sends it back to rest.";
+    };
     if (menu.page == Page::ConfirmDriveArm) {
+        const std::string question = questionUntil("follows the sliders");
         return editor.hasUsualSurroundings() ? question : question + surroundingsQuestion(editor.layout());
     }
     const std::string stop = menu.checkedRecording ? menu.checkedRecording->stopInWords : "";
     const std::string collisions = menu.checkedRecording ? menu.checkedRecording->collisionsInWords : "";
-    const std::string questionWithName = (stop.empty() ? "" : stop + " ") + (collisions.empty() || !stop.empty() ? "" : collisions + " ") + question + " Then it plays " + menu.recordingForRealArm + "." +
-                                         (menu.checkedRecording && !menu.checkedRecording->isStopKnown ? " Whether it would stop or hit something on the way is not known." : "");
+    const std::string questionWithName = (stop.empty() ? "" : stop + " ") + (collisions.empty() || !stop.empty() ? "" : collisions + " ") + questionUntil("plays " + menu.recordingForRealArm) +
+                                         (menu.checkedRecording && !menu.checkedRecording->isStopKnown ? " It was not checked for stops and collisions." : "");
     const double intoTable = menu.checkedRecording ? menu.checkedRecording->intoTableMetres : 0;
     if (!isWorthSaying(intoTable)) return questionWithName;
-    return "In this recording the arm goes " + centimetres(intoTable, 1) + " cm into the table of this world. " +
+    return "It goes " + centimetres(intoTable, 1) + " cm into the table of this world. " +
            questionWithName;
 }
 
@@ -130,27 +127,11 @@ std::string whatOverlaps(const SceneEditor& editor) {
     const Placement::Pair& pair = editor.insideEachOther()[0];
     const size_t more = editor.insideEachOther().size() - 1;
     const std::string others = more == 0   ? ""
-                               : more == 1 ? " One more pair overlaps."
-                                           : " " + std::to_string(more) + " more pairs overlap.";
+                               : more == 1 ? " One more pair does."
+                                           : " " + std::to_string(more) + " more pairs do.";
     const std::string first = editor.nameOf(pair.partId);
     if (pair.otherId == Placement::kFloor) return first + " is in the floor. Drag it up." + others;
-    return first + " and " + editor.nameOf(pair.otherId) + " are inside each other. Drag one of them out." + others;
-}
-
-std::string toolHint(Tool tool, const Part& picked) {
-    const std::string& name = picked.name;
-    switch (tool) {
-        case Tool::Select:
-            return "Click a thing to pick it. Dragging turns the camera, and moves nothing.";
-        case Tool::Move:
-            return "Drag " + name + " to move it, or pull an arrow to slide it that way.";
-        case Tool::Scale:
-            if (picked.robot) return "An SO-101 has one size. You can scale all the other things.";
-            return "Drag a handle of " + name + " to make it bigger or smaller" +
-                   (picked.keepsProportions || isControl(picked) ? ", with all its sides." : " that way.");
-        case Tool::Rotate:
-            return "Drag a ring around " + name + " to turn it: red about X, green about Y, blue about Z.";
-    }
+    return first + " and " + editor.nameOf(pair.otherId) + " overlap. Drag one out." + others;
 }
 
 Notice scenePageHint(const MenuState& menu, const SceneEditor& editor) {
@@ -159,13 +140,10 @@ Notice scenePageHint(const MenuState& menu, const SceneEditor& editor) {
     }
     if (!menu.build.filesAskedAbout.empty() || !editor.isAsPlaced()) return {};
     if (const std::string overlaps = whatOverlaps(editor); !overlaps.empty()) return {overlaps, true};
-    if (editor.lampIsPicked()) return {"Drag the lamp to move it, or pull an arrow to slide it that way.", false};
-    if (!editor.selected()) return {"Click a thing to pick it. You can also drop STL files on this window.", false};
-    const std::string& name = editor.selected()->name;
-    if (editor.selectedHangsInTheAir()) {
-        return {name + " hangs in the air. \"Put down\" lowers it onto what is below.", false};
-    }
-    return {toolHint(menu.inHand.tool, *editor.selected()), false};
+    if (!editor.selected()) return {};
+    if (editor.selectedHangsInTheAir()) return {editor.selected()->name + " hangs in the air.", false};
+    if (menu.inHand.tool == Tool::Scale && editor.selected()->robot) return {"An SO-101 has one size.", false};
+    return {};
 }
 
 Notice pinnedMessage(const MenuState& menu, const ArmSession& session, const SceneEditor& editor,
@@ -177,11 +155,11 @@ Notice pinnedMessage(const MenuState& menu, const ArmSession& session, const Sce
         return {motorQuestion(menu, editor), true};
     }
     if (menu.page == Page::ConfirmDelete) {
-        return {"Delete the recording " + menu.selectedRecording + "? It goes into the Trash, so you can get it back.", true};
+        return {"Delete the recording " + menu.selectedRecording + "? It goes into the Trash.", true};
     }
     if (menu.worlds.asksToDelete) return {deletingWorldQuestion(menu.worlds, editor), true};
     if (session.motorsOn() && session.closeRequested && !session.motors.waitForAHand) {
-        return {"Going back to rest, then quitting. Close the window again to quit now.", false};
+        return {"Going back to rest, then quitting. Close again to quit now.", false};
     }
     const bool followsSliders = session.source == Source::DriveArm && session.sliders.ready && session.returnToRest == ReturnToRest::NotAsked;
     if (followsSliders && session.motors.status == "Motors on. The arm follows the sliders.") {
@@ -193,13 +171,13 @@ Notice pinnedMessage(const MenuState& menu, const ArmSession& session, const Sce
     if (session.source == Source::RecordWithSliders) return {sliderRecordingText(session, frameStart), false};
     if (session.source == Source::PoseOnScreen) {
         if (session.returnToRest != ReturnToRest::NotAsked) return {"Going back to rest...", false};
-        return {"Edit servos, on screen only. Move the sliders or drag the orange ball; the real arm is not touched.",
+        return {"Edit servos, on screen only.",
                 false};
     }
     const bool samplesArriving = readings.samplesPerSecond > 0;
     const bool isInTable = samplesArriving && isWorthSaying(armIntoTableMetres);
     const std::string inTable =
-        isInTable ? " Here it is " + centimetres(armIntoTableMetres, 1) + " cm inside the table of this world." : "";
+        isInTable ? " It is " + centimetres(armIntoTableMetres, 1) + " cm inside the table." : "";
     if (session.source == Source::LiveArm) {
         if (!samplesArriving) return {"Live: connecting to the arm...", false};
         return {"Live: following the real arm, " + rateText(readings) + "." + inTable, isInTable};
@@ -210,7 +188,7 @@ Notice pinnedMessage(const MenuState& menu, const ArmSession& session, const Sce
     }
     const double kSecondsUntilItsSamplesAreForgotten = 2.2;
     if (samplesArriving && frameStart > menu.lastHadSourceAt + kSecondsUntilItsSamplesAreForgotten) {
-        return {"Receiving " + rateText(readings) + " from a streamer started outside this window." + inTable,
+        return {"Receiving " + rateText(readings) + " from outside this window." + inTable,
                 isInTable};
     }
     return {};
@@ -278,7 +256,7 @@ void followMessages(MenuState& menu, const ArmSession& session, const SceneContr
     Notice status = mostImportantNotice(menu, session, editor, controls.grabber);
     const bool armGoesThroughTable = controls.physics.playsArmsOnly() && isWorthSaying(armIntoTableMetres);
     if (armGoesThroughTable && !status.isWarning) {
-        status = {"Here the arm is " + centimetres(armIntoTableMetres, 1) + " cm inside the table of this world.", true};
+        status = {"The arm is " + centimetres(armIntoTableMetres, 1) + " cm inside the table.", true};
     }
     if (status.text != menu.shownStatus.text) menu.statusChangedAt = frameStart;
     menu.shownStatus = std::move(status);

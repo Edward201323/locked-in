@@ -12,7 +12,7 @@
 const char* const kRealArmSection = "Real arm";
 const char* const kMoreOfWeight = "More";
 const char* const kNoWristWords =
-    "This world has no SO-101 to look from. Add one first.";
+    "The wrist view needs an SO-101.";
 
 namespace {
 
@@ -413,8 +413,7 @@ void leaveScene(MenuState& menu, const SceneEditor& editor, LeavingScene::To to,
     if (isLeavingAlready) return;
     const bool mustAsk = editor.waitingToSave() || editor.hasUnsavedChanges();
     const double buttonsTop = menu.leaving.step == LeavingScene::Step::Asked ? menu.leaving.buttonsTop : 0;
-    menu.leaving = {mustAsk ? LeavingScene::Step::Asked : LeavingScene::Step::Agreed, to, sceneToOpen,
-                    editor.scenes.recordingCount(editor.sceneName()), buttonsTop};
+    menu.leaving = {mustAsk ? LeavingScene::Step::Asked : LeavingScene::Step::Agreed, to, sceneToOpen, buttonsTop};
     if (mustAsk) menu.section = sectionForLeaving(menu);
 }
 

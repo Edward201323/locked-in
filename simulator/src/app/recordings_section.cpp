@@ -10,12 +10,12 @@ namespace {
 const size_t kRows = 3;
 
 Notice nameTakenNotice(const std::string& name) {
-    return {"There is already a recording called " + name + ". Pick another name.", true};
+    return {name + " already exists. Pick another name.", true};
 }
 
 std::string whyItCannotBeChanged(const std::string& name, const RecordingList& recordings) {
-    if (recordings.cameAlongWithWorld(name)) return "This one comes with this world. Save the world to rename or delete it.";
-    if (recordings.comesWithProgram(name)) return "This one comes with the program. It is in every world, and cannot be renamed or deleted.";
+    if (recordings.cameAlongWithWorld(name)) return "Save the world to rename or delete it.";
+    if (recordings.comesWithProgram(name)) return "It comes with the program, so it can't be changed.";
     return "";
 }
 
@@ -82,7 +82,7 @@ void drawUnassignedRecordings(Column& column, PageContext& context) {
     const size_t count = recordings.unassignedCount;
     if (count == 0) return;
     column.y += kGap;
-    column.note(recordingsInWords(count) + (count == 1 ? " belongs" : " belong") + " to no world yet");
+    column.note(recordingsInWords(count) + " without a world");
     column.y += kGap;
     const bool canMove = !editor.recordingIsGoingOn() && !editor.isBusy();
     if (!column.wideButton(count == 1 ? "Add it to this world" : "Add them to this world", ButtonKind::Plain, canMove)) return;
@@ -124,7 +124,7 @@ void drawRecordingActions(Column& column, PageContext& context) {
     if (wantsToShow && !canShow) {
         session.notice = {whyNot, !whyNot.empty()};
     } else if (runs && !canRunAgain) {
-        session.notice = {name + " holds only the moves of an arm. Replay shows them, or give it to an arm.", false};
+        session.notice = {name + " has only the moves of an arm. Press Replay.", false};
     } else if (wantsToShow) {
         player.show(file, replays ? WorldPlayer::How::Replay : runs ? WorldPlayer::How::RunAgain : WorldPlayer::How::Film);
     }
@@ -159,8 +159,6 @@ void drawDeleteRecordingQuestion(Column& column, PageContext& context) {
 
 void offerArmIfMissing(Column& column, PageContext& context) {
     if (context.session.hasArm()) return;
-    column.note(kNoArmWords + std::string(" Without one there is no arm to move, record or play."));
-    column.y += 8;
     if (column.tallButton("Add SO-101", {ButtonKind::Main})) addArmTo(context.sceneControls, context.frame.frameStart);
     column.y += kSectionGap - kGap;
 }
@@ -184,7 +182,6 @@ void drawRecordingsOfWorld(Column& column, PageContext& context) {
         const WorldTries& now = context.sceneControls.tries;
         drawTries(column, context, {0, name}, "Try it in 100 slightly wrong worlds", now.whyNot(), [&](WorldTries& tries) { tries.tryRecording(name, recordings.pathOf(name)); });
     }
-    column.note("To give a recording to an arm, click the arm.");
     if (clicked) {
         menu.selectedRecording = *clicked;
         menu.renaming = false;

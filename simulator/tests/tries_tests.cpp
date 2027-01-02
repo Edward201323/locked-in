@@ -176,14 +176,14 @@ void testWords() {
     };
     const Outcome good{}, landed{Is::Failed, "a finger landed on block"}, missed{Is::Failed, "the gripper missed block"};
     const TriesAnswer held = answerWith(TriedMove::Kind::Grab, {{39, good}, {21, missed}, {40, landed}});
-    CHECK_MSG(inWords(held) == "Held in 30 to 49 of 100 slightly wrong worlds.", inWords(held));
+    CHECK_MSG(inWords(held) == "Held in 30 to 49 of 100 worlds.", inWords(held));
     CHECK_MSG(whyItFails(held) == "Most often a finger landed on block (40).", whyItFails(held));
     CHECK(whyItFails(answerWith(TriedMove::Kind::Grab, {{100, good}})).empty());
     const std::string put = inWords(answerWith(TriedMove::Kind::PutDown, {{50, good}, {30, {Is::Elsewhere, "x"}}, {13, {Is::Dropped, "y"}}, {7, missed}}));
-    CHECK_MSG(contains(put, "when you pressed T in 40 to 60 of 100") && contains(put, "elsewhere in 30") && contains(put, "dropped in 13") && contains(put, "never lifted in 7"), put);
+    CHECK_MSG(contains(put, "Stood there in 40 to 60 of 100") && contains(put, "Elsewhere 30") && contains(put, "dropped 13") && contains(put, "not lifted 7"), put);
     TriesAnswer aside = answerWith(TriedMove::Kind::PutDown, {{100, good}});
     aside.besideMetres = 0.032;
-    CHECK_MSG(contains(inWords(aside), "3 cm beside where you pointed"), inWords(aside));
+    CHECK_MSG(contains(inWords(aside), "3 cm beside"), inWords(aside));
 
     // The chance that luck alone does it is 2 / 2^n when all n worlds that changed changed the same way.
     const auto compared = [&](int better, int worse) {
@@ -193,7 +193,7 @@ void testWords() {
     CHECK_MSG(compared(6, 0).rfind("Safer than", 0) == 0, compared(6, 0));
     CHECK_MSG(compared(0, 6).rfind("Less safe than", 0) == 0, compared(0, 6));
     for (const auto& [better, worse] : {std::pair{1, 1}, {5, 0}, {20, 15}}) CHECK_MSG(compared(better, worse).rfind("No clear difference", 0) == 0, compared(better, worse));
-    CHECK_MSG(compared(30, 10).rfind("Safer than", 0) == 0 && contains(compared(30, 10), "70 against 90"), compared(30, 10));
+    CHECK_MSG(compared(30, 10).rfind("Safer than", 0) == 0 && contains(compared(30, 10), "70, now 90"), compared(30, 10));
     CHECK_MSG(compared(0, 0).empty(), "the same move tried again is no news");
     CHECK(comparedInWords(held, answerWith(TriedMove::Kind::PutDown, {{100, good}})).empty());
 }
@@ -413,7 +413,7 @@ void testWhatARecordingDid() {
     CHECK(how(moved(kBlock, {0.05, 0.011, 0}), stays) == "block ended more than 10 mm away");
     CHECK(how(placeOf(kBlock), stays) == "block stayed where it was");
     CHECK(how(moved(kBlock, {0.05, 0, 0}, 90), stays) == "block fell over");
-    CHECK(how(moved(kBlock, {0.05, 0, 0}), moved(kOther, {0, 0.02, 0})) == "other was moved, though it should stay as it was");
+    CHECK(how(moved(kBlock, {0.05, 0, 0}), moved(kOther, {0, 0.02, 0})) == "other was moved by mistake");
     SceneLayout withDrawer = with({block(kBlock, "drawer", 0.2, 0, 0.1)});
     withDrawer.parts.back().shape = PartShape::CabinetWithDrawer;
     move.start = withDrawer;
@@ -427,7 +427,7 @@ void testWhatARecordingDid() {
     const auto howOpened = [&](double share) { return outcomeOf(move, opened(0.8), opened(share)).how; };
     CHECK(whyNothingToTry(move, opened(0.8)).empty() && howOpened(0.8).empty() && howOpened(0.62).empty() && howOpened(0.98).empty());
     CHECK(howOpened(0) == "drawer was not opened" && howOpened(0.5) == "drawer was not opened as far");
-    CHECK(outcomeOf(move, opened(0), opened(0.05)).how.empty() && outcomeOf(move, opened(0), opened(0.9)).how == "drawer was opened, though it should not be");
+    CHECK(outcomeOf(move, opened(0), opened(0.05)).how.empty() && outcomeOf(move, opened(0), opened(0.9)).how == "drawer was opened by mistake");
     move.start = layout;
     const auto stoppedBy = [&](const std::string& why) {
         PlayedMove stopped = right;

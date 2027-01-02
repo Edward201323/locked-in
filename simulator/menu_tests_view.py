@@ -151,10 +151,10 @@ def idle_views_pictures(check, root, port):
     listed_keys = [text.words for text in menu_texts(run["keys_page"])]
     for key, what in (
         ("1 to 5", "Home, front, side, top, wrist"),
-        ("R", "Turn a thing before you put it down"),
-        ("T", "Try that place in 100 wrong worlds"),
+        ("R", "Turn the thing you put down"),
+        ("T", "Try a place in 100 wrong worlds"),
         ("G", "10 cm grid on what is picked"),
-        ("Esc", "Let go, or say no. It never"),
+        ("Esc", "Let go, cancel, stop the real arm"),
     ):
         check(
             f"the list of keys says what {key} does",
@@ -378,7 +378,7 @@ def camera_faster_with_shift(check, root, port):
     )
     check(
         "the Keys page tells of it",
-        menu_says(run["keys"], "W A S D") and menu_says(run["keys"], "Move the camera, faster with Shift"),
+        menu_says(run["keys"], "W A S D") and menu_says(run["keys"], "Move the camera (Shift: faster)"),
         menu_texts(run["keys"]),
     )
     check_tidy(check, "the Keys page", run["keys"])

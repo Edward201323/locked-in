@@ -84,7 +84,6 @@ struct LeavingScene {
     Step step = Step::NotLeaving;
     To to = To::Quit;
     std::string sceneToOpen;
-    size_t recordingCount = 0;
     double buttonsTop = 0;
 };
 

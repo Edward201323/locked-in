@@ -10,7 +10,6 @@
 
 struct WristCamera {
     std::string name = "Plain view";
-    std::string note = "60 degrees high, no lens, as wide as the window.";
     bool isExample = false;
     Vec3 eyeMetres{-0.0079, -0.070, 0.010};
     Vec3 lookAtMetres{-0.0079, -0.0002, -0.0981};

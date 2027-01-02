@@ -122,4 +122,4 @@ LOOK_FROM = {
 }
 JOINT_NAMES = JOINT_LABELS.split("|")
 DELETE_ARM = [*PICK_ARM, "click-on Delete", "wait 0.1"]
-NO_ARM_MESSAGE = "There is no SO-101 here that follows the arm. "
+NO_ARM_MESSAGE = "No SO-101 here follows the real arm."

@@ -16,7 +16,7 @@ bool isSameFolder(const std::filesystem::path& a, const std::filesystem::path& b
 
 bool SceneEditor::refusesTakenName(const std::string& name) {
     const bool isTaken = scenes.isTaken(name);
-    if (isTaken) notice = {"There is already a world called " + name + ". Pick another name.", true};
+    if (isTaken) notice = {name + " already exists. Pick another name.", true};
     return isTaken;
 }
 

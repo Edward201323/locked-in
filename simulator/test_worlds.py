@@ -229,7 +229,7 @@ def copy_and_rename(check, root, port):
     check(
         "a name that is taken is refused",
         (
-            run["taken"]["status"] == "There is already a world called bench copy. Pick another name."
+            run["taken"]["status"] == "bench copy already exists. Pick another name."
             and run["taken"]["status_is_warning"] == "1"
         ),
         run["taken"]["status"],
@@ -306,7 +306,7 @@ def save_under_another_name(check, root, port):
     check(
         "a name that another world has is refused",
         (
-            run["taken"]["status"] == "There is already a world called two. Pick another name."
+            run["taken"]["status"] == "two already exists. Pick another name."
             and run["taken"]["scene"] == "three"
         ),
         run["taken"]["status"],
@@ -331,7 +331,7 @@ def delete(check, root, port):
         check(
             "Delete asks first, and says where the world goes",
             (
-                run["asked"]["status"] == "Delete the world two? It goes into the Trash, so you can get it back."
+                run["asked"]["status"] == "Delete the world two? It goes into the Trash."
                 and run["asked"]["scene"] == ""
             ),
             run["asked"]["status"],
@@ -681,7 +681,7 @@ def each_has_its_recordings(check, root, port):
         (
             run["demo_kept"]["page"] == "Main"
             and "Save name" not in controls(run["demo_kept"])
-            and run["demo_kept"]["status"].startswith("This one comes with the program.")
+            and run["demo_kept"]["status"].startswith("It comes with the program")
             and recordings_in_list(run["demo_kept"])[-1] == "demo"
         ),
         (run["demo_kept"]["page"], run["demo_kept"]["status"]),
@@ -714,7 +714,7 @@ def each_has_its_recordings(check, root, port):
     check.equal(
         "no other one can be called like that of the program",
         run["taken"]["status"],
-        "There is already a recording called demo. Pick another name.",
+        "demo already exists. Pick another name.",
     )
     check.equal(
         "on the disk each is in the folder of its world",
@@ -747,7 +747,7 @@ def recordings_of_one_not_saved(check, root, port):
     check.equal(
         "the question says how many there are, and that they are kept",
         run["asked"]["status"],
-        "The world is not saved. Save it before you start a new one? It has 2 recordings, kept either way.",
+        "Save the world before you start a new one?",
     )
     check(
         "they are those of the next world that is not saved",
@@ -762,7 +762,7 @@ def recordings_of_one_not_saved(check, root, port):
     check.equal(
         "without any the question says nothing of them",
         run["asked_other"]["status"],
-        "The world is not saved. Save it before you start a new one?",
+        "Save the world before you start a new one?",
     )
     check("not one byte of them is another", file_contents(folder / "streamer" / "recordings") == before, "")
     for name, state in run.states.items(): check_tidy(check, name, state)
@@ -812,7 +812,7 @@ def recordings_go_along(check, root, port):
         check.equal(
             "Delete says how many go with it",
             run["asked"]["status"],
-            "Delete the world tower? It goes into the Trash with its 2 recordings, so you can get it back.",
+            "Delete the world tower? It goes into the Trash with its 2 recordings.",
         )
         in_trash = file_contents(disk.trash() / "tower")
         check(
@@ -843,7 +843,7 @@ def those_of_no_world(check, root, port):
     own.mkdir()
     write_recording(own / "wave.txt", wave_samples(5))
     before, own_wave = file_contents(folder / "streamer" / "recordings"), (own / "wave.txt").read_bytes()
-    line, button = "2 recordings belong to no world yet", "Add them to this world"
+    line, button = "2 recordings without a world", "Add them to this world"
 
     own.chmod(0o500)
     run = simulate(folder, port, [
@@ -919,7 +919,7 @@ def those_of_no_world(check, root, port):
     )
     check(
         "... the line and the button are gone",
-        not menu_says(run["added"], "belong to no world") and button not in controls(run["added"]),
+        not menu_says(run["added"], "without a world") and button not in controls(run["added"]),
         controls(run["added"]),
     )
     check.equal("... and one can be picked", run["picked"]["chosen"], "wave 2")
@@ -949,7 +949,7 @@ def those_of_no_world(check, root, port):
     check(
         "one is spoken of as one",
         (
-            menu_says(run["one"], "1 recording belongs to no world yet")
+            menu_says(run["one"], "1 recording without a world")
             and run["one_added"]["status"] == "Added 1 recording to bench."
             and "single.txt" in recordings_of_world(folder, "bench")
         ),
@@ -1029,7 +1029,7 @@ def without_the_arm(check, root, port):
         check(
             "one that belongs to no world can be added to it",
             (
-                menu_says(run["offered"], "1 recording belongs to no world yet")
+                menu_says(run["offered"], "1 recording without a world")
                 and len(recordings_of_world(folder, "bare")) == 2
                 and list((folder / "streamer" / "recordings").iterdir()) == []
             ),
@@ -1058,7 +1058,7 @@ def without_the_arm(check, root, port):
                 (state["scene"], state["parts"], state["source"]),
             )
             said = (
-                f'SO-101 is in use, so it has to stay. Press "{press}" first.'
+                f'SO-101 is in use. Press "{press}" first.'
                 if name == "live"
                 else "The real arm follows the sliders."
             )
@@ -1143,13 +1143,13 @@ def the_one_that_is_checked_is_played(check, root, port):
             "quit",
         ], STUDIO_STYLE)
         check.ran_clean(run)
-        into_table = lambda name: run[f"asked_{name}"]["status"].startswith("In this recording the arm goes")
+        into_table = lambda name: run[f"asked_{name}"]["status"].startswith("It goes ")
         check(
             f"{world}: only of the one that goes into the table the question says so",
             (
                 into_table("low")
                 and not into_table("high")
-                and run["asked_high"]["status"].startswith("This switches the real arm's motors on")
+                and run["asked_high"]["status"].startswith("The real arm's motors go on.")
             ),
             (run["asked_low"]["status"], run["asked_high"]["status"]),
         )
@@ -1228,7 +1228,7 @@ def not_left_while_recording(check, root, port):
     check.equal(
         "it is not saved as another world",
         (run["another_name"]["scene"], run["another_name"]["status"]),
-        ("one", "Stop the recording first. It belongs to this world."),
+        ("one", "Stop the recording first."),
     )
     check(
         "... but as itself",

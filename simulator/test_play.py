@@ -500,7 +500,7 @@ def a_change_resets_it(check, root, port):
         )
 
 
-MOVES_NOTHING_WORDS = "While physics is on, nothing is moved by hand. Press Reset to move things, or Keep to go on from here."
+MOVES_NOTHING_WORDS = "Press Reset to move things, or Keep to go on from here."
 FIELDS_THAT_MOVE = {
     "Part X": (-20, 40), "Part Y": (-30, 30), "Part up": (5, 40), "Part width": (2, 15), "Part depth": (2, 15),
     "Part height": (2, 15), "Turn about X": (-90, 90), "Turn about Y": (-90, 90), "Turn about Z": (-170, 170),
@@ -1101,7 +1101,7 @@ def waits_for_big_files(check, root, port):
     says = lambda name, words, of=run: words in " ".join(text.words for text in menu_texts(of[name]))
     check(
         "right after opening the pieces are not there yet, and the part says so",
-        opened["pieces"].count("|") < 4 and says("opened", "Where it is hollow is still being worked out."),
+        opened["pieces"].count("|") < 4 and says("opened", "Working out where it is hollow..."),
         (opened["pieces"], menu_texts(opened)[-12:]),
     )
     cancels = lambda name: sorted(text.words for text in menu_texts(run[name]) if "Cancel" in text.words)
@@ -1109,7 +1109,7 @@ def waits_for_big_files(check, root, port):
         "Play waits, says for what, and its button calls that off",
         (
             waiting["physics"] == "waiting"
-            and says("waiting", "is hollow. Physics begins by itself then.")
+            and says("waiting", "is hollow...")
             and cancels("waiting") == ["Cancel"]
             and not moved_parts(opened, waiting)
         ),
@@ -1163,7 +1163,7 @@ def waits_for_big_files(check, root, port):
     )
     check(
         "a part says how far its hollows are off",
-        says("ready", "mm beside what you see.", waited),
+        says("ready", "Its hollow is up to", waited) and says("ready", "mm off.", waited),
         menu_texts(waited["ready"])[-12:],
     )
     check.equal("the next time it begins at once", waited["again"]["physics"], "playing")

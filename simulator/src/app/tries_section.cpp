@@ -4,21 +4,15 @@
 
 namespace {
 
-const char* const kNoLeaveWords = "The simulator worked this out, and some of its errors are guesses. It is no leave to move the real arm.";
-const char* const kAsItShouldWords =
-    "As it should: what it moves ends within 10 mm of where it ends when nothing is wrong, upright and open as far, give or take a quarter. Nothing else is moved.";
+const char* const kNoLeaveWords = "Simulated, no proof for the real arm.";
 
 void drawAnswer(Column& column, WorldTries& tries, const TriesAnswer& answer) {
     const auto say = [&](const std::string& words, Color ink) {
         if (!words.empty()) column.y += column.ui.drawParagraph(column.left, column.y, column.width, words, theme::textSize, ink) + kGap;
     };
-    if (!answer.whyNot.empty()) return say("It was not tried. " + answer.whyNot, theme::warning);
+    if (!answer.whyNot.empty()) return say("Not tried. " + answer.whyNot, theme::warning);
     say(inWords(answer), theme::ink);
-    if (answer.kind == TriedMove::Kind::Recording) {
-        if (answer.isInOwnWorld) column.note("Tried in the world it was recorded with, not in the one on screen.");
-        column.note(kAsItShouldWords);
-        column.y += kGap;
-    }
+    if (answer.kind == TriedMove::Kind::Recording && answer.isInOwnWorld) say("Tried in the recorded world.", theme::dim);
     say(whyItFails(answer), theme::ink);
     say(tries.comparedWithLast(), theme::ink);
     if (!answer.failedMostOften().empty()) {
@@ -35,7 +29,7 @@ void drawTries(Column& column, PageContext& context, const WorldTries::About& ab
     WorldTries& tries = context.sceneControls.tries;
     const bool isAboutThis = tries.isAbout(about);
     if (isAboutThis && tries.isTrying()) {
-        column.note("Tried " + std::to_string(tries.worldsDone()) + " of " + std::to_string(kWorldsToTry) + " slightly wrong worlds...");
+        column.note("Tried " + std::to_string(tries.worldsDone()) + " of " + std::to_string(kWorldsToTry) + " worlds...");
         column.y += kGap;
         if (column.wideButton("Stop trying")) tries.stop();
         return;

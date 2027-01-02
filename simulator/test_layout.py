@@ -674,7 +674,7 @@ def first_touch_only_asks(check, root, port):
             f"{name}: it asks",
             (
                 "Switch the motors on" in controls(asked)
-                and asked["status"].startswith("This switches the real arm's motors on")
+                and asked["status"].startswith("The real arm's motors go on.")
             ),
             asked["status"],
         )
@@ -1242,7 +1242,7 @@ def leaves_when_the_arm_is_there(check, root, port):
             )
             check(
                 f"{how}: ... and says what it waits for",
-                "as soon as its arm stands still" in run["waits"]["status"],
+                "once the arm stands still" in run["waits"]["status"],
                 run["waits"]["status"],
             )
             check(
@@ -1505,7 +1505,7 @@ def saves_an_arm_that_is_there(check, root, port):
         check.ran_clean(run)
         check(
             f"{how}: it says what it waits for",
-            run["waits"]["chosen_moving"] == "1" and "as soon as its arm stands still" in run["waits"]["status"],
+            run["waits"]["chosen_moving"] == "1" and "once the arm stands still" in run["waits"]["status"],
             run["waits"]["status"],
         )
         check.equal(
@@ -1841,7 +1841,6 @@ def says_which_and_what(check, root, port):
         "without an arm the world can still be recorded, and nothing says otherwise",
         (
             run["recorded"]["world_is_recorded"] == "take-01"
-            and "no arm to move, record or play" in said
             and "nothing can be" not in said
         ),
         said,
@@ -1923,7 +1922,7 @@ def no_is_no_with_the_motors_on(check, root, port):
             (
                 run["asked"]["motors_on"] == run["waits"]["motors_on"] == "1"
                 and "Save and quit" in controls(run["asked"])
-                and "as soon as its arm stands still" in run["waits"]["status"]
+                and "once the arm stands still" in run["waits"]["status"]
             ),
             (run["asked"]["motors_on"], run["waits"]["status"]),
         )

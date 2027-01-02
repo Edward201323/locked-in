@@ -54,7 +54,7 @@ std::string inWords(const Collision& collision) {
 std::string inWords(const std::vector<Collision>& collisions) {
     if (collisions.empty()) return "";
     if (collisions.size() == 1) return inWords(collisions[0]);
-    return "The simulator finds " + std::to_string(collisions.size()) + " collisions. The first: " + inWords(collisions[0]);
+    return std::to_string(collisions.size()) + " collisions found. The first: " + inWords(collisions[0]);
 }
 
 CollisionWatch::CollisionWatch(const SceneLayout& layout, const SceneBodies& bodies) : bodies_(bodies.world.bodyCount()) {

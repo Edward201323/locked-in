@@ -141,7 +141,7 @@ private:
 
 RealArmTrial play(WouldStopScript& program, const WorldOfRecording& around, const WorldErrors& errors, const Arm& arm, LooksFor what, const std::atomic<bool>& cancelled) {
     const double kSettlesSeconds = 1;
-    if (!around.start.arm()) return {std::nullopt, "its world has no arm that follows the real one"};
+    if (!around.start.arm()) return {std::nullopt, "No SO-101 in its world follows the real arm."};
     waitForPiecesOf(around.start, cancelled);
     program.startPlaying();
     std::optional<WorldTrial> trial;

@@ -31,7 +31,7 @@ std::string wordsOnTheWay(const Grab& grab, const std::string& arm, const std::s
             return arm + " tries to lift " + thing + ".";
         case Grab::Doing::Holding:
             if (hasFailed) return failed + " still holds it.";
-            return arm + " holds " + thing + ". Move it with the ball or the sliders.";
+            return arm + " holds " + thing + ".";
         case Grab::Doing::Carrying:
             if (hasFailed) return failed + " still holds it.";
             return arm + " carries " + thing + " there.";
@@ -74,12 +74,12 @@ bool Grabber::isAtWork() const { return asked_ || (grabbing() && grabbing()->gra
 std::string Grabber::whyNot(bool realArmIsWanted, bool physicsIsWanted) const {
     const Part* const robot = hand_.chosen();
     if (!robot) return "There is no SO-101 here.";
-    if (editor_.isBorrowed()) return "Close the recording first. Its arms do what was recorded.";
-    if (realArmIsWanted) return "Only the arm on screen can grab. Untick \"Move the real arm\" in Settings first.";
+    if (editor_.isBorrowed()) return "Close the recording first.";
+    if (realArmIsWanted) return "Untick \"Move the real arm\" in Settings first.";
     if (session_.motorsOn()) return "The real arm is at work. " + session_.howToFreeArm();
     const bool isInUse = session_.source != Source::None && session_.source != Source::PoseOnScreen;
     if (robot->followsArm && (isInUse || session_.countingDown() || session_.returningToRest())) return session_.howToFreeArm();
-    if (!robot->isAnchored) return "Anchor " + robot->name + " first. Loose, it tips over when it reaches out.";
+    if (!robot->isAnchored) return "Anchor " + robot->name + " first.";
     if (robot->job.kind == ArmJob::Kind::Recording) return "Its job is to play " + robot->job.recording + ".";
     if (physics_.isWaiting()) return "Physics is still getting ready.";
     if (!physicsIsWanted) return "Tick Physics and press Play first.";
@@ -145,7 +145,7 @@ std::optional<Notice> Grabber::hintWhileChoosing() const {
     if (chooser_.place() && !chooser_.place()->isFree) return Notice{chooser_.place()->whyNot, true};
     if (chooser_.place() && chooser_.place()->isChecked && chooser_.place()->besideMetres >= kBesideMetres)
         return Notice{"Click to put " + thing->name + " down " + inCentimetres(chooser_.place()->besideMetres) + " beside.  Esc keeps it.", false};
-    return Notice{"Click where " + thing->name + " shall stand.  R turns it.  Enter puts it down right here.  Esc keeps it.", false};
+    return Notice{"Click a place for " + thing->name + ".  R turns it.  Enter: right here.  Esc keeps it.", false};
 }
 
 void Grabber::followChoosing(double now) {
@@ -157,7 +157,7 @@ void Grabber::followChoosing(double now) {
     if (held && ended == PlaceChooser::Ended::CantHere) return say({held->name + " " + chooser_.whyNotRightHere(), true});
     if (!held || (ended != PlaceChooser::Ended::Slipped && ended != PlaceChooser::Ended::Moved)) return;
     const char* const how = ended == PlaceChooser::Ended::Slipped ? " slipped in the gripper." : " was moved.";
-    say({held->name + how + " Press \"Let go\" again to choose a place.", true});
+    say({held->name + how + " Press \"Let go\" again.", true});
 }
 
 const Grabber::BeforeGrab* Grabber::beforeThisGrab() const {
@@ -221,7 +221,7 @@ void Grabber::sayWhatItDoes() {
     } else if (!grab.whatWentWrong().empty()) {
         say({thing->name + " " + grab.whatWentWrong(), before != Grab::Doing::Holding});
     } else if (grab.wasStopped()) {
-        say({"The grab was stopped. " + hand_.chosen()->name + " doesn't hold " + thing->name + ".", false});
+        say({"Grab stopped. " + hand_.chosen()->name + " doesn't hold " + thing->name + ".", false});
     } else if (!grab.hasStayed()) {
         const std::string away = grab.awayMetres() < kBesideMetres ? "." : ": it is " + inCentimetres(grab.awayMetres()) + " away.";
         say({thing->name + " did not stay where " + hand_.chosen()->name + " put it down" + away, true});

@@ -173,7 +173,7 @@ void testRunsWithoutArm(const std::string& folder, const ArmAndScene& with, Scen
         ArmSession session(scripts.options(), with.arm, collision);
         session.start(kind, "take");
         CHECK(session.source == Source::None);
-        CHECK_MSG(session.notice.isWarning && session.notice.text.find("no SO-101") != std::string::npos,
+        CHECK_MSG(session.notice.isWarning && session.notice.text.find("No SO-101") != std::string::npos,
                   session.notice.text);
         pause(kLongEnoughToStart);
         CHECK_MSG(scripts.started().empty(), scripts.started());
@@ -209,7 +209,7 @@ void testHowToFreeArm(const std::string& folder, const ArmAndScene& with, SceneL
         session.source = kind;
         CHECK_MSG(session.howToFreeArm().find("Press \"") == 0, session.howToFreeArm());
         session.returnToRest = ReturnToRest::RealArmReturning;
-        CHECK_MSG(session.howToFreeArm().find("going back to rest") != std::string::npos, session.howToFreeArm());
+        CHECK_MSG(session.howToFreeArm().find("at rest") != std::string::npos, session.howToFreeArm());
         session.returnToRest = ReturnToRest::NotAsked;
     }
     session.source = Source::None;

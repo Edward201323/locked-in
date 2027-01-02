@@ -10,7 +10,7 @@
 #include "../openable_part.h"
 #include "../styles/studio/light_rig.h"
 
-const std::string kSavesOnceStill = "The world is saved as soon as its arm stands still.";
+const std::string kSavesOnceStill = "Saving once the arm stands still.";
 
 const std::vector<NamedColor> kPartColors = {
     {"Red", {0.01, 0.75, 0.85}},   {"Orange", {0.08, 0.80, 0.95}}, {"Yellow", {0.13, 0.75, 0.95}},
@@ -23,7 +23,7 @@ namespace {
 const size_t kMostUndoSteps = 100;
 const size_t kMostTrianglesWithUndoSteps = 2 * kMostTrianglesInScene;
 const size_t kLongestBaseName = 18;
-const char* const kLockedWords = "The tables and the robot stay as they are while the arm is at work.";
+const char* const kLockedWords = "Tables and robots can't change while the arm is at work.";
 struct Place {
     double x, y;
 };
@@ -66,7 +66,7 @@ std::string withoutNumber(const std::string& name) {
 }
 
 std::string tooBigTogether(const std::string& name) {
-    return name + " does not fit: the STL parts in this world are too big together.";
+    return name + " does not fit: the STL parts are too big together.";
 }
 
 struct ShapeStart {
@@ -197,7 +197,7 @@ bool SceneEditor::refusesToChange() {
 }
 
 void SceneEditor::sayNothingIsMovedByHand() {
-    notice = {"While physics is on, nothing is moved by hand. Press Reset to move things, or Keep to go on from here.", true};
+    notice = {"Press Reset to move things, or Keep to go on from here.", true};
 }
 
 bool SceneEditor::refusesToMove() {
@@ -211,8 +211,8 @@ bool SceneEditor::refusesAsWorldIsLocked() {
     if (!cannotChange()) return false;
     const std::string howToFreeArm = session_.howToFreeArm();
     const std::string howToEndRecording = howToFreeArm.empty() ? "Press \"Stop and save\" first." : howToFreeArm;
-    notice = {isBorrowed() ? "This is the world of a recording. Press \"Reset\" to have yours back."
-                           : "While a recording is made, the world cannot be changed. " + howToEndRecording,
+    notice = {isBorrowed() ? "This is a recording. Press \"Reset\" for your world."
+                           : "The world can't change while it is recorded. " + howToEndRecording,
               true};
     return true;
 }
@@ -235,11 +235,11 @@ std::string SceneEditor::whyArmForbids(const SceneLayout& after) const {
     if (haveSameSurroundings(after, layout_)) return "";
     const Part* const arm = layout_.arm();
     const std::string howToFreeArm = arm && !after.arm() ? session_.howToFreeArm() : "";
-    if (!howToFreeArm.empty()) return arm->name + " is in use, so it has to stay. " + howToFreeArm;
+    if (!howToFreeArm.empty()) return arm->name + " is in use. " + howToFreeArm;
     if (surroundingsAreLocked()) return kLockedWords;
     const bool isInTheWay = collision_.wouldHitArm(after, followerJoints()) ||
                             (jointsOfSliders_ && collision_.wouldHitArm(after, *jointsOfSliders_));
-    return isInTheWay ? "The arm would be in a table then. Move the arm first." : "";
+    return isInTheWay ? "The arm would be in a table. Move the arm first." : "";
 }
 
 bool SceneEditor::armForbids(const SceneLayout& after) {
@@ -264,7 +264,7 @@ bool SceneEditor::isBusyWithSomethingElse() {
 }
 
 bool SceneEditor::refusesAsRecordingIsGoingOn() {
-    if (recordingIsGoingOn()) notice = {"Stop the recording first. It belongs to this world.", true};
+    if (recordingIsGoingOn()) notice = {"Stop the recording first.", true};
     return recordingIsGoingOn();
 }
 
@@ -585,12 +585,12 @@ void SceneEditor::keepAsItIsNow() {
     }
     physics_.reset();
     if (now == layout_) {
-        notice = {"Nothing has moved, so there is nothing to keep.", false};
+        notice = {"Nothing has moved.", false};
         return;
     }
     rememberForUndo(kWholeEdit);
     layout_ = now;
-    notice = {"Kept. All starts from here now. Undo takes it back.", false};
+    notice = {"Kept. Undo takes it back.", false};
 }
 
 void SceneEditor::changeGravity(double metresPerSecond2, EditId edit) {
@@ -663,7 +663,7 @@ bool SceneEditor::addPart(Part part, double nearX, double nearY) {
 
 bool SceneEditor::addPlaced(const std::string& name, const std::optional<Part>& placed) {
     if (!placed) {
-        notice = {"There is no free place for " + name + ". Move or delete something first.", true};
+        notice = {"No free place for " + name + ". Move something first.", true};
         return false;
     }
     SceneLayout after = layout_;
@@ -763,7 +763,7 @@ void SceneEditor::putLampBack() {
 void SceneEditor::switchGrid() {
     const Part* const part = selected() ? selected() : layout_.firstTable();
     if (!part || part->robot) {
-        notice = {part ? "An SO-101 has no grid." : "Pick a thing first. The grid lies on it.", true};
+        notice = {part ? "An SO-101 has no grid." : "Pick a thing first.", true};
         return;
     }
     if (refusesToChange()) return;
@@ -800,14 +800,13 @@ void SceneEditor::deleteSelected() {
     const Part* const part = selected();
     if (!part) return;
     const std::string name = part->name;
-    const bool followedArm = part->followsArm;
     SceneLayout after = layout_;
     after.parts.erase(after.parts.begin() + (part - layout_.parts.data()));
     if (refusesAsRecordedArmHasToStay(after) || refusesToChange() || armForbids(after)) return;
     rememberForUndo(kWholeEdit);
     layout_ = after;
     selectNothing();
-    notice = {"Deleted " + name + "." + (followedArm ? " The next one that you add follows the arm." : ""), false};
+    notice = {"Deleted " + name + ".", false};
 }
 
 bool SceneEditor::hasRoomFor(size_t partCount) {
@@ -985,7 +984,7 @@ std::filesystem::path SceneEditor::recordingsThatCameAlong() const {
 }
 
 std::string SceneEditor::undoHint() const {
-    return hasUnsavedChanges() ? " Undo brings back what was there." : "";
+    return hasUnsavedChanges() ? " Undo brings the last one back." : "";
 }
 
 void SceneEditor::openFrom(const std::filesystem::path& folder, const WhichWorld& then, const std::string& news) {

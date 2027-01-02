@@ -23,11 +23,11 @@ bool playsOnRealArm(MenuState& menu, const ArmSession& session, const RecordingL
     const bool isWanted = menu.moveRealArm && arm && arm->job.kind == ArmJob::Kind::Recording && session.source == Source::None;
     if (!isWanted) return false;
     if (!NameOfMoves(arm->job.recording).arm.empty()) {
-        editor.notice = {arm->job.recording + " was made by an arm on screen, so it stays on the screen. The real arm plays only what was made with its own.", true};
+        editor.notice = {arm->job.recording + " was made by an arm on screen. The real arm can't play it.", true};
         return true;
     }
     if (!std::filesystem::exists(recordings.pathToPlay(arm->job.recording))) {
-        editor.notice = {"The recording " + arm->job.recording + " is not there, so the real arm cannot play it. Give " + arm->name + " another one.", true};
+        editor.notice = {arm->job.recording + " is missing. Give " + arm->name + " another recording.", true};
         return true;
     }
     menu.recordingForRealArm = arm->job.recording;
@@ -65,19 +65,19 @@ void beginJobs(const MenuState& menu, SceneControls& controls, const RecordingLi
                                             [&](const std::string& name) { return recordings.pathToPlay(name); },
                                             controls.physics.makerWithoutPhysics(), rehearse);
     if (!menu.physicsWanted && controls.physics.jobs.mayHoldAtTheEnd()) {
-        controls.editor.notice = {"With Physics off this arm holds nothing. If the real one still holds something at the end, it first puts it back.", false};
+        controls.editor.notice = {"Physics is off, so it holds nothing. The real arm would put it back first.", false};
     }
     if (without.empty()) return;
     if (!trouble.empty()) {
-        controls.editor.notice = {"The real arm would not play this, so the arm here holds still. " + trouble, true};
+        controls.editor.notice = {"The real arm would not play this. " + trouble, true};
         return;
     }
     const std::string more = without.size() > 1 ? " and " + std::to_string(without.size() - 1) + " more" : "";
-    controls.editor.notice = {"The recording of " + without[0] + more + " is not there, so it holds still.", true};
+    controls.editor.notice = {"The recording of " + without[0] + more + " is missing.", true};
 }
 
 void sayWhatTheRealArmMeets(SceneControls& controls) {
-    for (const std::string& warning : controls.physics.jobs.takeWarnings()) controls.editor.notice = {"The real arm would do this too. Its program says: " + warning, true};
+    for (const std::string& warning : controls.physics.jobs.takeWarnings()) controls.editor.notice = {"The real arm would do this too: " + warning, true};
 }
 
 void pressPlay(MenuState& menu, ArmSession& session, const RecordingList& recordings, SceneControls& controls) {
@@ -93,7 +93,7 @@ void pressPlay(MenuState& menu, ArmSession& session, const RecordingList& record
     if (physics.playsArmsOnly()) physics.reset();
     if (playsOnRealArm(menu, session, recordings, editor)) return;
     if (!menu.physicsWanted && !someArmHasRecording(editor.layout())) {
-        editor.notice = {"With physics off only recordings play, and no arm here has one. Tick Physics, or give an arm a recording.", true};
+        editor.notice = {"Nothing to play. Tick Physics, or give an arm a recording.", true};
         return;
     }
     beginJobs(menu, controls, recordings);

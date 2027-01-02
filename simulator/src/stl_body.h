@@ -13,6 +13,6 @@ struct StlBody {
 StlBody stlBodyOf(const studio::MeshData& welded);
 
 const char* const kInsideUnknownWords =
-    "Its surface has holes, or faces that look the wrong way. So for physics, what is hollow counts as full.";
+    "Its surface has holes, so it counts as solid.";
 
 physics::ConvexPieces piecesOf(const studio::MeshData& welded, const StlBody& body, const std::atomic<bool>& isCancelled);

@@ -509,13 +509,8 @@ def files_and_what_is_said(check, root, port):
     view = [number(at_start, "view_width"), numbers(at_start, "window")[1]]
     check.equal("... which fills the view", numbers(at_start, "picture"), [0, 0, *view])
     check("the example is called one in the menu", f"{EXAMPLE.name} (example)" in words_on_screen(picked), words_on_screen(picked))
-    check("... with what is published, worked out and guessed", all(
-        word in words_on_screen(picked) for word in ("Published", "Worked out", "Guessed")
-    ), words_on_screen(picked))
-    check("... and that Studio leaves its blur out", "blur shows only in Traced" in words_on_screen(picked)
-          and "blur shows only in Traced" not in words_on_screen(back) + words_on_screen(shipped["traced"]), words_on_screen(picked))
-    check("... and its exposure and noise", "exposure and noise show only in Traced" in words_on_screen(picked)
-          and "exposure and noise show only in Traced" not in words_on_screen(back) + words_on_screen(shipped["traced"]), words_on_screen(picked))
+    check("... and that Studio leaves some of it out", "Some of its effects need Traced." in words_on_screen(picked)
+          and "need Traced" not in words_on_screen(back) + words_on_screen(shipped["traced"]), words_on_screen(picked))
     check("... and in the view itself", "example camera" in picked["texts"] and "example camera" not in back["texts"])
     check.equal("the plain view comes back", numbers(back, "picture"), [0, 0, *view])
 

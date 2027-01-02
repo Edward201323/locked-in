@@ -281,7 +281,7 @@ def the_chosen_arm(check, root, port):
     check(
         "a loose arm would tip over, so Grab is off and says what helps",
         (
-            run["start"]["grab_why_not"] == "Anchor SO-101 first. Loose, it tips over when it reaches out."
+            run["start"]["grab_why_not"] == "Anchor SO-101 first."
             and run["pressed"]["physics"] == "off"
         ),
         (run["start"]["grab_why_not"], run["pressed"]["physics"]),
@@ -434,7 +434,7 @@ def says_what_the_arm_does(check, root, port):
         "coming down": "SO-101 comes down to a.",
         "closing": "SO-101 closes its gripper on a.",
         "lifting": "SO-101 tries to lift a.",
-        "holding": "SO-101 holds a. Move it with the ball or the sliders.",
+        "holding": "SO-101 holds a.",
         "putting down": "SO-101 puts a down.",
         "opening": "SO-101 opens its gripper.",
         "leaving": "SO-101 moves away from a.",
@@ -500,7 +500,7 @@ def stopped_on_the_way(check, root, port):
         is_up = risen > 0.004
         check.equal(f"stopped while {doing}: the thing is up only if it was lifted", is_up, doing == "lifting")
         check.equal(f"stopped while {doing}: it holds only what it carries", stopped["grab"], "holding" if is_up else "nothing")
-        words = "SO-101 holds a. Move it with the ball or the sliders." if is_up else "The grab was stopped. SO-101 doesn't hold a."
+        words = "SO-101 holds a." if is_up else "Grab stopped. SO-101 doesn't hold a."
         check.equal(f"stopped while {doing}: ... and says that", stopped["status"], words)
 
 

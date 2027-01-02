@@ -401,11 +401,8 @@ def build_robots(check, root, port):
     )
     check("... and dragged", now("dragged").place[:2] != now("deleted").place[:2], now("dragged").place)
     check(
-        "the robot that follows the arm can be deleted too, and what then does is said",
-        (
-            of("arm_deleted") == ["SO-101-2"]
-            and run["arm_deleted"]["status"].startswith("Deleted SO-101. The next one that you add follows the arm.")
-        ),
+        "the robot that follows the arm can be deleted too, and it is said",
+        of("arm_deleted") == ["SO-101-2"] and run["arm_deleted"]["status"].startswith("Deleted SO-101."),
         run["arm_deleted"]["status"],
     )
     check.equal("... and it is brought back", run["arm_undone"]["parts"], run["dragged"]["parts"])
@@ -651,7 +648,7 @@ def pages_without_arm(check, root, port):
             )
             check(
                 f"{what}: ... which Play and Space are told",
-                all("no arm here has one" in run[name]["status"] for name in ("pressed", "pressed_space")),
+                all("give an arm a recording" in run[name]["status"] for name in ("pressed", "pressed_space")),
                 run["pressed_space"]["status"],
             )
             check(
@@ -800,7 +797,7 @@ def arm_on_screen_may_go(check, root, port):
     check.equal(
         "... and what to press is said",
         run["by_key"]["status"],
-        "While a recording is made, the world cannot be changed. Press \"Stop and save\" first.",
+        "The world can't change while it is recorded. Press \"Stop and save\" first.",
     )
     check("... afterwards it can be deleted", arms_that_follow(run["gone"]) == [], run["gone"]["parts"])
 
@@ -869,7 +866,7 @@ def check_arm_stays_while_in_use(check, root, port, uses: dict[str, ArmUse]):
             check(
                 f"{use}, {how}: ... and what to press is said",
                 (
-                    run[how]["status"] == f"SO-101 is in use, so it has to stay. {message}"
+                    run[how]["status"] == f"SO-101 is in use. {message}"
                     and run[how]["status_is_warning"] == "1"
                 ),
                 run[how]["status"],
@@ -884,7 +881,7 @@ def check_arm_stays_while_in_use(check, root, port, uses: dict[str, ArmUse]):
                 f"{use}: on its way back to rest it stays as well",
                 (
                     arms_that_follow(run["returning"]) == ["SO-101"]
-                    and run["returning"]["status"].endswith("It is going back to rest. Wait until it is there.")
+                    and run["returning"]["status"].endswith("Wait until the arm is at rest.")
                 ),
                 run["returning"]["status"],
             )
@@ -895,7 +892,7 @@ def view_without_arm(check, root, port):
     folder = make_folder(root, "view-without-arm", {})
     views = {"home": "key 1", "front": "key 2", "side": "key 3", "top": "key 4"}
     look = lambda when: [step for name, key in views.items() for step in (key, WAIT_FOR_CAMERA, f"state {name}_{when}")]
-    why = "This world has no SO-101 to look from. Add one first."
+    why = "The wrist view needs an SO-101."
     run = simulate(folder, port, [
         "wait 0.3", *look("at_start"), *DELETE_ARM, *look("gone_at_start"), "key cmd-z", "click-on SO-101",
         *type_in("Turn about Z", "90"), *type_in("Part X", "12"), *look("moved"), *DELETE_ARM, *look("gone"), "key 5",

@@ -315,9 +315,9 @@ def mass_that_cannot_be(check, root, port):
     ], STUDIO_STYLE)
     check.ran_clean(run)
     now = lambda state, name="block": materials(run[state])[name]
-    limits = "At this size it can weigh 0.64 to 768 g."
+    limits = "It can weigh 0.64 to 768 g."
     steps = lambda state: number(run[state], "undo_steps")
-    check("nothing is said until it is needed", not menu_notes(run["start"], "At this size"), menu_texts(run["start"]))
+    check("nothing is said until it is needed", not menu_notes(run["start"], "It can weigh"), menu_texts(run["start"]))
     check(
         "while a mass that cannot be is typed the row says what can be",
         menu_notes(run["typing"], limits),
@@ -336,7 +336,7 @@ def mass_that_cannot_be(check, root, port):
         "one that can be is taken, and the row is quiet again",
         (
             abs(now("taken").mass - 0.1) < 1e-9
-            and not menu_notes(run["taken"], "At this size")
+            and not menu_notes(run["taken"], "It can weigh")
             and menu_says(run["taken"], "100 g")
         ),
         now("taken"),
@@ -359,13 +359,13 @@ def mass_that_cannot_be(check, root, port):
     )
     check(
         "nothing can weigh nothing",
-        now("weightless", "round").density == 620 and menu_notes(run["weightless"], "At this size it can weigh"),
+        now("weightless", "round").density == 620 and menu_notes(run["weightless"], "It can weigh"),
         now("weightless", "round"),
     )
     check(
         "a thing too small for a mass in grams says so",
         (
-            menu_notes(run["speck"], "It is too small to be given a mass in grams.")
+            menu_notes(run["speck"], "Too small for a mass in grams.")
             and now("speck_after", "speck") .density == 620
         ),
         menu_texts(run["speck"]),

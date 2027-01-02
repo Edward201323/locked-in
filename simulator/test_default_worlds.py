@@ -113,7 +113,7 @@ def page(check, root, port):
     check(
         "... and is asked about",
         (
-            run["asked"]["status"].startswith("The world is not saved. Save it before you open Pick and place?")
+            run["asked"]["status"].startswith("Save the world before you open Pick and place?")
             and run["asked"]["parts"] == run["other"]["parts"]
         ),
         run["asked"]["status"],
@@ -812,7 +812,7 @@ def hand_over(check, root, port):
         "... and are not to be renamed or deleted, which is said",
         (
             "Save name" not in controls(run["picked"])
-            and run["picked"]["status"].startswith("This one comes with this world.")
+            and run["picked"]["status"].startswith("Save the world to rename or delete it.")
         ),
         run["picked"]["status"],
     )

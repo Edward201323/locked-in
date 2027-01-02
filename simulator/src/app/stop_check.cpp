@@ -6,7 +6,7 @@
 
 #include "piece_work.h"
 
-const char* const kNoRealGripWords = "How the real gripper holds a thing was never measured.";
+const char* const kNoRealGripWords = "The real grip was never measured.";
 
 StopCheck::StopCheck(const Arm& arm, const ArmSession& session, SceneEditor& editor, const std::string& streamerDir)
     : arm_(arm), session_(session), editor_(editor), script_(streamerDir + "/would_stop.py") {}

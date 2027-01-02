@@ -204,7 +204,7 @@ def the_question_before_the_motors_tells_the_collisions(check, root, port):
     ], STUDIO_STYLE)
     check.ran_clean(run)
     asked, told = run["asked"], collisions_in(run["asked"])
-    check("the question says how many collisions there are, and the first", told and asked["status"].startswith(f"The simulator finds {len(told)} collisions. The first: {told[0]} This switches the real arm's motors on"), asked["status"])
+    check("the question says how many collisions there are, and the first", told and asked["status"].startswith(f"{len(told)} collisions found. The first: {told[0]} The real arm's motors go on."), asked["status"])
     check_the_real_arm_is_left_alone(check, run)
 
 
@@ -235,8 +235,8 @@ def the_question_before_the_motors_tells_it(check, root, port):
     check.ran_clean(run)
     into_it, past_it = run["asked_into_it"], run["asked_past_it"]
     check.equal("Play asks as ever", (into_it["page"], past_it["page"]), ("ConfirmArmPlayback",) * 2)
-    check("the question begins with the stop", STOPS_AT.fullmatch(into_it["stop_words"]) and into_it["status"].startswith(into_it["stop_words"] + " ") and "switches the real arm's motors on" in into_it["status"] and "not known" not in into_it["status"] + past_it["status"], into_it["status"])
-    check("... and is as ever without one", past_it["status"].startswith("This switches the real arm's motors on"), past_it["status"])
+    check("the question begins with the stop", STOPS_AT.fullmatch(into_it["stop_words"]) and into_it["status"].startswith(into_it["stop_words"] + " ") and "The real arm's motors go on." in into_it["status"] and "not checked" not in into_it["status"] + past_it["status"], into_it["status"])
+    check("... and is as ever without one", past_it["status"].startswith("The real arm's motors go on."), past_it["status"])
     check_the_real_arm_is_left_alone(check, run)
 
 

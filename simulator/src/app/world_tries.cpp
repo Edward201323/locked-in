@@ -25,7 +25,7 @@ std::string WorldTries::whyNot() const {
 std::string WorldTries::whyNotGrab(const Part& thing) const {
     const Part* const robot = hand_.chosen();
     if (!robot) return "There is no SO-101 here.";
-    if (!robot->isAnchored) return "Anchor " + robot->name + " first. Loose, it tips over when it reaches out.";
+    if (!robot->isAnchored) return "Anchor " + robot->name + " first.";
     if (robot->job.kind == ArmJob::Kind::Recording) return "The job of " + robot->name + " is to play " + robot->job.recording + ".";
     if (grabber_.isAtWork()) return robot->name + " is grabbing. Stop it first.";
     if (const Part* const held = grabber_.thingHeld()) return robot->name + " holds " + held->name + ". Let go of it first.";

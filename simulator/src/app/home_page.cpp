@@ -55,7 +55,7 @@ void drawFilesQuestion(Column& column, BuildState& build, SceneEditor& editor) {
     std::vector<std::filesystem::path>& files = build.filesAskedAbout;
     std::optional<FilesBecome> answer;
     column.note("Are these " + std::to_string(files.size()) +
-                " files one object? Then they keep the positions they have to each other.");
+                " files one object?");
     column.sectionGap();
     if (column.wideButton("One object", ButtonKind::Main)) answer = FilesBecome::OnePart;
     if (column.wideButton("Separate parts")) answer = FilesBecome::SeparateParts;
