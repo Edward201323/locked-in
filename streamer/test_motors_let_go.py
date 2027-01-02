@@ -44,6 +44,7 @@ def failing(bus_kind, troubles, takes_hold_again):
             self.presses_to_come = 0
             self.press_to_come_after_it_asked = self.has_asked = False
             self.odd_answers_until = 0
+            self.answers_lack_a_motor = False
             self.look_off_once = set()
             self.holds_again_when_seen = None
             self.jaw_goals = []
@@ -70,6 +71,9 @@ def failing(bus_kind, troubles, takes_hold_again):
                 return
             if what == "odd answers":
                 self.odd_answers_until = at + seconds
+                return
+            if what == "answers lack a motor":
+                self.answers_lack_a_motor = True
                 return
             if what == "presses while it asks":
                 self.presses_to_come = 2
@@ -138,7 +142,7 @@ def failing(bus_kind, troubles, takes_hold_again):
                 self.stiff.add(self.holds_again_when_seen)
                 self.held_again_at = self.position[self.holds_again_when_seen]
                 self.holds_again_when_seen = None
-            return answer
+            return {joint: answer[joint] for joint in JOINTS[1:]} if self.answers_lack_a_motor and name == "Torque_Enable" else answer
 
         def write(self, name, joint, value, normalize=True, num_retry=0):
             assert name == "Goal_Position"
@@ -295,6 +299,9 @@ def hold_on_when_a_press_comes_as_it_asks():
     for script in ("play", "slide", "tap"):
         bus = let_motors_fail(script, [(4, "a press just after it asked"), (4, "let go", [ROLL])], ctrl_c_at=[20, 30])
         check_it_was_held(bus, 5, 30, [ROLL], f"{script}, pressed before anyone can have read the request")
+        with unittest.mock.patch.object(play_on_arm, "TO_READ_IT_SECONDS", 0.01):
+            bus = let_motors_fail(script, [(0.1, "presses while it asks"), (4, "let go", [ROLL])], ctrl_c_at=[20, 30])
+        check_it_was_held(bus, 5, 30, [ROLL], f"{script}, pressed as it asked, and then the computer hung")
     print("A press from before anyone can have read the request doesn't count either.")
 
 
@@ -302,6 +309,8 @@ def hold_on_when_an_answer_makes_no_sense():
     for script, seconds in itertools.product(("play", "slide", "tap"), (0.06, 1, 8)):
         bus = let_motors_fail(script, [(4, "let go", [ROLL]), (6, "odd answers", [], seconds)], ctrl_c_at=[29, 30])
         check_it_was_held(bus, 5, 30, [ROLL], f"{script}, odd answers for {seconds} s")
+        bus = let_motors_fail(script, [(4, "let go", [ROLL]), (6, "answers lack a motor")], ctrl_c_at=[29, 30])
+        check_it_was_held(bus, 5, 30, [ROLL], f"{script}, answers that lack a motor")
     print("An answer that makes no sense doesn't end the hold.")
 
 

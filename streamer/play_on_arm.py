@@ -490,17 +490,18 @@ class PatientDriver(Driver):
 
     def hold_until_asked_twice(self, torque: dict[str, int | None]) -> NoReturn:
         let_go, silent, unsettled = set(), set(), set(JOINTS)
-        said, ask_again_at, presses, presses_before, heard_from = None, 0, 0, 0, math.inf
+        said, ask_again_at, presses = None, 0, 0
         while presses < 2:
-            lost = {joint for joint in JOINTS if not torque[joint]}
-            let_go |= {joint for joint in lost if torque[joint] == 0}
+            lost = {joint for joint in JOINTS if not torque.get(joint)}
+            let_go |= {joint for joint in lost if torque.get(joint) == 0}
             silent = (silent | lost) - let_go
             may_have_sagged = let_go | silent - {JOINTS[JAW]}
             unsettled = {joint for joint in unsettled | lost if not self.stay(joint, joint in may_have_sagged)}
             to_say = sorted(let_go, key=JOINTS.index), sorted(silent, key=JOINTS.index), presses
             if to_say != said or time.perf_counter() >= ask_again_at:
                 ask_for_a_hand(to_say[0], to_say[1], self.warmest())
-                heard_from = min(heard_from, time.perf_counter() + TO_READ_IT_SECONDS)
+                if said is None:
+                    presses_before, heard_from = self.stop.presses, time.perf_counter() + TO_READ_IT_SECONDS
                 said, ask_again_at = to_say, time.perf_counter() + ASK_AGAIN_SECONDS
             time.sleep(HOLD_CHECK_SECONDS)
             if time.perf_counter() < heard_from:
