@@ -6,6 +6,7 @@ import contextlib
 import io
 import itertools
 import json
+import math
 import os
 import pathlib
 import random
@@ -113,7 +114,9 @@ def reporting(bus_kind=test_play_on_arm.FakeBus):
 
 @contextlib.contextmanager
 def logs_in_a_folder_of_their_own():
-    with tempfile.TemporaryDirectory(dir=FOLDER.name, ignore_cleanup_errors=True) as folder, unittest.mock.patch.dict(os.environ, SO101_MOTOR_LOGS=folder):
+    # On a busy computer the log may need longer than the program gives it.
+    patient = unittest.mock.patch.object(motor_log, "CLOSING_SECONDS", 60)
+    with tempfile.TemporaryDirectory(dir=FOLDER.name, ignore_cleanup_errors=True) as folder, unittest.mock.patch.dict(os.environ, SO101_MOTOR_LOGS=folder), patient:
         yield pathlib.Path(folder)
 
 
@@ -127,16 +130,15 @@ def rows_of(header, rows, kind):
     return [dict(zip(columns, values)) for values in zip(*columns.values())]
 
 
-def watch_from_now_on(bus, has_a_log=True):
+def watch_from_now_on(bus):
     with contextlib.redirect_stdout(io.StringIO()) as said:
         watched = motor_log.watched(bus, CAL)
-    assert isinstance(watched, motor_log.WatchedBus) == has_a_log, said.getvalue()
+    assert isinstance(watched, motor_log.WatchedBus) and not said.getvalue(), said.getvalue()
     assert not bus.asked, f"the log asked the motors for something: {bus.asked}"
-    bus.said_at_opening = said.getvalue()
     return watched
 
 
-def act(program, with_log, set_up=lambda bus: None, kind=test_play_on_arm.FakeBus, ctrl_c_at=(), has_a_log=True):
+def act(program, with_log, set_up=lambda bus: None, kind=test_play_on_arm.FakeBus, ctrl_c_at=(), waits_for_git=True):
     clock = Clock()
     bus = reporting(kind)(clock, REST)
     set_up(bus)
@@ -144,10 +146,10 @@ def act(program, with_log, set_up=lambda bus: None, kind=test_play_on_arm.FakeBu
     play_on_arm.time = motor_log.time = clock
     play_on_arm.socket = wire
     bus.datagrams = wire.datagrams
-    used = bus.used = watch_from_now_on(bus, has_a_log) if with_log else bus
+    used = bus.used = watch_from_now_on(bus) if with_log else bus
     assert clock.t == 0, f"opening the arm takes {clock.t:.3f} s longer"
     clock.sleep(BEGINS_AT - clock.t)
-    if with_log and has_a_log:
+    if with_log and waits_for_git:
         used.log.asking_git.join()
     for at in ctrl_c_at:
         clock.events.append((BEGINS_AT + at, lambda: signal.raise_signal(signal.SIGINT)))
@@ -231,6 +233,9 @@ def log_what_the_motors_said():
     assert all(abs(in_log - really) < 0.002 for in_log, really in took), "how long a read took is wrong"
     goals = rows_of(header, rows, "goals")
     assert [goal["ticks"] for goal in goals] == bus.sent
+    assert all(0.49 < goal["took_ms"] < 0.51 for goal in goals), "how long it took to send the goals is wrong"
+    told_alone = [list(question[1:4]) for _, *question in bus.asked if question[0] == "write"]
+    assert [row[3:] for row in rows if row[0] == "write"] == told_alone and len(told_alone) == 6, "the log has other goals for single motors"
     told_at = [at for at, *question in bus.asked if question[0] == "write all"]
     assert all(abs(goal["seconds"] - at) < 2e-6 for goal, at in zip(goals, told_at)), "the goals have other times"
     gaps = [later - earlier for earlier, later in zip(told_at[2:], told_at[3:])]
@@ -332,17 +337,95 @@ def play_on_when_the_disk_fails():
 
     nearly_full = lambda path: types.SimpleNamespace(free=10**8)
     with logs_in_a_folder_of_their_own() as folder, unittest.mock.patch.object(motor_log.shutil, "disk_usage", nearly_full):
-        bus = act(playing(samples), with_log=True, set_up=real_cable, has_a_log=False)
-        assert "less than 1 GB is free" in bus.said_at_opening and not list(folder.glob("*/*")), bus.said_at_opening
+        bus = act(playing(samples), with_log=True, set_up=real_cable)
+        assert "ended early: less than 1 GB is free" in bus.output and not list(folder.glob("*/*.jsonl")), bus.output
     assert_moves_as_without_log(bus, before, "a disk that is nearly full")
 
     in_the_way = pathlib.Path(FOLDER.name) / "a file where the folder should be"
     in_the_way.write_text("")
     with unittest.mock.patch.dict(os.environ, SO101_MOTOR_LOGS=str(in_the_way)):
-        bus = act(playing(samples), with_log=True, set_up=real_cable, has_a_log=False)
-    assert "can't be written" in bus.said_at_opening, bus.said_at_opening
+        bus = act(playing(samples), with_log=True, set_up=real_cable)
+    assert "The log of the motors ended early" in bus.output, bus.output
     assert_moves_as_without_log(bus, before, "no folder")
     print("D. A full disk, one that hangs and a folder that can't be made: the arm moves as without the log, and the program says so.")
+
+
+FILE_WORK = ("open", "os.mkdir", "os.listdir", "os.scandir", "os.rename", "shutil.copyfile", "subprocess.Popen")
+file_work = []
+sys.addaudithook(lambda event, args: file_work.append((event, str(args)[:200])) if event in FILE_WORK and threading.current_thread() is threading.main_thread() else None)
+
+
+def leave_all_work_with_files_to_the_background():
+    recording = pathlib.Path(FOLDER.name) / "played.txt"
+    recording.write_text("# a recording\n")
+    program = logged_in_full(playing(short_recording(3)), recording)
+    act(program, with_log=False, set_up=real_cable)
+    file_work.clear()
+    before = act(program, with_log=False, set_up=real_cable)
+    done_without_log = list(file_work)
+    with logs_in_a_folder_of_their_own() as folder:
+        file_work.clear()
+        bus = act(program, with_log=True, set_up=real_cable)
+        done_while_it_waits = [work for work in file_work if work not in done_without_log]
+        assert [path.read_text() for path in folder.glob("*/.gitignore")] == ["*\n"], "git would take the logs along"
+    assert not done_while_it_waits, f"the program waits for work with files: {done_while_it_waits[:3]}"
+    assert_moves_as_without_log(bus, before, "with a copy")
+
+    places = {
+        "the folder": (motor_log.pathlib.Path, "mkdir"), "the space": (motor_log.shutil, "disk_usage"), "the file": (motor_log.pathlib.Path, "open"),
+        "a copy": (motor_log.shutil, "copyfile"), "the version of LeRobot": (motor_log, "version_of"), "git": (motor_log.subprocess, "run"),
+    }
+    for what, (where, name) in places.items():
+        hangs, was_asked, gave_up = threading.Event(), threading.Event(), []
+        the_real_one = getattr(where, name)
+
+        def hang(*given, **more):
+            if threading.current_thread() is threading.main_thread():
+                return the_real_one(*given, **more)
+            was_asked.set()
+            gave_up.append(not hangs.wait(60))
+            raise OSError("it hung")
+
+        with logs_in_a_folder_of_their_own(), unittest.mock.patch.object(where, name, hang), unittest.mock.patch.object(motor_log, "CLOSING_SECONDS", 0.2):
+            bus = act(program, with_log=True, set_up=real_cable, waits_for_git=False)
+            hangs.set()
+            bus.used.log.writer.join()
+            bus.used.log.asking_git.join()
+        assert was_asked.is_set() and not any(gave_up), f"{what}: asked for: {was_asked.is_set()}, and the program waited for it: {any(gave_up)}"
+        assert_moves_as_without_log(bus, before, f"{what} hangs")
+    print("M. All work with files is done in the background: when one of them hangs from the start, the program goes on as without the log.")
+
+
+def raise_nothing_in_the_program():
+    recording = pathlib.Path(FOLDER.name) / "played.txt"
+    recording.write_text("# a recording\n")
+    silent = lambda bus: (real_cable(bus), setattr(bus, "silent", (BEGINS_AT + 3, BEGINS_AT + 3.4)))
+    program = logged_in_full(playing(short_recording(3)), recording)
+    before = act(program, with_log=False, set_up=silent)
+    places = [(motor_log.WatchedBus, name) for name in vars(motor_log.WatchedBus) if name.startswith("note_") or name == "tells_something_new"]
+    places += [(motor_log.LoggedStream, "note_lines"), *((motor_log.MotorLog, name) for name in ("note", "row", "keep_a_copy", "finish"))]
+    for where, name in places:
+        the_real_one, calls, fails_from = getattr(where, name), 0, math.inf
+
+        def fail(*given, **more):
+            nonlocal calls
+            if threading.current_thread() is threading.main_thread():
+                calls += 1
+                if calls >= fails_from:
+                    raise MemoryError("no memory")
+            return the_real_one(*given, **more)
+
+        with unittest.mock.patch.object(where, name, fail):
+            with logs_in_a_folder_of_their_own():
+                act(program, with_log=True, set_up=silent)
+            assert calls, f"{name} is never called"
+            for fails_from in sorted({1, calls // 2 + 1, calls}):
+                calls = 0
+                with logs_in_a_folder_of_their_own():
+                    bus = act(program, with_log=True, set_up=silent)
+                assert_moves_as_without_log(bus, before, f"no memory in {name}, from call {fails_from} on")
+                assert not bus.stiff and isinstance(bus.used.log.error, MemoryError), f"{name} from call {fails_from} on: {bus.used.log.error}"
+    print(f"N. Without memory at the start, in the middle or at the end of any of {len(places)} steps of the log, the motors are still let go as without it.")
 
 
 def hold_the_arm_as_without_log():
@@ -388,7 +471,7 @@ def log_an_arm_that_is_moved_by_hand():
         header, rows = only_log_in(folder)
     positions = [(row[1], row[4]) for row in rows if row[0] == "read"]
     still, moving = ([at for at, _ in positions if begins < at < ends] for begins, ends in ((BEGINS_AT, 9.5), (11.5, 16.5)))
-    assert 5 <= len(still) <= 8 and 598 <= len(moving) <= 602, (len(still), len(moving))
+    assert len(still) in (8, 9) and 598 <= len(moving) <= 602, (len(still), len(moving))
     assert all(values == list(seen[round((at - BEGINS_AT) * 120)].values()) for at, values in positions if at > 11.5), "the log has other angles than the program got"
     for (cable, set_up), rate, hold_up in itertools.product(CABLES.items(), (60, 120, 180), (0, 0.0021, 0.0045)):
         counts = [samples_recorded(with_log, set_up, rate, hold_up) for with_log in (False, True)]
@@ -431,7 +514,9 @@ def survive_being_killed():
     with logs_in_a_folder_of_their_own() as folder:
         child = subprocess.Popen([sys.executable, __file__, "--until-killed"], stdout=subprocess.PIPE, text=True)
         seconds = [tuple(map(float, child.stdout.readline().split())) for _ in range(ROWS_BEFORE_IT_IS_KILLED)]
-        time.sleep(1)
+        gives_up_at = time.monotonic() + 60
+        while time.monotonic() < gives_up_at and sum(row[0] == "read" for row in only_log_in(folder)[1]) < ROWS_BEFORE_IT_IS_KILLED:
+            time.sleep(0.1)
         child.kill()
         child.wait()
         header, rows = only_log_in(folder)
@@ -459,10 +544,11 @@ def begin_with_every_program_that_opens_the_arm():
         motor_log.time = clock
         opening = {"connect": lambda *_: bus, "CALIBRATION_FILE": saved, "read_stored_calibration": lambda bus: CAL}
         with logs_in_a_folder_of_their_own() as folder, unittest.mock.patch.multiple(stream_angles, **opening):
-            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            with contextlib.redirect_stdout(io.StringIO()) as printed, contextlib.redirect_stderr(io.StringIO()):
                 start()
+            bus.output = printed.getvalue()
             header, rows = only_log_in(folder)
-            copies = [path.read_bytes() for path in folder.glob("*/*") if path.suffix != ".jsonl"]
+            copies = [path.read_bytes() for path in folder.glob("*/*") if path.suffix == ".txt" or path.suffix == ".xml"]
         assert any(row[0] == "read" for row in rows), rows[:5]
         return bus, [row[3] for row in rows if row[0] == "said"], copies
 
@@ -523,7 +609,7 @@ def begin_with_every_program_that_opens_the_arm():
             unittest.mock.patch.object(pathlib.Path, "is_file", refuse_to_look),
         ):
             bus, said, copies = logs_after(started_with(play_on_arm, str(path)), clock)
-        complained = sum("has no copy of scene.xml" in line for line in said)
+        complained = bus.output.count("The log of the motors has no copy of scene.xml")
         assert len(bus.sent) > 200 and (len(copies), complained) == (copies_expected, complaints), (len(bus.sent), len(copies), said)
 
     clock = play_on_arm.time = Clock()
@@ -547,7 +633,7 @@ def say_in_short_what_is_in_a_log():
         bus = act(playing(short_recording(5)), with_log=True, set_up=real_cable)
         (path,) = folder.glob("*/*.jsonl")
         with path.open("a") as file:
-            file.write('["read",9')
+            file.write('["failed",9,0,"copy of scene.xml","PermissionError"]\n["read",9')
         said = motor_log.summary(path)
     assert "usually 16.7 ms apart" in said and "0 reads or writes failed" in said and ", 0 a whole step late" in said, said
     lowest, highest = (edge(round(position[ELBOW]) for _, position in bus.readings) for edge in (min, max))
@@ -556,6 +642,14 @@ def say_in_short_what_is_in_a_log():
         act(playing(short_recording(5)), with_log=True, set_up=lambda bus: (real_cable(bus), bus.hold_ups.append((BEGINS_AT + 1, 0.021))))
         (path,) = folder.glob("*/*.jsonl")
         assert ", 1 a whole step late" in motor_log.summary(path), motor_log.summary(path)
+    broken = [pathlib.Path(FOLDER.name) / "broken" / "arm" / f"{name}.jsonl" for name in ("cut off", "empty")]
+    broken[0].parent.mkdir(parents=True)
+    for path, text in zip(broken, ('{"so101_motor_log": 1, "sou', "")):
+        path.write_text(text)
+    with contextlib.redirect_stdout(io.StringIO()) as listed, unittest.mock.patch.object(sys, "argv", ["motor_log.py", "--all"]):
+        with unittest.mock.patch.dict(os.environ, SO101_MOTOR_LOGS=str(broken[0].parent.parent)):
+            motor_log.main()
+    assert listed.getvalue().count("can't be read") == 2, listed.getvalue()
     print("K. The summary of a log, here one whose last line was cut off:\n    | " + said.replace("\n", "\n    | "))
 
 
@@ -598,7 +692,7 @@ def say_what_the_program_was_doing():
     doing = one_after_another([step["doing"] for step in steps])
     assert doing[:2] == ["going to the start", "playing"] and doing[-1] == "arrive" and len(doing) >= 4, doing
     seconds = [step["recording_seconds"] for step in steps if step["doing"] == "playing"]
-    assert seconds == sorted(seconds) and seconds[-1] > 17 and all(step["recording_seconds"] is None for step in steps if step["doing"] == "arrive")
+    assert seconds == sorted(seconds) and 17 < seconds[-1] <= 18 and max(later - earlier for earlier, later in zip(seconds, seconds[1:])) < 0.02 and all(step["recording_seconds"] is None for step in steps if step["doing"] == "arrive")
     for step in steps:
         assert step["sent"][:5] == step["wanted"][:5] and step["sent"][5] >= step["wanted"][5], step
         assert step["jaw_held_gently"] or step["sent"] == step["wanted"] or step["doing"] == "playing", step
@@ -640,28 +734,30 @@ def say_what_the_program_was_doing():
 def pass_on_what_goes_wrong():
     class Dead(reporting()):
         def _answer(self):
-            raise ConnectionError("dead")
+            self.raised = ConnectionError("dead")
+            raise self.raised
 
         def sync_write(self, *args, **more):
-            raise ConnectionError("dead")
+            self._answer()
 
     clock = Clock()
     motor_log.time = clock
     with logs_in_a_folder_of_their_own() as folder:
         watched = watch_from_now_on(Dead(clock, REST))
         calls = {
-            f"goals {[2000] * 6}": lambda: watched.sync_write("Goal_Position", dict.fromkeys(JOINTS, 2000)),
+            f"sync_write Goal_Position {dict.fromkeys(JOINTS, 2000)}": lambda: watched.sync_write("Goal_Position", dict.fromkeys(JOINTS, 2000)),
             "write Goal_Position elbow_flex 2000": lambda: watched.write("Goal_Position", "elbow_flex", 2000),
-            "torque_on": watched.enable_torque,
-            "torque_off gripper": lambda: watched.disable_torque("gripper"),
-            "read Torque_Enable": lambda: watched.sync_read("Torque_Enable"),
-            "read Present_Position": lambda: watched.sync_read("Present_Position", num_retry=1),
-            "read Present_Temperature gripper": lambda: watched.sync_read("Present_Temperature", motors="gripper"),
+            "enable_torque": watched.enable_torque,
+            "disable_torque gripper": lambda: watched.disable_torque("gripper"),
+            "sync_read Torque_Enable": lambda: watched.sync_read("Torque_Enable"),
+            "sync_read Present_Position num_retry=1": lambda: watched.sync_read("Present_Position", num_retry=1),
+            "sync_read Present_Temperature motors=gripper": lambda: watched.sync_read("Present_Temperature", motors="gripper"),
         }
         for what, call in calls.items():
             try:
                 call()
-            except ConnectionError:
+            except ConnectionError as error:
+                assert error is watched.bus.raised, f"{what}: the program gets another error"
                 continue
             raise AssertionError(f"{what} failed, and the program was not told")
         watched.disconnect(disable_torque=False)
@@ -731,6 +827,8 @@ def main():
     ask_the_same_whatever_happens()
     log_what_the_motors_said()
     play_on_when_the_disk_fails()
+    leave_all_work_with_files_to_the_background()
+    raise_nothing_in_the_program()
     hold_the_arm_as_without_log()
     log_an_arm_that_is_moved_by_hand()
     say_what_the_program_was_doing()

@@ -223,7 +223,9 @@ def log_what_lies_in_the_motors():
         saved.write_text(json.dumps(REFERENCE_CALIBRATION))
         with unittest.mock.patch.object(stream_angles, "CALIBRATION_FILE", saved):
             bus, _ = stream_angles.open_bus("pretend cable")
-        in_degrees = bus.sync_read("Present_Position", num_retry=1)
+        in_degrees = bus.bus.sync_read("Present_Position", num_retry=1)
+        bus.motors_are_on = True
+        bus.sync_read("Present_Position", num_retry=1)
         bus.sync_read("Present_Position", normalize=False)
         bus.sync_read("Present_Voltage", normalize=False)
         bus.sync_read("Present_Temperature", motors="elbow_flex", normalize=False)
@@ -233,10 +235,11 @@ def log_what_lies_in_the_motors():
     ticks = [-700, *(1000 + 300 * number for number in range(2, 7))]
     expected = [
         ("read", motor_log.IN_DEGREES, [in_degrees[joint] for joint in JOINTS]),
+        ("read", "Present_Position", ticks),
         ("read", "Present_Voltage", [47 + number for number in range(1, 7)]),
         ("read_one", "Present_Temperature", "elbow_flex", 33),
     ]
-    check("the log has what lies in the motors", logged in (expected, [expected[0], ("read", "Present_Position", ticks), *expected[1:]]), logged)
+    check("the log has what lies in the motors", logged == expected, logged)
 
 
 if __name__ == "__main__":
