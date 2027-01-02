@@ -38,6 +38,7 @@ SUITES = [
     ("demonstration", [[PYTHON, str(ROOT / "streamer" / "test_demo.py")]]),
     ("menu", [[PYTHON, str(SIM / "test_menu.py"), "--shared"]]),
     ("layout", [[PYTHON, str(SIM / "test_layout.py")]]),
+    ("settings", [[PYTHON, str(SIM / "test_settings.py")]]),
     ("worlds", [[PYTHON, str(SIM / "test_worlds.py")]]),
     ("default worlds", [[PYTHON, str(SIM / "test_default_worlds.py")]]),
     ("traced view", [[PYTHON, str(SIM / "test_traced.py")]]),
@@ -69,6 +70,7 @@ SUITES = [
     ("alone", [[PYTHON, str(SIM / "test_menu.py"), "--alone"], [PYTHON, str(SIM / "test_play.py"), "--alone"]]),
 ]
 SKIPPED_WITH_NO_MENU = (
+    "settings",
     "menu", "layout", "worlds", "default worlds", "traced view", "lens blur", "wrist camera", "play physics", "arm physics",
     "loose arms", "things that open", "controls", "real arm stop", "wrong worlds", "touches", "color and mass", "several arms", "grab",
     "drawing", "letting go", "recordings", "alone",

@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <set>
 #include <system_error>
 
 #include <mach-o/dyld.h>
@@ -26,9 +27,9 @@ const char* const kUsage = R"(Usage: simulator [options]
   --pose P L E W R G       hold one pose and ignore the socket: shoulder pan, shoulder lift,
                            elbow flex, wrist flex, wrist roll in degrees, then gripper 0-1
   --view AZIMUTH ELEVATION where the camera starts, in degrees around and above the arm (default -55 17)
-  --style NAME             how the scene is drawn; the styles in this build are listed below
+  --style NAME             how the scene is drawn, whatever Settings remembers; the styles in this build are listed below
   --light NAME             what lights the scene, as the View page picks it; listed below as well
-  --wrist-camera NAME      the camera that the wrist view shows, as the View page picks it: Plain view, or the name in
+  --wrist-camera NAME      the camera that the wrist view shows, as Settings picks it: Plain view, or the name in
                            one of the files of --wrist-cameras
   --wrist-cameras FOLDER   where the files of the wrist cameras are (default simulator/wrist_cameras)
   --hide-menu              start with the menu hidden, as the Tab key hides it
@@ -111,6 +112,9 @@ const char* const kUsage = R"(Usage: simulator [options]
   --size W H               the window's size in points (default 1280 800)
   --screenshots DIR        where the P key saves its pictures (default: screenshots/ in the project folder)
   --videos DIR             where the V key saves its films of the window (default: videos/ in the project folder)
+  --settings FOLDER        where the choices of the Settings page are kept for the next start (default: the folder
+                           physics sim in ~/Library/Application Support). With an option for testing and without this one,
+                           nothing is kept and nothing that was kept is used
   --streamer DIR           folder holding stream_angles.py, drive_arm.py and recordings/
   --arm-cable PATTERN      which file is there while the real arm is plugged in, for testing. It is only looked for and
                            never opened
@@ -244,6 +248,7 @@ const OptionRule kOptionRules[] = {
     {"--screenshots", 1, [](Options& o, char** v) { o.screenshotsDir = v[0]; }},
     {"--videos", 1, [](Options& o, char** v) { o.videosDir = v[0]; }},
     {"--scroll", 1, [](Options& o, char** v) { o.testInput.scrollNotches = std::atof(v[0]); }},
+    {"--settings", 1, [](Options& o, char** v) { o.settingsFolder = v[0]; }},
     {"--streamer", 1, [](Options& o, char** v) { o.streamerDir = v[0]; }},
     {"--arm-cable", 1, [](Options& o, char** v) { o.armCableFiles = {v[0]}; }},
 };
@@ -253,6 +258,18 @@ const OptionRule* findOptionRule(const std::string& name) {
         if (name == rule.name) return &rule;
     }
     return nullptr;
+}
+
+// Adding an option that a test or script uses by itself would let it change what the user has set.
+const std::set<std::string> kOptionsOfSomeoneAtTheWindow = {
+    "--port", "--live", "--play", "--view", "--camera", "--style", "--light", "--wrist-camera", "--wrist-cameras", "--hide-menu", "--grid",
+    "--object", "--size", "--screenshots", "--videos",
+};
+
+std::optional<std::filesystem::path> usualSettingsFolder() {
+    const char* const home = std::getenv("HOME");
+    if (!home || !*home) return std::nullopt;
+    return std::filesystem::path(home) / "Library" / "Application Support" / "physics sim";
 }
 
 void printUsage(std::FILE* out) {
@@ -303,6 +320,7 @@ void putPythonOnPath() {
 
 bool parseOptions(int argc, char** argv, Options& options) {
     int next = 1;
+    bool isSomeoneAtTheWindow = true;
     while (next < argc) {
         const std::string name = argv[next];
         char** const values = argv + next + 1;
@@ -319,8 +337,9 @@ bool parseOptions(int argc, char** argv, Options& options) {
             return false;
         }
         rule->apply(options, values);
+        isSomeoneAtTheWindow = isSomeoneAtTheWindow && kOptionsOfSomeoneAtTheWindow.count(name) > 0;
         next += 1 + rule->valueCount;
     }
-    if (options.style.empty()) options.style = allStyles().front().name;
+    if (!options.settingsFolder && isSomeoneAtTheWindow) options.settingsFolder = usualSettingsFolder();
     return true;
 }

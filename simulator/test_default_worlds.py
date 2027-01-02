@@ -13,7 +13,8 @@ from menu_state import (
     added_parts, check_tidy, controls, materials, menu_says, menu_texts, menu_width_points, number, things,
 )
 from menu_steps import (
-    NEW_WORLD, OPEN_REAL_ARM_SECTION, WAIT_FOR_CAMERA, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, open_world, save_as,
+    NEW_WORLD, OPEN_REAL_ARM_SECTION, TICK_REAL_ARM, UNTICK_REAL_ARM, WAIT_FOR_CAMERA, WAIT_FOR_FILES,
+    WAIT_UNTIL_ARM_ARRIVES, open_world, save_as,
 )
 from scene_files import moved_parts, places
 from simulator_run import STREAMER, STUDIO_STYLE, chosen_scenarios, make_folder, run_in_turns, simulate
@@ -752,9 +753,9 @@ def hand_over(check, root, port):
     run = simulate(folder, port, [
         "wait 0.3", *open_default("Two arms"), "click-on Workspace", "wait 0.1", "state list",
         "click-on brings", "click-on Rename", "wait 0.1", "state picked",
-        *OPEN_REAL_ARM_SECTION, "tick Move the real arm", "wait 0.1", "click-on Play physics", "wait 0.2",
+        *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, "wait 0.1", "click-on Play physics", "wait 0.2",
         "click-on Switch the motors on and play", "wait 0.8", "state refused",
-        "untick Move the real arm", "wait 0.1", "state start",
+        *UNTICK_REAL_ARM, "wait 0.1", "state start",
         "click-on Play physics", "wait 11.6", "state middle",
         "shot middle", "wait 16.5", "state end",
         "shot end", "click-on Keep", "wait 0.1", "state kept",

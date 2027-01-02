@@ -11,7 +11,8 @@ import time
 
 from menu_state import ShownText, menu_says, menu_texts
 from menu_steps import (
-    JOINT_NAMES, OPEN_REAL_ARM_SECTION, PICK_ARM, WAIT_FOR_ARM_SCRIPT, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, play_recording,
+    JOINT_NAMES, OPEN_REAL_ARM_SECTION, PICK_ARM, TICK_REAL_ARM, WAIT_FOR_ARM_SCRIPT, WAIT_FOR_FILES,
+    WAIT_UNTIL_ARM_ARRIVES, play_recording,
 )
 from scene_files import ARM_XML, open_and_wait, part_xml, places, write_scene
 from simulator_run import (
@@ -198,7 +199,7 @@ def each_collision_on_the_way_is_told_and_shown(check, root, port):
 def the_question_before_the_motors_tells_the_collisions(check, root, port):
     folder = make_world(root, "asked cans", cans_xml(), {"from afar": FROM_AFAR})
     run = simulate(folder, port, [
-        *open_and_wait("asked cans"), *OPEN_REAL_ARM_SECTION, "tick Move the real arm",
+        *open_and_wait("asked cans"), *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM,
         *play_recording("from afar"), *GET_THE_ANSWER, "click-on Play physics", "wait 0.1", "state asked", "click-on Cancel", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -213,7 +214,7 @@ def the_question_fits_a_small_window(check, root, port):
     button = "Switch the motors on and play"
     for name in ("into it", "from afar"):
         run = simulate(folder, port, [
-            *open_and_wait("small"), *OPEN_REAL_ARM_SECTION, "tick Move the real arm",
+            *open_and_wait("small"), *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM,
             *play_recording(name), *GET_THE_ANSWER, "click-on Play physics", "wait 0.1", "state asked", "click-on Cancel", "quit",
         ], [*STUDIO_STYLE, "--size", 700, 300])
         check.ran_clean(run)
@@ -226,7 +227,7 @@ def the_question_fits_a_small_window(check, root, port):
 def the_question_before_the_motors_tells_it(check, root, port):
     folder = make_world(root, "asked", [POST_XML], {"into it": INTO_IT, "past it": PAST_IT})
     run = simulate(folder, port, [
-        *open_and_wait("asked"), *OPEN_REAL_ARM_SECTION, "tick Move the real arm",
+        *open_and_wait("asked"), *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM,
         *play_recording("into it"), *GET_THE_ANSWER, "click-on Play physics", "wait 0.1", "state asked_into_it", "click-on Cancel",
         *play_recording("past it"), *GET_THE_ANSWER, "click-on Play physics", "wait 0.1", "state asked_past_it", "click-on Cancel",
         "quit",
@@ -259,7 +260,7 @@ def the_question_does_not_wait_for_the_answer(check, root, port):
     folder = make_world(root, "asked early", [POST_XML], {"past it": PAST_IT})
     (folder / "streamer" / "would_stop.py").write_text(NEVER_ANSWERS_FOR_PAST_IT.format(python=sys.executable, streamer=str(STREAMER)))
     run = simulate(folder, port, [
-        *open_and_wait("asked early"), *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("past it"),
+        *open_and_wait("asked early"), *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, *play_recording("past it"),
         "click-on Play physics", "wait 0.1", "state asked", "click-on Cancel", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -367,7 +368,7 @@ def nothing_is_tried_while_the_motors_are_on(check, root, port):
     recordings = folder / "scenes" / "motors on" / "recordings"
     once_there_is(folder / "states" / "on.txt", lambda: os.replace(recordings / "into it.txt", recordings / "past it.txt"))
     run = simulate(folder, port, [
-        *open_and_wait("motors on"), *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("past it"), *GET_THE_ANSWER,
+        *open_and_wait("motors on"), *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, *play_recording("past it"), *GET_THE_ANSWER,
         "click-on Play physics", "click-on Switch the motors on and play", "wait-for motors_on 1 20", "state on",
         WAIT_FOR_ARM_SCRIPT, "wait 2", "click-on Stop: back to rest", *(step for n in range(20) for step in (f"state back_{n}", "wait 0.1")), "wait-for motors_on 0 60", "wait-for stop_check stops 60", "quit",
     ], STUDIO_STYLE)
@@ -382,7 +383,7 @@ def what_could_not_be_tried_is_no_good_news(check, root, port):
     folder = make_world(root, "broken", [POST_XML], {"into it": INTO_IT})
     (folder / "streamer" / "would_stop.py").write_text(f"#!{sys.executable}\nimport sys\nsys.exit('Broken on purpose.')\n")
     run = simulate(folder, port, [
-        *open_and_wait("broken"), *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("into it"), *GET_THE_ANSWER, "state tried",
+        *open_and_wait("broken"), *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, *play_recording("into it"), *GET_THE_ANSWER, "state tried",
         "click-on Play physics", "wait 0.1", "state asked", "click-on Cancel", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)

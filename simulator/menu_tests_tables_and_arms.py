@@ -11,7 +11,7 @@ from menu_state import (
 from menu_steps import (
     ADD_BOX, DELETE_ARM, FOCUS_PART_NAME, FOCUS_SEARCH, FOCUS_TOOLBOX_SEARCH, GO_TO_WORLD_PAGE, JOINT_LABELS,
     LOW_LEGLESS_TABLE, NEW_WORLD, NO_ARM_MESSAGE, OPEN_REAL_ARM_SECTION, PICK_ARM, REAL_ARM_LABELS, SMALL_TABLE,
-    WAIT_FOR_ARM_SCRIPT, WAIT_FOR_CAMERA, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO,
+    TICK_REAL_ARM, WAIT_FOR_ARM_SCRIPT, WAIT_FOR_CAMERA, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO,
     add_from_toolbox, open_world, play_on_real_arm, play_recording, save_as, set_table, type_in,
 )
 from pictures import png_pixels
@@ -676,7 +676,7 @@ def pages_without_arm(check, root, port):
             for name in ("home", "wave", "renamed", "deleted"): check_tidy(check, f"{what}: {name}", run[name])
 
             run = simulate(folder, port, [
-                "wait 0.3", *OPEN_REAL_ARM_SECTION, "tick Move the real arm", "wait 0.1", "state ticked",
+                "wait 0.3", *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, "wait 0.1", "state ticked",
                 *DELETE_ARM, "wait 0.1", "state without",
                 "click-on Undo", "wait 0.1", "state back",
                 "quit",

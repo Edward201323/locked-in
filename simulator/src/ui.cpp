@@ -673,16 +673,17 @@ int Ui::segmentedChoice(double x, double y, double w, double h, const std::vecto
 }
 
 void Ui::iconOverWords(const Box& box, Icon kind, const std::string& words, Color ink) {
-    const double kIconSize = 23;
     const double kWordsHeight = 17;
-    const double kWholeHeight = 43;
+    const double kBetween = 3;
     const double kRoomAtSides = 1;
-    const double top = box.y + (box.h - kWholeHeight) / 2;
-    icon(kind, box.x + box.w / 2, top + kIconSize / 2, kIconSize, ink);
+    const double iconSize = std::min(23.0, box.h - kWordsHeight - kBetween);
+    const double wholeHeight = iconSize + kBetween + kWordsHeight;
+    const double top = box.y + (box.h - wholeHeight) / 2;
+    icon(kind, box.x + box.w / 2, top + iconSize / 2, iconSize, ink);
     const double fits = (box.w - 2 * kRoomAtSides) / textWidth(words, theme::smallTextSize);
     const double size = theme::smallTextSize * std::min(1.0, fits);
     const double left = box.x + (box.w - textWidth(words, size)) / 2;
-    textInRow(left, top + kWholeHeight - kWordsHeight, kWordsHeight, words, size, ink);
+    textInRow(left, top + wholeHeight - kWordsHeight, kWordsHeight, words, size, ink);
 }
 
 bool Ui::tab(double x, double y, double w, double h, const Tab& tab) {

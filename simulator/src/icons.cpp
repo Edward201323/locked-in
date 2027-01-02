@@ -34,6 +34,24 @@ IconStroke curve(IconPoint from, IconPoint towards, IconPoint before, IconPoint 
     return points;
 }
 
+IconStroke gear(IconPoint centre, double innerRadius, double outerRadius) {
+    const int kTeeth = 8;
+    const double kHalfRoot = 0.3, kHalfTip = 0.19;
+    IconStroke points;
+    for (int tooth = 0; tooth <= kTeeth; ++tooth) {
+        const auto add = [&](double radius, double turned) {
+            const double angle = (tooth + turned) * 2 * M_PI / kTeeth;
+            points.push_back({centre.x + radius * std::cos(angle), centre.y + radius * std::sin(angle)});
+        };
+        add(innerRadius, -kHalfRoot);
+        if (tooth == kTeeth) break;
+        add(outerRadius, -kHalfTip);
+        add(outerRadius, kHalfTip);
+        add(innerRadius, kHalfRoot);
+    }
+    return points;
+}
+
 const std::map<Icon, std::vector<IconStroke>> kStrokes = {
     {Icon::Home,
      {{{4, 11}, {12, 4}, {20, 11}, {20, 20}, {15, 20}, {15, 14}, {9, 14}, {9, 20}, {4, 20}, {4, 11}}}},
@@ -48,6 +66,7 @@ const std::map<Icon, std::vector<IconStroke>> kStrokes = {
     {Icon::Recordings, {circle({12, 12}, 8), circle({12, 12}, 2.2), circle({12, 12}, 0.8)}},
     {Icon::View,
      {{{4, 8}, {8, 8}, {10, 5}, {14, 5}, {16, 8}, {20, 8}, {20, 19}, {4, 19}, {4, 8}}, circle({12, 13}, 3.4)}},
+    {Icon::Settings, {gear({12, 12}, 6.6, 9.2), circle({12, 12}, 2.9)}},
     {Icon::Keys,
      {{{3, 7}, {21, 7}, {21, 17}, {3, 17}, {3, 7}}, {{6.5, 10.5}}, {{10, 10.5}}, {{14, 10.5}}, {{17.5, 10.5}},
       {{8, 14}, {16, 14}}}},

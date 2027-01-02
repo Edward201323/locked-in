@@ -255,7 +255,7 @@ class RunningWindow {
 public:
     RunningWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles, ArmCollision& collisionOfPlacedArm, SceneLayout& layout,
                   bool interactive, GLFWwindow* window, UdpReceiver& receiver, InputQueue& input, Renderer& renderer, Ui& ui,
-                  WristCameras wristCameras);
+                  WristCameras wristCameras, const RememberedSettings& remembered, const StartingLook& look);
 
     int run();
 
@@ -281,6 +281,7 @@ private:
 
     void followSession(const Frame& frame);
     void sayWhenSavedByKey(const Frame& frame);
+    void sayTroubleInFirstPicture();
     void updateSceneAndFiles(const Frame& frame);
     void drawInterface(Frame& frame);
     void drawMarksInView(const Frame& frame, const MenuFrame& menuFrame);
@@ -348,6 +349,7 @@ private:
     bool quitRequested_ = false;
     bool otherStylesPrepared_ = false;
     bool savingByKey_ = false;
+    std::string troubleAtStart_;
     struct CameraInUse {
         bool isOnWrist = false;
         int arm = 0;
@@ -374,7 +376,8 @@ private:
 
 RunningWindow::RunningWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles, ArmCollision& collisionOfPlacedArm,
                              SceneLayout& layout, bool interactive, GLFWwindow* window, UdpReceiver& receiver, InputQueue& input,
-                             Renderer& renderer, Ui& ui, WristCameras wristCameras)
+                             Renderer& renderer, Ui& ui, WristCameras wristCameras, const RememberedSettings& remembered,
+                             const StartingLook& look)
     : options_(options),
       arm_(arm),
       collisionOfPlacedArm_(collisionOfPlacedArm),
@@ -404,7 +407,7 @@ RunningWindow::RunningWindow(const Options& options, const Arm& arm, const MeshF
       stopCheck_(arm, session_, editor_, options.streamerDir),
       tries_(arm, session_, editor_, physics_, hand_, grabber_, options.streamerDir),
       sceneControls_{camera_, wristCameras_, renderer, captures_, lightRigIndex_, toast_, arm, collisionOfPlacedArm, armOnScreen_,
-                     editor_, physics_, touches_, hand_, grabber_, worldPlayer_, stopCheck_, tries_, options.streamerDir},
+                     editor_, physics_, touches_, hand_, grabber_, worldPlayer_, stopCheck_, tries_, remembered, options.streamerDir},
       stats_(startWantedSourceThenClock()),
       linkPoses_(forwardKinematics(arm.robot, armOnScreen_.modelJoints)),
       linkPosesInRoom_(inRoom(linkPoses_)),
@@ -415,7 +418,9 @@ RunningWindow::RunningWindow(const Options& options, const Arm& arm, const MeshF
                     menu_, recordings_, input, stats_, tracedViews_, sceneItems_, linkPosesInRoom_},
       testScript_(options.testInput,
                   {ui, input, armWithoutPhysics_, menu_.recordingScroll.notches, quitRequested_, sceneControls_, stateSources_}) {
-    camera_.wristCamera = wristCameras_.all[std::max(wristCameras_.numberOf(options.wristCamera), 0)];
+    camera_.wristCamera = look.wristCamera;
+    captures_.lens = look.lens;
+    troubleAtStart_ = look.trouble;
 }
 
 FrameStats RunningWindow::startWantedSourceThenClock() {
@@ -769,6 +774,13 @@ void RunningWindow::sayWhenSavedByKey(const Frame& frame) {
     savingByKey_ = false;
 }
 
+void RunningWindow::sayTroubleInFirstPicture() {
+    const std::string trouble = std::exchange(troubleAtStart_, "");
+    if (trouble.empty() || menu_.shownStatus.isWarning || !toast_.text.empty()) return;
+    toast_ = {trouble, glfwGetTime() + kToastSeconds};
+    menu_.statusChangedAt = toast_.until;
+}
+
 void RunningWindow::drawInterface(Frame& frame) {
     testScript_.typeOptionText(frame.sinceStart);
     ui_.setKeyPresses({input_.textKeys, input_.enterPressed, input_.escapePressed, input_.tabPressed});
@@ -780,6 +792,7 @@ void RunningWindow::drawInterface(Frame& frame) {
     keepOnlyTheNewest(editor_.notice, session_, newsBefore_);
     followMessages(menu_, session_, sceneControls_, stats_.readings, collisionOfPlacedArm_.surfacePenetrationMetres(linkPoses_).value_or(0),
                    frame.start);
+    sayTroubleInFirstPicture();
     const MenuFrame menuFrame{frame.start, frame.keys, frame.menuWasOpen, frame.view, frame.windowPoints.width, stats_.readings};
     drawMarksInView(frame, menuFrame);
     drawMenu(ui_, menuFrame, menu_, session_, recordings_, sceneControls_, target_, frame.wheelNotches);
@@ -887,6 +900,9 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
         for (const WristCamera& camera : wristCameras.all) std::fprintf(stderr, "  %s\n", camera.name.c_str());
         return 1;
     }
+    const RememberedSettings remembered(options.settingsFolder);
+    const StartingLook look = startingLook(options, wristCameras, remembered);
+    if (!look.trouble.empty()) std::fprintf(stderr, "%s\n", look.trouble.c_str());
     const bool interactive = !options.fixedPose && options.tracedPath.empty();
     UdpReceiver receiver;
     if (interactive && !listenForSamples(receiver, options.port)) return 1;
@@ -899,13 +915,13 @@ int runWindow(const Options& options, const Arm& arm, const MeshFiles& meshFiles
     std::string error;
     Renderer renderer(options.traceSettings);
     Ui ui;
-    if (!renderer.setStyle(options.style, error) || !ui.init(options.font, error)) {
+    if (!renderer.setStyle(look.style, error) || !ui.init(options.font, error)) {
         std::fprintf(stderr, "%s\n", error.c_str());
         glfwTerminate();
         return 1;
     }
 
     RunningWindow running(options, arm, meshFiles, collisionOfPlacedArm, layout, interactive, window, receiver, input, renderer, ui,
-                          std::move(wristCameras));
+                          std::move(wristCameras), remembered, look);
     return running.run();
 }

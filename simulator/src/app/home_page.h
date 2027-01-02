@@ -57,7 +57,6 @@ void drawRecordingsOfWorld(Column& column, PageContext& context);
 void offerArmIfMissing(Column& column, PageContext& context);
 const std::string* drawRecordingRows(Column& column, PageContext& context, const std::vector<std::string>& names, const std::string& chosen,
                                      bool enabled, size_t mostRows);
-AtRight cableWords(bool isPluggedIn);
 
 const char* savedOrNot(const SceneEditor& editor);
 void drawWorlds(Column& column, PageContext& context);

@@ -219,7 +219,7 @@ def shadow_falls_where_it_should(check, root, port):
                 "wait 0.2",
             )
         ]
-        looks = ["click-on View", "click-on Traced", "click-on Home"] if style == "traced" else []
+        looks = ["click-on Settings", "click-on Traced", "click-on Home"] if style == "traced" else []
         run = simulate(folder, port, [
             *open_and_wait("bench"), *LIGHT_DESK_LAMP, "key 4", WAIT_FOR_CAMERA, *MOVE_CAMERA_ASIDE, *looks, *steps,
             "quit",
@@ -289,7 +289,7 @@ def highlight_follows(check, root, port):
     seen = {}
     for style in ("studio", "traced"):
         done = [WAIT_UNTIL_TRACED] if style == "traced" else ["wait 0.5"]
-        looks = ["click-on View", "click-on Traced", "click-on Home"] if style == "traced" else []
+        looks = ["click-on Settings", "click-on Traced", "click-on Home"] if style == "traced" else []
         steps = [
             step
             for name, at in LAMP_PLACES_CM.items()

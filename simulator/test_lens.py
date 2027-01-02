@@ -22,7 +22,7 @@ from test_play_loose import FOLDED_JOINTS, base_pose, lean_degrees_of, link_in_r
 SMALL = ["--size", 800, 500]
 WAIT_UNTIL_TRACED = "wait-for traced done 60"
 WAIT_UNTIL_SAVED = "wait-for pictures_being_drawn 0 90"
-OPEN_VIEW_PAGE = ["click-on View", "wait 0.1"]
+OPEN_SETTINGS = ["click-on Settings", "wait 0.1"]
 FEW_SAMPLES, MANY_SAMPLES = ["--trace-samples", 24], ["--trace-samples", 1500]
 POSES = {"low": "pose 0 23.5 10 63.2 0 0.5", "aside": "pose 45 -20 30 40 30 0.2", "back": "pose -40 -60 60 50 -40 0.8"}
 TIP, GRIPPER = "gripper_frame_link", "gripper_link"
@@ -71,15 +71,15 @@ WORDS_AT_TOP_POINTS, AXES_POINTS = 50, 110
 def sharp_until_asked(check, root, port):
     folder = make_folder(root, "sharp", {})
     run = simulate(folder, port, [
-        *OPEN_VIEW_PAGE, WAIT_UNTIL_TRACED, "state start", "shot window", "key p", "state at_once", "wait 0.3",
+        *OPEN_SETTINGS, WAIT_UNTIL_TRACED, "state start", "shot window", "key p", "state at_once", "wait 0.3",
         "click-on f/8", "wait 0.1", "state f8", "click-on Sharp", "wait 0.1", "state sharp", "key p", "wait 0.3",
         "click-on f/4", "wait 0.1", WAIT_UNTIL_TRACED, "shot window_f4", "key P", "wait 0.3", "state whole", "quit",
     ], [*SMALL, *FEW_SAMPLES])
     check.ran_clean(run)
     check.equal("it starts sharp", run["start"]["lens"], "0")
     check(
-        "the three choices are beside the picture button",
-        "|Save|Picture (P)|Video (V)|Sharp|f/8|f/4|" in run["start"]["controls"],
+        "the three choices are on the Settings page",
+        "|Blur of saved pictures|Sharp|f/8|f/4|" in run["start"]["controls"],
         run["start"]["controls"],
     )
     check.equal("the choice is the one clicked", (run["f8"]["lens"], run["sharp"]["lens"]), ("1", "0"))
@@ -122,7 +122,7 @@ def soft_behind_the_gripper(check, root, port):
     where = simulate(folder, port, [POSES["low"], "wait 0.3", "state pose", "quit"], [*SMALL, *STUDIO_STYLE])
     camera = camera_near(tip_metres(where["pose"]), -70, 12, NEAR_THE_GRIPPER_METRES)
     run = simulate(folder, port, [
-        POSES["low"], *OPEN_VIEW_PAGE, WAIT_UNTIL_TRACED, "state near", "key p", "wait 0.3",
+        POSES["low"], *OPEN_SETTINGS, WAIT_UNTIL_TRACED, "state near", "key p", "wait 0.3",
         "click-on f/8", "wait 0.1", "key p", "wait 0.1", WAIT_UNTIL_SAVED,
         "click-on f/4", "wait 0.1", "key p", "wait 0.1", WAIT_UNTIL_SAVED, "wait 0.1", "state after",
         "quit",
@@ -158,7 +158,7 @@ def soft_behind_the_gripper(check, root, port):
 
 def sharp_where_it_says(check, root, port):
     folder = make_folder(root, "says", {})
-    steps = [*OPEN_VIEW_PAGE, "key 1", WAIT_FOR_CAMERA]
+    steps = [*OPEN_SETTINGS, "key 1", WAIT_FOR_CAMERA]
     for pose in ("low", "aside"):
         steps += [POSES[pose], "wait 0.5", WAIT_UNTIL_TRACED, f"state {pose}", "click-on Sharp", "key p", "wait 0.2",
                   "click-on f/4", "key p", "wait 0.1", WAIT_UNTIL_SAVED]
@@ -181,7 +181,7 @@ def other_arm_or_the_middle(check, root, port):
     write_scene(folder, "one", [], usual=(behind_the_camera, TABLE_XML))
     steps = []
     for world in ("two", "one"):
-        steps += [*open_and_wait(world), *OPEN_VIEW_PAGE, "click-on f/8", "key tab", "wait 0.3", f"state {world}", "key p",
+        steps += [*open_and_wait(world), *OPEN_SETTINGS, "click-on f/8", "key tab", "wait 0.3", f"state {world}", "key p",
                   "wait 0.1", WAIT_UNTIL_SAVED, "key tab", "wait 0.2"]
     run = simulate(folder, port, [*steps, "quit"], [*SMALL, *FEW_SAMPLES])
     check.ran_clean(run)
@@ -209,7 +209,7 @@ def other_arm_or_the_middle(check, root, port):
 def without_the_ball(check, root, port):
     folder = make_folder(root, "ball", {})
     run = simulate(folder, port, [
-        *OPEN_VIEW_PAGE, "click-on f/8", *PICK_ARM, "pose 0 3.5 0 73.2 0 0.9", "wait 0.4", "state shown", "shot shown", "key p",
+        *OPEN_SETTINGS, "click-on f/8", *PICK_ARM, "pose 0 3.5 0 73.2 0 0.9", "wait 0.4", "state shown", "shot shown", "key p",
         "wait 0.1", WAIT_UNTIL_SAVED, "quit",
     ], [*SMALL, *FEW_SAMPLES])
     check.ran_clean(run)
@@ -228,7 +228,7 @@ def focus_goes_with_the_gripper(check, root, port):
     for _ in range(14):
         pose = [choose.uniform(*each) for each in ((-60, 60), (-60, 30), (-20, 60), (0, 80), (-90, 90), (0, 1))]
         places.append("pose " + " ".join(f"{value:.1f}" for value in pose))
-    steps = [*OPEN_VIEW_PAGE, "click-on f/8", "wait 0.1"]
+    steps = [*OPEN_SETTINGS, "click-on f/8", "wait 0.1"]
     for n, pose in enumerate(places):
         steps += [f"key {1 + n % 4}", WAIT_FOR_CAMERA, pose, "wait 0.4", f"state at{n}", "key p", "wait 0.1", WAIT_UNTIL_SAVED]
     run = simulate(folder, port, [*steps, "quit"], ["--size", 640, 400, "--trace-samples", 4], timeout=300)
@@ -256,7 +256,7 @@ def loose_arm(check, root, port):
     folder = make_folder(root, "loose", {})
     write_scene(folder, "loose", [robot_xml(anchored=False)], usual=(TABLE_XML,))
     run = simulate(folder, port, [
-        *open_and_wait("loose"), *ON_SCREEN_ONLY, STRETCHED_FORWARD, *OPEN_VIEW_PAGE, "click-on f/4", "wait 0.4",
+        *open_and_wait("loose"), *ON_SCREEN_ONLY, STRETCHED_FORWARD, *OPEN_SETTINGS, "click-on f/4", "wait 0.4",
         "click-on Play physics", "wait 2.5", "click-on Pause physics", "key 1", WAIT_FOR_CAMERA, "key tab", "wait 0.3",
         "state home", "key p", "wait 0.1", WAIT_UNTIL_SAVED, "key 4", WAIT_FOR_CAMERA, "wait 0.3", "state top", "key p",
         "wait 0.1", WAIT_UNTIL_SAVED, "quit",
@@ -278,7 +278,7 @@ def moment_of_the_click(check, root, port):
     folder = make_folder(root, "moment", {})
     write_scene(folder, "bare", [])
     get_ready = [
-        *open_and_wait("bare"), *ON_SCREEN_ONLY, *OPEN_VIEW_PAGE, "key 1", WAIT_FOR_CAMERA, "click-on f/8", POSES["low"],
+        *open_and_wait("bare"), *ON_SCREEN_ONLY, *OPEN_SETTINGS, "key 1", WAIT_FOR_CAMERA, "click-on f/8", POSES["low"],
         "wait 0.6",
     ]
     run = simulate(folder, port, [
@@ -314,8 +314,8 @@ def moment_of_the_click(check, root, port):
 def many_clicks(check, root, port):
     folder = make_folder(root, "many", {})
     run = simulate(folder, port, [
-        *OPEN_VIEW_PAGE, WAIT_UNTIL_TRACED, "click-on f/8", "key p", "key p", "click-on f/4", "key p", "click-on Sharp",
-        "key p", "click-on f/8", "click-on Picture (P)", "state clicked", "close",
+        *OPEN_SETTINGS, WAIT_UNTIL_TRACED, "click-on f/8", "key p", "key p", "click-on f/4", "key p", "click-on Sharp",
+        "key p", "click-on f/8", "click-on View", "click-on Picture (P)", "state clicked", "close",
     ], [*SMALL, *MANY_SAMPLES])
     check.equal("closing the window ends the program", run.code, 0)
     check("it was still drawing", number(run["clicked"], "pictures_being_drawn") > 1, run["clicked"]["pictures_being_drawn"])
@@ -329,18 +329,18 @@ def many_clicks(check, root, port):
     check.equal("those with a lens in the order of the clicks", [s.f_number for s in saved if s.f_number], [8, 8, 4, 8])
 
 
-def sharp_in_each_new_world(check, root, port):
+def kept_in_each_new_world(check, root, port):
     folder = make_folder(root, "worlds", {})
     write_scene(folder, "one", [])
     run = simulate(folder, port, [
-        *OPEN_VIEW_PAGE, "click-on f/4", "wait 0.1", "state picked", *NEW_WORLD, "wait 0.3", "state new",
-        *OPEN_VIEW_PAGE, "click-on f/8", "wait 0.1", "state again", *open_world("one"), "wait 0.3", "state opened", "quit",
+        *OPEN_SETTINGS, "click-on f/4", "wait 0.1", "state picked", *NEW_WORLD, "wait 0.3", "state new",
+        *OPEN_SETTINGS, "click-on f/8", "wait 0.1", "state again", *open_world("one"), "wait 0.3", "state opened", "quit",
     ], [*SMALL, *FEW_SAMPLES])
     check.ran_clean(run)
     check.equal(
-        "a new world and an opened one start sharp",
+        "a new world and an opened one leave the lens as it was picked",
         [run[name]["lens"] for name in ("picked", "new", "again", "opened")],
-        ["2", "0", "1", "0"],
+        ["2", "2", "1", "1"],
     )
 
 
@@ -364,7 +364,7 @@ def in_any_order(check, root, port):
     order = every_order_of_three(len(actions), random.Random(ORDERS_WITH_MANY_SOFT_PICTURES))
     triples = {tuple(order[n:n + 3]) for n in range(len(order) - 2)}
     check.equal("the script has every order of three", len(triples), len(actions) ** 3)
-    lens, from_wrist, in_studio, wanted, steps = None, False, False, [], [*OPEN_VIEW_PAGE]
+    lens, from_wrist, in_studio, wanted, steps = None, False, False, [], [*OPEN_SETTINGS]
     for action in (actions[n] for n in order):
         stays_sharp = from_wrist or in_studio
         if action in ("f/4", "Sharp"):
@@ -378,7 +378,7 @@ def in_any_order(check, root, port):
             steps += [f"key {5 if from_wrist else 1}", WAIT_FOR_CAMERA]
         else:
             in_studio = not in_studio
-            steps.append(f"click-on Style: {'Studio' if in_studio else 'Traced'}")
+            steps.append(f"click-on Picture quality: {'Studio' if in_studio else 'Traced'}")
     run = simulate(folder, port, [*steps, "state end", "quit"],
                    ["--size", 640, 400, "--trace-samples", 2], timeout=400)
     check.ran_clean(run)
@@ -396,8 +396,8 @@ def in_any_order(check, root, port):
 def says_why_it_stays_sharp(check, root, port):
     folder = make_folder(root, "why", {})
     run = simulate(folder, port, [
-        *OPEN_VIEW_PAGE, "click-on f/8", "wait 0.1", "state traced", "key 5", WAIT_FOR_CAMERA, "state wrist", "key p",
-        "state wrist_after", "key 1", WAIT_FOR_CAMERA, "state home", "click-on Style: Studio", "wait 0.3", "state studio",
+        *OPEN_SETTINGS, "click-on f/8", "wait 0.1", "state traced", "key 5", WAIT_FOR_CAMERA, "state wrist", "key p",
+        "state wrist_after", "key 1", WAIT_FOR_CAMERA, "state home", "click-on Picture quality: Studio", "wait 0.3", "state studio",
         "key p", "state studio_after", "quit",
     ], ["--size", 900, 600, *FEW_SAMPLES])
     check.ran_clean(run)
@@ -419,18 +419,18 @@ def says_why_it_stays_sharp(check, root, port):
 def page_stays_in_place(check, root, port):
     folder = make_folder(root, "in_place", {})
     look_around = lambda lens: [
-        "click-on Style: Traced", "wait 0.3", f"state traced{lens}", "key 5", WAIT_FOR_CAMERA, f"state wrist{lens}", "key 1",
-        WAIT_FOR_CAMERA, "click-on Style: Studio", "wait 0.3", f"state studio{lens}",
+        "click-on Picture quality: Traced", "wait 0.3", f"state traced{lens}", "key 5", WAIT_FOR_CAMERA, f"state wrist{lens}", "key 1",
+        WAIT_FOR_CAMERA, "click-on Picture quality: Studio", "wait 0.3", f"state studio{lens}",
     ]
     run = simulate(folder, port, [
-        *OPEN_VIEW_PAGE, *look_around(0), "click-on Style: Traced", "wait 0.3", "key 5", WAIT_FOR_CAMERA, "click-on f/4",
-        "wait 0.1", "state picked_from_wrist", "key p", "wait 0.3", "key 1", WAIT_FOR_CAMERA, "click-on Style: Studio",
+        *OPEN_SETTINGS, *look_around(0), "click-on Picture quality: Traced", "wait 0.3", "key 5", WAIT_FOR_CAMERA, "click-on f/4",
+        "wait 0.1", "state picked_from_wrist", "key p", "wait 0.3", "key 1", WAIT_FOR_CAMERA, "click-on Picture quality: Studio",
         "wait 0.3", "click-on f/8", "wait 0.1", "state picked_in_studio", "key p", "wait 0.3",
-        *look_around(1), "click-on Style: Traced", "wait 0.3", "key p", "wait 0.1", WAIT_UNTIL_SAVED, "quit",
+        *look_around(1), "click-on Picture quality: Traced", "wait 0.3", "key p", "wait 0.1", WAIT_UNTIL_SAVED, "quit",
     ], ["--size", 900, 600, *FEW_SAMPLES])
     check.ran_clean(run)
     states = [f"{view}{lens}" for lens in (0, 1) for view in ("traced", "wrist", "studio")]
-    place_of_touches = lambda name: [(text.left, text.top) for text in menu_texts(run[name]) if text.words == "Show touches"]
+    place_of_touches = lambda name: [(text.left, text.top) for text in menu_texts(run[name]) if text.words == "Wrist camera"]
     check("the last thing on the page is in view", len(place_of_touches("traced0")) == 1, place_of_touches("traced0"))
     check.equal(
         "it is in the same place in every style, from the wrist and with a lens",
@@ -446,7 +446,7 @@ def page_stays_in_place(check, root, port):
 
 
 SCENARIOS = [
-    [sharp_until_asked, sharp_in_each_new_world, says_why_it_stays_sharp, page_stays_in_place],
+    [sharp_until_asked, kept_in_each_new_world, says_why_it_stays_sharp, page_stays_in_place],
     [soft_behind_the_gripper, focus_goes_with_the_gripper, sharp_where_it_says, without_the_ball],
     [moment_of_the_click, loose_arm, other_arm_or_the_middle],
     [many_clicks, in_any_order],

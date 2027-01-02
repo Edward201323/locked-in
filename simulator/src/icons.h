@@ -9,6 +9,7 @@ enum class Icon {
     Arm,
     Recordings,
     View,
+    Settings,
     Keys,
     Select,
     Move,

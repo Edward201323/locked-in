@@ -17,7 +17,7 @@ from test_traced import WAIT_UNTIL_TRACED
 SWITCH = "Cables"
 MODEL = pathlib.Path(__file__).resolve().parent / "model"
 BESIDE_THE_ARM = part_xml("block", "box", (0.05, 0.05, 0.05), (0.30, -0.15, 0.03))
-STYLE_STEPS = {"studio": [], "traced": ["click-on View", "click-on Traced", "click-on Home", WAIT_UNTIL_TRACED]}
+STYLE_STEPS = {"studio": [], "traced": ["click-on Settings", "click-on Traced", "click-on Home", WAIT_UNTIL_TRACED]}
 
 
 def arms_with_cables(state: dict) -> set:

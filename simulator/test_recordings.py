@@ -6,7 +6,7 @@ import sys
 
 from menu_state import controls, menu_texts
 from menu_steps import (
-    FOCUS_PART_NAME, OPEN_REAL_ARM_SECTION, PICK_ARM, RECORDING_LABELS, WAIT_FOR_ARM_SCRIPT,
+    FOCUS_PART_NAME, OPEN_REAL_ARM_SECTION, PICK_ARM, REAL_ARM_LABELS, RECORDING_LABELS, TICK_REAL_ARM, WAIT_FOR_ARM_SCRIPT,
     WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_ARM_SCRIPT_ENDS, WAIT_UNTIL_RECORDING_ENDS, play_recording,
 )
 from scene_files import TABLE_TOP_METRES, moved_parts, open_and_wait, part_xml, places, write_scene
@@ -535,7 +535,7 @@ def only_what_was_made_on_the_tied_arm_reaches_the_real_one(check, root, port):
     for log in ("heard.log", "sent.log"): (folder / "streamer" / log).unlink(missing_ok=True)
     (folder / "streamer" / "drive_arm.py").write_text((folder / "streamer" / "play_on_arm.py").read_text())
     play = lambda name: [
-        *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording(name), "click-on Play physics", "wait 0.2",
+        *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, *play_recording(name), "click-on Play physics", "wait 0.2",
         "click-on Switch the motors on and play",
     ]
     for name in marked:
@@ -576,7 +576,7 @@ def only_what_was_made_on_the_tied_arm_reaches_the_real_one(check, root, port):
 
     run = simulate(folder, port, [
         *opened, *recording_page("take-02"), "state world_only",
-        *OPEN_REAL_ARM_SECTION, "tick Move the real arm", "wait 0.1", "state ticked",
+        *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, "wait 0.1", "state ticked",
         *show_recording("by-sliders", "replay", "Replay"), "wait 1", "state replay",
         "click-on Reset", "wait 0.2", *show_recording("by-sliders", "run_again", "Run again"), "wait 0.3",
         "state again",
@@ -586,8 +586,8 @@ def only_what_was_made_on_the_tied_arm_reaches_the_real_one(check, root, port):
         "quit",
     ], STUDIO_STYLE, timeout=150)
     check(
-        "beside a recorded world there is no box to move the real arm with",
-        "Move the real arm" not in controls(run["world_only"]) and "Replay" in controls(run["world_only"]),
+        "beside a recorded world there is no box to move the real arm with, nor a button for it",
+        not {"Move the real arm", *REAL_ARM_LABELS.split("|")} & set(controls(run["world_only"])) and "Replay" in controls(run["world_only"]),
         controls(run["world_only"]),
     )
     check(
@@ -653,7 +653,7 @@ def only_what_was_made_on_the_tied_arm_reaches_the_real_one(check, root, port):
         usual=(*arms_xml({ONE: ("recording", f"by-sliders/{TWO}"), TWO: ("",), THREE: ("",)}), LARGE_TABLE_XML),
     )
     run = simulate(folder, port, [
-        *opened, *OPEN_REAL_ARM_SECTION, "tick Move the real arm", "wait 0.1", "click-on Play physics", "wait 0.1",
+        *opened, *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, "wait 0.1", "click-on Play physics", "wait 0.1",
         "state refused",
         "wait 0.2", "click-on Switch the motors on and play", "wait 1.2", "state given",
         "quit",

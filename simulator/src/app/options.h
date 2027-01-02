@@ -59,6 +59,7 @@ struct Options {
     std::vector<std::string> armCableFiles{"/dev/tty.usbmodem*", "/dev/ttyACM*"};
     std::string screenshotsDir;
     std::string videosDir;
+    std::optional<std::filesystem::path> settingsFolder;
     int port = 18400;
 
     bool followLiveArm = false;

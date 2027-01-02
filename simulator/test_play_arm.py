@@ -16,8 +16,8 @@ from menu_state import (
     arms_that_follow, check_tidy, controls, difference, largest_difference, menu_texts, menu_width_points, numbers,
 )
 from menu_steps import (
-    DELETE_ARM, OPEN_REAL_ARM_SECTION, PICK_ARM, REAL_ARM_LABELS, SWITCH_MOTORS_ON, WAIT_FOR_ARM_SCRIPT,
-    WAIT_FOR_ARM_SLIDERS, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_ARM_SCRIPT_ENDS,
+    DELETE_ARM, OPEN_REAL_ARM_SECTION, PICK_ARM, REAL_ARM_LABELS, SWITCH_MOTORS_ON, TICK_REAL_ARM, UNTICK_REAL_ARM,
+    WAIT_FOR_ARM_SCRIPT, WAIT_FOR_ARM_SLIDERS, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_ARM_SCRIPT_ENDS,
     WAIT_UNTIL_REAL_ARM_ARRIVES, play_on_real_arm, play_recording, save_as,
 )
 from pictures import png_pixels
@@ -38,7 +38,7 @@ JOINT_FIELDS = ("Shoulder pan", "Shoulder lift", "Elbow", "Wrist flex", "Wrist r
 REST_DEGREES = [*(math.degrees(turn) for turn in simulator_run.REST_POSE[:5]), simulator_run.REST_POSE[5]]
 # These steps come first: they keep whatever follows from moving a real arm.
 ON_SCREEN_ONLY = [
-    *OPEN_REAL_ARM_SECTION, "untick Move the real arm", "state unticked",
+    *OPEN_REAL_ARM_SECTION, *UNTICK_REAL_ARM, "state unticked",
     "click-on Real arm", "click-on Workspace", "wait 0.1",
 ]
 
@@ -781,36 +781,46 @@ def stays_while_its_motors_are_on(check, root, port):
     })
 
 
+def folder_that_tells(root: pathlib.Path, name: str) -> pathlib.Path:
+    folder = make_folder(root, name, {"wave": wave_samples(5)})
+    for script in STAND_IN_SCRIPTS:
+        file = folder / "streamer" / script
+        body = (
+            PRETEND_SERVOS.format(streamer=str(STREAMER))
+            if script in ("drive_arm.py", "play_on_arm.py")
+            else STAND_IN_SCRIPTS[script].format(streamer=str(STREAMER))
+        )
+        file.write_text(
+            f"#!{sys.executable}\n"
+            f"with open({str(folder / 'started')!r}, 'a') as started: print({script!r}, file=started)\n"
+            + body
+        )
+    return folder
+
+
+REACHES_NO_ARM = "would_stop.py"
+
+
+def all_started(folder: pathlib.Path) -> list[str]:
+    return (folder / "started").read_text().split() if (folder / "started").exists() else []
+
+
+def started(folder: pathlib.Path) -> list[str]:
+    return [script for script in all_started(folder) if script != REACHES_NO_ARM]
+
+
 def without_it_nothing_reaches_the_real_arm(check, root, port):
-    def folder_that_tells(name):
-        folder = make_folder(root, name, {"wave": wave_samples(5)})
-        for script in STAND_IN_SCRIPTS:
-            file = folder / "streamer" / script
-            body = (
-                PRETEND_SERVOS.format(streamer=str(STREAMER))
-                if script in ("drive_arm.py", "play_on_arm.py")
-                else STAND_IN_SCRIPTS[script].format(streamer=str(STREAMER))
-            )
-            file.write_text(
-                f"#!{sys.executable}\n"
-                f"with open({str(folder / 'started')!r}, 'a') as started: print({script!r}, file=started)\n"
-                + body
-            )
-        return folder
-    all_started = lambda folder: (folder / "started").read_text().split() if (folder / "started").exists() else []
-    reaches_no_arm = "would_stop.py"
-    started = lambda folder: [script for script in all_started(folder) if script != reaches_no_arm]
     logs = lambda folder: [log.name for log in (folder / "streamer").glob("*.log") if log.stat().st_size]
     drive = SWITCH_MOTORS_ON[:-2]
     until_it_is_known = "wait-for looks_for_stop 0 60"
-    choose = [*OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("wave"), "wait 0.1", until_it_is_known]
+    choose = [*OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, *play_recording("wave"), "wait 0.1", until_it_is_known]
     try_all = [
         "untick Physics", "click-on Play physics", "wait 0.2", "key space", "wait 0.3", "key enter", "wait 0.2",
         "click-on wave", "key space", "key enter", "wait 0.2", "tick Physics", "click-on Play physics", "wait 0.5",
         "click-on Reset", "wait 0.2",
     ]
 
-    folder = folder_that_tells("with the arm")
+    folder = folder_that_tells(root, "with the arm")
     run = simulate(folder, port, [
         *drive, "click-on Switch the motors on", WAIT_FOR_ARM_SLIDERS, "slide Elbow 0.4", "wait 0.5",
         "state driven",
@@ -825,7 +835,7 @@ def without_it_nothing_reaches_the_real_arm(check, root, port):
     )
 
     ways = {
-        "with the box ticked": ([*OPEN_REAL_ARM_SECTION, "tick Move the real arm"], try_all),
+        "with the box ticked": ([*OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM], try_all),
         "the question before the motors go on": (
             [*drive, "wait 0.1", "state asked", "key delete", "wait 0.1"],
             try_all,
@@ -837,11 +847,11 @@ def without_it_nothing_reaches_the_real_arm(check, root, port):
         "a recording that the arm had, with the box ticked": (choose, try_all),
         "a recording that the arm had, on screen only": ([
             *OPEN_REAL_ARM_SECTION,
-            "untick Move the real arm",
+            *UNTICK_REAL_ARM,
             *play_recording("wave"),
             "wait 0.1", until_it_is_known,
         ], try_all),
-        "a recording of the world": ([*OPEN_REAL_ARM_SECTION, "tick Move the real arm"], [
+        "a recording of the world": ([*OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM], [
             "click-on Record the world", "wait 0.6", "key space", "wait 0.6", *try_all,
         ]),
         "a scene without it that is opened": ([
@@ -851,7 +861,7 @@ def without_it_nothing_reaches_the_real_arm(check, root, port):
         ], try_all),
     }
     for n, (way, (before, then)) in enumerate(ways.items()):
-        folder = folder_that_tells(f"way {n}")
+        folder = folder_that_tells(root, f"way {n}")
         is_opened = "opened" in way
         is_deleted_before = is_opened or way.startswith("the question")
         run = simulate(folder, port, [
@@ -883,7 +893,7 @@ def without_it_nothing_reaches_the_real_arm(check, root, port):
         check.equal(f"{way}: no script was started", started(folder), [])
         check.equal(f"{way}: ... and without the arm no stop is looked for", tried["looks_for_stop"], "0")
         was_picked = "recording" in way and way != "a recording of the world"
-        check.equal(f"{way}: ... not even for a moment", all_started(folder), [reaches_no_arm] * was_picked)
+        check.equal(f"{way}: ... not even for a moment", all_started(folder), [REACHES_NO_ARM] * was_picked)
         check.equal(f"{way}: ... so no motor heard anything", logs(folder), [])
         check(
             f"{way}: nothing runs, and nothing asks to switch motors on",
@@ -894,7 +904,7 @@ def without_it_nothing_reaches_the_real_arm(check, root, port):
             (tried["source"], tried["controls"]),
         )
 
-    folder = folder_that_tells("begun with --play")
+    folder = folder_that_tells(root, "begun with --play")
     run = simulate(folder, port, [
         "wait-for source Recording 5", *DELETE_ARM, "state not_deleted",
         "click-on Stop", "wait 0.2", *choose, *DELETE_ARM, "state gone",
@@ -918,7 +928,7 @@ def without_it_nothing_reaches_the_real_arm(check, root, port):
     )
     check(
         "--play: the one script that ever ran was the replay on screen",
-        started(folder) == ["stream_angles.py"] and all_started(folder).count(reaches_no_arm) == 1 and logs(folder) == [],
+        started(folder) == ["stream_angles.py"] and all_started(folder).count(REACHES_NO_ARM) == 1 and logs(folder) == [],
         (all_started(folder), logs(folder)),
     )
 

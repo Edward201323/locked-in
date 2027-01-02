@@ -194,7 +194,7 @@ def shares_changed(folder, state: dict, without: str, with_: str, spots: GridSpo
     return share(on, 1), share(off, 0), len(on), len(off)
 
 
-STYLE_STEPS = {"studio": [], "traced": ["click-on Traced", WAIT_UNTIL_TRACED]}
+STYLE_STEPS = {"studio": [], "traced": ["click-on Settings", "click-on Traced", WAIT_UNTIL_TRACED]}
 
 
 def pictures(style: str, state: str, name: str) -> list:

@@ -37,9 +37,9 @@ struct Column {
     int buttonRow(const std::vector<NamedButton>& buttons, double height = kButtonHeight);
     int choice(const std::vector<std::string>& labels, int current, bool enabled = true, int faintButClickable = -1);
     void title(const std::string& label);
-    void caption(const std::string& label, const std::string& atRight = "");
+    void caption(const std::string& label, const std::string& atRight = "", Color inkAtRight = theme::dim);
     void fieldLabel(const std::string& label);
-    void note(const std::string& words);
+    void note(const std::string& words, Color ink = theme::dim);
     void sectionGap() { y += kSectionGap; }
     void searchField(int id, std::string& searchedFor, const std::string& whenEmpty);
 
@@ -101,4 +101,5 @@ void drawHomePage(Column& column, PageContext& context);
 void drawToolboxPage(Column& column, PageContext& context);
 void drawWorldPage(Column& column, PageContext& context);
 void drawViewPage(Column& column, PageContext& context);
+void drawSettingsPage(Column& column, PageContext& context);
 void drawKeysPage(Column& column, PageContext& context);

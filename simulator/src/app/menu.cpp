@@ -35,6 +35,7 @@ const RailPage kRailPages[kSectionCount] = {
     {"Toolbox", Icon::Toolbox, true, drawToolboxPage},
     {"World", Icon::World, true, drawWorldPage},
     {"View", Icon::View, false, drawViewPage},
+    {"Settings", Icon::Settings, false, drawSettingsPage},
     {"Keys", Icon::Keys, false, drawKeysPage},
 };
 const int kTabCount = kSectionCount - 1;
@@ -82,7 +83,7 @@ void drawPage(Ui& ui, PageContext& context) {
 
 void drawRail(Ui& ui, PageContext& context) {
     const double kFirstTop = 10;
-    const double kButtonWidth = 62, kButtonHeight = 60;
+    const double kButtonWidth = 62, kButtonHeight = 60, kLeastGap = 2;
     const double kKeysWidth = 40, kKeysHeight = 34, kKeysFromBottom = 84;
     const double kHideButtonSize = 34;
     const MenuFrame& frame = context.frame;
@@ -96,7 +97,7 @@ void drawRail(Ui& ui, PageContext& context) {
         const Section section = static_cast<Section>(i);
         const bool current = frame.menuOpen && menu.section == section;
         const Tab tab{kRailPages[i].name, kRailPages[i].icon, current, isAtWork(section, context), true};
-        if (!ui.tab(left + (kRailWidth - kButtonWidth) / 2, kFirstTop + i * spacing, kButtonWidth, spacing - kGap, tab)) {
+        if (!ui.tab(left + (kRailWidth - kButtonWidth) / 2, kFirstTop + i * spacing, kButtonWidth, std::min(kButtonHeight, spacing - kLeastGap), tab)) {
             continue;
         }
         menu.open = !current;
@@ -251,7 +252,6 @@ void SceneControls::lookFromWristOf(int robot) {
 void SceneControls::goToOpenedScene() {
     const std::optional<SavedView> opened = editor.takeOpenedView();
     if (!opened) return;
-    captures.lens = Lens::Sharp;
     camera.goTo(opened->camera, collision.outlinePointsInWorld(armOnScreen.modelJoints));
     const int light = opened->light ? studio::lightRigNamed(*opened->light) : -1;
     if (light >= 0) lightRigIndex = light;
@@ -441,10 +441,7 @@ void followLeaving(MenuState& menu, const ArmSession& session, SceneControls& sc
     if (leaving.step != LeavingScene::Step::Agreed) return;
     editor.cancelWaitingSave();
     if (leaving.to == LeavingScene::To::Quit) return;
-    if (leaving.to == LeavingScene::To::NewScene) {
-        editor.startNewScene();
-        sceneControls.captures.lens = Lens::Sharp;
-    }
+    if (leaving.to == LeavingScene::To::NewScene) editor.startNewScene();
     if (leaving.to == LeavingScene::To::SavedScene) editor.open(leaving.sceneToOpen);
     if (leaving.to == LeavingScene::To::DefaultWorld) editor.openCopyOfDefault(leaving.sceneToOpen);
     leaving = {};
@@ -495,9 +492,9 @@ void forgetRecordings(MenuState& menu) {
 }
 
 void followArmInMenu(MenuState& menu, ArmSession& session, const RecordingList& recordings, const SceneLayout& layout, StopCheck& stopCheck) {
+    if (!session.hasArm()) menu.moveRealArm = false;
+    if (!menu.moveRealArm && (menu.page == Page::ConfirmDriveArm || menu.page == Page::ConfirmPlayOnArm)) menu.page = Page::Main;
     if (!session.hasArm()) {
-        if (menu.page == Page::ConfirmDriveArm || menu.page == Page::ConfirmPlayOnArm) menu.page = Page::Main;
-        menu.moveRealArm = false;
     } else if (session.notice.text == kAddArmFirstWords) {
         session.notice = {};
     }

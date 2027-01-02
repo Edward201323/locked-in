@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -17,6 +18,7 @@
 #include "frame_stats.h"
 #include "gripper_target.h"
 #include "recording_list.h"
+#include "remembered_settings.h"
 #include "scene_editor.h"
 #include "scene_physics.h"
 #include "tool_in_hand.h"
@@ -28,8 +30,8 @@
 #include "world_player.h"
 #include "world_tries.h"
 
-enum class Section { Home, Toolbox, World, View, Keys };
-constexpr int kSectionCount = 5;
+enum class Section { Home, Toolbox, World, View, Settings, Keys };
+constexpr int kSectionCount = 6;
 
 enum class Page { Main, ConfirmDriveArm, ConfirmPlayOnArm, ConfirmDelete };
 
@@ -121,6 +123,7 @@ struct MenuState {
     bool physicsWanted = true;
     bool moveRealArm = false;
     bool realArmIsPluggedIn = false;
+    std::map<Setting, std::string> notKept;
     std::string recordingForRealArm;
     double pressY = 0;
     double motorQuestionPressY = 0;
@@ -199,6 +202,7 @@ struct SceneControls {
     WorldPlayer& player;
     StopCheck& stopCheck;
     WorldTries& tries;
+    const RememberedSettings& remembered;
     const std::string& streamerDir;
 };
 

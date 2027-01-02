@@ -13,8 +13,8 @@ from menu_state import (
 )
 from menu_steps import (
     ADD_BOX, FOCUS_SCENE_NAME, FOCUS_TOOLBOX_SEARCH, GRID_LABEL, JOINT_LABELS, NEW_WORLD, OPEN_REAL_ARM_SECTION,
-    PICK_ARM, REAL_ARM_LABELS, SWITCH_MOTORS_ON, WAIT_FOR_CAMERA, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES,
-    WAIT_UNTIL_ARM_SCRIPT_ENDS, play_on_real_arm, play_recording, save_as, type_in,
+    PICK_ARM, REAL_ARM_LABELS, SWITCH_MOTORS_ON, TICK_REAL_ARM, UNTICK_REAL_ARM, WAIT_FOR_CAMERA, WAIT_FOR_FILES,
+    WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_ARM_SCRIPT_ENDS, play_on_real_arm, play_recording, save_as, type_in,
 )
 from scene_files import ARM_XML, TABLE_TOP_METRES, moved_parts, open_and_wait, places, write_scene
 from simulator_run import (
@@ -56,17 +56,18 @@ def four_pages(check, root, port):
             "click-on Toolbox", "wait 0.1", "state toolbox",
             "click-on World", "wait 0.1", "state world",
             "click-on View", "wait 0.1", "state view",
+            "click-on Settings", "wait 0.1", "state settings",
             "click-on Keys", "wait 0.1", "state keys",
             "quit",
         ], STUDIO_STYLE + ["--size", *size])
         check.ran_clean(run)
-        for page in ("home", "toolbox", "world", "view"):
+        for page in ("home", "toolbox", "world", "view", "settings"):
             shown = controls(run[page])
-            rail = shown[max(shown.index("Hide menu") - 6, 0):shown.index("Hide menu") + 1]
+            rail = shown[max(shown.index("Hide menu") - 7, 0):shown.index("Hide menu") + 1]
             check(
-                f"{what}, {page}: the rail has four pages, the keys and nothing else to open",
+                f"{what}, {page}: the rail has five pages, the keys and nothing else to open",
                 (
-                    rail[-6:] == ["Home", "Toolbox", "World", "View", "Keys", "Hide menu"]
+                    rail[-7:] == ["Home", "Toolbox", "World", "View", "Settings", "Keys", "Hide menu"]
                     and not {"Arm", "Recordings"} & set(shown)
                 ),
                 rail,
@@ -100,7 +101,7 @@ def four_pages(check, root, port):
             {"wave", "Loop"} <= set(controls(run["recording"])) and "Elbow" not in controls(run["recording"]),
             controls(run["recording"]),
         )
-        for page in ("home", "toolbox", "world", "view"):
+        for page in ("home", "toolbox", "world", "view", "settings"):
             check(
                 f"{what}, {page}: nothing of the arm's stands elsewhere",
                 not {*JOINT_LABELS.split("|"), *REAL_ARM_LABELS.split("|")} & set(controls(run[page])),
@@ -659,12 +660,12 @@ def first_touch_only_asks(check, root, port):
         run = simulate(folder, port, [
             "wait 0.3", *PICK_ARM, "slide Elbow 0.6", *WAIT_UNTIL_ARM_ARRIVES, "click-on Real arm", "wait 0.1",
             "state off",
-            "tick Move the real arm", "wait 0.1", "state on",
+            *TICK_REAL_ARM, "wait 0.1", "state on",
             "click-on Back to rest", "wait 0.8", "state no_rest",
             *touch, "wait 0.8", "state asked",
             "click-on Cancel", "wait 0.8", "state cancelled",
             *touch, "wait 1.6", "key esc", "wait 0.8", "state escaped",
-            "untick Move the real arm", "click-on Back to rest", "wait 0.8", "state to_rest",
+            *UNTICK_REAL_ARM, "click-on Back to rest", "wait 0.8", "state to_rest",
             "quit",
         ], STUDIO_STYLE)
         check.ran_clean(run)
@@ -735,7 +736,7 @@ def recorded_here_plays_there(check, root, port):
 
 def the_question_is_about_what_is_there(check, root, port):
     begin = [
-        *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("wave"), "click-on Play physics", "wait 0.1",
+        *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, *play_recording("wave"), "click-on Play physics", "wait 0.1",
         "state asked",
     ]
     ways = {
@@ -955,7 +956,7 @@ def two_clicks_are_for_one_button(check, root, port):
     run = simulate(folder, port, [
         *begin, *twice(at), "wait 0.3", "state stopping",
         WAIT_UNTIL_ARM_SCRIPT_ENDS, "state stopped",
-        "untick Move the real arm", "quit",
+        *UNTICK_REAL_ARM, "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
     check(
@@ -986,7 +987,7 @@ def two_clicks_are_for_one_button(check, root, port):
         f"#!{sys.executable}\n"
         + PRETEND_SERVOS.format(streamer=str(STREAMER))
     )
-    begin = [*OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("wave"), "wait 0.1"]
+    begin = [*OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, *play_recording("wave"), "wait 0.1"]
     where = simulate(folder, port, [*begin, "state ready", "quit"], STUDIO_STYLE)
     check.ran_clean(where)
     play = next(text for text in menu_texts(where["ready"]) if text.words == "Play")
@@ -1030,7 +1031,7 @@ def saves_the_arm_as_shown(check, root, port):
         "state placed",
         *save_as("mine"), *SWITCH_MOTORS_ON, "wait 0.3", "slide Shoulder pan 0.3",
         "wait 3", "state driven",
-        "click-on Stop: back to rest", WAIT_UNTIL_ARM_SCRIPT_ENDS, "untick Move the real arm", "wait 0.3", "state ended",
+        "click-on Stop: back to rest", WAIT_UNTIL_ARM_SCRIPT_ENDS, *UNTICK_REAL_ARM, "wait 0.3", "state ended",
         "key cmd-s", "wait 0.1", WAIT_FOR_FILES, "state saved",
         "click-on World", "click-on other", "click-on Open", "wait 0.1", WAIT_FOR_FILES, "click-on mine",
         "click-on Open", "wait 0.1", WAIT_FOR_FILES, "state opened",
@@ -1348,7 +1349,7 @@ def a_repeated_touch_never_starts_the_motors(check, root, port):
         folder = make_folder(root, f"repeat-{width}", {})
         args = STUDIO_STYLE + ["--size", width, height]
         begin = [
-            "wait 0.3", "click-on SO-101", "click-on Real arm", "tick Move the real arm",
+            "wait 0.3", "click-on SO-101", "click-on Real arm", *TICK_REAL_ARM,
             f"wheel {width - 230} {height - 200} -12", "wait 0.1", "state sliders",
         ]
         click = f"click {width - 200} 249"
@@ -1411,7 +1412,7 @@ def a_repeated_touch_never_starts_the_motors(check, root, port):
         folder = make_folder(root, f"repeat-ball-play-{width}", {"wave": wave_samples(4)})
         play = f"click {width - 300} 36"
         run = simulate(folder, port, [
-            "wait 0.3", *OPEN_REAL_ARM_SECTION, "tick Move the real arm", "state ready",
+            "wait 0.3", *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, "state ready",
             "dragball 0 0", "wait 1.5", "dragball 0 0", "wait 1.5", "state ball",
             "key esc", *play_recording("wave"), play, "wait 0.6", play, "wait 0.3", "state play",
             "quit",
@@ -1441,7 +1442,7 @@ def cancel_stays_in_its_place(check, root, port):
     for size in WINDOW_SIZES:
         folder = make_folder(root, f"stays-{size[0]}", {})
         run = simulate(folder, port, [
-            "wait 0.3", *OPEN_REAL_ARM_SECTION, "tick Move the real arm", "click-on Record the world", "wait 0.4",
+            "wait 0.3", *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, "click-on Record the world", "wait 0.4",
             "slide Shoulder pan 0.7", "wait 0.2", "state asked",
             "click-on Stop and save the world", "wait 0.6", "state saved",
             "quit",
@@ -1468,7 +1469,7 @@ def cancel_stays_in_its_place(check, root, port):
         )
         cancel = next(text for text in menu_texts(asked) if text.words == "Cancel")
         run = simulate(make_folder(root, f"clicks-{size[0]}", {}), port, [
-            "wait 0.3", *OPEN_REAL_ARM_SECTION, "tick Move the real arm", "click-on Record the world", "wait 0.4",
+            "wait 0.3", *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, "click-on Record the world", "wait 0.4",
             "slide Shoulder pan 0.7", "wait 0.2", "click-on Stop and save the world", "wait 0.6",
             f"click {(cancel.left + cancel.right) / 2:.0f} {(cancel.top + cancel.bottom) / 2:.0f}", "wait 0.6",
             "state clicked",
@@ -1695,9 +1696,9 @@ def renaming_does_not_cancel_save(check, root, port):
 def gripper_after_the_motors_stop(check, root, port):
     folder = make_folder(root, "gripper-after-stop", {})
     run = simulate(folder, port, [
-        "wait 0.3", *OPEN_REAL_ARM_SECTION, "tick Move the real arm", "slide Shoulder pan 0.7",
+        "wait 0.3", *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, "slide Shoulder pan 0.7",
         "click-on Switch the motors on", "wait 0.9", "state on",
-        "click-on Stop: back to rest", "wait 1.3", "wait-for source None 20", "untick Move the real arm", "wait 0.2",
+        "click-on Stop: back to rest", "wait 1.3", "wait-for source None 20", *UNTICK_REAL_ARM, "wait 0.2",
         "state off",
         *save_as("rests"), WAIT_FOR_FILES, "state kept",
         "slide Gripper 0.3", "wait 0.1", "state trying",
@@ -1770,7 +1771,7 @@ def gripper_after_the_motors_stop(check, root, port):
 def says_which_and_what(check, root, port):
     folder = make_folder(root, "which", {"wave": wave_samples(4), "gone": wave_samples(4)})
     run = simulate(folder, port, [
-        "wait 0.3", *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("wave"), "click-on Play physics",
+        "wait 0.3", *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, *play_recording("wave"), "click-on Play physics",
         "wait 0.2", "state asked",
         "click-on Cancel", *play_recording("gone"), "click-on Workspace", "click-on gone", "click-on Delete recording",
         "click-on Delete", "wait 0.4", "click-on Play physics", "wait 0.3", "state gone",
@@ -2011,7 +2012,7 @@ def nothing_is_out_of_reach(check, root, port):
         "a world's new name": (["click-on mine", "click-on Rename"], ["Save name", "Cancel"], ["click-on Cancel"]),
         "a world to delete": (["click-on Delete"], ["Delete", "Cancel"], ["click-on Cancel"]),
         "View": (["click-on View"], [
-            "Home (1)", "Front (2)", "Side (3)", "Top (4)", "Wrist (5)", "Traced", "Studio", "Light", "Daylight", lamp,
+            "Home (1)", "Front (2)", "Side (3)", "Top (4)", "Wrist (5)", "Light", "Daylight", lamp,
             "Picture (P)", "Video (V)", "Show touches",
         ], []),
         "the desk lamp": (
@@ -2019,6 +2020,7 @@ def nothing_is_out_of_reach(check, root, port):
             ["Lamp X", "Lamp Y", "Lamp up", "Put it back"],
             [],
         ),
+        "Settings": (["click-on Settings"], ["Move the real arm", "Traced", "Studio", "Sharp", "f/8", "f/4", "Wrist camera"], []),
         "the keys": (["click-on Keys"], ["Close", "Hide menu"], ["click-on Close"]),
     }
     run = simulate(folder, port, [

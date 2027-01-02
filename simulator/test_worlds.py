@@ -10,8 +10,8 @@ import time
 from menu_state import added_parts, arms_that_follow, check_tidy, controls, menu_says, menu_texts, number
 from menu_steps import (
     ADD_BOX, DELETE_ARM, FOCUS_SCENE_NAME, GO_TO_WORLD_PAGE, NEW_WORLD, OPEN_REAL_ARM_SECTION, PICK_ARM,
-    RECORDING_LABELS, SWITCH_MOTORS_ON, WAIT_FOR_ARM_SCRIPT, WAIT_FOR_CAMERA, WAIT_FOR_FILES, WAIT_UNTIL_ARM_SCRIPT_ENDS,
-    open_world, play_on_real_arm, play_recording, save_as, type_in,
+    RECORDING_LABELS, SWITCH_MOTORS_ON, TICK_REAL_ARM, UNTICK_REAL_ARM, WAIT_FOR_ARM_SCRIPT, WAIT_FOR_CAMERA,
+    WAIT_FOR_FILES, WAIT_UNTIL_ARM_SCRIPT_ENDS, open_world, play_on_real_arm, play_recording, save_as, type_in,
 )
 from simulator_run import (
     LIFT, STREAMER, STUDIO_STYLE, TemporaryDisk, chosen_scenarios, make_folder, run_in_turns, simulate, wave_samples,
@@ -418,7 +418,7 @@ def as_it_was_left(check, root, port):
         "state other",
         "click-on Home", *NEW_WORLD, "state new",
         *open_world("dim"), WAIT_FOR_CAMERA, "state opened",
-        "click-on View", "click-on Studio", "click-on Light: Studio", "click-on Home (1)", WAIT_FOR_CAMERA, "close",
+        "click-on Settings", "click-on Studio", "click-on View", "click-on Light: Studio", "click-on Home (1)", WAIT_FOR_CAMERA, "close",
         "wait 3", "state still_there",
     ], STUDIO_STYLE)
     check(
@@ -882,7 +882,7 @@ def those_of_no_world(check, root, port):
     run = simulate(folder, port, [
         "wait 0.3", *open_world("bench"), *play_on_real_arm(), "wait-for source ArmPlayback 10", "click-on Workspace",
         f"click-on {button}", "wait 0.1", "state playing",
-        "wait-for source None 30", *PICK_ARM, "untick Move the real arm", "click-on Record by hand", "wait 0.2",
+        "wait-for source None 30", *PICK_ARM, *UNTICK_REAL_ARM, "click-on Record by hand", "wait 0.2",
         "click-on Workspace", f"click-on {button}", "wait 0.1", "state counting",
         "wait-for rec_live 1 10", "wait 0.3", "key space", "wait-for source None 20", "wait 0.1", f"click-on {button}",
         "wait 0.1", "state added",
@@ -1131,7 +1131,7 @@ def the_one_that_is_checked_is_played(check, root, port):
             place.mkdir(exist_ok=True)
             write_recording(place / "wave.txt", sweep_samples(lift, -900))
         give = lambda name: [
-            "tick Move the real arm", *play_recording("wave"), "click-on Play physics", "wait 0.1",
+            *TICK_REAL_ARM, *play_recording("wave"), "click-on Play physics", "wait 0.1",
             f"state asked_{name}",
         ]
         run = simulate(folder, port, [
@@ -1183,13 +1183,13 @@ def not_left_while_recording(check, root, port):
         "click-on Rename", "click-on Delete", "wait 0.1",
     ]
     run = simulate(folder, port, [
-        "wait 0.3", *open_world("one"), *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("wave"),
+        "wait 0.3", *open_world("one"), *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, *play_recording("wave"),
         *ADD_BOX, "click-on Play physics", "click-on Switch the motors on and play",
         "wait-for status Playing 20.0 s of recording. 20", "click-on Home", *try_all, "state playing",
         *save_on_page("three"), "state another_name",
         *save_on_page("one"), "state saved",
         "click-on Home", "click-on Undo", "click-on Undo", "click-on Undo", "wait 0.1", "state undone",
-        "click-on Stop: back to rest", "wait-for source None 30", *PICK_ARM, "untick Move the real arm",
+        "click-on Stop: back to rest", "wait-for source None 30", *PICK_ARM, *UNTICK_REAL_ARM,
         "click-on Record by hand", "click-on World", "click-on two", "click-on Open", "click-on New", "state counting",
         "click-on Cancel", "wait-for source None 20", *PICK_ARM,
         "click-on Record by hand", "click-on World", "click-on one", "click-on Copy", "click-on Rename", "click-on Delete",
