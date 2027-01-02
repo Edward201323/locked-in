@@ -1,6 +1,9 @@
 #include "scene_physics_tests.h"
 
 #include <cstring>
+#include <future>
+
+#include <pthread/qos.h>
 
 #include "app/scene_physics.h"
 #include "part_file.h"
@@ -258,6 +261,31 @@ void testTimeSpeedPauseStepAndReset(const SceneLayout& layout) {
     CHECK(layout == heap());
 }
 
+void testClockOfCamera(const SceneLayout& layout) {
+    test("scene physics: in every order of play, pause, step and reset, the clock of the wrist camera's exposure stands still in a pause and only there");
+    const double kPassed = 0.05;
+    const std::vector<std::function<void(ScenePhysics&)>> actions = {
+        [&](ScenePhysics& physics) { physics.play(layout); }, [](ScenePhysics& physics) { physics.pause(); },
+        [&](ScenePhysics& physics) { physics.step(layout); }, [](ScenePhysics& physics) { physics.reset(); },
+    };
+    const size_t count = actions.size(), kStep = 2;
+    for (size_t order = 0; order < count * count * count; ++order) {
+        ScenePhysics physics;
+        physics.timeSpeed = order % 2 ? 0.5 : 2;
+        for (const size_t action : {order / count / count, order / count % count, order % count}) {
+            const double beforeAction = physics.secondsNotPaused();
+            actions[action](physics);
+            const double before = physics.secondsNotPaused(), worldBefore = physics.worldSeconds();
+            CHECK_MSG(std::fabs(before - beforeAction - (action == kStep ? kPictureSeconds : 0)) < 1e-9, "order " + number(order));
+            const bool isPaused = physics.isOn() && !physics.isPlaying();
+            const double passes = kPassed * (physics.isPlaying() ? physics.timeSpeed : 1);
+            physics.letTimePass(kPassed);
+            CHECK_MSG(std::fabs(physics.secondsNotPaused() - before - (isPaused ? 0 : passes)) < 1e-9, "order " + number(order));
+            CHECK_MSG(std::fabs(physics.worldSeconds() - worldBefore - passes) < 1e-9, "order " + number(order));
+        }
+    }
+}
+
 void testHitch(const SceneLayout& layout) {
     test("scene physics: after a hitch things go on from where they are");
     ScenePhysics hitched;
@@ -494,6 +522,15 @@ void testWaitingForPieces(const std::string& folder) {
             physics.prepare(layout);
             return physics.isOn();
         };
+        const Part sameCup = partOfFile(1, cupTrianglesInMillimetres(), folder);
+        const std::future<void> sameWork = std::async(std::launch::async, [&sameCup] {
+            pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+            sameCup.stl->pieces.wait();
+        });
+        const auto isOnOrShouldBeSoon = [&] {
+            return isOnOncePrepared() || sameWork.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+        };
+        while (!isOnOrShouldBeSoon()) std::this_thread::sleep_for(std::chrono::milliseconds(3));
         CHECK(waitUntil(isOnOncePrepared, 20));
         CHECK(!physics.isWaiting() && physics.isPlaying() == !isStep && physics.moved().size() == 2);
         CHECK_NEAR(physics.seconds(), isStep ? kPictureSeconds : 0, 1e-12);
@@ -764,6 +801,7 @@ void testScenePhysics(const std::string& folder) {
     const SceneLayout layout = heap();
     testComingToRest(layout);
     testTimeSpeedPauseStepAndReset(layout);
+    testClockOfCamera(layout);
     testHitch(layout);
     testPartsInsideEachOther();
     testBoxFromFile(folder);

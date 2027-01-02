@@ -254,22 +254,26 @@ void testNamesOfFailures() {
 }
 
 void testWeakMotor() {
-    test("tries: a gripper that squeezes half as hard presses half as hard");
+    test("tries: a gripper with half the torque presses about half as hard");
     const TriedMove move = *planOf(grabOf(with({block(kBlock, "block", 0.18, 0.02)}), kBlock))(kGoesOn).move;
+    struct Pressed { double newtons = 0, motorCan = 0; };
     const auto pressedWith = [&](double squeezeTimes) {
         WorldErrors errors;
         errors.arms[move.arm].squeezeTimes = squeezeTimes;
         WorldTrial trial(scene().arm, move.start, move.told, move.followerJoints, errors, WorldTrial::ArmStands::AsInScene);
         for (long step = 0; step < move.isHeld; ++step) trial.goOnAsTold(step);
-        double newtons = 0;
+        const ArmInWorld& arm = trial.bodies().robots.at(move.arm).arm.inWorld();
+        Pressed found{0, trial.bodies().world.torqueAtStandstill(arm.hingeOfJoint[arm.jawJoint])};
         for (const physics::Touch& touch : trial.bodies().world.touches()) {
             const int thing = trial.bodies().bodyOfPart.at(kBlock);
-            if (touch.bodyA == thing || touch.bodyB == thing) newtons += touch.forceNewtons;
+            if (touch.bodyA == thing || touch.bodyB == thing) found.newtons += touch.forceNewtons;
         }
-        return newtons;
+        return found;
     };
-    const double strong = pressedWith(1), weak = pressedWith(0.5);
-    CHECK_MSG(strong > 1 && weak > 0.35 * strong && weak < 0.65 * strong, number(strong) + " and " + number(weak));
+    const Pressed strong = pressedWith(1), weak = pressedWith(0.5);
+    CHECK_MSG(std::abs(weak.motorCan / strong.motorCan - 0.5) < 0.03, number(weak.motorCan) + " of " + number(strong.motorCan) + " Nm");
+    const double left = weak.newtons / strong.newtons;
+    CHECK_MSG(strong.newtons > 1 && left > 0.15 && left < 0.65, "friction in the gears blurs how hard it presses, but about half is left: " + number(left));
 }
 
 void testRandomGrabs() {

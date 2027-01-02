@@ -13,8 +13,8 @@ from menu_state import (
 )
 from menu_steps import (
     ADD_BOX, ARM_LABELS, FOCUS_SCENE_NAME, GRID_LABEL, HOME_PAGE_LABELS, LIGHT_LABELS, NEW_WORLD,
-    OPEN_REAL_ARM_SECTION, PHYSICS_BAR_LABELS, PICK_ARM, REAL_ARM_LABELS, RECORDINGS_SECTION_LABELS,
-    RECORDING_LABELS, STYLE_LABELS, VIEW_PAGE_LABELS, WAIT_FOR_CAMERA, WAIT_UNTIL_ARM_ARRIVES,
+    OPEN_REAL_ARM_SECTION, PHYSICS_BAR_LABELS, PICK_ARM, REAL_ARM_LABELS, RECORDINGS_SECTION_LABELS, RECORDING_LABELS,
+    STYLE_LABELS, VIEW_PAGE_LABELS, WAIT_FOR_ARM_SCRIPT, WAIT_FOR_CAMERA, WAIT_UNTIL_ARM_ARRIVES,
     WAIT_UNTIL_BALL_LET_GO, labels_with_rail, open_world, play_recording, save_as, type_in,
 )
 from pictures import below_frame_rate, highlighted_labels, png_pixels, png_size
@@ -522,7 +522,7 @@ def wrist_view(check, root, port):
 
     run = simulate(folder, port, [
         "wait 0.4", *open_world("from the wrist"), WAIT_FOR_CAMERA, "state opened",
-        *OPEN_REAL_ARM_SECTION, "key 5", "click-on Follow live arm", "wait 2.4", "state live",
+        *OPEN_REAL_ARM_SECTION, "key 5", "click-on Follow live arm", WAIT_FOR_ARM_SCRIPT, "wait 0.3", "state live",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)

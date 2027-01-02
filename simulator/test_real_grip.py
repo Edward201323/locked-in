@@ -9,7 +9,10 @@ import sys
 import arm_opens
 import test_openables
 from menu_state import number, numbers
-from menu_steps import OPEN_REAL_ARM_SECTION, PICK_ARM, WAIT_UNTIL_RECORDING_ENDS, play_on_real_arm, play_recording
+from menu_steps import (
+    OPEN_REAL_ARM_SECTION, PICK_ARM, WAIT_FOR_ARM_SCRIPT, WAIT_UNTIL_ARM_SCRIPT_ENDS, WAIT_UNTIL_PLAYING_RECORDING_ENDS,
+    WAIT_UNTIL_RECORDING_PLAYS, play_on_real_arm, play_recording,
+)
 from scene_files import ARM_XML, open_and_wait, places, write_scene
 from simulator_run import (
     STREAMER, STUDIO_STYLE, chosen_scenarios, make_folder, move_recordings_to_world, run_in_turns, simulate,
@@ -125,7 +128,7 @@ def write_grip_world(folder: pathlib.Path, name: str) -> None:
     ], usual=(ARM_XML, WIDE_TABLE_XML))
 
 
-FOLLOW_LIVE_ARM = [*OPEN_REAL_ARM_SECTION, "click-on Follow live arm", "wait-for source Live 5"]
+FOLLOW_LIVE_ARM = [*OPEN_REAL_ARM_SECTION, "click-on Follow live arm", WAIT_FOR_ARM_SCRIPT]
 
 
 def look_for_seconds(seconds: float) -> list[str]:
@@ -268,7 +271,7 @@ def the_same_is_sent_while_it_holds(check, root, port):
         run = simulate(folder, port, [
             *open_and_wait("to carry"), *play_on_real_arm("carry"), "wait-for source ArmPlayback 5",
             *(["click-on Play physics"] if physics else []),
-            *(step for n in range(26) for step in ("wait 0.4", f"state at_{n}")), "wait-for source None 40", "quit",
+            *(step for n in range(26) for step in ("wait 0.4", f"state at_{n}")), WAIT_UNTIL_ARM_SCRIPT_ENDS, "quit",
         ], STUDIO_STYLE, timeout=200)
         check.ran_clean(run)
         return [run[f"at_{n}"] for n in range(26)], *(
@@ -298,9 +301,9 @@ def plays_as_the_real_arm(check, root, port, name: str, parts: list, more: list[
     move_recordings_to_world(folder, name)
     run = simulate(folder, port, [
         *open_and_wait(name), "state start", *PICK_ARM, *play_recording("carry"), "click-on As the real arm", "wait 0.1",
-        "click-on Play physics", "wait-for physics playing 20", "state plays",
+        "click-on Play physics", "wait-for physics playing 20", "state plays", WAIT_UNTIL_RECORDING_PLAYS,
         *(step for n in range(20) for step in ("wait 0.4", f"state at_{n}")),
-        *WAIT_UNTIL_RECORDING_ENDS, "wait 0.5", "state ended", *more, "quit",
+        *WAIT_UNTIL_PLAYING_RECORDING_ENDS, "wait 0.5", "state ended", *more, "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
     at_rest = [abs(a - b) for a, b in zip(pose_in_degrees(run["ended"])[:5], REST_DEGREES)]
@@ -310,7 +313,7 @@ def plays_as_the_real_arm(check, root, port, name: str, parts: list, more: list[
 
 def as_the_real_arm_it_puts_back_what_it_holds(check, root, port):
     turn = math.degrees(math.atan2(TAKEN_FROM[1], TAKEN_FROM[0] - arm_opens.SHOULDER_X))
-    run = plays_as_the_real_arm(check, root, port, "holds", [box_xml("box", (BOX_SIDE_METRES,) * 3, TAKEN_FROM, turn=(0, 0, turn))], [])
+    run = plays_as_the_real_arm(check, root, port, "holds a box", [box_xml("box", (BOX_SIDE_METRES,) * 3, TAKEN_FROM, turn=(0, 0, turn))], [])
     box = {name: places(state)["box"] for name, state in run.states.items()}
     highest = max(place.z for place in box.values())
     check("the box is lifted", highest - box["start"].z > 0.04, (box["start"], highest))

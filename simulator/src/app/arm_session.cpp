@@ -6,6 +6,7 @@
 #include <map>
 #include <random>
 #include <sstream>
+#include <utility>
 
 #include <GLFW/glfw3.h>
 
@@ -29,22 +30,55 @@ enum class MotorMessage {
     BackAtRest,
     GoingToRest,
     MotorsSwitched,
+    MotorsGoOn,
+    MotorsReleased,
+    MotorsMayBeOn,
     Stopping,
     Progress,
+    NotMoved,
     Problem,
+    ProblemGoesOn,
+    Traceback,
+    Interrupted,
+    Unknown,
 };
 
-const std::map<std::string, MotorMessage> kMeaningByFirstWord = {
-    {"Torque", MotorMessage::WhyItMovesToStart},
-    {"Back", MotorMessage::BackAtRest},
-    {"Going", MotorMessage::GoingToRest},
-    {"Motors", MotorMessage::MotorsSwitched},
-    {"Stopping", MotorMessage::Stopping},
-    {"Fold", MotorMessage::Progress},
-    {"Playing", MotorMessage::Progress},
-    {"Recording:", MotorMessage::Progress},
-    {"Press", MotorMessage::Progress},
-    {"They", MotorMessage::Progress},
+const std::vector<std::pair<std::string, MotorMessage>> kMeaningByBeginning = {
+    {"Supply voltage:", MotorMessage::Voltage},
+    {"The recording starts with the arm", MotorMessage::WhyItMovesToStart},
+    {"The arm will move there slowly first", MotorMessage::MoveToStartPrompt},
+    {"Back at rest", MotorMessage::BackAtRest},
+    {"Cancelled; letting go of the arm at rest", MotorMessage::BackAtRest},
+    {"Going back to rest", MotorMessage::GoingToRest},
+    {"Motors on.", MotorMessage::MotorsSwitched},
+    {"Playing ", MotorMessage::MotorsGoOn},
+    {"The arm is not folded at rest. Folding it there first", MotorMessage::MotorsGoOn},
+    {"Torque is off", MotorMessage::MotorsReleased},
+    {"Could not confirm that torque is off", MotorMessage::MotorsMayBeOn},
+    {"If the arm is stiff", MotorMessage::MotorsMayBeOn},
+    {"Stopping early", MotorMessage::Stopping},
+    {"Recording: ", MotorMessage::Progress},
+    {"Fold the arm into its rest position", MotorMessage::Progress},
+    {"They are answering again", MotorMessage::Progress},
+    {"The gripper still holds something", MotorMessage::Progress},
+    {"No way straight back to rest", MotorMessage::Progress},
+    {"Slow ", MotorMessage::Progress},
+    {"Cancelled; the arm was not moved", MotorMessage::NotMoved},
+    {"Stopped: ", MotorMessage::Problem},
+    {"Could not ", MotorMessage::Problem},
+    {"Letting go of the arm now", MotorMessage::Problem},
+    {"The servos ", MotorMessage::Problem},
+    {"The arm ", MotorMessage::Problem},
+    {"No USB serial port found", MotorMessage::Problem},
+    {"Several arms are plugged in", MotorMessage::Problem},
+    {"That is what a dip in their supply voltage does", MotorMessage::ProblemGoesOn},
+    {"what the motors were drawing", MotorMessage::ProblemGoesOn},
+    {"Check power and cables", MotorMessage::ProblemGoesOn},
+    {"Fold it all the way down", MotorMessage::ProblemGoesOn},
+    {"  /dev/", MotorMessage::ProblemGoesOn},
+    {"Traceback (", MotorMessage::Traceback},
+    {"Exception ignored in", MotorMessage::Traceback},
+    {"KeyboardInterrupt", MotorMessage::Interrupted},
 };
 
 bool startsWith(const std::string& line, const std::string& prefix) {
@@ -55,21 +89,17 @@ std::string nameOf(const std::string& recordingFile) {
     return std::filesystem::path(recordingFile).stem().string();
 }
 
-std::string firstWordOf(const std::string& line) {
-    std::istringstream in(line);
-    std::string word;
-    in >> word;
-    return word;
+MotorMessage meaningOf(const std::string& line) {
+    if (line.find("has to turn") != std::string::npos) return MotorMessage::WhyItMovesToStart;
+    for (const auto& [beginning, meaning] : kMeaningByBeginning) {
+        if (startsWith(line, beginning)) return meaning;
+    }
+    return MotorMessage::Unknown;
 }
 
-MotorMessage meaningOf(const std::string& line) {
-    const std::string firstWord = firstWordOf(line);
-    if (firstWord == "Supply") return MotorMessage::Voltage;
-    if (line.find("has to turn") != std::string::npos) return MotorMessage::WhyItMovesToStart;
-    if (startsWith(line, "The recording starts with the arm")) return MotorMessage::WhyItMovesToStart;
-    if (startsWith(line, "The arm will move there slowly first")) return MotorMessage::MoveToStartPrompt;
-    const auto known = kMeaningByFirstWord.find(firstWord);
-    return known == kMeaningByFirstWord.end() ? MotorMessage::Problem : known->second;
+void addSentence(std::string& text, const std::string& sentence) {
+    const size_t begin = sentence.find_first_not_of(' ');
+    if (begin != std::string::npos) text += (text.empty() ? "" : " ") + sentence.substr(begin);
 }
 
 std::string withoutEnterPrompt(const std::string& line) {
@@ -237,9 +267,9 @@ void ArmSession::start(Source kind, const std::string& file) {
     std::string error;
     const bool movesRealArm = kind == Source::DriveArm || kind == Source::PlayOnArm;
     const OnStop onStop = movesRealArm ? OnStop::LetFinish : OnStop::Interrupt;
-    const long long number = newSessionNumber();
-    makerOfSession_[number] = makerFor(kind);
-    setenv("SO101_SESSION", std::to_string(number).c_str(), 1);
+    sessionNumber_ = newSessionNumber();
+    makerOfSession_[sessionNumber_] = makerFor(kind);
+    setenv("SO101_SESSION", std::to_string(sessionNumber_).c_str(), 1);
     setenv("SO101_JOINTS", linesOfJoints(arm_).c_str(), 1);
     const bool hasStarted = armScript.start(commandFor(kind, file), error, onStop);
     unsetenv("SO101_SESSION");
@@ -321,11 +351,8 @@ void ArmSession::startCountdown(Source kind, const std::string& file, double now
 
 void ArmSession::cancelCountdown() {
     recording.phase = RecordingPhase::NotRecording;
-    if (recording.kind == Source::RecordByHand) {
-        armScript.stop();
-    } else {
-        notice = {"Cancelled. Nothing was recorded.", false};
-    }
+    if (recording.kind == Source::RecordByHand) stop();
+    notice = {"Cancelled. Nothing was recorded.", false};
 }
 
 void ArmSession::finishCountdown(long long samplesReceived) {
@@ -392,6 +419,7 @@ bool ArmSession::readDataLine(const std::string& line, double frameStart) {
     if (kind == "POSE") {
         for (double& value : sliders.goal) in >> value;
         sliders.ready = true;
+        if (motorsOn() && motors.wentOn == MotorsWentOn::No) motors.wentOn = MotorsWentOn::Perhaps;
         const Pose restPose = sliders.goal;
         screenArm.arm = {restPose, {}};
         screenArm.restPose = restPose;
@@ -400,6 +428,7 @@ bool ArmSession::readDataLine(const std::string& line, double frameStart) {
     }
     if (kind == "SUPPLY") {
         in >> motors.supplyVolts >> motors.lowestSupplyVolts;
+        motors.wentOn = MotorsWentOn::Yes;
         return true;
     }
     if (kind == "AT") {
@@ -421,7 +450,15 @@ bool ArmSession::readDataLine(const std::string& line, double frameStart) {
 void ArmSession::readMotorMessage(const std::string& line) {
     std::printf("[arm] %s\n", line.c_str());
     const MotorMessage message = meaningOf(line);
-    if (message == MotorMessage::WhyItMovesToStart) return;
+    const bool returning = returnToRest == ReturnToRest::RealArmReturning;
+    if (message == MotorMessage::MotorsReleased) motors.areReleased = true;
+    if (message == MotorMessage::WhyItMovesToStart || message == MotorMessage::MotorsReleased) return;
+    if (message == MotorMessage::Traceback && !motors.problemBeforeTraceback) motors.problemBeforeTraceback = motors.problem;
+    if (message == MotorMessage::Interrupted && returning) {
+        motors.problem = motors.problemBeforeTraceback.value_or(motors.problem);
+        motors.problemBeforeTraceback.reset();
+        return;
+    }
     if (message == MotorMessage::Voltage) {
         motors.voltageLine = line;
         return;
@@ -431,13 +468,22 @@ void ArmSession::readMotorMessage(const std::string& line) {
         motors.status = "Moving slowly to where the recording starts...";
         return;
     }
+    if (message == MotorMessage::ProblemGoesOn) {
+        addSentence(motors.problem, line);
+        motors.status = motors.problem;
+        return;
+    }
 
+    if (message == MotorMessage::MotorsGoOn || message == MotorMessage::MotorsSwitched) motors.wentOn = MotorsWentOn::Yes;
+    if (message == MotorMessage::NotMoved) motors.wentOn = MotorsWentOn::No;
+    if (message == MotorMessage::MotorsMayBeOn) addSentence(motors.notReleased, line);
     if (message == MotorMessage::BackAtRest) motors.backAtRest = true;
     if (message == MotorMessage::GoingToRest) forgetPlaybackLength();
-    const bool returning = returnToRest == ReturnToRest::RealArmReturning;
     if (!returning || message != MotorMessage::MotorsSwitched) motors.status = line;
     const bool stoppedUnasked = message == MotorMessage::Stopping && !returning;
-    if (message == MotorMessage::Problem || stoppedUnasked) motors.problem = line;
+    const bool isProblem = message == MotorMessage::Problem || message == MotorMessage::Unknown || message == MotorMessage::Traceback ||
+                           message == MotorMessage::Interrupted || stoppedUnasked;
+    if (isProblem) motors.problem = line;
 }
 
 bool ArmSession::endRunIfScriptExited(double frameStart, RecordingList& recordings, Toast& toast) {
@@ -457,13 +503,31 @@ bool ArmSession::endRunIfScriptExited(double frameStart, RecordingList& recordin
 }
 
 Notice ArmSession::motorRunNotice(bool failed) const {
-    const std::string atRest = "The arm is back at rest and its motors are off. " + motors.voltageLine;
-    if (!failed && source == Source::DriveArm) return {atRest, false};
-    if (!failed) return {"Played " + recordingName + ". " + atRest, false};
-    if (motors.backAtRest && motors.problem.empty()) return {"Stopped early. " + atRest, false};
+    const bool areOff = motors.areReleased && motors.notReleased.empty();
+    const std::string mayBeStiff = motors.notReleased.empty() ? "" : " " + motors.notReleased;
+    const std::string atRest = areOff ? "The arm is back at rest and its motors are off. " + motors.voltageLine
+                                      : "The arm is back at rest." + (mayBeStiff.empty() ? " It is not known whether its motors are off." : mayBeStiff);
+    if (!failed && source == Source::DriveArm) return {atRest, !areOff};
+    if (!failed) return {"Played " + recordingName + ". " + atRest, !areOff};
+    if (motors.backAtRest && motors.problem.empty()) return {"Stopped early. " + atRest, !areOff};
     if (motors.backAtRest) return {motors.problem + " " + atRest, true};
-    const std::string& reason = motors.problem.empty() ? armScript.lastLine() : motors.problem;
-    return {reason + " The arm did NOT get back to rest.", true};
+    const bool wasStopped = returnToRest == ReturnToRest::RealArmReturning;
+    if (motors.wentOn == MotorsWentOn::No && motors.problem.empty() && wasStopped) {
+        return {"Stopped before the motors went on. The arm was not moved." + mayBeStiff, !mayBeStiff.empty()};
+    }
+    const std::string reason = motors.problem.empty() ? "The arm's program ended without saying why." : motors.problem;
+    const bool saysSoItself = reason.find("arm was not moved") != std::string::npos;
+    const auto whereItIs = [&]() -> std::string {
+        switch (motors.wentOn) {
+            case MotorsWentOn::No:
+                return saysSoItself ? "" : " The arm was not moved.";
+            case MotorsWentOn::Perhaps:
+                return areOff ? " The arm's motors are off." : " It is not known whether the arm's motors are on.";
+            case MotorsWentOn::Yes:
+                return " The arm did NOT get back to rest.";
+        }
+    };
+    return {reason + whereItIs() + mayBeStiff, true};
 }
 
 void ArmSession::endRecording(bool failed, double frameStart, RecordingList& recordings, Toast& toast) {

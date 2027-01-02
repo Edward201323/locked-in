@@ -48,7 +48,7 @@ std::optional<PictureMemory> allocate(int width, int height) {
     memory.batchListLength = shared(sizeof(uint32_t));
     memory.batchSums = onlyOnChip(kMaxBatchesPerPiece * sizeof(PixelSums));
     memory.nearBloom = onlyOnChip(cellsOf(kMinNearBloomCellPixels) * sizeof(float4));
-    memory.farBloom = onlyOnChip(cellsOf(kMinNearBloomCellPixels * kNearCellsPerFarCell) * sizeof(float4));
+    memory.farBloom = shared(cellsOf(kMinNearBloomCellPixels * kNearCellsPerFarCell) * sizeof(float4));
     memory.print = shared(pixels * 3);
     memory.unfiltered = splitLight();
     memory.filteredOnce = splitLight();

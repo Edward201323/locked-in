@@ -1601,19 +1601,24 @@ inline float3 sharpened(texture2d<float, access::read> light, uint2 at, uint2 si
 
 }
 
-kernel void previewDevelop(uint2 at [[thread_position_in_grid]],
-                           constant Preview& preview [[buffer(kPreviewBuffer)]],
-                           constant BloomGrid& nearGrid [[buffer(kNearGridBuffer)]],
-                           device const float4* nearBloom [[buffer(kNearBloomBuffer)]],
-                           constant BloomGrid& farGrid [[buffer(kFarGridBuffer)]],
-                           device const float4* farBloom [[buffer(kFarBloomBuffer)]],
-                           device uchar4* print [[buffer(kPrintBuffer)]],
-                           texture2d<float, access::read> light [[texture(kLightTexture)]]) {
+template <bool kOfSensor>
+kernel void previewDevelopAny(uint2 at [[thread_position_in_grid]],
+                              constant Preview& preview [[buffer(kPreviewBuffer)]],
+                              constant BloomGrid& nearGrid [[buffer(kNearGridBuffer)]],
+                              device const float4* nearBloom [[buffer(kNearBloomBuffer)]],
+                              constant BloomGrid& farGrid [[buffer(kFarGridBuffer)]],
+                              device const float4* farBloom [[buffer(kFarBloomBuffer)]],
+                              device uchar4* print [[buffer(kPrintBuffer)]],
+                              constant Sensor& sensor [[buffer(kSensorBuffer)]],
+                              texture2d<float, access::read> light [[texture(kLightTexture)]]) {
     const float2 pixelCentre = float2(at) + 0.5f;
     const float3 bloom = 0.5f * (interpolatedBloom(nearBloom, nearGrid, pixelCentre) +
                                 interpolatedBloom(farBloom, farGrid, pixelCentre));
     const uint2 size = preview.printSize;
     const float3 color = sharpened(light, at, size, preview.enlargedPixelsAcrossPrintPixel);
-    const uchar3 rgb = developedColor(color, bloom, at, size.x, size.y);
+    const uchar3 rgb = developedColor<kOfSensor>(color, bloom, at, size.x, size.y, sensor);
     print[at.y * size.x + at.x] = uchar4(rgb.zyx, 255);
 }
+
+template [[host_name("previewDevelop")]] kernel decltype(previewDevelopAny<false>) previewDevelopAny<false>;
+template [[host_name("previewDevelopOfSensor")]] kernel decltype(previewDevelopAny<true>) previewDevelopAny<true>;

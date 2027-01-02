@@ -77,6 +77,7 @@ private:
     pathtracer::Job::Setup setupOf(const Frame& frame);
     bool differsFromLastRequest(const Frame& frame) const;
     bool itemsDifferFromLastRequest(const Frame& frame) const;
+    bool timeChangesPicture(const Frame& frame) const;
     bool hasNewerRequestThanShown() const { return requestedMoments_.back().number > shown_.moment.number; }
     void requestIfChanged(const Frame& frame);
     void waitForMovingPicture();
@@ -107,6 +108,7 @@ private:
     Progress progress_;
 
     bool uploading_ = false;
+    bool exposureStillChanges_ = false;
     EqualDelayAfterRequest delayWhileMoving_;
     int requestsInARow_ = 0;
     bool hasWaitedForPicture_ = false;
@@ -140,7 +142,7 @@ bool isSame(const std::optional<Vec3>& a, const std::optional<Vec3>& b) {
 bool isSameView(const SceneView& a, const SceneView& b) {
     return isSame(a.eye, b.eye) && isSame(a.target, b.target) && isSame(a.up, b.up) &&
            a.verticalFovRadians == b.verticalFovRadians && a.lightRigIndex == b.lightRigIndex &&
-           isSame(a.lampAt, b.lampAt) && a.lens == b.lens;
+           isSame(a.lampAt, b.lampAt) && a.lens == b.lens && (!a.lens || a.cameraNumber == b.cameraNumber);
 }
 
 bool hasMoved(const DrawItem& item, const DrawItem& before, const Mesh& mesh) {
@@ -213,6 +215,12 @@ bool TracedStyle::itemsDifferFromLastRequest(const Frame& frame) const {
     return compared != lastRequestedItems_.size();
 }
 
+bool TracedStyle::timeChangesPicture(const Frame& frame) const {
+    const SceneView& scene = frame.scene;
+    if (!scene.lens || scene.cameraSeconds == requestedMoments_.back().scene.cameraSeconds) return false;
+    return exposureStillChanges_ || (scene.timeShows && scene.lens->noise.electronsAtWhite > 0);
+}
+
 void TracedStyle::request(const Frame& frame) {
     const SceneView& scene = frame.scene;
     progress_.requestedPictureNumber =
@@ -237,6 +245,7 @@ bool TracedStyle::isWorseThanShown(const Moment& moment) const {
 
 void TracedStyle::takeNewestPicture() {
     if (!job_->takeNewestPicture(uploadedPrint_)) return;
+    exposureStillChanges_ = uploadedPrint_.exposureStillChanges;
     const auto isOfPrint = [&](const Moment& moment) { return moment.number == uploadedPrint_.requestNumber; };
     const auto moment = std::find_if(requestedMoments_.begin(), requestedMoments_.end(), isOfPrint);
     if (moment == requestedMoments_.end() || isWorseThanShown(*moment)) return;
@@ -331,7 +340,7 @@ void TracedStyle::updateProgress(const Frame& frame) {
 }
 
 void TracedStyle::requestIfChanged(const Frame& frame) {
-    const bool changed = differsFromLastRequest(frame);
+    const bool changed = differsFromLastRequest(frame) || timeChangesPicture(frame);
     if (wasPaused_) showAgainAfterPause(frame, changed);
     if (!changed) return;
     dropUploadDelayingFirstPreview(frame);

@@ -83,6 +83,21 @@ struct Room {
 
 SHARED_CONSTANT int kLensSteps = 192;
 
+struct Sensor {
+    float exposure = 1.0f;
+    float electronsAtWhite = 0.0f;
+    float ownElectrons = 0.0f;
+    float gain = 1.0f;
+    float pixelsAcross = 0.0f;
+    uint noiseNumber = 0;
+};
+
+struct ExposureRange {
+    float leastTimes = 1.0f, mostTimes = 1.0f;
+    float aimsAtGrey = 0.0f;
+    float settlesInSeconds = 0.0f;
+};
+
 struct View {
     float3 eye, forward;
     float3 right, up;
@@ -90,6 +105,10 @@ struct View {
     float lensRadiusMetres = 0.0f, focusMetres = 1.0f;
     float shutterSeconds = 0.0f;
     uint worldMicroseconds = 0;
+    Sensor sensor;
+    ExposureRange automatic;
+    uint cameraMicroseconds = 0;
+    uint cameraNumber = 0;
     int isBent = 0;
     float2 middleOfLens = vec2(0.5f, 0.5f);
     float cornerRadiusSquared = 1.0f, cornerCosine = 0.0f;

@@ -54,6 +54,15 @@ def main() -> int:
                     pass
             return got
 
+        def until_first_pose() -> bool:
+            until = time.perf_counter() + 30
+            while replay.poll() is None and time.perf_counter() < until:
+                try:
+                    return bool(sock.recv(1024, socket.MSG_PEEK))
+                except TimeoutError:
+                    pass
+            return False
+
         def last_report() -> tuple[float, float, str]:
             reports = [words for words in said if words[:1] == ["AT"]]
             return float(reports[-1][1]), float(reports[-1][2]), reports[-1][3]
@@ -64,6 +73,7 @@ def main() -> int:
                 replay.kill()
                 sys.exit(1)
 
+        check("it starts to play", until_first_pose(), "the first pose came")
         got = listen(1.0)
         check(
             "plays at the recorded speed",

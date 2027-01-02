@@ -124,7 +124,7 @@ public:
     double angle(int hinge) const { return hinges_[hinge].angle; }
     double angleBefore(int hinge) const { return hinges_[hinge].angleBefore; }
     double turningSpeed(int hinge) const { return hinges_[hinge].speed; }
-    double torqueAtStandstill(int hinge) const;
+    double torqueAtStandstill(int hinge, double drive = 1) const;
     double motorTorque(int hinge) const { return hinges_[hinge].motorTorque; }
     double frictionTorque(int hinge) const { return hinges_[hinge].frictionTorque; }
     double volts(int supply) const { return supplies_[supply].volts; }

@@ -5,6 +5,8 @@
 #include <map>
 #include <utility>
 
+#include <pthread/qos.h>
+
 using Kind = TriedMove::Kind;
 
 WorldTries::WorldTries(const Arm& arm, const ArmSession& session, SceneEditor& editor, const ScenePhysics& physics, const ArmInHand& hand,
@@ -188,6 +190,7 @@ void WorldTries::showFailure() {
     const std::string& file = question_->playsAsRealArm;
     PlayAsRealArm asRealArm = file.empty() ? nullptr : beginPlayingAsRealArm(script_, file, arm_);
     work_.start("", [this, how, move = *tried_, asRealArm = std::move(asRealArm), errors = errorsIn(static_cast<int>(world), *tried_, together_), done = done_](const std::atomic<bool>& cancelled) mutable -> BackgroundWork::Finish {
+        pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
         TriedMove again = std::move(move);
         again.asRealArm = std::exchange(asRealArm, nullptr);
         const PlayedMove seen = played(again, errors, arm_, Keep::WholeWay, cancelled);

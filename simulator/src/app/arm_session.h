@@ -32,10 +32,16 @@ struct Sliders {
     Pose goal{};
 };
 
+enum class MotorsWentOn { No, Perhaps, Yes };
+
 struct MotorRun {
+    MotorsWentOn wentOn = MotorsWentOn::No;
+    bool areReleased = false;
     bool backAtRest = false;
     std::string status = "Connecting to the arm...";
     std::string problem;
+    std::optional<std::string> problemBeforeTraceback;
+    std::string notReleased;
     std::string voltageLine;
     double supplyVolts = 0;
     double lowestSupplyVolts = 0;
@@ -93,6 +99,7 @@ public:
 
     void start(Source kind, const std::string& recordingPath = "");
     MadeBy makerOf(const Sample& sample) const;
+    bool isSentByRunningScript(const Sample& sample) const { return source != Source::None && sample.session == sessionNumber_; }
     void stop();
 
     bool mayQuitNow() const;
@@ -155,6 +162,7 @@ private:
     const Arm& arm_;
     ArmCollision& collision_;
     std::map<long long, MadeBy> makerOfSession_;
+    long long sessionNumber_ = 0;
     const PosePenetrationMetres posePenetration_;
     const std::string scriptsDir_;
     const std::string port_;

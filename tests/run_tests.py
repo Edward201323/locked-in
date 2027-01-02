@@ -60,6 +60,7 @@ SUITES = [
     ("map", [[PYTHON, str(ROOT / "tests" / "test_map.py")]]),
     ("waits", [[PYTHON, str(ROOT / "tests" / "test_waits.py")]]),
     ("turns", [[PYTHON, str(ROOT / "tests" / "test_turn.py")]]),
+    ("speed of touching", [[str(BUILD / "simulator_tests"), "--speed"]]),
     ("alone", [[PYTHON, str(SIM / "test_menu.py"), "--alone"], [PYTHON, str(SIM / "test_play.py"), "--alone"]]),
 ]
 SKIPPED_WITH_NO_MENU = (
@@ -67,7 +68,7 @@ SKIPPED_WITH_NO_MENU = (
     "loose arms", "things that open", "controls", "real arm stop", "wrong worlds", "touches", "color and mass", "several arms", "grab", "letting go",
     "recordings", "alone",
 )
-NEED_THE_GRAPHICS_CHIP_ALONE = ("path tracer", "alone")
+NEED_THE_MAC_ALONE = ("path tracer", "speed of touching", "alone")
 
 
 def run_until_one_fails(commands: list[list[str]]) -> tuple[int, str, str]:
@@ -107,7 +108,7 @@ def main() -> int:
     if "--no-menu" in sys.argv:
         suites = [suite for suite in suites if suite[0] not in SKIPPED_WITH_NO_MENU]
     has_a_shared_place = os.environ.get("SO101_HAS_TURN") == "shared"
-    for_later = [name for name, _ in suites if name in NEED_THE_GRAPHICS_CHIP_ALONE] if has_a_shared_place else []
+    for_later = [name for name, _ in suites if name in NEED_THE_MAC_ALONE] if has_a_shared_place else []
     suites = [suite for suite in suites if suite[0] not in for_later]
 
     failed = []

@@ -9,8 +9,6 @@
 #include <thread>
 #include <utility>
 
-#include <pthread/qos.h>
-
 #include "../process.h"
 #include "piece_work.h"
 #include "recorded_samples.h"
@@ -89,7 +87,6 @@ std::optional<Goal> goalIn(std::istringstream& words) {
 
 RealArmTrial play(WouldStopScript& program, const WorldOfRecording& around, const WorldErrors& errors, const Arm& arm, const std::atomic<bool>& cancelled) {
     const double kSettlesSeconds = 1;
-    pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
     if (!around.start.arm()) return {std::nullopt, "its world has no arm that follows the real one"};
     waitForPiecesOf(around.start, cancelled);
     program.startPlaying();

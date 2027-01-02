@@ -353,6 +353,7 @@ add_executable(pathtracer_tests
   tests/lens_tests.cpp
   tests/camera_lens_tests.cpp
   tests/wrist_blur_tests.cpp
+  tests/wrist_sensor_tests.cpp
   tests/photo_room_tests.cpp
   src/mesh_list.cpp
   src/normals.cpp
