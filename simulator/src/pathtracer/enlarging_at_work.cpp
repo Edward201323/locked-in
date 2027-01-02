@@ -20,11 +20,7 @@ const std::chrono::seconds kLongestHoldUp(1);
 std::atomic<bool> isEnding{false};
 int signalsIn = -1, signalsOut = -1;
 const pthread_t mainThread = pthread_self();
-
-std::shared_timed_mutex& atWork() {
-    static std::shared_timed_mutex& mutex = *new std::shared_timed_mutex;
-    return mutex;
-}
+std::shared_timed_mutex& atWork = *new std::shared_timed_mutex;
 
 [[noreturn]] void waitForTheEnd() {
     for (;;) pause();
@@ -45,7 +41,7 @@ void endWhenNothingIsAtWork() {
     char signal = 0;
     while (read(signalsOut, &signal, 1) != 1) {}
     isEnding = true;
-    (void)atWork().try_lock_for(kLongestHoldUp);
+    (void)atWork.try_lock_for(kLongestHoldUp);
     std::signal(signal, SIG_DFL);
     kill(getpid(), signal);
     waitForTheEnd();
@@ -76,7 +72,7 @@ void EnlargingAtWork::holdUpEndingSignals() {
 
 EnlargingAtWork::EnlargingAtWork() {
     if (isEnding) waitForTheEnd();
-    lock_ = std::shared_lock(atWork());
+    lock_ = std::shared_lock(atWork);
 }
 
 }

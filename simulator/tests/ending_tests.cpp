@@ -71,12 +71,14 @@ public:
     Program(const Program&) = delete;
     Program& operator=(const Program&) = delete;
 
+    bool isRunning() const { return id_ > 0; }
     std::optional<double> nextTime() {
         double time = 0;
         if (read(said_, &time, sizeof time) != sizeof time) return std::nullopt;
         return time;
     }
     double secondsToEndAfter(int signal) {
+        if (!isRunning()) return kNever;
         const double sent = seconds();
         kill(id_, signal);
         int status = 0;
@@ -143,11 +145,14 @@ void testEnding() {
         const double kAtOnceSeconds = 0.3, kLongestSeconds = 2;
         for (const int signal : kEndingSignals) {
             Program program("--say-times-while-chip-never-finishes");
-            CHECK(program.nextTime().has_value());
+            const bool hasBegun = program.isRunning() && program.nextTime().has_value();
+            CHECK(hasBegun);
+            if (!hasBegun) return;
             const double told = seconds();
             const double took = program.secondsToEndAfter(signal);
             CHECK_MSG(took < kLongestSeconds, "it took " + number(took) + " s");
             CHECK_MSG(program.endedBy() == signal, "signal " + number(signal) + " ended it as " + number(program.endedBy()));
+            if (program.isRunning()) return;
             double last = told;
             while (const std::optional<double> time = program.nextTime()) last = *time;
             CHECK_MSG(last < told + kAtOnceSeconds, "it went on for " + number(last - told) + " s");
@@ -163,7 +168,7 @@ void testEnding() {
         for (int i = 0; i < kTries; ++i) {
             const int signal = kEndingSignals[i % 3];
             Program program("--enlarge-until-ended");
-            const bool isEnlarging = program.nextTime().has_value();
+            const bool isEnlarging = program.isRunning() && program.nextTime().has_value();
             CHECK_MSG(isEnlarging, "it never enlarged a picture");
             if (!isEnlarging) return;
             pause(headStart(random));
