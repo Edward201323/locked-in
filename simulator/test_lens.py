@@ -78,8 +78,8 @@ def sharp_until_asked(check, root, port):
     check.ran_clean(run)
     check.equal("it starts sharp", run["start"]["lens"], "0")
     check(
-        "the three choices are beside the picture button",
-        "|Save|Picture (P)|Video (V)|Sharp|f/8|f/4|" in run["start"]["controls"],
+        "the three choices are on the Settings page",
+        "|Blur of saved pictures|Sharp|f/8|f/4|" in run["start"]["controls"],
         run["start"]["controls"],
     )
     check.equal("the choice is the one clicked", (run["f8"]["lens"], run["sharp"]["lens"]), ("1", "0"))
