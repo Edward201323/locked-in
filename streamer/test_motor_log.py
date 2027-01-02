@@ -31,21 +31,13 @@ import test_jaw_holds
 import test_motors_let_go
 import test_play_on_arm
 from stream_angles import JOINTS
-from test_play_on_arm import CAL, REST, TICKS_PER_DEGREE
+from test_play_on_arm import CAL, REST
 
 FOLDER = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
 atexit.register(FOLDER.cleanup)
 NUMBERS = {joint: CAL[joint]["id"] for joint in JOINTS}
-SETTINGS = {"Return_Delay_Time": (7, 1), "Phase": (18, 1), "P_Coefficient": (21, 1), "Torque_Limit": (48, 2), "Present_Position": (56, 2)}
-FAULTY_ELBOW = 32
-FAULTY_FROM = 3.4
 LIFT, ELBOW = JOINTS.index("shoulder_lift"), JOINTS.index("elbow_flex")
 SECONDS_FOR_A_LOST_ANSWER = 0.05
-NO_ANSWER = -6
-REGISTERS = {
-    "position": (56, 2, 15), "speed": (58, 2, 15), "load": (60, 2, 10), "volts": (62, 1, None), "temperature": (63, 1, None), "register_64": (64, 1, None),
-    "faults": (65, 1, None), "moving": (66, 1, None), "goal_in_motor": (67, 2, 15), "current": (69, 2, 15),
-}
 BEGINS_AT = 1.0
 ROWS_BEFORE_IT_IS_KILLED = 50
 
@@ -55,74 +47,34 @@ class Clock(test_play_on_arm.Clock):
         return round(self.t * 1e9)
 
 
-def with_sign(value, sign_bit):
-    return abs(value) | (1 << sign_bit if value < 0 else 0)
-
-
 def reporting(bus_kind=test_play_on_arm.FakeBus):
     class MotorsThatReport(bus_kind):
         motors = {joint: types.SimpleNamespace(id=number, model="sts3215") for joint, number in NUMBERS.items()}
-        model_ctrl_table, model_number_table = {"sts3215": SETTINGS}, {"sts3215": 777}
         port = "/dev/tty.usbmodem12345"
-        seconds_a_question, seconds_a_motor, seconds_a_byte = 0.0, 0.0, 0.0
-        extra_seconds_for_long_answers = 0.0
-        loses = staticmethod(lambda is_long: False)
-        cuts_answers_to = None
-        lost_looks = breaks_after_goals = frozenset()
-        is_uneven = False
-        luck_of_the_cable = None
+        seconds_a_question, seconds_a_motor = 0.0, 0.0
+        luck, most_seconds_more, share_lost = None, 0.0, 0.0
         volts_at = staticmethod(lambda moment: 46)
 
         def __init__(self, *args, **more):
             super().__init__(*args, **more)
-            self.sync_reader = types.SimpleNamespace(data_dict={})
-            self.truth, self.goal_times, self.long_questions, self.released_times = [], [], [], []
-            self.hold_ups, self.looks = [], 0
-            self.asked_since = self.asked = self.is_lost = 0
+            self.asked, self.answers, self.hold_ups, self.lost = [], [], [], 0
 
-        def luck_of_this_answer(self):
-            # By goal and question, so that both runs, with the log and without, have the same troubles.
-            if self.asked_since != len(self.goal_times):
-                self.asked_since, self.asked = len(self.goal_times), 0
-            self.asked += 1
-            return random.Random(f"{self.luck_of_the_cable[0]} {self.asked_since} {self.asked}")
-
-        def take_time_for(self, motors, size):
-            if self.luck_of_the_cable and self.torque:
-                luck, (_, most_seconds_more, share_lost) = self.luck_of_this_answer(), self.luck_of_the_cable
-                self.clock.sleep(luck.random() ** 4 * most_seconds_more)
-                self.is_lost = luck.random() < share_lost
-            self.clock.sleep(self.seconds_a_question + motors * (self.seconds_a_motor + (6 + size) * self.seconds_a_byte))
+        def take(self, motors, *question):
+            self.asked.append((self.clock.t, *question))
+            self.clock.sleep(self.seconds_a_question + motors * self.seconds_a_motor)
             if self.hold_ups and self.clock.t >= self.hold_ups[0][0]:
                 self.clock.sleep(self.hold_ups.pop(0)[1])
+            if self.luck:
+                self.clock.sleep(self.luck.random() ** 4 * self.most_seconds_more)
 
-        def loses_this_look(self, of_all_positions):
-            if not (of_all_positions and self.torque):
-                return False
-            self.looks += 1
-            if self.looks in self.lost_looks:
-                self.clock.sleep(SECONDS_FOR_A_LOST_ANSWER)
-                return True
-            return False
-
-        def loses_an_answer(self, is_long):
-            if self.is_lost:
-                self.is_lost = False
-                self.clock.sleep(SECONDS_FOR_A_LOST_ANSWER)
-                return True
-            if self.loses(is_long):
-                self.clock.sleep(SECONDS_FOR_A_LOST_ANSWER)
-                return True
-            return False
-
-        def sync_read(self, name, normalize=True, num_retry=0, motors=None):
-            if name in ("ID", "Model_Number"):
-                self.take_time_for(6, 1)
-                return NUMBERS if name == "ID" else dict.fromkeys(JOINTS, 777)
+        def sync_read(self, name, motors=None, *, normalize=True, num_retry=0):
+            begun = self.clock.t
             for tries_left in reversed(range(1 + num_retry)):
-                self.take_time_for(1 if motors else 6, 2 if name == "Present_Position" else 1)
+                self.take(1 if motors else 6, "read", name, motors, normalize, tries_left)
                 try:
-                    if self.loses_this_look(name == "Present_Position" and not motors) or self.loses_an_answer(is_long=False):
+                    if self.luck and self.torque and self.luck.random() < self.share_lost:
+                        self.lost += 1
+                        self.clock.sleep(SECONDS_FOR_A_LOST_ANSWER)
                         raise ConnectionError("There is no status packet!")
                     values = super().sync_read(name, normalize, 0, motors)
                     break
@@ -130,69 +82,31 @@ def reporting(bus_kind=test_play_on_arm.FakeBus):
                     if not tries_left:
                         raise
             if name == "Present_Voltage" and not motors:
-                return {joint: self.volts_at(self.clock.t) + number % 3 for number, joint in enumerate(JOINTS)}
+                values = {joint: self.volts_at(self.clock.t) + number % 3 for number, joint in enumerate(JOINTS)}
             if normalize and name == "Present_Position":
-                return {joint: degrees for joint, degrees in zip(values, self._normalize({NUMBERS[j]: v for j, v in values.items()}).values())}
+                values = {joint: ticks * 360 / 4095 for joint, ticks in values.items()}
+            self.answers.append((begun, self.clock.t, name, motors, normalize, dict(values)))
             return values
 
-        def _normalize(self, ids_values):
-            return {number: ticks * 360 / 4095 for number, ticks in ids_values.items()}
-
-        def memory_of(self, joint, position):
-            number = JOINTS.index(joint)
-            moment = round(self.clock.t * 1000)
-            said = {
-                "position": position, "speed": (moment * 7 + number) % 801 - 400, "load": (moment * 3 + number) % 1601 - 800,
-                "volts": self.volts_at(self.clock.t) + number % 3, "temperature": 30 + number, "register_64": 7 + number, "faults": FAULTY_ELBOW if number == ELBOW and self.clock.t > FAULTY_FROM else 0,
-                "moving": moment % 2, "goal_in_motor": round(self.goal[number] or 0), "current": (moment + 11 * number) % 301 - 150,
-            }
-            memory = bytearray(range(100, 200))
-            memory[18], memory[48:50] = 4, (1000).to_bytes(2, "little")
-            for (address, size, sign_bit), value in zip(
-                ((56, 2, 15), (58, 2, 15), (60, 2, 10), (62, 1, 7), (63, 1, 7), (64, 1, 7), (65, 1, 7), (66, 1, 7), (67, 2, 15), (69, 2, 15)), said.values()
-            ):
-                memory[address : address + size] = with_sign(value, sign_bit).to_bytes(size, "little")
-            return memory, said
-
-        def _is_comm_success(self, outcome):
-            return outcome == 0
-
-        def _sync_read(self, first, size, numbers, *, num_retry, raise_on_error):
-            assert num_retry == 0 and not raise_on_error, "a longer question was asked more than once"
-            self.long_questions.append(self.clock.t)
-            self.sync_reader.data_dict = {number: [] for number in numbers}
-            joints = [joint for joint in JOINTS if NUMBERS[joint] in numbers]
-            self.take_time_for(len(joints), size)
-            self.clock.sleep(self.extra_seconds_for_long_answers)
-            if self.is_uneven and (len(self.long_questions) in (2, 4) or len(self.long_questions) > 5 and len(self.long_questions) % 2):
-                self.clock.sleep(0.0027)
-            if len(self.goal_times) in self.breaks_after_goals:
-                self.breaks_after_goals -= {len(self.goal_times)}
-                raise ConnectionError("The adapter is gone.")
-            if self.loses_this_look(first == 56 and len(joints) == 6) or self.loses_an_answer(is_long=True):
-                return {}, NO_ANSWER
-            alone = {"motors": joints[0]} if len(joints) == 1 else {}
-            try:
-                where = super().sync_read("Present_Position", normalize=False, **alone)
-                holds = super().sync_read("Torque_Enable", normalize=False, **alone)
-            except ConnectionError:
-                return {}, NO_ANSWER
-            said = {}
-            for joint in joints:
-                memory, said[joint] = self.memory_of(joint, where[joint])
-                memory[40] = holds[joint]
-                self.sync_reader.data_dict[NUMBERS[joint]] = list(memory[first : first + size][: self.cuts_answers_to])
-            if first in (40, 56):
-                self.truth.append((self.clock.t, said))
-            return dict.fromkeys(numbers, 0), 0
-
-        def sync_write(self, name, values, normalize=True, num_retry=0):
-            self.goal_times.append(self.clock.t)
+        def sync_write(self, name, values, *, normalize=True, num_retry=0):
+            self.take(0, "write all", name, tuple(values.items()), normalize, num_retry)
             super().sync_write(name, values, normalize, num_retry)
 
-        def disable_torque(self, motors=None, **more):
-            self.released_times.append(self.clock.t)
-            super().disable_torque(motors, **more)
+        def write(self, name, joint, value, *, normalize=True, num_retry=0):
+            self.take(1, "write", name, joint, value, normalize, num_retry)
+            super().write(name, joint, value, normalize, num_retry)
+
+        def enable_torque(self, motors=None, num_retry=0):
+            self.take(6, "torque on", motors, num_retry)
+            super().enable_torque(num_retry=num_retry)
+
+        def disable_torque(self, motors=None, num_retry=0):
+            self.take(1, "torque off", motors, num_retry)
+            super().disable_torque(motors, num_retry=num_retry)
+
+        def disconnect(self, disable_torque=True):
+            self.asked.append((self.clock.t, "disconnect", disable_torque))
+            super().disconnect(disable_torque)
 
     return MotorsThatReport
 
@@ -217,9 +131,7 @@ def watch_from_now_on(bus, has_a_log=True):
     with contextlib.redirect_stdout(io.StringIO()) as said:
         watched = motor_log.watched(bus, CAL)
     assert isinstance(watched, motor_log.WatchedBus) == has_a_log, said.getvalue()
-    bus.readings.clear()
-    bus.truth.clear()
-    bus.long_questions.clear()
+    assert not bus.asked, f"the log asked the motors for something: {bus.asked}"
     bus.said_at_opening = said.getvalue()
     return watched
 
@@ -233,7 +145,7 @@ def act(program, with_log, set_up=lambda bus: None, kind=test_play_on_arm.FakeBu
     play_on_arm.socket = wire
     bus.datagrams = wire.datagrams
     used = bus.used = watch_from_now_on(bus, has_a_log) if with_log else bus
-    assert clock.t < BEGINS_AT, f"opening the arm takes {clock.t:.2f} s longer"
+    assert clock.t == 0, f"opening the arm takes {clock.t:.3f} s longer"
     clock.sleep(BEGINS_AT - clock.t)
     if with_log and has_a_log:
         used.log.asking_git.join()
@@ -266,175 +178,69 @@ def short_recording(seed):
 
 
 def real_cable(bus):
-    bus.seconds_a_question, bus.seconds_a_byte = 0.0005, 0.00001
-
-
-def motors_slow_to_answer(bus):
-    real_cable(bus)
-    bus.seconds_a_motor = 0.0005
+    bus.seconds_a_question, bus.seconds_a_motor = 0.0005, 0.0001
 
 
 def too_slow_for_60_a_second(bus):
-    real_cable(bus)
-    bus.seconds_a_motor = 0.0015
+    bus.seconds_a_question, bus.seconds_a_motor = 0.0005, 0.002
 
 
-def just_quick_enough_for_60_a_second(bus):
-    bus.seconds_a_question, bus.seconds_a_byte = 0.005, 0.000001
-
-
-CABLES = {"a quick cable": real_cable, "motors that wait 0.5 ms": motors_slow_to_answer, "5 ms an answer": just_quick_enough_for_60_a_second, "motors too slow for 60 a second": too_slow_for_60_a_second}
-
-
-MOST_SECONDS_LATER = 0.002
-ONE_STEP = 1 / 60
+CABLES = {"a quick cable": real_cable, "motors too slow for 60 a second": too_slow_for_60_a_second}
 RANDOM_RUNS = 60
 
 
 def lines_besides_the_log(bus):
-    return [line for line in bus.output.splitlines() if not line.startswith(("Supply voltage", "The log of the motors"))]
+    return [line for line in bus.output.splitlines() if not line.startswith("The log of the motors")]
 
 
-def assert_moves_as_without_log(bus, before, what, seconds_later=MOST_SECONDS_LATER):
-    assert bus.code == before.code and bus.sent == before.sent, f"{what}: the log changed what the arm was told"
+def assert_moves_as_without_log(bus, before, what):
+    for number, (with_log, without) in enumerate(itertools.zip_longest(bus.asked, before.asked)):
+        assert with_log == without, f"{what}: question {number} to the motors is {with_log}, and without the log {without}"
+    assert bus.code == before.code and bus.stiff == before.stiff, f"{what}: {bus.code}, and without the log {before.code}"
+    assert bus.datagrams == before.datagrams, f"{what}: the simulator was sent something else"
     assert lines_besides_the_log(bus) == lines_besides_the_log(before), f"{what}: {bus.output}"
-    late = max(with_log - without for with_log, without in zip(bus.goal_times, before.goal_times))
-    assert late < seconds_later, f"{what}: a goal came {late * 1000:.2f} ms later than without the log"
-    assert len(bus.released_times) == len(before.released_times), f"{what}: {len(bus.released_times)} motors were switched off"
-    assert max(with_log - without for with_log, without in zip(bus.released_times, before.released_times)) < seconds_later, f"{what}: the motors were switched off later"
 
 
-def never_hold_up_a_move():
+def ask_the_motors_the_same_at_the_same_time():
     steps = [(1.5, test_drive_arm.ARM_RAISED), (4.0, test_drive_arm.TO_THE_SIDE)]
-    programs = {f"recording {seed}": playing(short_recording(seed)) for seed in range(4)} | {"the sliders": following(steps, 7.0)}
-    for cable, set_up in CABLES.items():
-        for name, program in programs.items():
-            # The sliders' goals depend on the clock, so on a cable that is too slow they come at other places.
-            if name == "the sliders" and set_up is too_slow_for_60_a_second:
-                continue
-            before = act(program, with_log=False, set_up=set_up)
-            with logs_in_a_folder_of_their_own():
-                bus = act(program, with_log=True, set_up=set_up)
-            assert_moves_as_without_log(bus, before, f"{name}, {cable}")
-            has_time = set_up in (real_cable, motors_slow_to_answer)
-            assert len(bus.long_questions) > 0.8 * len(bus.sent) if has_time else not bus.long_questions, f"{name}, {cable}: {len(bus.long_questions)} longer questions"
-            assert has_time or "gets only positions and volts" in bus.said_at_opening, f"{cable}: {bus.said_at_opening}"
-            if set_up is real_cable:
-                early = max(without - with_log for with_log, without in zip(bus.goal_times, before.goal_times))
-                assert early < 0.001, f"{name}: a goal came {early * 1000:.2f} ms earlier than without the log"
-    print(f"A. {len(programs)} moves on {len(CABLES)} cables: the arm is told the same goals, and none comes more than 2 ms later than without the log, however long the move.")
+    programs = {f"recording {seed}": playing(short_recording(seed)) for seed in range(4)}
+    programs |= {"the sliders": following(steps, 7.0), "tapping": carefully(200)}
+    for (cable, set_up), (name, program) in itertools.product(CABLES.items(), programs.items()):
+        before = act(program, with_log=False, set_up=set_up)
+        with logs_in_a_folder_of_their_own():
+            bus = act(program, with_log=True, set_up=set_up)
+        assert_moves_as_without_log(bus, before, f"{name}, {cable}")
+        assert len(bus.sent) > 100, f"{name}, {cable}: {len(bus.sent)} goals"
+    print(f"A. {len(programs)} moves on {len(CABLES)} cables: with the log the motors are asked and told the same, each at the same time as without it.")
 
 
 def log_what_the_motors_said():
-    with logs_in_a_folder_of_their_own() as folder:
+    with logs_in_a_folder_of_their_own() as folder, unittest.mock.patch.object(motor_log, "SECONDS_FOR_GIT", 60):
         bus = act(playing(short_recording(1)), with_log=True, set_up=real_cable)
         header, rows = only_log_in(folder)
     assert header["so101_motor_log"] == 1 and header["joints"] == list(JOINTS) and header["calibration"] == CAL
-    assert header["settings"]["elbow_flex"]["Torque_Limit"] == 1000 and header["settings"]["gripper"]["Phase"] == 4, header["settings"]
-    assert bytes.fromhex(header["settings_as_read"]["0"]["elbow_flex"])[48:50] == (1000).to_bytes(2, "little")
     assert header["port"] == bus.port and header["source"] == "real arm"
-    described = {name: (said["address"], said["bytes"], said["direction_bit"]) for name, said in header["registers"].items()}
-    assert described == REGISTERS and all(said["meaning"] for said in header["registers"].values()), described
-    logged = rows_of(header, rows, "reading")
-    said = [truth for _, truth in bus.truth]
-    assert len(logged) >= len(said), (len(logged), len(said))
-    for reading, truth in zip(logged[-len(said):], said):
-        for name in REGISTERS:
-            assert reading[name] == [truth[joint][name] for joint in JOINTS], (name, reading, truth)
+    assert set(header["rows"]) >= {row[0] for row in rows}, {row[0] for row in rows}
+    switched_on = next(at for at, *question in bus.asked if question[0] == "torque on")
+    logged = [(row[1], row[3], row[4]) for row in rows if row[0] == "read" and row[1] > switched_on]
+    said = [(at, name, [values[joint] for joint in JOINTS]) for at, _, name, motors, _, values in bus.answers if at > switched_on and not motors]
+    assert [row[1:] for row in logged] == [row[1:] for row in said], "the log has other values than the motors said"
+    assert all(abs(row[0] - at) < 2e-6 for row, (at, *_) in zip(logged, said)), "the log has other times"
+    assert {name for _, name, _ in logged} == {"Present_Position", "Present_Voltage", "Torque_Enable"}, {name for _, name, _ in logged}
+    took = [(row[2], (until - at) * 1000) for row, (at, until, _, motors, *_) in zip([row for row in rows if row[0] == "read" and row[1] > switched_on], [each for each in bus.answers if each[0] > switched_on and not each[3]])]
+    assert all(abs(in_log - really) < 0.002 for in_log, really in took), "how long a read took is wrong"
     goals = rows_of(header, rows, "goals")
     assert [goal["ticks"] for goal in goals] == bus.sent
-    at_opening = logged[:-len(said)]
-    gaps = [later["seconds"] - earlier["seconds"] for earlier, later in zip(logged[len(at_opening) + 2:], logged[len(at_opening) + 3:])]
-    assert 1 / 60.5 < sum(gaps) / len(gaps) < 1 / 59.5 and max(gaps) < 0.03, (sum(gaps) / len(gaps), max(gaps))
-    switched_on = next(row[1] for row in rows if row[0] == "torque_on")
-    assert len(at_opening) >= 3 and at_opening[-1]["seconds"] < switched_on, "nothing was logged before the motors were switched on"
-    assert all(0.5 < reading["took_ms"] < 3 for reading in logged), "how long a read took is wrong"
-    assert any(reading["current"][0] < 0 for reading in logged) and any(reading["load"][0] < 0 for reading in logged)
-    assert {row[0] for row in rows} >= {"torque_on", "write", "read"}, {row[0] for row in rows}
+    told_at = [at for at, *question in bus.asked if question[0] == "write all"]
+    assert all(abs(goal["seconds"] - at) < 2e-6 for goal, at in zip(goals, told_at)), "the goals have other times"
+    gaps = [later - earlier for earlier, later in zip(told_at[2:], told_at[3:])]
+    assert 1 / 60.5 < sum(gaps) / len(gaps) < 1 / 59.5, sum(gaps) / len(gaps)
+    assert {row[0] for row in rows} >= {"torque_on", "write"}, {row[0] for row in rows}
     assert [row[3] for row in rows if row[0] == "torque_off"] == list(JOINTS), [row for row in rows if row[0] == "torque_off"]
     answer = subprocess.run(["git", "-C", os.path.dirname(__file__), "rev-parse", "HEAD"], capture_output=True, text=True)
     (code,) = rows_of(header, rows, "code")
     assert code["commit"] == (answer.stdout.strip() or None), code
-    print(f"B. {len(logged)} readings and {len(goals)} goals in the log are what the motors said and were told, 60 a second.")
-
-
-def play_on_when_reports_fail():
-    samples = short_recording(2)
-    before = act(playing(samples), with_log=False, set_up=real_cable)
-    always = lambda bus: (real_cable(bus), setattr(bus, "loses", lambda is_long: is_long))
-    cut_off = lambda bus: (real_cable(bus), setattr(bus, "cuts_answers_to", 9))
-    slow = lambda bus: (real_cable(bus), setattr(bus, "extra_seconds_for_long_answers", 0.004))
-    for what, set_up in {"never answered": always, "cut off": cut_off, "slow": slow}.items():
-        with logs_in_a_folder_of_their_own() as folder:
-            bus = act(playing(samples), with_log=True, set_up=set_up)
-            header, rows = only_log_in(folder)
-        assert_moves_as_without_log(bus, before, f"long reads {what}")
-        assert not bus.long_questions, f"long reads {what}: the log still tries them while the arm moves"
-        assert "gets only positions and volts" in bus.said_at_opening, bus.said_at_opening
-        assert bus.goal_times == before.goal_times, f"long reads {what}: the goals come at other times though nothing more is asked"
-        assert sum(row[0] == "read" and row[3] == "Present_Position" for row in rows) >= len(bus.sent), "the positions are missing"
-
-    for seed in range(12):
-        luck = random.Random(seed)
-        share = luck.choice([0.01, 0.05, 0.1])
-        long_lost = []
-
-        def moving_only(bus):
-            def loses(is_long):
-                is_lost = bus.torque and luck.random() < share
-                long_lost.extend([True] * (is_lost and is_long))
-                return is_lost
-
-            return loses
-
-        set_up = lambda bus: (real_cable(bus), setattr(bus, "loses", moving_only(bus)))
-        with logs_in_a_folder_of_their_own() as folder:
-            bus = act(playing(samples), with_log=True, set_up=set_up)
-            header, rows = only_log_in(folder)
-        assert test_play_on_arm.off_rest(bus) <= 3, f"seed {seed}: {bus.output}"
-        assert sum(row[0] == "failed" and row[3] == "reading" for row in rows) == len(long_lost), f"{len(long_lost)} longer answers were lost: {[row for row in rows if row[0] == 'failed'][:5]}"
-        assert all(row[5] == list(JOINTS) for row in rows if row[0] == "failed" and row[3] == "reading"), "who did not answer is missing"
-        lost_looks = {luck.randrange(4, 300) for _ in range(luck.randrange(1, 9))}
-        set_up = lambda bus: (real_cable(bus), setattr(bus, "lost_looks", lost_looks))
-        with logs_in_a_folder_of_their_own():
-            bus = act(playing(samples), with_log=True, set_up=set_up)
-        without = act(playing(samples), with_log=False, set_up=set_up)
-        assert_moves_as_without_log(bus, without, f"looks {sorted(lost_looks)} lost", seconds_later=MOST_SECONDS_LATER + 0.001 * len(lost_looks))
-
-    def grows_slow(bus):
-        real_cable(bus)
-        bus.clock.events.append((BEGINS_AT + 1, lambda: setattr(bus, "extra_seconds_for_long_answers", 0.01)))
-
-    with logs_in_a_folder_of_their_own():
-        bus = act(playing(samples), with_log=True, set_up=grows_slow)
-    assert_moves_as_without_log(bus, before, "long reads that grow slow", seconds_later=0.02)
-    slow = [at for at in bus.long_questions if at > BEGINS_AT + 1.02]
-    assert 1 <= len(slow) <= 3 and all(later - earlier > 1 for earlier, later in zip(slow, slow[1:])), f"long reads at {slow}, though they had become slow"
-    uneven = lambda bus: (real_cable(bus), setattr(bus, "is_uneven", True))
-    without = act(playing(samples), with_log=False, set_up=uneven)
-    with logs_in_a_folder_of_their_own():
-        bus = act(playing(samples), with_log=True, set_up=uneven)
-    assert_moves_as_without_log(bus, without, "on an uneven cable", seconds_later=0.004)
-    over_the_limit = sum(with_log - before > MOST_SECONDS_LATER for with_log, before in zip(bus.goal_times, without.goal_times))
-    assert over_the_limit <= 3, f"on an uneven cable {over_the_limit} goals came more than 2 ms later"
-
-    fails = lambda bus: (real_cable(bus), setattr(bus, "breaks_after_goals", frozenset({100})))
-    with logs_in_a_folder_of_their_own():
-        bus = act(playing(samples), with_log=True, set_up=fails)
-    broke_at = max(at for at in bus.long_questions if at <= bus.goal_times[99] + 0.03)
-    assert min(at for at in bus.long_questions if at > broke_at) > broke_at + 1, "the log asks for more again right after an error"
-
-    twice = lambda bus: (real_cable(bus), setattr(bus, "lost_looks", {30, 100}))
-    with logs_in_a_folder_of_their_own():
-        bus = act(playing(samples), with_log=True, set_up=twice)
-    assert 150 < len(bus.long_questions) < len(bus.sent) - 150, "the log asks for more again some time after a lost answer, and not at once"
-
-    with logs_in_a_folder_of_their_own():
-        breaks = lambda bus: (real_cable(bus), setattr(bus, "loses", lambda is_long: is_long and bus.torque))
-        bus = act(playing(samples), with_log=True, set_up=breaks)
-    assert len(bus.long_questions) <= 2 + 3, f"{len(bus.long_questions)} long reads were tried though none came back"
-    assert bus.code == 0 and test_play_on_arm.off_rest(bus) <= 3
-    print("C. Reports that never come, are cut off, are slow or get lost now and then: the arm plays to the end, and after each the log asks for more only after a longer and longer pause.")
+    print(f"B. {len(logged)} answers and {len(goals)} goals in the log are what the motors said and were told, and when.")
 
 
 class Disk:
@@ -539,31 +345,21 @@ def play_on_when_the_disk_fails():
     print("D. A full disk, one that hangs and a folder that can't be made: the arm moves as without the log, and the program says so.")
 
 
-def leave_the_arm_alone_while_it_is_held():
+def hold_the_arm_as_without_log():
     kind = test_motors_let_go.failing(test_play_on_arm.FakeBus, [(BEGINS_AT + 3, "let go", (ELBOW,), 0.0)], False)
-
-    def grows_slow(bus):
-        real_cable(bus)
-        bus.clock.events.append((BEGINS_AT + 2.9, lambda: setattr(bus, "extra_seconds_for_long_answers", 0.025)))
-
     presses = [(30, 30.3), *((3.6 + k * 0.0173, 3.9 + k * 0.0173, 12, 12.3) for k in range(20))]
-    for set_up in (real_cable, grows_slow):
-        for ctrl_c_at in presses:
-            before = act(playing(short_recording(4)), with_log=False, set_up=set_up, kind=kind, ctrl_c_at=ctrl_c_at)
-            with logs_in_a_folder_of_their_own() as folder:
-                bus = act(playing(short_recording(4)), with_log=True, set_up=set_up, kind=kind, ctrl_c_at=ctrl_c_at)
-                header, rows = only_log_in(folder)
-            what = f"held, {set_up.__name__}, Ctrl-C at {ctrl_c_at}"
-            assert "elbow_flex has let go" in bus.output and len(bus.released_times) == len(before.released_times) == 6, f"{what}: {bus.output}"
-            # The program looks at Ctrl-C ten times a second while it holds, and may see it one look later.
-            later = max(with_log - without for with_log, without in zip(bus.released_times, before.released_times))
-            assert later < 0.11, f"{what}: switched off {later * 1000:.1f} ms later"
-            held_from = next(row[1] for row in rows if row[0] == "read" and row[3] == "Torque_Enable" and row[1] > BEGINS_AT and not all(row[4].values()))
-            assert max(bus.long_questions) < held_from, f"{what}: the log asks for more while the arm is held"
-            assert [row[3] for row in rows if row[0] == "torque_off"] == list(JOINTS), "the end is missing"
-            asked = {row[3] for row in rows if row[0] == "read" and row[1] > held_from}
-            assert asked >= {"Torque_Enable", "Present_Position"}, f"{what}: what the program itself asks is missing: {asked}"
-    print("E. While the others hold the arm after one motor let go, the log asks nothing, and two Ctrl-C switch the motors off as without it.")
+    for ctrl_c_at in presses:
+        before = act(playing(short_recording(4)), with_log=False, set_up=real_cable, kind=kind, ctrl_c_at=ctrl_c_at)
+        with logs_in_a_folder_of_their_own() as folder:
+            bus = act(playing(short_recording(4)), with_log=True, set_up=real_cable, kind=kind, ctrl_c_at=ctrl_c_at)
+            _, rows = only_log_in(folder)
+        assert_moves_as_without_log(bus, before, f"held, Ctrl-C at {ctrl_c_at}")
+        assert "elbow_flex has let go" in bus.output and not bus.stiff, bus.output
+        assert [row[3] for row in rows if row[0] == "torque_off"] == list(JOINTS), "the end is missing"
+        temperatures = [(row[1], row[4], row[5]) for row in rows if row[0] == "read_one" and row[3] == "Present_Temperature"]
+        said = [(round(at, 6), motor, values[motor]) for at, _, name, motor, _, values in bus.answers if name == "Present_Temperature"]
+        assert said and temperatures == said, (temperatures[:3], said[:3])
+    print("E. While the others hold the arm after one motor let go, two Ctrl-C switch the motors off at the same moment as without the log.")
 
 
 def log_an_arm_that_is_moved_by_hand():
@@ -573,29 +369,31 @@ def log_an_arm_that_is_moved_by_hand():
         real_cable(bus)
         motor_log.time = clock
         used = watch_from_now_on(bus) if with_log else bus
-        clock.sleep(BEGINS_AT - clock.t)
+        bus.goal = list(REST)
+        used.enable_torque()
+        for joint in JOINTS:
+            used.disable_torque(joint)
         seen = []
         for k in range(120 * 20):
             clock.t = BEGINS_AT + k / 120
             bus.position[0] = REST[0] + (max(k / 120 - 10, 0) * 300)
             seen.append(used.sync_read("Present_Position", num_retry=1))
-        asked = len([at for at in bus.long_questions if at >= BEGINS_AT])
         if with_log:
             used.disconnect(disable_torque=False)
-        return seen, asked
+        return seen, [question for question in bus.asked if question[1] != "disconnect"]
 
     with logs_in_a_folder_of_their_own() as folder:
         seen, questions = live(True)
-        assert (seen, questions) == live(False), "by hand, the program gets other angles or asks more than without the log"
+        assert (seen, questions) == live(False), "by hand, the program gets other angles or asks something else than without the log"
         header, rows = only_log_in(folder)
     positions = [(row[1], row[4]) for row in rows if row[0] == "read"]
     still, moving = ([at for at, _ in positions if begins < at < ends] for begins, ends in ((BEGINS_AT, 9.5), (11.5, 16.5)))
     assert 5 <= len(still) <= 8 and 598 <= len(moving) <= 602, (len(still), len(moving))
-    assert all(values == seen[round((at - BEGINS_AT) * 120)] for at, values in positions if at > 11.5), "the log has other angles than the program got"
+    assert all(values == list(seen[round((at - BEGINS_AT) * 120)].values()) for at, values in positions if at > 11.5), "the log has other angles than the program got"
     for (cable, set_up), rate, hold_up in itertools.product(CABLES.items(), (60, 120, 180), (0, 0.0021, 0.0045)):
         counts = [samples_recorded(with_log, set_up, rate, hold_up) for with_log in (False, True)]
         assert counts[0] == counts[1] > 100, f"{cable}, held up by {hold_up * 1000} ms now and then: of {rate} samples a second {counts[0]} were recorded in 2 s, {counts[1]} with the log"
-    print(f"F. Moved by hand, the arm is asked nothing more: the log has the positions that the program reads, here {len(moving) / 5:.0f} a second, and about one a second while it stands still.")
+    print(f"F. Moved by hand, the arm is asked the same: the log has the positions that the program reads, here {len(moving) / 5:.0f} a second, and about one a second while it stands still.")
 
 
 def samples_recorded(with_log, set_up, rate, hold_up):
@@ -637,7 +435,7 @@ def survive_being_killed():
         child.kill()
         child.wait()
         header, rows = only_log_in(folder)
-    readings = [row for row in rows if row[0] in ("reading", "read")][-ROWS_BEFORE_IT_IS_KILLED:]
+    readings = [row for row in rows if row[0] == "read"][-ROWS_BEFORE_IT_IS_KILLED:]
     fits = [before - 1e-5 <= row[1] <= after + 1e-5 for row, (before, after) in zip(readings, seconds)]
     assert len(fits) == ROWS_BEFORE_IT_IS_KILLED and all(fits), f"the log ends at {rows[-1][1]}, the program at {seconds[-1]}"
     print("I. When the program is killed, its log has everything up to then.")
@@ -665,7 +463,7 @@ def begin_with_every_program_that_opens_the_arm():
                 start()
             header, rows = only_log_in(folder)
             copies = [path.read_bytes() for path in folder.glob("*/*") if path.suffix != ".jsonl"]
-        assert any(row[0] == "reading" for row in rows), rows[:5]
+        assert any(row[0] == "read" for row in rows), rows[:5]
         return bus, [row[3] for row in rows if row[0] == "said"], copies
 
     saved = pathlib.Path(FOLDER.name) / "my_leader_arm.json"
@@ -749,28 +547,15 @@ def say_in_short_what_is_in_a_log():
         bus = act(playing(short_recording(5)), with_log=True, set_up=real_cable)
         (path,) = folder.glob("*/*.jsonl")
         with path.open("a") as file:
-            file.write('["reading",9')
-        said, whole = motor_log.summary(path), path.read_text(encoding="utf8")
-    assert "usually 16.7 ms apart" in said and "0 reads or writes failed" in said, said
-    elbow = next(line for line in said.splitlines() if line.startswith("elbow_flex"))
-    assert elbow.endswith(f"[{FAULTY_ELBOW}]") and "none" not in elbow and ", 0 a whole step late" in said, said
+            file.write('["read",9')
+        said = motor_log.summary(path)
+    assert "usually 16.7 ms apart" in said and "0 reads or writes failed" in said and ", 0 a whole step late" in said, said
+    lowest, highest = (edge(round(position[ELBOW]) for _, position in bus.readings) for edge in (min, max))
+    assert re.search(rf"^elbow_flex +{lowest} to {highest} +4\.\d$", said, re.M), (lowest, highest, said)
     with logs_in_a_folder_of_their_own() as folder:
         act(playing(short_recording(5)), with_log=True, set_up=lambda bus: (real_cable(bus), bus.hold_ups.append((BEGINS_AT + 1, 0.021))))
         (path,) = folder.glob("*/*.jsonl")
         assert ", 1 a whole step late" in motor_log.summary(path), motor_log.summary(path)
-    with logs_in_a_folder_of_their_own() as folder:
-        act(playing(short_recording(5)), with_log=True, set_up=lambda bus: (real_cable(bus), setattr(bus, "loses", lambda is_long: is_long and bus.torque)))
-        (path,) = folder.glob("*/*.jsonl")
-        without_table = motor_log.summary(path)
-        _, rows = motor_log.read_log(path)
-    only_positions = sum(row[0] == "read" and row[3] == "Present_Position" for row in rows)
-    assert only_positions > 300 and f"{only_positions} rows have only positions" in without_table and "0 reads or writes failed" not in without_table, without_table
-    assert re.search(r"^\d rows have only positions", said, re.M) and "0 answers were lost at the start" in said, said
-    header, *rest = whole.splitlines(keepends=True)
-    older = {name: value for name, value in json.loads(header).items() if name != "answers_lost_at_the_start"}
-    path = pathlib.Path(FOLDER.name) / "older.jsonl"
-    path.write_text(json.dumps(older) + "\n" + "".join(rest), encoding="utf8")
-    assert "readings, usually" in motor_log.summary(path), "a log without the number of lost answers can't be read"
     print("K. The summary of a log, here one whose last line was cut off:\n    | " + said.replace("\n", "\n    | "))
 
 
@@ -822,7 +607,7 @@ def say_what_the_program_was_doing():
     assert len(gentler) > 200 and held > 200, (len(gentler), held)
     assert "Going back to rest..." in bus.said and "Back at rest." in bus.said, bus.said
     usual = sorted(step["late_ms"] for step in steps)[len(steps) // 2]
-    assert 1 < usual < 4, f"a goal is out {usual} ms after its turn, and the cable alone takes 2 to 3 ms"
+    assert 1 < usual < 4, f"a goal is out {usual} ms after its turn, and the cable alone takes 2.2 ms"
     for held_up in (0.009, 0.021):
         bus, steps = steps_of(playing(short_recording(1)), set_up=lambda bus: (real_cable(bus), bus.hold_ups.append((BEGINS_AT + 1, held_up))))
         late = [step["late_ms"] - usual for step in steps[2:]]
@@ -854,52 +639,16 @@ def say_what_the_program_was_doing():
 
 def pass_on_what_goes_wrong():
     class Dead(reporting()):
-        is_dead = False
-
         def _answer(self):
-            if self.is_dead:
-                raise ConnectionError("dead")
-            super()._answer()
+            raise ConnectionError("dead")
 
         def sync_write(self, *args, **more):
-            self._answer()
+            raise ConnectionError("dead")
 
     clock = Clock()
     motor_log.time = clock
     with logs_in_a_folder_of_their_own() as folder:
-        bus = Dead(clock, REST)
-        watched = watch_from_now_on(bus)
-        watched.motors_are_on = True
-        for moment in range(30):
-            clock.sleep(0.05)
-            bus.volts_at = lambda now: 48
-            watched.sync_read("Present_Position", normalize=False)
-            bus.volts_at = lambda now: 30
-            volts = watched.sync_read("Present_Voltage", normalize=False)["gripper"]
-            watched.sync_write("Goal_Position", dict.fromkeys(JOINTS, 2000), normalize=False)
-            assert volts == 32, f"an old voltage was taken for a new one: {volts}"
-        assert len(bus.long_questions) >= 30, "the longer question was never asked"
-        asked = len(bus.long_questions)
-        bus.is_dead = True
-        with contextlib.suppress(ConnectionError):
-            watched.sync_read("Present_Position", normalize=False)
-            watched.sync_write("Goal_Position", dict.fromkeys(JOINTS, 2000))
-        bus.is_dead = False
-        watched.sync_read("Present_Position", normalize=False)
-        assert len(bus.long_questions) <= asked + 1, "a goal that never went out gave the log one more longer question"
-        clock.sleep(100)
-        for _ in range(40):
-            asked = len(bus.long_questions)
-            watched.sync_write("Goal_Position", dict.fromkeys(JOINTS, 2000), normalize=False)
-            watched.sync_read("Present_Position", normalize=False)
-        assert len(bus.long_questions) == asked + 1, "the log asks for no more, though everything is well again"
-        watched.sync_write("Goal_Position", dict.fromkeys(JOINTS, 2000), normalize=False)
-        watched.disable_torque("gripper")
-        asked = len(bus.long_questions)
-        watched.sync_read("Present_Position", normalize=False)
-        assert len(bus.long_questions) == asked, "with the motors off the log asks for more"
-        watched.motors_are_on = True
-        bus.is_dead = True
+        watched = watch_from_now_on(Dead(clock, REST))
         calls = {
             f"goals {[2000] * 6}": lambda: watched.sync_write("Goal_Position", dict.fromkeys(JOINTS, 2000)),
             "write Goal_Position elbow_flex 2000": lambda: watched.write("Goal_Position", "elbow_flex", 2000),
@@ -907,6 +656,7 @@ def pass_on_what_goes_wrong():
             "torque_off gripper": lambda: watched.disable_torque("gripper"),
             "read Torque_Enable": lambda: watched.sync_read("Torque_Enable"),
             "read Present_Position": lambda: watched.sync_read("Present_Position", num_retry=1),
+            "read Present_Temperature gripper": lambda: watched.sync_read("Present_Temperature", motors="gripper"),
         }
         for what, call in calls.items():
             try:
@@ -915,54 +665,10 @@ def pass_on_what_goes_wrong():
                 continue
             raise AssertionError(f"{what} failed, and the program was not told")
         watched.disconnect(disable_torque=False)
-        header, rows = only_log_in(folder)
-    failed = [row[3] for row in rows if row[0] == "failed" and row[3] != "reading"]
-    assert failed == list(calls), failed
-    print("H. What fails on the cable still reaches the program, each is in the log, and the voltage is always asked anew.")
-
-
-def ask_for_more_only_where_a_step_has_time():
-    def steps(with_log, seconds_a_question, looks_more_in_step):
-        clock = Clock()
-        bus = reporting()(clock, REST)
-        bus.seconds_a_question, bus.seconds_a_byte = seconds_a_question, 0.00001
-        motor_log.time = clock
-        used = watch_from_now_on(bus) if with_log else bus
-        bus.goal = list(REST)
-        used.sync_read("Present_Position", normalize=False)
-        clock.sleep(BEGINS_AT - clock.t)
-        used.enable_torque()
-        next_step, asked = clock.t, []
-        for k in range(1500):
-            used.sync_write("Goal_Position", dict(zip(JOINTS, REST)), normalize=False)
-            next_step = max(next_step + ONE_STEP, clock.t)
-            clock.sleep(next_step - clock.t)
-            before = len(bus.long_questions)
-            used.sync_read("Present_Position", normalize=False)
-            used.sync_read("Present_Voltage", normalize=False)
-            for _ in range(looks_more_in_step(k)):
-                used.sync_read("Present_Position", normalize=False)
-            asked.append(len(bus.long_questions) - before)
-        if with_log:
-            used.disconnect(disable_torque=False)
-        return bus.goal_times, asked
-
-    with logs_in_a_folder_of_their_own():
-        ways = {
-            "now and then a step that runs over": (0.004, lambda k: 3 * (k % 40 == 39)),
-            "a longer step each 15th time": (0.0038, lambda k: 2 * (k % 15 == 14)),
-            "nothing more": (0.004, lambda k: 0),
-        }
-        for what, (seconds, looks_more_in_step) in ways.items():
-            (times, asked), (times_before, _) = (steps(with_log, seconds, looks_more_in_step) for with_log in (True, False))
-            added = max(with_log - without for with_log, without in zip(times, times_before))
-            assert added < 0.009, f"{what}: the goals come up to {added * 1000:.1f} ms later"
-            assert max(asked) == 1 and asked[0] == 1, f"{what}: {asked[:5]}, and at most {max(asked)} longer questions in a step"
-            if what == "nothing more":
-                assert all(asked), f"with time enough the log asks for more in only {sum(asked)} steps"
-            if what == "a longer step each 15th time":
-                assert sum(asked) <= 15, f"{sum(asked)} longer questions, though each 15th step has no time for it"
-    print("M. Where a step has no time for it, the log asks for nothing more, and all its questions together add less than 9 ms.")
+        _, rows = only_log_in(folder)
+    failed = [(row[3], row[4]) for row in rows if row[0] == "failed"]
+    assert failed == [(what, "ConnectionError: dead") for what in calls], failed
+    print("H. What fails on the cable still reaches the program, and each is in the log.")
 
 
 def carefully(samples):
@@ -987,59 +693,45 @@ def carefully(samples):
 
 def a_random_run(seed):
     luck = random.Random(seed)
-    question = luck.choice([luck.uniform(0.0003, 0.006), luck.uniform(0.003, 0.0055)])
-    troubles = (seed, luck.choice([0, 0, 0.001, 0.003, 0.006]), luck.choice([0, 0, 0, 0.002]))
-    sags = [(luck.uniform(1, 5), luck.uniform(0.02, 0.4), luck.choice([30, 40])) for _ in range(luck.choice([0, 1, 3]))]
-    presses = luck.choice([(), (luck.uniform(1, 6),), (at := luck.uniform(1, 6), at + 0.3)])
-    lets_go_at = luck.choice([None, None, luck.uniform(1, 5)])
+    question, more, lost = luck.uniform(0.0003, 0.006), luck.choice([0, 0.003, 0.03]), luck.choice([0, 0.002, 0.05])
+    sags = [(BEGINS_AT + luck.uniform(1, 5), luck.uniform(0.02, 0.4), luck.choice([30, 40])) for _ in range(luck.choice([0, 1, 3]))]
+    presses = luck.choice([(), (luck.uniform(0, 6),), (at := luck.uniform(0, 6), at + 0.3)])
+    lets_go_at = luck.choice([None, luck.uniform(1, 5)])
     if lets_go_at:
-        first = lets_go_at + luck.uniform(0.5, 1.2)
-        presses = (first, first + 0.3, 20, 20.3)
-    moves = carefully(luck.randrange(150, 350)) if luck.random() < 0.4 and not lets_go_at else playing(short_recording(seed))
+        presses = (*presses, 20, 20.3)
+    moves = luck.choice([carefully(luck.randrange(150, 350)), playing(short_recording(seed)), following([(1.0, test_drive_arm.ARM_RAISED)], 6.0)])
 
-    def run(with_log, seconds_later=0.0):
-        def set_up(bus):
-            bus.seconds_a_question, bus.seconds_a_byte, bus.luck_of_the_cable = question, 0.00001, troubles
-            at = BEGINS_AT + seconds_later
-            bus.volts_at = lambda moment: min([volts for begins, lasts, volts in sags if begins <= moment - at < begins + lasts], default=46)
+    def set_up(bus):
+        bus.luck, bus.seconds_a_question, bus.most_seconds_more, bus.share_lost = random.Random(seed), question, more, lost
+        bus.volts_at = lambda moment: min([volts for begins, lasts, volts in sags if begins <= moment < begins + lasts], default=46)
 
-        failing = [(BEGINS_AT + lets_go_at + seconds_later, "let go", (ELBOW,), 0.0)] if lets_go_at else []
-        kind = test_motors_let_go.failing(test_play_on_arm.FakeBus, failing, False)
+    def run(with_log):
+        kind = test_motors_let_go.failing(test_play_on_arm.FakeBus, [(BEGINS_AT + lets_go_at, "let go", (ELBOW,), 0.0)] if lets_go_at else [], False)
         with logs_in_a_folder_of_their_own():
-            return act(moves, with_log, set_up, kind, [at + seconds_later for at in presses])
+            return act(moves, with_log, set_up, kind, presses)
 
-    return run, f"seed {seed}: {question * 1000:.2f} ms a question, troubles {troubles}, sags {sags}, Ctrl-C at {presses}, lets go at {lets_go_at}"
-
-
-def went_alike(bus, without):
-    if bus.code != without.code or abs(len(bus.sent) - len(without.sent)) > 1 or len(bus.released_times) != len(without.released_times):
-        return False
-    return abs(bus.released_times[-1] - without.released_times[-1]) < ONE_STEP and bus.torque == without.torque
+    return run, f"seed {seed}, {question * 1000:.2f} ms a question, up to {more} s more, {lost} lost, sags {sags}, Ctrl-C at {presses}, lets go at {lets_go_at}"
 
 
-def go_as_without_log_on_any_cable():
-    asked = goals = 0
+def ask_the_same_whatever_happens():
+    said, lost, sagged = "", 0, 0
     for seed in range(RANDOM_RUNS):
         run, what = a_random_run(seed)
         bus, without = run(True), run(False)
-        late = max((with_log - before for with_log, before, goal, other in zip(bus.goal_times, without.goal_times, bus.sent, without.sent) if goal == other), default=0)
-        alike = went_alike(bus, without) and late < ONE_STEP
-        assert alike or any(went_alike(bus, run(False, shift * ONE_STEP)) for shift in (-1, -0.75, -0.5, -0.25, 0.25, 0.5, 0.75, 1)), (
-            f"{what}: {len(bus.sent)} goals, {bus.code} and off at {bus.released_times}, without the log {len(without.sent)}, {without.code} and {without.released_times}"
-        )
-        asked, goals = asked + len(bus.long_questions), goals + len(bus.sent)
-    assert 0.2 < asked / goals < 0.9, f"{asked} longer questions for {goals} goals: these cables try nothing"
-    print(f"L. {RANDOM_RUNS} random runs on slow, uneven and lossy cables, with Ctrl-C, drops of the supply and a motor that lets go: each goes as without the log, if that happened at most one step earlier or later.")
+        assert_moves_as_without_log(bus, without, what)
+        said, lost = said + bus.output, lost + bus.lost
+        sagged += any(name == "Present_Voltage" and min(values.values()) <= 40 for *_, name, _, _, values in bus.answers)
+    happened = {what: said.count(what) for what in ("Stopping early.", "Back at rest.", "has let go")} | {"lost answers": lost, "a low supply": sagged}
+    assert min(happened.values()) >= 5, f"these runs try too little: {happened}"
+    print(f"L. {RANDOM_RUNS} random runs on slow, uneven and lossy cables, with Ctrl-C, drops of the supply and a motor that lets go: each goes exactly as without the log.")
 
 
 def main():
-    ask_for_more_only_where_a_step_has_time()
-    go_as_without_log_on_any_cable()
-    never_hold_up_a_move()
+    ask_the_motors_the_same_at_the_same_time()
+    ask_the_same_whatever_happens()
     log_what_the_motors_said()
-    play_on_when_reports_fail()
     play_on_when_the_disk_fails()
-    leave_the_arm_alone_while_it_is_held()
+    hold_the_arm_as_without_log()
     log_an_arm_that_is_moved_by_hand()
     say_what_the_program_was_doing()
     pass_on_what_goes_wrong()

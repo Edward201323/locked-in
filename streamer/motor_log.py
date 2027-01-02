@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 import argparse
-import collections
 import contextlib
 import datetime
 import json
@@ -19,50 +18,24 @@ from joint_zeros import zeros_now
 
 VERSION = 1
 LOGS = pathlib.Path.home() / "Library/Application Support/SO101/motors"
-# address, bytes and the bit for the direction in a Feetech STS3215
-REPORTED = {
-    "position": (56, 2, 15),
-    "speed": (58, 2, 15),
-    "load": (60, 2, 10),
-    "volts": (62, 1, None),
-    "temperature": (63, 1, None),
-    "register_64": (64, 1, None),
-    "faults": (65, 1, None),
-    "moving": (66, 1, None),
-    "goal_in_motor": (67, 2, 15),
-    "current": (69, 2, 15),
-}
-FIRST_ADDRESS = min(address for address, _, _ in REPORTED.values())
-BYTES_REPORTED = max(address + size for address, size, _ in REPORTED.values()) - FIRST_ADDRESS
-POSITION = list(REPORTED).index("position")
-SETTINGS_BLOCKS = ((0, 56), (80, 7))
-TRIES_FOR_SETTINGS = 3
-MOST_LOST_BEFORE_THE_MOTORS_GO_ON = 3
-SECONDS_FOR_A_LATE_ANSWER = 0.1
-MODEL_ADDRESS = 3
 MEANINGS = {
-    "position": "ticks, 4096 a turn",
-    "speed": "ticks a second if bit 2 of the setting Phase is 1, else 50 ticks a second",
-    "load": "0.1 % of the supply's voltage that the motor is given, not a measured torque",
-    "volts": "0.1 V",
-    "temperature": "degrees Celsius",
-    "register_64": "not described by the maker",
-    "faults": "bits: 1 voltage, 2 encoder, 4 temperature, 8 current, 32 overload",
-    "moving": "1 while the motor is on its way to its goal",
-    "goal_in_motor": "ticks, the goal that the motor itself has, by the table of Waveshare",
-    "current": "6.5 mA",
+    "Present_Position": "ticks, 4096 a turn, or degrees and for the gripper percent where the row says so",
+    "Present_Voltage": "0.1 V",
+    "Present_Temperature": "degrees Celsius",
+    "Torque_Enable": "1 while the motor holds",
 }
+IN_DEGREES = "Present_Position in degrees, gripper in percent"
 ROWS = {
-    "reading": ["seconds", "took_ms", *REPORTED],
     "goals": ["seconds", "took_ms", "ticks"],
     "step": [
         "seconds", "took_ms", "doing", "waits_for", "wanted", "recording_seconds", "late_ms", "jaw_shut_on_something", "jaw_held_gently", "stop_presses",
     ],
     "write": ["seconds", "took_ms", "register", "joint", "value"],
     "read": ["seconds", "took_ms", "register", "values"],
+    "read_one": ["seconds", "took_ms", "register", "joint", "value"],
     "torque_on": ["seconds", "took_ms"],
     "torque_off": ["seconds", "took_ms", "joint"],
-    "failed": ["seconds", "took_ms", "what", "error", "not_heard"],
+    "failed": ["seconds", "took_ms", "what", "error"],
     "said": ["seconds", "took_ms", "text"],
     "copy": ["seconds", "took_ms", "file", "copy_of"],
     "code": ["seconds", "took_ms", "commit", "changed_files"],
@@ -70,23 +43,15 @@ ROWS = {
 ABOUT_ROWS = {
     "every row": "begins with its kind; seconds is when it began, counted from began, and seconds + took_ms / 1000 is when the answer was in or the goals were out",
     "every list of six": "one value for each of joints, in that order",
-    "reading": "the registers as read, with the bit for the direction still in them",
     "goals": "what was sent to the motors, in ticks",
     "step": "one for each goals row, just after it: wanted is the goal before the jaw was made gentle, in ticks; late_ms is how long after its turn it was out, which has the time to read the motors in it, and the pause before it in the first step; above 16.7 it was a whole step late",
-    "read": "a register that was read on its own; positions in ticks unless it says degrees",
-    "failed": "not_heard are the motors without a whole answer: the first one that was silent and those behind it, which were not waited for",
+    "read": "what the program asked all motors and was told; while the motors are off, positions only if they changed or a second has passed",
+    "read_one": "the same of one motor",
+    "failed": "what the program asked or sent, and why it failed after all its tries",
     "said": "what the program printed until it let go of the motors: why it waited, stopped or started again, and what it noticed",
-    "settings": "registers as numbers, with the bit for the direction still in them, such as bit 11 of Homing_Offset",
     "copy": "a file beside this one, as it was when the run began; scene.xml is the world of the recording, with the sizes in metres and densities in kg/m3 that were drawn there, which may be guesses",
     "code": "the version of this project, and its files that differ from it",
 }
-TRIES_BEFORE_THE_MOTORS_GO_ON = 5
-MOST_SECONDS_SLOWER = 0.002
-STEP_SECONDS = 1 / 60
-SECONDS_TO_SPARE = 0.001
-STEPS_TO_JUDGE_BY = 30
-MOST_SECONDS_ADDED = 0.005
-FIRST_PAUSE_SECONDS = 1
 STILL_SECONDS = 1
 STILL_DEGREES = 0.1
 CLOSING_SECONDS = 0.5
@@ -170,149 +135,17 @@ def version_of_this_project() -> tuple[str | None, list[str] | None]:
     return commit, [line for line in lines if not line.startswith("#")][:MOST_CHANGED_FILES]
 
 
-def with_direction(value: int, direction_bit: int | None) -> int:
-    if direction_bit is None or not value >> direction_bit & 1:
-        return value
-    return -(value & (1 << direction_bit) - 1)
-
-
-def number_in(data: bytes, address: int, size: int) -> int:
-    return int.from_bytes(data[address : address + size], "little")
-
-
-def not_heard(bus, joints: list[str], size: int) -> list[str] | None:
-    answers = getattr(getattr(bus, "sync_reader", None), "data_dict", None)
-    if answers is None:
-        return None
-    return [joint for joint in joints if len(answers.get(bus.motors[joint].id, ())) != size]
-
-
-def ask_once(bus, joints: list[str], first: int, size: int) -> dict[str, bytes] | None:
-    numbers = {joint: bus.motors[joint].id for joint in joints}
-    _, outcome = bus._sync_read(first, size, list(numbers.values()), num_retry=0, raise_on_error=False)
-    if not bus._is_comm_success(outcome) or not_heard(bus, joints, size):
-        return None
-    return {joint: bytes(bus.sync_reader.data_dict[number]) for joint, number in numbers.items()}
-
-
-def reports_in(answers: dict[str, bytes], first: int) -> dict[str, list[int]]:
-    return {joint: [number_in(data, address - first, size) for address, size, _ in REPORTED.values()] for joint, data in answers.items()}
-
-
-def named(blocks: dict[int, dict[str, bytes]], bus, joint: str) -> dict[str, int]:
-    return {
-        name.strip(): number_in(answers[joint], address - first, size)
-        for name, (address, size) in bus.model_ctrl_table[bus.motors[joint].model].items()
-        for first, answers in blocks.items()
-        if first <= address and address + size <= first + len(answers[joint])
-    }
-
-
-class OutOfStep(ConnectionError):
-    pass
-
-
-def let_others_ask(bus) -> None:
-    with contextlib.suppress(Exception):
-        bus.port_handler.is_using = False
-        bus.port_handler.ser.reset_input_buffer()
-
-
-class Opening:
-    def __init__(self, bus, joints: list[str]) -> None:
-        self.bus, self.joints = bus, joints
-        self.took = {"all_at_once": [], "position": [], "volts": []}
-        self.readings, self.blocks = [], {}
-        self.lost = 0
-        self.time_the_reads()
-        if self.took["all_at_once"]:
-            self.read_settings()
-        # Without this, a late answer could be taken for the next one, such as whether the motors may go on.
-        if self.lost and not any(self.ask(question) for question in (self.hears_their_numbers, self.hears_their_models, self.hears_both)):
-            raise OutOfStep("the answers of the motors come late or not at all")
-
-    def ask(self, question):
-        answer = None
-        with contextlib.suppress(Exception):
-            answer = question()
-        if answer is None:
-            self.lost += 1
-            time.sleep(SECONDS_FOR_A_LATE_ANSWER)
-            let_others_ask(self.bus)
-        return answer
-
-    def hears_their_numbers(self) -> bool | None:
-        return self.bus.sync_read("ID", normalize=False) == {joint: self.bus.motors[joint].id for joint in self.joints} or None
-
-    def hears_their_models(self) -> bool | None:
-        models = {joint: self.bus.model_number_table[self.bus.motors[joint].model] for joint in self.joints}
-        return self.bus.sync_read("Model_Number", normalize=False) == models or None
-
-    def hears_both(self) -> bool | None:
-        answers = ask_once(self.bus, self.joints, MODEL_ADDRESS + 1, 2)
-        both = {
-            joint: bytes([self.bus.model_number_table[motor.model] >> 8, motor.id]) for joint, motor in self.bus.motors.items()
-        }
-        return answers == both or None
-
-    def time_the_reads(self) -> None:
-        ways = {
-            "all_at_once": lambda: ask_once(self.bus, self.joints, FIRST_ADDRESS, BYTES_REPORTED),
-            "position": lambda: self.bus.sync_read("Present_Position", normalize=False),
-            "volts": lambda: self.bus.sync_read("Present_Voltage", normalize=False),
-        }
-        for _ in range(TRIES_BEFORE_THE_MOTORS_GO_ON):
-            for way, question in ways.items():
-                begun = time.perf_counter()
-                answer = self.ask(question)
-                if answer is not None:
-                    self.took[way].append(time.perf_counter() - begun)
-                    if way == "all_at_once":
-                        self.readings.append((begun, self.took[way][-1], reports_in(answer, FIRST_ADDRESS)))
-            if self.lost >= MOST_LOST_BEFORE_THE_MOTORS_GO_ON or not self.took["position"]:
-                return
-
-    def read_settings(self) -> None:
-        for first, size in SETTINGS_BLOCKS:
-            for _ in range(TRIES_FOR_SETTINGS):
-                answers = self.ask(lambda: ask_once(self.bus, self.joints, first, size))
-                if answers is not None:
-                    self.blocks[first] = answers
-                    break
-
-    def can_read_all_at_once(self) -> bool:
-        at_once, position, volts = self.took.values()
-        if len(at_once) <= TRIES_BEFORE_THE_MOTORS_GO_ON // 2 or not position or not volts:
-            return False
-        volts_and_torque = 2 * median(volts)
-        return median(at_once) <= median(position) + MOST_SECONDS_SLOWER and fits_in_a_step(median(position), volts_and_torque)
-
-
-def fits_in_a_step(seconds_for_positions: float, seconds_for_the_rest: float) -> bool:
-    return seconds_for_positions + MOST_SECONDS_SLOWER + seconds_for_the_rest + SECONDS_TO_SPARE <= STEP_SECONDS
-
-
-def in_columns(reports: dict[str, list[int]]) -> list[list[int]]:
-    return [list(column) for column in zip(*reports.values())]
-
-
 def median(values: list[float]) -> float:
     return sorted(values)[len(values) // 2]
 
 
 class WatchedBus:
-    def __init__(self, bus, log: MotorLog, reads_all_at_once: bool, seconds_for_positions: float = 0.0) -> None:
+    # It may not ask the motors for anything itself: in tests, each question of its own could hide a weak supply or make Ctrl-C fail.
+    def __init__(self, bus, log: MotorLog) -> None:
         self.bus, self.log = bus, log
         self.joints = list(bus.motors)
-        self.reads_all_at_once = reads_all_at_once
-        self.seconds_for_positions = seconds_for_positions
-        self.rest_of_steps = collections.deque([0.0], STEPS_TO_JUDGE_BY)
-        self.step_began = self.look_took = None
-        self.seconds_added = 0.0
         self.motors_are_on = False
-        self.row_at = self.pause_until = -math.inf
-        self.pause_seconds = FIRST_PAUSE_SECONDS
-        self.last_row = {}
+        self.row_at, self.last_row = -math.inf, {}
 
     def __getattr__(self, name: str):
         return getattr(self.bus, name)
@@ -327,37 +160,22 @@ class WatchedBus:
             raise
         self.log.note(kind, begun, *values)
 
-    def note_failed(self, begun: float, what: str, error: BaseException, silent: list[str] | None = None) -> None:
-        self.log.note("failed", begun, what, f"{type(error).__name__}: {error}", silent)
+    def note_failed(self, begun: float, what: str, error: Exception) -> None:
+        self.log.note("failed", begun, what, f"{type(error).__name__}: {error}")
 
     def sync_read(self, register: str, motors: str | None = None, *, normalize: bool = True, num_retry: int = 0) -> dict:
         how = {"normalize": normalize, "num_retry": num_retry} | ({"motors": motors} if motors else {})
-        is_first_of_step = self.step_began is None
-        if is_first_of_step:
-            self.step_began = time.perf_counter()
-        if register == "Present_Position" and not motors and is_first_of_step and self.may_ask_for_more():
-            values = self.ask_for_more(normalize)
-            if values is not None:
-                return values
-            if num_retry == 0:
-                raise ConnectionError(f"Failed to read {register}: no whole answer.")
-            how["num_retry"] = num_retry - 1
-        return self.read_as_before(register, how)
-
-    def may_ask_for_more(self) -> bool:
-        has_time = fits_in_a_step(self.seconds_for_positions, max(self.rest_of_steps))
-        return self.reads_all_at_once and self.motors_are_on and has_time and time.perf_counter() >= self.pause_until
-
-    def read_as_before(self, register: str, how: dict) -> dict:
         begun = time.perf_counter()
         try:
             values = self.bus.sync_read(register, **how)
         except Exception as error:
-            self.note_failed(begun, f"read {register}", error)
+            self.note_failed(begun, f"read {register}" + (f" {motors}" if motors else ""), error)
             raise
-        if register != "Present_Position" or "motors" in how or self.motors_are_on or self.tells_something_new(values):
-            unit = " in degrees, gripper in percent" if register == "Present_Position" and how["normalize"] else ""
-            self.log.note("read", begun, register + unit, dict(values))
+        what = IN_DEGREES if register == "Present_Position" and normalize else register
+        if motors:
+            self.log.note("read_one", begun, what, motors, values.get(motors))
+        elif register != "Present_Position" or self.motors_are_on or self.tells_something_new(values):
+            self.log.note("read", begun, what, [values.get(joint) for joint in self.joints])
         return values
 
     def tells_something_new(self, positions: dict) -> bool:
@@ -368,48 +186,9 @@ class WatchedBus:
         self.row_at, self.last_row = now, dict(positions)
         return True
 
-    def ask_for_more(self, normalize: bool) -> dict | None:
-        begun = time.perf_counter()
-        try:
-            answers = ask_once(self.bus, self.joints, FIRST_ADDRESS, BYTES_REPORTED)
-        except BaseException as error:
-            let_others_ask(self.bus)
-            self.pause()
-            self.note_failed(begun, "reading", error)
-            raise
-        took = time.perf_counter() - begun
-        if answers is None or took > self.seconds_for_positions + MOST_SECONDS_SLOWER:
-            self.pause()
-        if answers is None:
-            self.note_failed(begun, "reading", ConnectionError("no whole answer"), not_heard(self.bus, self.joints, BYTES_REPORTED))
-            return None
-        self.look_took = took
-        reports = reports_in(answers, FIRST_ADDRESS)
-        self.log.note("reading", begun, *in_columns(reports))
-        positions = {joint: with_direction(report[POSITION], REPORTED["position"][2]) for joint, report in reports.items()}
-        if not normalize:
-            return positions
-        numbers = {self.bus.motors[joint].id: ticks for joint, ticks in positions.items()}
-        return dict(zip(self.joints, self.bus._normalize(numbers).values()))
-
-    def pause(self) -> None:
-        self.pause_until = time.perf_counter() + self.pause_seconds
-        self.pause_seconds *= 2
-
     def sync_write(self, register: str, values: dict, *, normalize: bool = True, num_retry: int = 0) -> None:
         with self.noting("goals" if register == "Goal_Position" else f"write {register}", [values.get(joint) for joint in self.joints]):
             self.bus.sync_write(register, values, normalize=normalize, num_retry=num_retry)
-        if register == "Goal_Position":
-            self.end_step()
-
-    def end_step(self) -> None:
-        if self.step_began is not None:
-            took = time.perf_counter() - self.step_began
-            self.rest_of_steps.append(took - (self.look_took or self.seconds_for_positions))
-            if self.look_took and took > STEP_SECONDS:
-                self.seconds_added += max(self.look_took - self.seconds_for_positions, 0)
-                self.reads_all_at_once = self.reads_all_at_once and self.seconds_added < MOST_SECONDS_ADDED
-        self.step_began = self.look_took = None
 
     def write(self, register: str, joint: str, value, *, normalize: bool = True, num_retry: int = 0) -> None:
         with self.noting("write", register, joint, value):
@@ -418,7 +197,7 @@ class WatchedBus:
     def enable_torque(self, *args, **more) -> None:
         with self.noting("torque_on"):
             self.bus.enable_torque(*args, **more)
-        self.motors_are_on, self.step_began = True, None
+        self.motors_are_on = True
 
     def disable_torque(self, motors: str | None = None, **more) -> None:
         self.motors_are_on = False
@@ -452,8 +231,6 @@ def start_log(bus, calibration: dict) -> WatchedBus:
     if shutil.disk_usage(folder).free < LEAST_FREE_BYTES:
         raise OSError("less than 1 GB is free")
     joints = list(bus.motors)
-    opening = Opening(bus, joints)
-    reads_all_at_once = opening.can_read_all_at_once()
     program, millisecond = pathlib.Path(sys.argv[0]).stem, now.microsecond // 1000
     header = {
         "so101_motor_log": VERSION,
@@ -469,32 +246,17 @@ def start_log(bus, calibration: dict) -> WatchedBus:
         "joints": joints,
         "rows": ROWS,
         "about_rows": ABOUT_ROWS,
-        "registers": {
-            name: {"address": address, "bytes": size, "direction_bit": bit, "meaning": MEANINGS[name]} for name, (address, size, bit) in REPORTED.items()
-        },
+        "registers": MEANINGS,
         "calibration": calibration,
         "joint_zeros_degrees": zeros_now(),
-        "settings": {joint: named(opening.blocks, bus, joint) for joint in joints},
-        "settings_as_read": {first: {joint: data.hex() for joint, data in answers.items()} for first, answers in opening.blocks.items()},
-        "reads_all_at_once": reads_all_at_once,
-        "answers_lost_at_the_start": opening.lost,
-        "trial_reads_ms": {way: [round(seconds * 1000, 3) for seconds in tries] for way, tries in opening.took.items()},
     }
     log = MotorLog(folder / f"{now:%Y%m%d-%H%M%S}-{millisecond:03d}-{program}.jsonl", header, started)
-    for begun, seconds, reports in opening.readings:
-        log.put("reading", begun, seconds, *in_columns(reports))
-    if not reads_all_at_once:
-        print("The log of the motors gets only positions and volts: the other values can't be read fast enough here.", flush=True)
-    return WatchedBus(bus, log, reads_all_at_once, median(opening.took["position"]) if reads_all_at_once else 0.0)
+    return WatchedBus(bus, log)
 
 
 def watched(bus, calibration: dict):
     try:
         return start_log(bus, calibration)
-    except OutOfStep:
-        with contextlib.suppress(Exception):
-            bus.disconnect(disable_torque=False)
-        raise
     except Exception as error:
         print(f"The log of the motors can't be written: {error}.", flush=True)
         return bus
@@ -548,42 +310,34 @@ def read_log(path: pathlib.Path) -> tuple[dict, list[list]]:
 
 
 def columns_of(header: dict, rows: list[list], kind: str) -> dict[str, list]:
-    columns = dict(zip(header["rows"][kind], map(list, zip(*(row[1:] for row in rows if row[0] == kind)))))
-    for name in columns.keys() & header["registers"].keys():
-        bit = header["registers"][name]["direction_bit"]
-        columns[name] = [[with_direction(each, bit) for each in value] if isinstance(value, list) else with_direction(value, bit) for value in columns[name]]
-    return columns
+    return dict(zip(header["rows"][kind], map(list, zip(*(row[1:] for row in rows if row[0] == kind)))))
 
 
 def summary(path: pathlib.Path) -> str:
     header, rows = read_log(path)
     lines = [in_one_line(path, header, rows)]
-    readings = columns_of(header, rows, "reading")
-    if readings:
-        times = readings["seconds"]
-        gaps = [later - earlier for earlier, later in zip(times, times[1:])] or [0]
+    read = {what: [row for row in rows if row[0] == "read" and row[3] == what] for what in ("Present_Position", IN_DEGREES, "Present_Voltage")}
+    positions = read["Present_Position"] or read[IN_DEGREES]
+    if positions:
+        gaps = [later[1] - earlier[1] for earlier, later in zip(positions, positions[1:])] or [0]
+        took = [row[2] for row in positions]
         lines += [
-            f"{len(times)} readings, usually {median(gaps) * 1000:.1f} ms apart, at most {max(gaps) * 1000:.1f} ms",
-            f"One took {median(readings['took_ms']):.2f} ms, at most {max(readings['took_ms']):.2f} ms",
+            f"{len(positions)} looks at all positions, usually {median(gaps) * 1000:.1f} ms apart, at most {max(gaps) * 1000:.1f} ms",
+            f"One took {median(took):.2f} ms, at most {max(took):.2f} ms",
         ]
     steps = columns_of(header, rows, "step")
     if steps:
         late = [late_ms for late_ms in steps["late_ms"][1:] if late_ms > MILLISECONDS_OF_A_STEP]
         waited = sum(reason is not None for reason in steps["waits_for"])
         lines.append(f"{len(steps['doing'])} steps, {len(late)} a whole step late, at most {max(late, default=0):.1f} ms; {waited} waited for a joint or the supply")
-    lines.append(f"{header.get('answers_lost_at_the_start', 'an unknown number of')} answers were lost at the start")
-    plain = sum(row[0] == "read" and row[3].startswith("Present_Position") for row in rows)
-    if plain:
-        lines.append(f"{plain} rows have only positions, which are not in this table:")
-    if readings:
-        lines.append(f"{'':15}{'ticks':>12}{'volts':>7}{'degrees C':>11}{'most load':>11}{'most current':>14}  faults")
+    if positions:
+        in_ticks = bool(read["Present_Position"])
+        lines.append(f"{'':15}{'ticks' if in_ticks else 'degrees':>15}{'volts':>7}")
         for number, joint in enumerate(header["joints"]):
-            of = {name: [row[number] for row in readings[name]] for name in ("position", "volts", "temperature", "load", "current", "faults")}
-            faults = sorted({fault for fault in of["faults"] if fault})
-            lines.append(
-                f"{joint:15}{min(of['position']):>7}-{max(of['position']):<4}{min(of['volts']) / 10:>7.1f}{max(of['temperature']):>11}"
-                f"{max(map(abs, of['load'])) / 10:>10.1f}%{max(map(abs, of['current'])) * 6.5:>11.0f} mA  {faults or 'none'}"
-            )
+            places = [row[4][number] for row in positions]
+            volts = [row[4][number] for row in read["Present_Voltage"]]
+            low, high = (f"{place:.0f}" for place in (min(places), max(places)))
+            lines.append(f"{joint:15}{low + ' to ' + high:>15}" + (f"{min(volts) / 10:>7.1f}" if volts else ""))
     fails = [row for row in rows if row[0] == "failed"]
     lines.append(f"{len(fails)} reads or writes failed" + (f", the first after {fails[0][1]:.1f} s: {fails[0][3]}: {fails[0][4]}" if fails else ""))
     return "\n".join(lines)
