@@ -1276,8 +1276,8 @@ def main() -> int:
         sys.exit(f"Could not reach all six servos: {error}\nCheck power and cables, and that nothing else is using the arm.")
     log_what_is_said(bus)
     keep_a_copy(bus, path)
-    if (world := path.parent.parent / "scene.xml").is_file() and path.parent.name == "recordings":
-        keep_a_copy(bus, world)
+    if path.parent.name == "recordings":
+        keep_a_copy(bus, path.parent.parent / "scene.xml", may_be_missing=True)
     samples = on_this_arm(samples, before, calibration)
     return play(bus, calibration, samples, args.speed, args.udp_port, args.from_anywhere)
 
