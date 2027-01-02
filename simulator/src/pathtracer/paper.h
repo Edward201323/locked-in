@@ -63,42 +63,8 @@ inline float distanceToPaper(METAL_CONSTANT const Room& room, Ray ray) {
     return max(distance, 0.0f);
 }
 
-inline float distanceAlongPaperFromMiddle(METAL_CONSTANT const Room& room, float3 fromPaperOrigin) {
-    const float3 p = fromPaperOrigin;
-    const float radius = length(p.xy);
-    const float curveAngle =
-        atan2(max(radius - room.paperFlatRadiusMetres, 0.0f), max(room.paperCurveRadiusMetres - p.z, 1e-6f));
-    return min(radius, room.paperFlatRadiusMetres) +
-           (radius > room.paperFlatRadiusMetres ? room.paperCurveRadiusMetres * curveAngle : 0.0f) +
-           max(p.z - room.paperCurveRadiusMetres, 0.0f);
-}
-
-inline float3 lightFromWallLamps(METAL_CONSTANT const Room& room, float3 position, float3 normal,
-                                 float distanceAlongPaper) {
-    if (room.wallLampBrightness <= 0.0f) return vec3(0.0f);
-    const float kFadeStartMetres = 0.35f;
-    const float kFullWallLampsMetres = 3.2f;
-    const float kFullFillLightMetres = 1.8f;
-    const float3 wallLampColor = vec3(0.98f, 0.99f, 1.02f) * room.wallLight;
-    float3 light = wallLampColor *
-                   (room.wallLampBrightness * smoothstep(kFadeStartMetres, kFullWallLampsMetres, distanceAlongPaper));
-    const float fillLightShare = smoothstep(kFadeStartMetres, kFullFillLightMetres, distanceAlongPaper);
-    for (int i = 0; i < room.softboxCount; ++i) {
-        METAL_CONSTANT const Softbox& softbox = room.softboxes[i];
-        const float3 toLamp = softbox.centre - position;
-        const float distance2 = dot(toLamp, toLamp);
-        const float3 toward = toLamp / sqrt(distance2);
-        const float missingBehindLamp = 1.0f - max(-dot(toward, softbox.front), 0.0f);
-        light += softbox.radiance * (fillLightShare * 4.0f * length(softbox.halfAcross) * length(softbox.halfUp) *
-                                 missingBehindLamp * max(dot(normal, toward), 0.0f) / distance2);
-    }
-    return light;
-}
-
 inline Surface paperSurfaceAt(METAL_CONSTANT const Room& room, float3 position) {
-    const float3 fromPaperOrigin = position - paperOrigin(room);
-    const float3 normal = -paperSideAt(room, fromPaperOrigin).outward;
-    const float distanceAlongPaper = distanceAlongPaperFromMiddle(room, fromPaperOrigin);
+    const float3 normal = -paperSideAt(room, position - paperOrigin(room)).outward;
     Surface surface;
     surface.position = position;
     surface.facetNormal = normal;
@@ -106,7 +72,7 @@ inline Surface paperSurfaceAt(METAL_CONSTANT const Room& room, float3 position) 
     surface.rayStart = position + surface.facetNormal * 1e-5f;
     surface.matte = room.paperColor;
     surface.mirror = vec3(0.0f);
-    surface.glow = room.paperColor / kPi * lightFromWallLamps(room, position, normal, distanceAlongPaper);
+    surface.glow = vec3(0.0f);
     surface.roughness = 1.0f;
     surface.coat = 0.0f;
     return surface;
