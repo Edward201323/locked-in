@@ -16,7 +16,9 @@ constexpr double kGraphiteStepsPerLayer = 8000;
 constexpr int kGreySteps = 4096;
 constexpr double kFarthestMm = 1e6;
 
-bool isOnPad(const Touch& at) { return at.xMm >= 0 && at.xMm <= kPadWidthMm && at.yMm >= 0 && at.yMm <= kPadHeightMm; }
+bool isOnPad(const Touch& at) {
+    return at.xMm >= -kRoundingMm && at.xMm <= kPadWidthMm + kRoundingMm && at.yMm >= -kRoundingMm && at.yMm <= kPadHeightMm + kRoundingMm;
+}
 
 float highestPressureOnGrain(float megapascals) {
     constexpr float stiffness = static_cast<float>(guessed::kGrainStiffnessMPa);

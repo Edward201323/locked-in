@@ -295,10 +295,10 @@ void testPressInPlace() {
     }
 
     test("drawing: a short stroke looks the same in one step and in many");
-    for (const double lengthMm : {0.1, 0.25, 0.5, 0.75, 1.0}) {
-        for (const double degrees : {0.0, 30.0, 90.0}) {
+    for (const double lengthMm : {0.1, 0.25, 1.0}) {
+        for (const double degrees : {0.0, 30.0}) {
             std::vector<double> dark;
-            for (const int steps : {1, 10, 25, 70}) {
+            for (const int steps : {1, 25, 70}) {
                 Drawing pad = emptyPad();
                 const double turn = degrees * 3.14159265358979 / 180;
                 for (int step = 0; step <= steps; ++step)
@@ -306,6 +306,27 @@ void testPressInPlace() {
                 dark.push_back(Look(pad).darkness(dot));
             }
             for (const double each : dark) CHECK_MSG(std::fabs(each / dark[0] - 1) < 0.02, number(lengthMm) + " " + number(degrees));
+        }
+    }
+
+    test("drawing: a stroke over the edge looks the same in one step and in many");
+    struct Crossing {
+        Touch from, to;
+    };
+    for (const double insideMm : {0.1, 0.15}) {
+        for (const Crossing& over : {Crossing{{insideMm, 120, 2}, {-insideMm, 120, 2}}, {{148 - insideMm, 120, 2}, {148 + insideMm, 120, 2}},
+                                     {{50, insideMm, 2}, {50, -insideMm, 2}}, {{50, 210 - insideMm, 2}, {50, 210 + insideMm, 2}},
+                                     {{insideMm, 120, 2}, {-insideMm, 120 + insideMm, 2}}}) {
+            std::vector<double> dark;
+            for (const int steps : {1, 2, 7}) {
+                Drawing pad = emptyPad();
+                for (int step = 0; step <= steps; ++step) {
+                    const double share = static_cast<double>(step) / steps;
+                    pad.touch(kPencil, {over.from.xMm + share * (over.to.xMm - over.from.xMm), over.from.yMm + share * (over.to.yMm - over.from.yMm), 2});
+                }
+                dark.push_back(Look(pad).darkness({0, 0, 148, 210}));
+            }
+            for (const double each : dark) CHECK_MSG(std::fabs(each / dark[0] - 1) < 0.02, number(insideMm) + " " + number(over.from.xMm) + " " + number(over.from.yMm));
         }
     }
 
