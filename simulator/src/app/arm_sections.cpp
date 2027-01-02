@@ -331,10 +331,6 @@ void drawMoveSection(Column& column, PageContext& context) {
     column.y = fullWidth.y - kGap;
 }
 
-AtRight cableWords(bool isPluggedIn) {
-    return isPluggedIn ? AtRight{"plugged in", theme::good} : AtRight{"not plugged in", theme::dim};
-}
-
 void drawRealArmSection(Column& column, PageContext& context) {
     const double kShareOfFollowButton = 160.0 / 330;
     MenuState& menu = context.menu;
@@ -358,13 +354,6 @@ void drawRealArmSection(Column& column, PageContext& context) {
         session.startHandRecording(context.recordings.pathOf(context.recordings.nextTakeName()), context.frame.frameStart);
     }
     column.y += kButtonHeight + 10;
-    column.ui.rect(fullWidth.left, column.y, fullWidth.width, 1, theme::line);
-    column.y += 10;
-    const bool isIdle = session.source == Source::None && !session.countingDown();
-    const bool canTick = isIdle && (menu.moveRealArm || !context.sceneControls.physics.jobs.playSomething());
-    column.ui.toggle(column.left, column.y, column.width, "Move the real arm", menu.moveRealArm, canTick);
-    column.y += kToggleHeight + 2;
-    column.note("Off at every start. With it on, the sliders, the orange ball and your recordings move the real arm too. "
-                "You are asked before its motors go on.");
+    column.note(menu.moveRealArm ? "\"Move the real arm\" is on. Its switch is in Settings." : "\"Move the real arm\" is off. Its switch is in Settings.");
     column.y += 8;
 }

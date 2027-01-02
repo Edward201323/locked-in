@@ -126,6 +126,7 @@ add_executable(simulator
   src/app/recorded_samples.cpp
   src/app/recording_check.cpp
   src/app/rehearsal.cpp
+  src/app/remembered_settings.cpp
   src/app/collisions.cpp
   src/app/real_arm_trial.cpp
   src/app/tried_move.cpp
@@ -144,6 +145,7 @@ add_executable(simulator
   src/app/scene_list.cpp
   src/app/scene_physics.cpp
   src/app/see_through.cpp
+  src/app/settings_page.cpp
   src/app/state_file.cpp
   src/app/status_text.cpp
   src/app/test_script.cpp

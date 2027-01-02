@@ -10,8 +10,9 @@ from menu_state import (
     table_size_and_place, window_says, written_at,
 )
 from menu_steps import (
-    ARM_LABELS_WITH_A_RECORDING, OPEN_REAL_ARM_SECTION, PHYSICS_BAR_LABELS, PICK_ARM, SMALL_TABLE, WAIT_FOR_ARM_SCRIPT,
-    WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO, WAIT_UNTIL_RECORDING_ENDS, labels_with_rail, play_recording, set_table, type_in,
+    ARM_LABELS_WITH_A_RECORDING, OPEN_REAL_ARM_SECTION, PHYSICS_BAR_LABELS, PICK_ARM, SMALL_TABLE, TICK_REAL_ARM,
+    UNTICK_REAL_ARM, WAIT_FOR_ARM_SCRIPT, WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO, WAIT_UNTIL_RECORDING_ENDS,
+    labels_with_rail, play_recording, set_table, type_in,
 )
 from simulator_run import (
     ELBOW, GRIPPER, LIFT, PAN, REST_POSE, ROLL, SIMULATOR, STUDIO_STYLE, WRIST, TemporaryDisk, make_folder,
@@ -39,9 +40,9 @@ def playback_on_screen(check, root, port):
         *PICK_ARM, "wait 0.1", "state before",
         *play_recording("wave"), "state given",
         "click-on Undo", "wait 0.1", "state not_given",
-        *play_recording("wave"), "untick Physics", "click-on Real arm", "wait 0.1", "tick Move the real arm",
+        *play_recording("wave"), "untick Physics", "click-on Real arm", "wait 0.1", *TICK_REAL_ARM,
         "state ticked",
-        "untick Move the real arm", "click-on Real arm", "wait 0.1", "state unticked",
+        *UNTICK_REAL_ARM, "click-on Real arm", "wait 0.1", "state unticked",
         *speed("2×"), "click-on Loop", "wait 0.1", "state settings",
         *speed("1×"), "click-on Loop", "wait 0.1", "state set_back",
         "key space", "wait 1.6", "state playing",
@@ -749,7 +750,7 @@ def record_with_sliders(check, root, port):
 
     run = simulate(folder, port, [
         *PICK_ARM, "click-on Recording", "click-on take-01", "wait 0.1", "click-on Real arm", "wait 0.1",
-        "tick Move the real arm", "click-on Play physics", "wait 0.1", "state asked",
+        *TICK_REAL_ARM, "click-on Play physics", "wait 0.1", "state asked",
         "click-on Switch the motors on and play", WAIT_FOR_ARM_SCRIPT, "wait 5", "state playing",
         "click-on Stop: back to rest", "wait-for motors_on 0 30", "wait 0.2", "state stopped",
         "quit",
@@ -773,7 +774,7 @@ def record_with_sliders(check, root, port):
 def as_the_real_arm_beside_the_motors(check, root, port):
     folder = make_folder(root, "beside-the-motors", {"wave": wave_samples(8)})
     run = simulate(folder, port, [
-        *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("wave"), "click-on As the real arm", "untick Physics",
+        *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, *play_recording("wave"), "click-on As the real arm", "untick Physics",
         "key space", "wait 1", "state asks", "click-on Cancel", "wait 0.5", "state cancelled",
         "click-on Record the world", "wait 1.5", "state records_the_world",
         "quit",
@@ -804,11 +805,11 @@ def build_and_recordings(check, root, port):
     check("the arm got down to where the sliders sent it", largest_difference(low, goal) < 0.02, (low, goal))
     write_recording(folder / "streamer" / "recordings" / "low.txt", [(n / 100, low) for n in range(1500)])
     run = simulate(folder, port, [
-        *small, *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("low"), "wait-for looks_for_stop 0 60",
+        *small, *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, *play_recording("low"), "wait-for looks_for_stop 0 60",
         "click-on Play physics", "wait 0.1", "state asked_small",
         "click-on Cancel", "click-on table", *type_in("Part width", "60"), *type_in("Part depth", "60"), *PICK_ARM,
         "wait 0.5", "wait-for looks_for_stop 0 60", "click-on Play physics", "wait 0.1", "state asked_wide",
-        "click-on Cancel", "untick Move the real arm", "untick Physics", "click-on Play physics", "wait 2.5",
+        "click-on Cancel", *UNTICK_REAL_ARM, "untick Physics", "click-on Play physics", "wait 2.5",
         "state plays_wide",
         "click-on World", "wait 0.1", "state on_world",
         "click-on Reset", "click-on Home", *small, "click-on Play physics", "wait 2.5", "state plays_small",

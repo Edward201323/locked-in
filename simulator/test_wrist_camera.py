@@ -233,11 +233,11 @@ def points_where_the_lens_puts_them(check, root, port, camera: Camera):
     turned_up -= wanted_ahead * (turned_up @ wanted_ahead)
     check("... the right way up", largest_difference(list(up), list(turned_up / np.linalg.norm(turned_up))) < 1e-6, up)
 
-    opened = [*open_and_wait("points"), "untick Physics", POSE, "key 5", "click-on View", "wait 0.3"]
+    opened = [*open_and_wait("points"), "untick Physics", POSE, "key 5", "click-on Settings", "wait 0.3"]
     run = simulate(folder, port, [
-        *opened, "click-on Style: Studio", "wait 0.4", "state studio", "shot studio", *SAVE_PICTURE,
+        *opened, "click-on Picture quality: Studio", "wait 0.4", "state studio", "shot studio", *SAVE_PICTURE,
         "resize 900 900", "wait 0.6", "state small", "shot small", *SAVE_PICTURE,
-        "resize 1800 1000", "click-on Style: Traced", "wait 0.3", WAIT_UNTIL_TRACED, "state finished", "shot finished", *SAVE_PICTURE,
+        "resize 1800 1000", "click-on Picture quality: Traced", "wait 0.3", WAIT_UNTIL_TRACED, "state finished", "shot finished", *SAVE_PICTURE,
         "quit",
     ], ["--style", "studio", "--size", 1800, 1000, "--trace-samples", 32, *start_with(camera, folder)])
     check.ran_clean(run)
@@ -359,7 +359,7 @@ def pick_camera(name: str) -> list: return ["click-on Wrist camera", "wait 0.1",
 def in_any_order(check, root, port):
     folder, cameras = make_folder(root, "orders", {}), (PLAIN, EXAMPLE.name, TWIN.name)
     for camera in (EXAMPLE, TWIN): camera.write(folder / "cameras")
-    begin = ["untick Physics", "pose 10 -16.5 40 63.2 10 0.6", "click-on View", "wait 0.2"]
+    begin = ["untick Physics", "pose 10 -16.5 40 63.2 10 0.6", "click-on Settings", "wait 0.2"]
     save = ["wait-for gliding 0 5", "wait 0.25"]
     args = ["--grid", "--object", "box", 0.25, 0.03, "--trace-samples", 2, "--wrist-cameras", folder / "cameras"]
 
@@ -381,7 +381,7 @@ def in_any_order(check, root, port):
             steps += pick_camera(cameras[camera])
         elif action == "studio or traced":
             style = "Traced" if style == "Studio" else "Studio"
-            steps.append(f"click-on Style: {style}")
+            steps.append(f"click-on Picture quality: {style}")
         elif action == "resize":
             size = 1 - size
             steps.append(f"resize {SIZES[size][0]} {SIZES[size][1]}")
@@ -425,7 +425,7 @@ def two_arms_leave_no_trail(check, root, port):
         *open_and_wait("arms"), "untick Physics", f"click-on {ONE}", "key 5", "wait 2", "state one", *SAVE_PICTURE,
         "key 5", "wait 0.05", "key p", "wait 2", "state two", *SAVE_PICTURE,
         "key 5", "wait 0.05", "key p", "wait 2", *SAVE_PICTURE, "key 1", WAIT_FOR_CAMERA, "wait 0.5", "key 5", "wait 0.05",
-        "key p", "wait 2", "click-on View", "wait 0.2", *pick_camera(PLAIN), "wait 2", *SAVE_PICTURE,
+        "key p", "wait 2", "click-on Settings", "wait 0.2", *pick_camera(PLAIN), "wait 2", *SAVE_PICTURE,
         *pick_camera(EXAMPLE.name)[:-1], "key p", "wait 2", "quit",
     ], ["--style", "traced", "--size", 1280, 800, *start_with(EXAMPLE, folder)], environment=dict(SO101_FAIL_METAL="r1+"))
     check.ran_clean(run)
@@ -465,7 +465,7 @@ def pictures_taken_before_the_lens_is_ready(check, root, port):
     folder = make_folder(root, "at-once", {})
     EXAMPLE.write(folder / "cameras")
     run = simulate(folder, port, [
-        "untick Physics", "key 5", WAIT_FOR_CAMERA, "click-on View", "wait 0.2", WAIT_UNTIL_TRACED, *SAVE_PICTURE,
+        "untick Physics", "key 5", WAIT_FOR_CAMERA, "click-on Settings", "wait 0.2", WAIT_UNTIL_TRACED, *SAVE_PICTURE,
         *pick_camera(EXAMPLE.name)[:-1], "key p", "wait 0.1", "key p", "wait 4", WAIT_UNTIL_TRACED, *SAVE_PICTURE, "quit",
     ], ["--style", "traced", "--size", 1280, 800, "--trace-samples", 16, "--wrist-cameras", folder / "cameras"], environment=dict(SO101_SLOW_BENT_METAL="1.5"))
     check.ran_clean(run)
@@ -481,9 +481,9 @@ def other_views_go_on_without_the_lens(check, root, port):
     folder = make_folder(root, "no-bent-shaders", {})
     EXAMPLE.write(folder / "cameras")
     run = simulate(folder, port, [
-        "untick Physics", "click-on View", "wait 0.2", WAIT_UNTIL_TRACED, "state home", "key 5", WAIT_FOR_CAMERA,
-        "wait-for traced failed 20", "state wrist", *SAVE_PICTURE, "state saved", "click-on Style: Studio", "wait 0.4", *SAVE_PICTURE,
-        "click-on Style: Traced", "key 1", WAIT_FOR_CAMERA, WAIT_UNTIL_TRACED, "state home_again", *pick_camera(PLAIN), "key 5",
+        "untick Physics", "click-on Settings", "wait 0.2", WAIT_UNTIL_TRACED, "state home", "key 5", WAIT_FOR_CAMERA,
+        "wait-for traced failed 20", "state wrist", *SAVE_PICTURE, "state saved", "click-on Picture quality: Studio", "wait 0.4", *SAVE_PICTURE,
+        "click-on Picture quality: Traced", "key 1", WAIT_FOR_CAMERA, WAIT_UNTIL_TRACED, "state home_again", *pick_camera(PLAIN), "key 5",
         WAIT_FOR_CAMERA, WAIT_UNTIL_TRACED, "state plain", "quit",
     ], ["--style", "traced", "--size", 1280, 800, "--trace-samples", 16, *start_with(EXAMPLE, folder)], environment=dict(SO101_NO_BENT_METAL="1"))
     check.ran_clean(run)
@@ -500,8 +500,8 @@ def files_and_what_is_said(check, root, port):
     folder = make_folder(root, "files", {})
     EXAMPLE.write(folder / "cameras")
     shipped = simulate(folder, port, [
-        "key 5", "wait 0.2", "click-on View", "wait 0.2", "state at_start", *pick_camera(EXAMPLE.name), "state picked",
-        *pick_camera(PLAIN), "state back", *pick_camera(EXAMPLE.name), "click-on Style: Traced", "wait 0.3", "state traced", "quit",
+        "key 5", "wait 0.2", "click-on Settings", "wait 0.2", "state at_start", *pick_camera(EXAMPLE.name), "state picked",
+        *pick_camera(PLAIN), "state back", *pick_camera(EXAMPLE.name), "click-on Picture quality: Traced", "wait 0.3", "state traced", "quit",
     ], ["--style", "studio"])
     check.ran_clean(shipped)
     at_start, picked, back = (shipped[name] for name in ("at_start", "picked", "back"))
@@ -522,7 +522,7 @@ def files_and_what_is_said(check, root, port):
     with_everything = EXAMPLE.blurred(EXAMPLE.name, EXAMPLE.blur + FOLLOWS_LIGHT + NOISE)
     with_everything.write(folder / "with-everything")
     good = (folder / "with-everything" / f"{EXAMPLE.name}.xml").read_text()
-    taken = simulate(folder, port, ["click-on View", "wait 0.2", "state said", "quit"], ["--style", "studio", "--wrist-cameras", folder / "with-everything"])
+    taken = simulate(folder, port, ["click-on Settings", "wait 0.2", "state said", "quit"], ["--style", "studio", "--wrist-cameras", folder / "with-everything"])
     check("the file is fine before the test breaks it", "left out" not in words_on_screen(taken["said"]), words_on_screen(taken["said"]))
     broken = {
         "no number": good.replace('fx="1170.54"', 'fx="wide"'), "a name that is not known": good.replace("<picture ", '<picture colour="1" '),
@@ -560,12 +560,12 @@ def files_and_what_is_said(check, root, port):
         cameras = folder / f"broken{n}"
         cameras.mkdir()
         (cameras / "camera.xml").write_text(text)
-        run = simulate(folder, port, ["click-on View", "wait 0.2", "state said", "quit"], ["--style", "studio", "--wrist-cameras", cameras])
+        run = simulate(folder, port, ["click-on Settings", "wait 0.2", "state said", "quit"], ["--style", "studio", "--wrist-cameras", cameras])
         check.ran_clean(run)
         check(f"{what}: the menu says that the file is left out", "camera.xml is left out" in words_on_screen(run["said"]),
               words_on_screen(run["said"]))
         check.equal(f"{what}: the plain view is there", run["said"]["wrist_camera"], PLAIN)
-    none = simulate(folder, port, ["click-on View", "wait 0.2", "state said", "quit"], ["--style", "studio", "--wrist-cameras", folder / "nowhere"])
+    none = simulate(folder, port, ["click-on Settings", "wait 0.2", "state said", "quit"], ["--style", "studio", "--wrist-cameras", folder / "nowhere"])
     check("without files there is nothing to choose", "Wrist camera" not in words_on_screen(none["said"]), words_on_screen(none["said"]))
     unknown = simulate(folder, port, ["quit"], ["--wrist-camera", "My camera"])
     check("a name that no file has is an error that lists the names", unknown.code == 1 and EXAMPLE.name in unknown.err, unknown.err)
@@ -589,7 +589,7 @@ def a_ball_out_of_focus_is_as_wide_as_the_file_says(check, root, port):
     folder, before, _ = world_with_points(root, "soft", port, sharp)
     soft.write(folder / "cameras")
     check.ran_clean(before)
-    scene = [*open_and_wait("points"), "untick Physics", POSE, "key 5", "click-on View", "wait 0.3"]
+    scene = [*open_and_wait("points"), "untick Physics", POSE, "key 5", "click-on Settings", "wait 0.3"]
     pictures = {}
     for what, environment in (("finished", {}), ("quick", dict(SO101_FAIL_METAL="r1+"))):
         wait = [WAIT_UNTIL_TRACED] if what == "finished" else ["wait 2"]
@@ -660,7 +660,7 @@ def exposure_is_right_in_any_order(check, root, port):
     order = every_order_of_three(len(actions), random.Random(ORDERS))
     light = camera = arm = 0
     wrist, paused, holds_old_light = True, False, False
-    begin = [*open_and_wait("arms"), "click-on View", "wait 0.2"]
+    begin = [*open_and_wait("arms"), "click-on Settings", "wait 0.2"]
     to_wrist_of = lambda arm: ["key 5", "wait 0.2"] * (arm + 1)
     steps, taken = [*begin, *to_wrist_of(0), "click-on Play physics", "wait-for physics playing 30", "wait 2.5"], []
     for action in (actions[n] for n in order):
@@ -715,7 +715,7 @@ def a_paused_picture_keeps_its_noise(check, root, port):
     folder = make_folder(root, "still", {})
     for camera in (WITH_SENSOR, HARDLY_FOLLOWS.blurred("Hardly follows, with noise", HARDLY_FOLLOWS.blur + NOISE)): camera.write(folder / "cameras")
     run = simulate(folder, port, [
-        "untick Physics", POSE, "key 5", "click-on View", "wait 1", WAIT_UNTIL_TRACED, *SAVE_PICTURE, "wait 1", *SAVE_PICTURE,
+        "untick Physics", POSE, "key 5", "click-on Settings", "wait 1", WAIT_UNTIL_TRACED, *SAVE_PICTURE, "wait 1", *SAVE_PICTURE,
         "pose 0 -40 30 40 20 0.51", "wait 0.5", POSE, "wait 1", WAIT_UNTIL_TRACED, *SAVE_PICTURE,
         "tick Physics", "click-on Play physics", "wait-for physics playing 30", "wait 2.5", *SAVE_PICTURE, *SAVE_PICTURE,
         *pick_camera("Hardly follows, with noise (example)"), "wait 1", "state picked",
@@ -760,7 +760,7 @@ def a_fixed_exposure_stays_as_it_is(check, root, port):
     each = lambda name: [*pick_camera(f"{name} (example)"), "wait 1", WAIT_UNTIL_TRACED, *SAVE_PICTURE]
     names = [usual.name, *(fixed_exposure(time).name for time in times)]
     in_all = [step for name in names for step in each(name)]
-    run = simulate(folder, port, ["untick Physics", POSE, "key 5", "click-on View", "wait 0.5", *in_all, "click-on Light: Desk lamp", *in_all, "quit"],
+    run = simulate(folder, port, ["untick Physics", POSE, "key 5", "click-on Settings", "wait 0.5", *in_all, "click-on View", "click-on Light: Desk lamp", "click-on Settings", *in_all, "quit"],
                    ["--style", "traced", "--size", 1000, 860, "--trace-samples", 32, *start_with(usual, folder)], timeout=240)
     check.ran_clean(run)
     pictures = [cv2.imread(str(path)).astype(float) for path in saved_pictures(folder)]
@@ -864,7 +864,7 @@ def only_what_moves_smears_in_any_order(check, root, port):
     for camera in (still, slow): camera.write(folder / "cameras")
     actions = ["play or pause", "next camera", "wrist or home"]
     order = every_order_of_three(len(actions), random.Random(ORDERS))
-    steps = [*open_and_wait("arms"), "untick Physics", "click-on View", "key 5", "wait 1"]
+    steps = [*open_and_wait("arms"), "untick Physics", "click-on Settings", "key 5", "wait 1"]
     plays, slow_shutter, wrist, taken = False, False, True, []
     for action in (actions[n] for n in order):
         if action == "play or pause":

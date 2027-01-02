@@ -4,21 +4,23 @@ GRID_LABEL = "10 cm grid (G)"
 JOINT_LABELS = "Shoulder pan|Shoulder lift|Elbow|Wrist flex|Wrist roll|Gripper"
 ARM_LABELS = "Hold still|Sliders|Recording|" + JOINT_LABELS + "|Grab a thing|Back to rest|Wrist view (5)"
 ARM_LABELS_WITH_A_RECORDING = "Hold still|Sliders|Recording|RECORDINGS|Loop|As the real arm|Try it in 100 slightly wrong worlds|Grab a thing|Back to rest|Wrist view (5)"
-REAL_ARM_LABELS = "Follow live arm|Record by hand|Move the real arm"
+REAL_ARM_LABELS = "Follow live arm|Record by hand"
 RECORDING_LABELS = "Replay|Run again|Save as video|Rename|Delete recording"
 RECORDINGS_SECTION_LABELS = "Recordings of this world|" + RECORDING_LABELS
 PROPERTIES_SECTIONS = (
     "Touches", "Move", "In 100 slightly wrong worlds", "Appearance", "Opening", "Weight", "Transform", "Real arm", "Recordings of this world", "Lamp",
 )
 VIEW_PAGE_LABELS = (
-    "View|Camera|Home (1)|Front (2)|Side (3)|Top (4)|Wrist (5)|Style|"
-    + STYLE_LABELS
-    + "|Light|"
+    "View|Camera|Home (1)|Front (2)|Side (3)|Top (4)|Wrist (5)|Light|"
     + LIGHT_LABELS
-    + "|Save|Picture (P)|Video (V)|Sharp|f/8|f/4|Show touches|Wrist camera|Wrist camera"
+    + "|Save|Picture (P)|Video (V)|Show touches"
+)
+SETTINGS_PAGE_LABELS = (
+    "Settings|Real arm|Move the real arm|Picture quality|" + STYLE_LABELS
+    + "|Blur of saved pictures|Sharp|f/8|f/4|Wrist camera|Wrist camera"
 )
 PHYSICS_BAR_LABELS = "Reset|Play physics|Physics|Speed|Gravity like on|Record the world"
-RAIL_LABELS = "Home|Toolbox|World|View|Keys|Hide menu"
+RAIL_LABELS = "Home|Toolbox|World|View|Settings|Keys|Hide menu"
 HOME_PAGE_LABELS = (
     PHYSICS_BAR_LABELS
     + "|Select|Move|Scale|Rotate|+ Box|Undo|Save|Explorer|Workspace|SO-101|table|Properties|"
@@ -36,8 +38,10 @@ FOCUS_SEARCH = "focus 202"
 FOCUS_TOOLBOX_SEARCH = "focus 203"
 PICK_ARM = ["click-on View", "click-on Home", "click-on Workspace", "click-on SO-101"]
 OPEN_REAL_ARM_SECTION = [*PICK_ARM, "click-on Real arm", "wait 0.1"]
+TICK_REAL_ARM = ["click-on Settings", "tick Move the real arm", "click-on Home"]
+UNTICK_REAL_ARM = ["click-on Settings", "untick Move the real arm", "click-on Home"]
 SWITCH_MOTORS_ON = [
-    *OPEN_REAL_ARM_SECTION, "tick Move the real arm", "slide Elbow 0.45", "wait 0.1", "click-on Switch the motors on",
+    *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, "slide Elbow 0.45", "wait 0.1", "click-on Switch the motors on",
     WAIT_FOR_ARM_SLIDERS,
 ]
 ADD_BOX = ["click-on + Box", "key enter"]
@@ -59,7 +63,7 @@ def play_recording(name: str) -> list[str]:
 
 def play_on_real_arm(name: str = "wave", again: bool = False) -> list[str]:
     return [
-        *(PICK_ARM if again else OPEN_REAL_ARM_SECTION), "tick Move the real arm", *play_recording(name),
+        *(PICK_ARM if again else OPEN_REAL_ARM_SECTION), *TICK_REAL_ARM, *play_recording(name),
         "click-on Play physics", "click-on Switch the motors on and play", WAIT_FOR_ARM_SCRIPT,
     ]
 

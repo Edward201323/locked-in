@@ -665,5 +665,5 @@ void drawProperties(Column& column, PageContext& context) {
     if (!isRobot) section("Weight", [&](Column& lines) { drawWeight(lines, build, editor); });
     section("Transform", [&](Column& lines) { drawTransform(lines, editor, context.session); });
     if (!editor.selected()->followsArm) return;
-    section(kRealArmSection, [&](Column& lines) { drawRealArmSection(lines, context); }, cableWords(context.menu.realArmIsPluggedIn));
+    section(kRealArmSection, [&](Column& lines) { drawRealArmSection(lines, context); });
 }

@@ -17,6 +17,7 @@
 #include "frame_stats.h"
 #include "gripper_target.h"
 #include "recording_list.h"
+#include "remembered_settings.h"
 #include "scene_editor.h"
 #include "scene_physics.h"
 #include "tool_in_hand.h"
@@ -28,8 +29,8 @@
 #include "world_player.h"
 #include "world_tries.h"
 
-enum class Section { Home, Toolbox, World, View, Keys };
-constexpr int kSectionCount = 5;
+enum class Section { Home, Toolbox, World, View, Settings, Keys };
+constexpr int kSectionCount = 6;
 
 enum class Page { Main, ConfirmDriveArm, ConfirmPlayOnArm, ConfirmDelete };
 
@@ -199,6 +200,7 @@ struct SceneControls {
     WorldPlayer& player;
     StopCheck& stopCheck;
     WorldTries& tries;
+    const RememberedSettings& remembered;
     const std::string& streamerDir;
 };
 

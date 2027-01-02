@@ -9,9 +9,9 @@ from menu_state import (
 )
 from menu_steps import (
     ADD_BOX, ARM_LABELS, FOCUS_SCENE_NAME, FOCUS_SEARCH, LOW_LEGLESS_TABLE, OPEN_REAL_ARM_SECTION, PHYSICS_BAR_LABELS,
-    PICK_ARM, RAIL_LABELS, VIEW_PAGE_LABELS, WAIT_FOR_ARM_SCRIPT, WAIT_FOR_ARM_SLIDERS, WAIT_FOR_FILES,
-    WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO, WAIT_UNTIL_REAL_ARM_RESTS, labels_with_rail, open_world, play_on_real_arm, play_recording,
-    set_table,
+    PICK_ARM, RAIL_LABELS, TICK_REAL_ARM, UNTICK_REAL_ARM, VIEW_PAGE_LABELS, WAIT_FOR_ARM_SCRIPT, WAIT_FOR_ARM_SLIDERS,
+    WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO, WAIT_UNTIL_REAL_ARM_RESTS, labels_with_rail,
+    open_world, play_on_real_arm, play_recording, set_table,
 )
 from pictures import png_pixels, png_size
 from simulator_run import (
@@ -113,8 +113,8 @@ def tabs(check, root, port):
         "wait 0.8", "state played_hidden",
         "key space", "wait 0.2", "state paused_hidden",
         "key tab", "click-on Reset", "wait 0.2", "state reset",
-        *OPEN_REAL_ARM_SECTION, "tick Move the real arm", "key tab", "key space", "wait 0.2", "state asked_hidden",
-        "click-on Cancel", "key tab", "wait 0.1", "untick Move the real arm", "click-on Sliders", "wait 0.1",
+        *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, "key tab", "key space", "wait 0.2", "state asked_hidden",
+        "click-on Cancel", "key tab", "wait 0.1", *UNTICK_REAL_ARM, "click-on Sliders", "wait 0.1",
         "state posing",
         "dragball 60 -90", "wait 0.3", WAIT_UNTIL_BALL_LET_GO, *WAIT_UNTIL_ARM_ARRIVES, "state dropped",
         "click-on View", "wait 0.1", "state posing_view",
@@ -333,8 +333,8 @@ def pages(check, root, port):
             "untick Physics", "click-on Play physics", "wait 0.6", "state playing",
             "click-on World", "wait 0.1", "state playing_world",
             "click-on Reset", "wait 0.1", "state stopped",
-            "click-on Home", "tick Move the real arm", "click-on Play physics", "wait 0.1", "state asked",
-            "click-on Cancel", "untick Move the real arm", *ADD_BOX, "wait 0.1", "state box",
+            "click-on Home", *TICK_REAL_ARM, "click-on Play physics", "wait 0.1", "state asked",
+            "click-on Cancel", *UNTICK_REAL_ARM, *ADD_BOX, "wait 0.1", "state box",
             "click-on More", "wait 0.1", "state more",
             "quit",
         ], STUDIO_STYLE + ["--size", *size])
@@ -349,7 +349,7 @@ def pages(check, root, port):
     check.equal(
         "the bar for playing is on every page but the one for the keys",
         with_bar,
-        ["Home", "Toolbox", "World", "View"],
+        ["Home", "Toolbox", "World", "View", "Settings"],
     )
     check(
         "... in the same place on each",
@@ -388,9 +388,9 @@ def stop_keys(check, root, port):
             f"key {key}", "wait 0.1", f"state {page}",
         ]
 
-    begin = [*OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("wave")]
+    begin = [*OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, *play_recording("wave")]
     at_rest = ["wait-for motors_on 0 20", "wait 0.2", "click-on View", "click-on Home"]
-    pages_there = ("Home", "Toolbox", "World", "View", "Keys")
+    pages_there = ("Home", "Toolbox", "World", "View", "Settings", "Keys")
     for key in ("space", "esc"):
         run = simulate(folder, port, [
             *begin, *(step for page in pages_there for step in (*press_on(page, key), *at_rest)), "state still_here",
@@ -422,7 +422,7 @@ def stop_keys(check, root, port):
         "hidden": ["key tab"],
     }
     run = simulate(folder, port, [
-        *OPEN_REAL_ARM_SECTION, "tick Move the real arm",
+        *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM,
         *(
             step
             for name, go in places.items()
@@ -583,7 +583,7 @@ def stop_before_sliders(check, root, port):
         assert usual in script.read_text()
         script.write_text(script.read_text().replace(usual, changed))
         run = simulate(folder, port, [
-            *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *switch_on, "state Home",
+            *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, *switch_on, "state Home",
             "click-on World", "wait 0.1", "state World",
             "key tab", "wait 0.1", "state hidden",
             "click-on Stop: back to rest", "wait 0.1", "state pressed",
@@ -631,12 +631,12 @@ def one_stop(check, root, port):
     said = {asked: [], on_arm: ["Stop: back to rest"]}
     on_screen, live = "while a recording plays on screen", "while it follows the arm"
     run = simulate(folder, port, [
-        "wait 0.3", *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("wave"), "wait-for looks_for_stop 0 60", "click-on Keys",
+        "wait 0.3", *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, *play_recording("wave"), "wait-for looks_for_stop 0 60", "click-on Keys",
         *look("at first"), "click-on Home", "click-on Play physics", "click-on Keys", *look(asked),
         "click-on Switch the motors on and play", WAIT_FOR_ARM_SCRIPT, "wait 1.5", "click-on Keys", *look(on_arm),
         "click-on Stop: back to rest", "wait 0.1", "state returning",
         "wait-for motors_on 0 30", "wait 0.1", "click-on Keys", *look("with the arm at rest"), *PICK_ARM,
-        "untick Move the real arm", "untick Physics", "click-on Keys", *look("before it plays"),
+        *UNTICK_REAL_ARM, "untick Physics", "click-on Keys", *look("before it plays"),
         "click-on Play physics", "wait 0.5", "click-on Keys", *look(on_screen), "click-on Reset", "wait 0.1",
         "click-on Keys", *look("with the recording stopped"), *PICK_ARM, "click-on Follow live arm", "wait 0.5",
         "click-on Keys", *look(live), "click-on Stop following", "quit",
@@ -811,7 +811,7 @@ def home_tidy(check, root, port):
             *end("real_arm"), *play_recording("wave"), "state plays",
             *end("plays"), "click-on Grab a thing", "wait 0.1", "state grab_list",
             "click-on SO-101", "click-on Wrist flex", "state joint",
-            *end("joint"), "click-on World", "wait 0.1", "state choosing",
+            *end("joint"), "click-on Settings", "wait 0.1", "state settings", *end("settings"), "click-on World", "wait 0.1", "state choosing",
             "quit",
         ], STUDIO_STYLE + ["--size", *size])
         check.ran_clean(run)
@@ -822,7 +822,8 @@ def home_tidy(check, root, port):
             "box": "Anchored",
             "box_open": "Anchored",
             "table": "Anchored",
-            "real_arm": "Move the real arm",
+            "real_arm": "Record by hand",
+            "settings": "Wrist camera",
         }.items():
             check(
                 f"{what}, {name}: the end of the page can be reached",

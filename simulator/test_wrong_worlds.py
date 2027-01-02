@@ -7,7 +7,7 @@ import pathlib
 import re
 import sys
 
-from menu_steps import OPEN_REAL_ARM_SECTION, PICK_ARM, play_recording, save_as
+from menu_steps import OPEN_REAL_ARM_SECTION, PICK_ARM, TICK_REAL_ARM, play_recording, save_as
 from scene_files import open_and_wait, places
 from simulator_run import STUDIO_STYLE, chosen_scenarios, run_in_turns, simulate
 from test_grab import PLAY, WAIT_UNTIL_HELD
@@ -218,7 +218,7 @@ def tries_a_recorded_world(check, root, port):
 def stops_with_the_real_arm(check, root, port):
     folder = make_world(root, "motors", [BLOCK_XML], RECORDINGS)
     run = simulate(folder, port, [
-        *open_and_wait("motors"), *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("wave"), "wait-for looks_for_stop 0 60", *PICK_BLOCK, "state before",
+        *open_and_wait("motors"), *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, *play_recording("wave"), "wait-for looks_for_stop 0 60", *PICK_BLOCK, "state before",
         "click-on Play physics", "wait 0.1", "state asked", "click-on Cancel", "wait 0.1",
         *TRY_TO_GRAB, *GET_THE_ANSWER, "state answered", "click-on Play physics", "wait 0.1", "state asked_after", "click-on Cancel", "wait 0.1",
         *PICK_ARM, "click-on push", "wait 0.1", *TRY_RECORDING, "state trying",

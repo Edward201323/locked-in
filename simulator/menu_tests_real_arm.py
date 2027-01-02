@@ -8,10 +8,10 @@ from menu_state import (
     table_size_and_place, written_at,
 )
 from menu_steps import (
-    ADD_BOX, ARM_LABELS, NEW_WORLD, OPEN_REAL_ARM_SECTION, PICK_ARM, SWITCH_MOTORS_ON, WAIT_FOR_ARM_SCRIPT,
-    WAIT_FOR_ARM_SLIDERS, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO, WAIT_UNTIL_REAL_ARM_ARRIVES,
-    WAIT_UNTIL_REAL_ARM_RESTS, add_from_toolbox, labels_with_rail, open_world, play_on_real_arm, play_recording,
-    save_as, set_table,
+    ADD_BOX, ARM_LABELS, NEW_WORLD, OPEN_REAL_ARM_SECTION, PICK_ARM, SWITCH_MOTORS_ON, TICK_REAL_ARM, UNTICK_REAL_ARM,
+    WAIT_FOR_ARM_SCRIPT, WAIT_FOR_ARM_SLIDERS, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO,
+    WAIT_UNTIL_REAL_ARM_ARRIVES, WAIT_UNTIL_REAL_ARM_RESTS, add_from_toolbox, labels_with_rail, open_world,
+    play_on_real_arm, play_recording, save_as, set_table,
 )
 from simulator_run import (
     ELBOW, GRIPPER, LIFT, PAN, REST_POSE, ROLL, STUDIO_STYLE, WRIST, make_folder, rest_of_pretend_servos, simulate,
@@ -23,7 +23,7 @@ def real_arm_is_off_at_first(check, root, port):
     folder = make_folder(root, "off-at-first", {"wave": wave_samples(8)})
     ticks = lambda state: (state["edit_real_arm"], state["with_real_arm"])
     ticked = simulate(folder, port, [
-        *OPEN_REAL_ARM_SECTION, "tick Move the real arm", "wait 0.1", "state ticked",
+        *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, "wait 0.1", "state ticked",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(ticked)
@@ -33,10 +33,10 @@ def real_arm_is_off_at_first(check, root, port):
         *PICK_ARM, "wait 0.1", "slide Elbow 0.4", "wait 0.4", "state sliders",
         *play_recording("wave"), "click-on Play physics", "wait 0.5", "state button",
         "click-on Reset", "wait 0.1", "key space", "wait 0.5", "state space",
-        "click-on Reset", "wait 0.1", "click-on Real arm", "wait 0.1", "untick Move the real arm",
-        "untick Move the real arm", "state still_off",
-        "tick Move the real arm", "tick Move the real arm", "state still_on",
-        "untick Move the real arm", "state off_again",
+        "click-on Reset", "wait 0.1", "click-on Real arm", "wait 0.1", *UNTICK_REAL_ARM,
+        *UNTICK_REAL_ARM, "state still_off",
+        *TICK_REAL_ARM, *TICK_REAL_ARM, "state still_on",
+        *UNTICK_REAL_ARM, "state off_again",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
@@ -65,7 +65,7 @@ def real_arm_is_off_at_first(check, root, port):
     )
     stuck = simulate(folder, port, [
         *PICK_ARM, *play_recording("wave"), "click-on Real arm", "click-on Play physics", "wait 0.5",
-        "untick Move the real arm", "wait 0.1", "tick Move the real arm", "wait 0.1", "state stuck",
+        *UNTICK_REAL_ARM, "wait 0.1", *TICK_REAL_ARM, "wait 0.1", "state stuck",
         "quit",
     ], STUDIO_STYLE)
     check(
@@ -266,7 +266,7 @@ def pose_on_screen(check, root, port):
 def drive_the_arm(check, root, port):
     folder = make_folder(root, "drive", {"wave": wave_samples(4)})
     run = simulate(folder, port, [
-        *OPEN_REAL_ARM_SECTION, "tick Move the real arm", "wait 0.1", "state ticked",
+        *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, "wait 0.1", "state ticked",
         "slide Elbow 0.3", "wait 0.1", "state asks",
         "key esc", "state escaped",
         "slide Elbow 0.3", "wait 0.1", "key enter", "key space", "state keys_do_not_answer",
@@ -450,7 +450,7 @@ def close_while_driving(check, root, port):
 def play_on_the_arm(check, root, port):
     folder = make_folder(root, "arm_stop", {"wave": wave_samples(8)})
     run = simulate(folder, port, [
-        *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("wave"), "key space", "state asks",
+        *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, *play_recording("wave"), "key space", "state asks",
         "key space", "key enter", "state still_asks",
         "click-on Cancel", "state cancelled",
         "click-on Play physics", "key esc", "state escaped",
@@ -757,7 +757,7 @@ def leaving_with_motors(check, root, port):
     folder = make_folder(root, "leaving-motors", {"wave": wave_samples(20)})
     first = [*play_on_real_arm(), "wait 1.5"]
     again = [
-        *PICK_ARM, "tick Move the real arm", *play_recording("wave"), "key cmd-s", "wait 0.1", WAIT_FOR_FILES,
+        *PICK_ARM, *TICK_REAL_ARM, *play_recording("wave"), "key cmd-s", "wait 0.1", WAIT_FOR_FILES,
         "click-on Play physics", "click-on Switch the motors on and play", WAIT_FOR_ARM_SCRIPT, "wait 1.5",
     ]
     run = simulate(folder, port, [

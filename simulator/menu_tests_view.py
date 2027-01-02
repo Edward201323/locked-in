@@ -13,7 +13,7 @@ from menu_state import (
 )
 from menu_steps import (
     ADD_BOX, ARM_LABELS, FOCUS_SCENE_NAME, GRID_LABEL, HOME_PAGE_LABELS, LIGHT_LABELS, NEW_WORLD,
-    OPEN_REAL_ARM_SECTION, PHYSICS_BAR_LABELS, PICK_ARM, REAL_ARM_LABELS, RECORDINGS_SECTION_LABELS, RECORDING_LABELS,
+    OPEN_REAL_ARM_SECTION, PHYSICS_BAR_LABELS, PICK_ARM, REAL_ARM_LABELS, RECORDINGS_SECTION_LABELS, RECORDING_LABELS, SETTINGS_PAGE_LABELS,
     STYLE_LABELS, VIEW_PAGE_LABELS, WAIT_FOR_ARM_SCRIPT, WAIT_FOR_CAMERA, WAIT_UNTIL_ARM_ARRIVES,
     WAIT_UNTIL_BALL_LET_GO, labels_with_rail, open_world, play_recording, save_as, type_in,
 )
@@ -31,6 +31,7 @@ def idle_views_pictures(check, root, port):
         "key 4", WAIT_FOR_CAMERA, "state top",
         "key 1", WAIT_FOR_CAMERA, "state home",
         "click-on View", "state view_page",
+        "click-on Settings", "wait 0.1", "state settings_page", "click-on View",
         "click-on Front (2)", WAIT_FOR_CAMERA, "state front_button",
         "click-on Top (4)", WAIT_FOR_CAMERA, "state top_button",
         "click-on Side (3)", WAIT_FOR_CAMERA, "state side_button",
@@ -91,6 +92,11 @@ def idle_views_pictures(check, root, port):
         "... and the view's",
         run["view_page"]["controls"],
         labels_with_rail(PHYSICS_BAR_LABELS + "|" + VIEW_PAGE_LABELS),
+    )
+    check.equal(
+        "... and the settings'",
+        run["settings_page"]["controls"],
+        labels_with_rail(PHYSICS_BAR_LABELS + "|" + SETTINGS_PAGE_LABELS),
     )
     check(
         "... and the world's",
@@ -839,7 +845,7 @@ def styles(check, root, port):
     names = [label.lower() for label in STYLE_LABELS.split("|")]
     small = ["--size", 800, 500]
     settle = ["wait-for traced done 30", "wait 0.2"]
-    steps = ["click-on View", "wait 0.4", "state start", *settle, "key p", "wait 0.4"]
+    steps = ["click-on Settings", "wait 0.4", "state start", *settle, "key p", "wait 0.4"]
     for label in STYLE_LABELS.split("|")[1:] + STYLE_LABELS.split("|"):
         steps += [
             f"click-on {label}", "wait 0.4", f"state {label.lower()}",
@@ -952,10 +958,10 @@ def table_grid(check, root, port):
         "key g", "state key_on",
         "key g", "state key_off",
         "click-on Home", "click-on table", "wait 0.1", f"click-on {GRID_LABEL}", "state switch_on",
-        "click-on View", "wait 0.1", "shot studio", "wait 0.2", "click-on Traced", "wait 0.3", "state traced",
+        "click-on Settings", "wait 0.1", "shot studio", "wait 0.2", "click-on Traced", "wait 0.3", "state traced",
         "shot traced", "wait 0.2", "key g", "state traced_key",
         "click-on Home", f"click-on {GRID_LABEL}", "state traced_switch",
-        "click-on View", "click-on Studio", "wait 0.3", "state back",
+        "click-on Settings", "click-on Studio", "wait 0.3", "state back",
         "click-on Home", f"click-on {GRID_LABEL}", "state switch_off",
         "click-on World", "wait 0.2", FOCUS_SCENE_NAME, "wait 0.2", "type g", "wait 0.1", "key g", "wait 0.1",
         "state typing",

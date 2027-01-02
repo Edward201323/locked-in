@@ -14,8 +14,8 @@ import traceback
 from camera import VIEW_ANGLES_DEGREES, camera_in_gripper_axes, check_looks_from, place_around_arm
 from menu_state import largest_difference, number, numbers
 from menu_steps import (
-    DELETE_ARM, LIGHT_LABELS, OPEN_REAL_ARM_SECTION, SWITCH_MOTORS_ON, WAIT_FOR_ARM_SCRIPT, WAIT_FOR_CAMERA,
-    WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO, open_world, play_recording, save_as,
+    DELETE_ARM, LIGHT_LABELS, OPEN_REAL_ARM_SECTION, SWITCH_MOTORS_ON, UNTICK_REAL_ARM, WAIT_FOR_ARM_SCRIPT,
+    WAIT_FOR_CAMERA, WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO, open_world, play_recording, save_as,
 )
 from pictures import png_pixels
 from simulator_run import (
@@ -44,7 +44,7 @@ def traced_value(state: dict, key: str) -> str:
 
 
 PLAY_WAVE_ON_SCREEN = [
-    *OPEN_REAL_ARM_SECTION, "untick Move the real arm", "click-on Real arm", *play_recording("wave"), "untick Physics",
+    *OPEN_REAL_ARM_SECTION, *UNTICK_REAL_ARM, "click-on Real arm", *play_recording("wave"), "untick Physics",
 ]
 
 
@@ -174,7 +174,7 @@ def start(check, root, port):
     run = simulate(folder, port, [
         "state at_once",
         WAIT_UNTIL_TRACED, "state done",
-        "shot traced", "wait 0.3", "key p", "wait 0.4", "click-on View", "click-on Studio", "wait 0.4", "state studio",
+        "shot traced", "wait 0.3", "key p", "wait 0.4", "click-on Settings", "click-on Studio", "wait 0.4", "state studio",
         "shot studio", "wait 0.3", "quit",
     ], ["--size", 640, 400, "--frame-log", folder / "frames.csv"])
     check.ran_clean(run)
@@ -253,7 +253,7 @@ def switching(check, root, port):
         folder,
         port,
         [
-            "click-on View", *to_and_fro, WAIT_UNTIL_TRACED, "state done",
+            "click-on Settings", *to_and_fro, WAIT_UNTIL_TRACED, "state done",
             "click-on Studio", "state left",
             "wait 0.6", "state resting",
             "click-on Traced", "state back",
@@ -534,7 +534,7 @@ def while_the_motors_are_on(check, root, port):
 def target(check, root, port):
     folder = make_folder(root, "target", {})
     size = ["--size", 900, 600, *FEW_SAMPLES]
-    opened = [*OPEN_REAL_ARM_SECTION, "untick Move the real arm", "click-on Real arm", "wait 1.5"]
+    opened = [*OPEN_REAL_ARM_SECTION, *UNTICK_REAL_ARM, "click-on Real arm", "wait 1.5"]
     at = simulate(folder, port, [*opened, "state found", "quit"], STUDIO_STYLE + size)["found"]["ik_ball_at"]
     run = simulate(folder, port, [
         *opened, WAIT_UNTIL_TRACED, "state shown",
@@ -588,7 +588,7 @@ def words_over_the_picture(check, root, port):
     ]
     alone = ["key p", "wait 0.4", "click-on Traced", "wait 0.4", "key p", "wait 0.4"]
     run = simulate(folder, port, [
-        *PLAY_WAVE_ON_SCREEN, "key space", "wait 2.2", "key space", "wait 1.2", "click-on View", *both, *alone,
+        *PLAY_WAVE_ON_SCREEN, "key space", "wait 2.2", "key space", "wait 1.2", "click-on Settings", *both, *alone,
         *OPEN_REAL_ARM_SECTION, "click-on Follow live arm", WAIT_FOR_ARM_SCRIPT, "wait 2.2", "key 4", WAIT_FOR_CAMERA, "wait 0.4",
         "state live",
         "shot live", "quit",
@@ -793,13 +793,13 @@ def light(check, root, port):
             pick(name), f"state {name}",
             "wait 0.3", f"state {name}_refining",
             WAIT_UNTIL_TRACED, f"state {name}_done",
-            f"shot traced-{name}", "wait 0.2", "click-on Studio", "wait 0.3", f"shot studio-{name}", "wait 0.2",
-            "click-on Traced", WAIT_UNTIL_TRACED,
+            f"shot traced-{name}", "wait 0.2", "click-on Settings", "click-on Studio", "wait 0.3", f"shot studio-{name}", "wait 0.2",
+            "click-on Traced", "click-on View", WAIT_UNTIL_TRACED,
         ]
     steps += [
         pick(presets[0]), "state back",
         WAIT_UNTIL_TRACED, "state back_done",
-        "shot traced-back", "wait 0.2", "click-on Studio", "wait 0.3", f"shot studio-{presets[0]}", "wait 0.2", "quit",
+        "shot traced-back", "wait 0.2", "click-on Settings", "click-on Studio", "wait 0.3", f"shot studio-{presets[0]}", "wait 0.2", "quit",
     ]
     run = simulate(folder, port, steps, ["--size", 800, 500, *FEW_SAMPLES])
     check.ran_clean(run)
@@ -926,7 +926,7 @@ def without_the_chip(check, root, port):
     folder = make_folder(root, "without", {})
     size = ["--size", 800, 500]
     steps = [
-        "pose 0 0 0 0 0 0", "click-on View", "wait 1", "state failed",
+        "pose 0 0 0 0 0 0", "click-on Settings", "wait 1", "state failed",
         "shot failed", "pose 60 -20 30 40 0 0.5", "wait 0.3", "state moved",
         "shot moved", "pose 0 0 0 0 0 0", "click-on Studio", "wait 0.4", "state studio",
         "shot studio", "click-on Traced", "wait 0.4", "state again",
@@ -1081,7 +1081,7 @@ def without_the_arm(check, root, port):
     size, bare = ["--size", 800, 500], ["key tab", "wait 0.3"]
     both = lambda name: [
         WAIT_UNTIL_TRACED, f"state {name}",
-        f"shot traced-{name}", "wait 0.2", "click-on View", "click-on Studio", "key tab", "wait 0.6",
+        f"shot traced-{name}", "wait 0.2", "click-on Settings", "click-on Studio", "key tab", "wait 0.6",
         f"shot studio-{name}", "wait 0.2", "key tab", "click-on Traced", "click-on Home",
     ]
     run = simulate(folder, port, [
