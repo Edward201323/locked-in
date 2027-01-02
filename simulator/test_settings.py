@@ -5,6 +5,7 @@ import itertools
 import os
 import pathlib
 import random
+import signal
 import subprocess
 import sys
 import threading
@@ -15,7 +16,7 @@ from menu_steps import (
     ADD_BOX, OPEN_REAL_ARM_SECTION, RAIL_LABELS, SWITCH_MOTORS_ON, TICK_REAL_ARM, WAIT_UNTIL_ARM_ARRIVES,
     WAIT_UNTIL_ARM_SCRIPT_ENDS, WAIT_UNTIL_BALL_LET_GO, play_recording,
 )
-from simulator_run import SIMULATOR, STUDIO_STYLE, chosen_scenarios, free_port, make_folder, run_in_turns, simulate
+from simulator_run import SIMULATOR, STUDIO_STYLE, Run, chosen_scenarios, free_port, make_folder, run_in_turns, simulate
 from test_lens import every_order_of_three
 from test_play_arm import folder_that_tells, started
 from test_wrist_camera import EXAMPLE_FILE
@@ -118,6 +119,54 @@ def damaged_ones_do_no_harm(check, root, port):
     check.equal("one that can't be used leaves the others", look_of(run["start"]), (*OTHER[:2], PLAIN))
     check.equal("no file can turn the switch on", run["start"]["with_real_arm"], "0")
     check.equal("a camera that is gone for now is not forgotten", (place / "wrist_camera").read_text(), "A camera whose file is gone\n")
+
+
+def held_back_before_its_first_picture(folder: pathlib.Path, port: int, steps: list[str], log: pathlib.Path, args: list, seconds: float) -> Run:
+    steps = [f"state {folder / 'states' / step[6:]}.txt" if step.startswith("state ") else step for step in steps]
+    command = [SIMULATOR, "--port", port, "--frame-log", log, *args, "--do", "; ".join(steps)]
+    program = subprocess.Popen([str(part) for part in command], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    until = time.monotonic() + 60
+    while not log.exists() and program.poll() is None and time.monotonic() < until: time.sleep(0.001)
+    try:
+        program.send_signal(signal.SIGSTOP)
+        time.sleep(seconds)
+        program.send_signal(signal.SIGCONT)
+        out, err = program.communicate(timeout=60)
+    finally:
+        program.kill()
+    return Run(folder, subprocess.CompletedProcess(command, program.returncode, out, err), 0)
+
+
+def a_slow_start_leaves_time_to_read(check, root, port):
+    if not hasattr(signal, "SIGSTOP"): return
+    folder = make_folder(root, "slow start", {})
+    place, log = folder / "settings", folder / "frames.csv"
+    place.mkdir()
+    (place / "blur").write_text("nonsense\n")
+    for _ in range(5):
+        log.unlink(missing_ok=True)
+        run = held_back_before_its_first_picture(folder, port, [*(f"state {n}" for n in range(24)), "quit"], log, ["--settings", place], 5)
+        first_picture_is_there = float(log.read_text().splitlines()[2].split(",")[0])
+        if first_picture_is_there > 4.5: break
+    check.ran_clean(run)
+    check("the first picture came late", first_picture_is_there > 4.5, first_picture_is_there)
+    said = {number(state, "time") - first_picture_is_there: state["toast"] for state in run.states.values()}
+    while_read = [CANT_BE_USED in words for after, words in said.items() if 0 < after < 3.5]
+    check("what can't be used is said from the first picture on, for about four seconds", len(while_read) > 5 and all(while_read), said)
+    check("... and then the usual hint", {words.startswith("Click a thing") for after, words in said.items() if 4.2 < after < 6} == {True}, said)
+
+
+def an_error_at_the_start_comes_first(check, root, port):
+    folder = make_folder(root, "error at the start", {})
+    place = folder / "settings"
+    place.mkdir()
+    (place / "blur").write_text("nonsense\n")
+    run = simulate(folder, port, [
+        "wait-for status_is_warning 1 20", "state start", "wait 1", "state later", "key p", "wait 0.1", "state picture", "quit",
+    ], [*STUDIO_STYLE, "--settings", place, "--play", "not there"])
+    check.ran_clean(run)
+    check.equal("what can't be used doesn't hide an error from the start", ["Could not play" in run[name]["toast"] for name in ("start", "later")], [True, True])
+    check("... and the error doesn't hide that a picture was saved", "Saved" in run["picture"]["toast"], run["picture"]["toast"])
 
 
 def scroll_through(name: str, across: int) -> list[str]:
@@ -331,7 +380,7 @@ def a_question_goes_with_the_switch(check, root, port):
         "Play": [*OPEN_REAL_ARM_SECTION, *play_recording("wave"), "click-on Play physics"],
     }
     for name, ask in asked_by.items():
-        folder = folder_that_tells(root, name)
+        folder = folder_that_tells(root, f"asked by {name}")
         run = simulate(folder, port, [
             "wait 0.3", *TICK_REAL_ARM, *ask, "wait 0.1", "state asked", "click-on Settings", "wait 0.1", "state still_asked",
             "untick Move the real arm", "wait 0.1", "state off", "tick Move the real arm", "wait 0.1", "state on_again", "click-on Home", "wait 0.1",
@@ -395,7 +444,7 @@ def fits_every_window(check, root, port):
 SCENARIOS = [
     [kept_for_the_next_start, options_win, says_where_the_switch_is, scripts_leave_mine_alone],
     [switch_and_slider, switch_and_ball, switch_and_play, damaged_ones_do_no_harm, says_what_it_could_not_save],
-    [two_windows, a_question_goes_with_the_switch, sees_the_cable, a_long_name_is_kept, fits_every_window],
+    [two_windows, a_slow_start_leaves_time_to_read, an_error_at_the_start_comes_first, a_question_goes_with_the_switch, sees_the_cable, a_long_name_is_kept, fits_every_window],
 ]
 
 

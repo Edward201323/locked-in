@@ -281,6 +281,7 @@ private:
 
     void followSession(const Frame& frame);
     void sayWhenSavedByKey(const Frame& frame);
+    void sayTroubleInFirstPicture();
     void updateSceneAndFiles(const Frame& frame);
     void drawInterface(Frame& frame);
     void drawMarksInView(const Frame& frame, const MenuFrame& menuFrame);
@@ -348,6 +349,7 @@ private:
     bool quitRequested_ = false;
     bool otherStylesPrepared_ = false;
     bool savingByKey_ = false;
+    std::string troubleAtStart_;
     struct CameraInUse {
         bool isOnWrist = false;
         int arm = 0;
@@ -418,7 +420,7 @@ RunningWindow::RunningWindow(const Options& options, const Arm& arm, const MeshF
                   {ui, input, armWithoutPhysics_, menu_.recordingScroll.notches, quitRequested_, sceneControls_, stateSources_}) {
     camera_.wristCamera = look.wristCamera;
     captures_.lens = look.lens;
-    if (!look.trouble.empty()) toast_ = {look.trouble, glfwGetTime() + kToastSeconds};
+    troubleAtStart_ = look.trouble;
 }
 
 FrameStats RunningWindow::startWantedSourceThenClock() {
@@ -772,6 +774,13 @@ void RunningWindow::sayWhenSavedByKey(const Frame& frame) {
     savingByKey_ = false;
 }
 
+void RunningWindow::sayTroubleInFirstPicture() {
+    const std::string trouble = std::exchange(troubleAtStart_, "");
+    if (trouble.empty() || menu_.shownStatus.isWarning || !toast_.text.empty()) return;
+    toast_ = {trouble, glfwGetTime() + kToastSeconds};
+    menu_.statusChangedAt = toast_.until;
+}
+
 void RunningWindow::drawInterface(Frame& frame) {
     testScript_.typeOptionText(frame.sinceStart);
     ui_.setKeyPresses({input_.textKeys, input_.enterPressed, input_.escapePressed, input_.tabPressed});
@@ -783,6 +792,7 @@ void RunningWindow::drawInterface(Frame& frame) {
     keepOnlyTheNewest(editor_.notice, session_, newsBefore_);
     followMessages(menu_, session_, sceneControls_, stats_.readings, collisionOfPlacedArm_.surfacePenetrationMetres(linkPoses_).value_or(0),
                    frame.start);
+    sayTroubleInFirstPicture();
     const MenuFrame menuFrame{frame.start, frame.keys, frame.menuWasOpen, frame.view, frame.windowPoints.width, stats_.readings};
     drawMarksInView(frame, menuFrame);
     drawMenu(ui_, menuFrame, menu_, session_, recordings_, sceneControls_, target_, frame.wheelNotches);

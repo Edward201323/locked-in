@@ -356,6 +356,9 @@ def label_of(camera: str) -> str: return f"{camera} (example)" if camera == EXAM
 def pick_camera(name: str) -> list: return ["click-on Wrist camera", "wait 0.1", f"click-on {label_of(name)}", "wait 0.1"]
 
 
+def pick_light(name: str) -> list: return ["click-on View", f"click-on Light: {name}", "click-on Settings"]
+
+
 def in_any_order(check, root, port):
     folder, cameras = make_folder(root, "orders", {}), (PLAIN, EXAMPLE.name, TWIN.name)
     for camera in (EXAMPLE, TWIN): camera.write(folder / "cameras")
@@ -661,7 +664,7 @@ def exposure_is_right_in_any_order(check, root, port):
     for action in (actions[n] for n in order):
         if action == "next light":
             light = (light + 1) % len(OTHER_LIGHTS)
-            steps.append(f"click-on Light: {OTHER_LIGHTS[light]}")
+            steps += pick_light(OTHER_LIGHTS[light])
             holds_old_light = holds_old_light or wrist and paused
         elif action == "next camera":
             camera = 1 - camera
@@ -689,7 +692,7 @@ def exposure_is_right_in_any_order(check, root, port):
         light, arm = config
         own = make_folder(root, f"fresh-light-{light}-{arm}", {})
         run = simulate(folder, free_port(), [
-            *begin, f"click-on Light: {OTHER_LIGHTS[light]}", *to_wrist_of(arm), "click-on Play physics", "wait-for physics playing 30", "wait 2.5", "key p",
+            *begin, *pick_light(OTHER_LIGHTS[light]), *to_wrist_of(arm), "click-on Play physics", "wait-for physics playing 30", "wait 2.5", "key p",
             "wait 0.5", "quit",
         ], [*args, "--screenshots", own / "shots", *start_with(WITH_SENSOR, folder)])
         check.ran_clean(run)
@@ -714,7 +717,7 @@ def a_paused_picture_keeps_its_noise(check, root, port):
         "pose 0 -40 30 40 20 0.51", "wait 0.5", POSE, "wait 1", WAIT_UNTIL_TRACED, *SAVE_PICTURE,
         "tick Physics", "click-on Play physics", "wait-for physics playing 30", "wait 2.5", *SAVE_PICTURE, *SAVE_PICTURE,
         *pick_camera("Hardly follows, with noise (example)"), "wait 1", "state picked",
-        "click-on Light: Desk lamp", "wait 0.5", "key space", "wait-for physics paused 5", WAIT_UNTIL_TRACED, *SAVE_PICTURE, "wait 1", *SAVE_PICTURE,
+        "click-on View", "click-on Light: Desk lamp", "wait 0.5", "key space", "wait-for physics paused 5", WAIT_UNTIL_TRACED, *SAVE_PICTURE, "wait 1", *SAVE_PICTURE,
         "key 1", WAIT_FOR_CAMERA, "key 5", WAIT_FOR_CAMERA, "wait 0.5", WAIT_UNTIL_TRACED, *SAVE_PICTURE, "quit",
     ], ["--style", "traced", "--size", 1000, 860, "--trace-samples", 32, *start_with(WITH_SENSOR, folder)])
     check.ran_clean(run)
@@ -755,7 +758,7 @@ def a_fixed_exposure_stays_as_it_is(check, root, port):
     each = lambda name: [*pick_camera(f"{name} (example)"), "wait 1", WAIT_UNTIL_TRACED, *SAVE_PICTURE]
     names = [usual.name, *(fixed_exposure(time).name for time in times)]
     in_all = [step for name in names for step in each(name)]
-    run = simulate(folder, port, ["untick Physics", POSE, "key 5", "click-on Settings", "wait 0.5", *in_all, "click-on View", "click-on Light: Desk lamp", "click-on Settings", *in_all, "quit"],
+    run = simulate(folder, port, ["untick Physics", POSE, "key 5", "click-on Settings", "wait 0.5", *in_all, *pick_light("Desk lamp"), *in_all, "quit"],
                    ["--style", "traced", "--size", 1000, 860, "--trace-samples", 32, *start_with(usual, folder)], timeout=240)
     check.ran_clean(run)
     pictures = [cv2.imread(str(path)).astype(float) for path in saved_pictures(folder)]

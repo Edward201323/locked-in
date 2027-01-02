@@ -958,7 +958,7 @@ def table_grid(check, root, port):
         "key g", "state key_on",
         "key g", "state key_off",
         "click-on Home", "click-on table", "wait 0.1", f"click-on {GRID_LABEL}", "state switch_on",
-        "click-on Settings", "wait 0.1", "shot studio", "wait 0.2", "click-on Traced", "wait 0.3", "state traced",
+        "click-on Settings", "wait 0.1", "state studio", "shot studio", "wait 0.2", "click-on Traced", "wait 0.3", "state traced",
         "shot traced", "wait 0.2", "key g", "state traced_key",
         "click-on Home", f"click-on {GRID_LABEL}", "state traced_switch",
         "click-on Settings", "click-on Studio", "wait 0.3", "state back",
@@ -978,7 +978,7 @@ def table_grid(check, root, port):
     )
     check(
         "traced keeps it, and has the same page",
-        on(run["traced"]) and controls(run["traced"]) == controls(run["start"]),
+        on(run["traced"]) and controls(run["traced"]) == controls(run["studio"]),
         run["traced"]["controls"],
     )
     check(
@@ -1000,7 +1000,7 @@ def table_grid(check, root, port):
     for name in ("studio", "traced"):
         width, height, rows = png_pixels(folder / f"{name}.png")
         left = 3 * (width * (1280 - menu_width_points()) // 1280 + 2)
-        menus.append([row[left:] for row in rows[height * 290 // 800:]])
+        menus.append([row[left:] for row in rows[height * 345 // 800:]])
     check("everything below the styles is in the same place in both", menus[0] == menus[1], "")
 
     run = simulate(folder, port, ["wait 0.3", "state s", "quit"], STUDIO_STYLE + ["--grid"])
