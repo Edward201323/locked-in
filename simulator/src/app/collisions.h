@@ -40,6 +40,7 @@ private:
         int partId = 0;
         bool isBall = false, isMovingJaw = false;
         std::optional<int> countsAs;
+        double halfItsLongestSide = 0;
     };
     struct Span {
         long first = 0, last = 0;
@@ -63,6 +64,7 @@ private:
     std::vector<Span> holdsOf(int thing, int byArm) const;
     bool isHeldByOther(int thing, int arm, const Span& touching) const;
     size_t whichMovedIt(const RecordedWorld& way, int thing, const std::vector<Meeting>& touchings, size_t first, size_t end, long until) const;
+    bool isPutDown(const RecordedWorld& way, int thing, const Span& hold) const;
     bool reachesTheEnd(long last) const;
     std::vector<Found> eachOn(const RecordedWorld& way, bool lightTouchStopsIt) const;
     bool isMoreThanABrush(const Touching& touching, int byBody, bool lightTouchStopsIt) const;

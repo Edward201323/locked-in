@@ -63,6 +63,7 @@ CollisionWatch::CollisionWatch(const SceneLayout& layout, const SceneBodies& bod
         const BodyOwner& owner = bodies.ownerOfBody[body];
         const Part& part = *layout.find(owner.partId);
         bodies_[body] = {owner.kind == BodyOwner::Kind::Loose ? Is::Loose : Is::StandsStill, part.name, part.id, part.shape == PartShape::Ball};
+        bodies_[body].halfItsLongestSide = std::max({part.sizeMetres.x, part.sizeMetres.y, part.sizeMetres.z}) / 2;
     }
     for (const auto& [part, piece] : bodies.movingPieces) {
         if (bodies_[piece.body].is == Is::Loose) bodies_[piece.body].countsAs = bodies.bodyOfPart.at(part);
@@ -228,8 +229,8 @@ void CollisionWatch::addMeetings(const RecordedWorld& way, int thing, bool light
     std::sort(touchings.begin(), touchings.end(), [](const Meeting& a, const Meeting& b) { return a.first < b.first; });
     const auto isPartOfAHold = [&](const Meeting& touching) {
         return std::any_of(holds.begin(), holds.end(), [&](const Span& hold) {
-            const long before = isHand(touching.one) ? stepsIn(2) : 0, after = isHand(touching.one) ? stepsIn(1) : 0;
-            return touching.last >= hold.first - before && touching.first <= hold.last + after;
+            if (!isHand(touching.one)) return touching.first >= hold.first && touching.first <= hold.last;
+            return touching.last >= hold.first - stepsIn(2) && touching.first <= hold.last + stepsIn(1);
         });
     };
     Vec3 movedSoFar;
@@ -262,11 +263,16 @@ void CollisionWatch::addMeetings(const RecordedWorld& way, int thing, bool light
     }
 }
 
+bool CollisionWatch::isPutDown(const RecordedWorld& way, int thing, const Span& hold) const {
+    if (reachesTheEnd(hold.last)) return false;
+    const Vec3 moved = placeOf(way, thing, std::min(hold.last + stepsIn(1), steps_)).position - placeOf(way, thing, hold.last).position;
+    return std::hypot(moved.x, moved.y) < kBesideItsPlaceMetres && -moved.z < bodies_[thing].halfItsLongestSide;
+}
+
 void CollisionWatch::addHitsOfHeld(const RecordedWorld& way, int thing, std::vector<Found>& found) const {
     const auto placeAt = [&](int body, long step) { return placeOf(way, body, step).position; };
     for (const Span& hold : holdsOf(thing, ownArm_)) {
-        const double falls = placeAt(thing, hold.last).z - placeAt(thing, std::min(hold.last + stepsIn(1), steps_)).z;
-        const bool isPutDown = !reachesTheEnd(hold.last) && falls < 0.01;
+        const bool isDown = isPutDown(way, thing, hold);
         const Vec3 taken = placeAt(thing, hold.first), putDown = placeAt(thing, hold.last);
         for (const auto& [pair, touchings] : touchings_) {
             if (pair.first != thing && pair.second != thing) continue;
@@ -282,10 +288,10 @@ void CollisionWatch::addHitsOfHeld(const RecordedWorld& way, int thing, std::vec
                 return isLoose && !hits.empty() && hits.front().first <= hold.first && length(apart(step) - apart(hold.first)) < kBesideItsPlaceMetres;
             };
             for (const Span& hit : hits) {
-                if (hit.first <= hold.first || (isPutDown && hit.last >= hold.last) || isCarriedAlong(hit.first)) continue;
+                if (hit.first <= hold.first || (isDown && hit.last >= hold.last) || isCarriedAlong(hit.first)) continue;
                 if (bodies_[other].is == Is::FingerOfOtherArm && isHeldByOther(thing, bodies_[other].partId, hit)) continue;
                 const Vec3 at = placeAt(thing, hit.first);
-                if (length(at - taken) < kBesideItsPlaceMetres || (isPutDown && length(at - putDown) < kBesideItsPlaceMetres)) continue;
+                if (length(at - taken) < kBesideItsPlaceMetres || (isDown && length(at - putDown) < kBesideItsPlaceMetres)) continue;
                 Vec3 moved;
                 const Collision::Kind did = isLoose ? whatItDid(way, other, hit.first, std::min(hit.last + stepsIn(1), steps_), moved) : Collision::Kind::Hits;
                 found.push_back(foundOf(thing, other, did, hit));

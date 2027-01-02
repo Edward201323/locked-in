@@ -22,6 +22,7 @@ from test_play_arm import (
     ARM_BASE_METRES, OPEN_GRIPPER, REST_DEGREES, SHUT_GRIPPER, box_xml, pose_in_degrees, samples_through_poses,
     set_sliders, with_gripper,
 )
+from test_play_loose import FOLDED_JOINTS, robot_xml
 
 ANCHORED_ARM_XML = ARM_XML.replace("/>", ' anchored="true"/>')
 USUAL = (ANCHORED_ARM_XML, WIDE_TABLE_XML)
@@ -311,6 +312,20 @@ def a_replayed_world_does_not_borrow_the_answer(check, root, port):
     check.equal("... until the file is another one", run["plays"]["stop_check"], "plays")
 
 
+def another_arm_that_stood_elsewhere_makes_it_another_world(check, root, port):
+    folder = make_world(root, "two arms", [POST_XML, robot_xml("other arm", 0.5, 0.5, joints=FOLDED_JOINTS, anchored=True)], {"into it": INTO_IT})
+    replay = ["click-on Workspace", "click-on take-01", "click-on Replay", "wait-for recorded_world replay 10", "click-on SO-101", "wait 0.1"]
+    run = simulate(folder, port, [
+        *open_and_wait("two arms"), "click-on other arm", "click-on Sliders", "wait 0.1", *PICK_ARM, *play_recording("into it"), "click-on Record the world", "wait-for physics playing 20", "wait 1", "key space", "wait 0.6",
+        "click-on Reset", "wait 0.1", *PICK_ARM, *GET_THE_ANSWER, *replay, "state the_same", *CLOSE_IT,
+        "click-on other arm", "wait 0.1", "slide Shoulder pan 0.8", *WAIT_UNTIL_ARM_ARRIVES, *PICK_ARM, *GET_THE_ANSWER, "state turned", *replay, "state as_it_stood", "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    shown = [("into it" in words, "would stop here" in words) for words in (said_in_menu(run[state]) for state in ("the_same", "turned", "as_it_stood"))]
+    check.equal("the answer is shown in the replay only while both arms stand as they did", shown, [(True, True), (True, True), (True, False)])
+    check_the_real_arm_is_left_alone(check, run)
+
+
 def once_there_is(state: pathlib.Path, do) -> None:
     def watch():
         while not state.exists(): time.sleep(0.05)
@@ -457,6 +472,7 @@ SCENARIOS = [
     sliders_drag_the_jaw_shut_on_a_block,
     nobody_waits_for_an_old_trial,
     a_replayed_world_does_not_borrow_the_answer,
+    another_arm_that_stood_elsewhere_makes_it_another_world,
     a_changed_file_is_tried_again,
     nothing_is_tried_while_the_motors_are_on,
     what_could_not_be_tried_is_no_good_news,

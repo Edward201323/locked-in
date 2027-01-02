@@ -22,6 +22,7 @@ bool haveTheSameThings(SceneLayout one, SceneLayout other) {
     for (SceneLayout* const layout : {&one, &other}) {
         for (Part& part : layout->parts) {
             part.id = 0;
+            if (!part.followsArm) continue;
             part.joints.clear();
             part.motorGoals.clear();
             part.jointsMadeBy = MadeBy::Sliders;
