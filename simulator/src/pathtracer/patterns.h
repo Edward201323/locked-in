@@ -142,6 +142,30 @@ inline float3 cableColor(float acrossMetres) {
     return acrossMetres < kHalfOfMiddleWireMetres ? vec3(0.62f, 0.61f, 0.58f) : vec3(0.012f, 0.012f, 0.013f);
 }
 
+inline float paperReflects() { return 0.88f; }
+
+inline float reflectedOfShownGrey(float grey) {
+    return grey <= 0.04045f ? grey / 12.92f : pow((grey + 0.055f) / 1.055f, 2.4f);
+}
+
+inline float2 cellsOfPaper(float3 onPad) {
+    const float kCellsPerMetre = 20000.0f;
+    return vec2((onPad.x + 0.074f) * kCellsPerMetre, (0.105f - onPad.y) * kCellsPerMetre);
+}
+
+inline float graphiteOnPaper(float reflected) {
+    return smoothstep(0.10f, 0.75f, 1.0f - reflected / paperReflects());
+}
+inline float roughnessWithGraphite(float roughness, float graphite) { return mix(roughness, 0.55f, graphite); }
+inline float mirroredWithGraphite(float graphite) { return mix(0.04f, 0.06f, graphite); }
+
+inline float brightnessOfSheetEdges(float3 onPad, float pixelMetres) {
+    const float kSheetMetres = 0.00011f, kBundleMetres = 0.0009f, kLengthMetres = 0.03f;
+    const float around = onPad.x + onPad.y;
+    return 0.90f + 0.10f * signedValueNoise(vec3(around / kLengthMetres, 3.0f, onPad.z / kSheetMetres)) * visibleShareOfDetail(pixelMetres, 2.0f * kSheetMetres) +
+           0.035f * signedValueNoise(vec3(around / kLengthMetres, 9.0f, onPad.z / kBundleMetres)) * visibleShareOfDetail(pixelMetres, 2.0f * kBundleMetres);
+}
+
 inline float leanOfScratches(float3 at, float pixelMetres) {
     const float kFineMetres = 0.0004f;
     const float kCoarseMetres = 0.0010f;

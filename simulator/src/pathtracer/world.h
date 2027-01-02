@@ -7,6 +7,10 @@
 #include "scene_types.h"
 #include "tree.h"
 
+namespace drawing {
+struct PadPicture;
+}
+
 namespace pathtracer {
 
 class Shape {
@@ -48,7 +52,7 @@ public:
     World();
 
     int add(std::shared_ptr<const Shape> shape);
-    void place(int shape, const Mat4& toWorld, const Look& look, int partId = 0);
+    void place(int shape, const Mat4& toWorld, const Look& look, int partId = 0, std::shared_ptr<const drawing::PadPicture> drawn = nullptr);
     void finish();
 
     struct Hit : Shape::Hit {
@@ -68,6 +72,11 @@ public:
     size_t thingCount() const { return shapeOfThing_.size(); }
     const Placement& placement(size_t thing) const { return placements_[thing]; }
     int shapeOf(size_t thing) const { return shapeOfThing_[thing]; }
+    struct Drawn {
+        std::shared_ptr<const drawing::PadPicture> picture;
+        std::vector<const uchar*> tiles;
+    };
+    const Drawn* drawnOn(size_t thing) const { return drawnOnThing_[thing].get(); }
     int partOf(size_t thing) const { return partOfThing_[thing]; }
     size_t triangleCount() const;
 
@@ -79,6 +88,7 @@ private:
     std::vector<std::shared_ptr<const Shape>> shapes_;
     std::vector<int> shapeOfThing_, partOfThing_;
     std::vector<Placement> placements_;
+    std::vector<std::shared_ptr<const Drawn>> drawnOnThing_;
     BoundingVolumeHierarchy tree_;
 };
 

@@ -200,7 +200,7 @@ void writeView(std::ostream& out, const StateSources& from) {
 
 const char* const kTestToolNames[] = {"select", "move", "scale", "rotate"};
 const char* const kTestShapeNames[] = {"box", "ball", "cylinder", "cup", "bin", "box_with_lid", "cabinet_with_door", "cabinet_with_drawer",
-                                       "button", "switch", "knob", "stl", "table", "so101"};
+                                       "button", "switch", "knob", "stl", "table", "so101", "pad", "pencil"};
 
 void writePart(std::ostream& out, const Part& part, double floorZ) {
     const Vec3 middle = transformPoint(worldFromPart(part, floorZ), {});
@@ -352,6 +352,20 @@ void writeMotorLoads(std::ostream& out, const StateSources& from) {
     out << "\n";
 }
 
+void writeDrawings(std::ostream& out, const StateSources& from) {
+    out << "drawings=";
+    ListSeparator separator;
+    for (const Part& part : from.sceneItems.shown.parts) {
+        const drawing::Drawing* const drawn = from.controls.physics.drawingOn(part.id);
+        if (!drawn || drawn->strokes().empty()) continue;
+        size_t touches = 0;
+        for (const drawing::Stroke& stroke : drawn->strokes()) touches += stroke.touches.size();
+        const drawing::Touch& last = drawn->strokes().back().touches.back();
+        out << separator.next() << part.name << ":" << drawn->strokes().size() << ":" << touches << ":" << last.xMm << " " << last.yMm;
+    }
+    out << "\n";
+}
+
 void writePhysics(std::ostream& out, const StateSources& from) {
     const ScenePhysics& physics = from.controls.physics;
     out << "physics=" << (physics.isWaiting() ? "waiting" : physics.isPlaying() ? "playing" : physics.isOn() ? "paused" : "off") << "\n";
@@ -373,6 +387,7 @@ void writePhysics(std::ostream& out, const StateSources& from) {
     const std::streamsize usual = out.precision(kDigitsOfExactDouble);
     writePlaces(out, from.sceneItems);
     writeOpenings(out, from.sceneItems);
+    writeDrawings(out, from);
     writeControlSettings(out, from.sceneItems);
     writePose(out, "arm_pose", from.controls.armOnScreen.pose);
     out.precision(usual);

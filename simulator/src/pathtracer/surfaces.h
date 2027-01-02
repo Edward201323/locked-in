@@ -1,5 +1,6 @@
 #pragma once
 
+#include "drawn_paper.h"
 #include "patterns.h"
 #include "scene_types.h"
 
@@ -320,6 +321,20 @@ inline void applyGrid(METAL_THREAD const Found& found, METAL_DEVICE const Placem
     surface.mirror = mix(surface.mirror, vec3(0.04f), strength);
 }
 
+inline void applyDrawnPaper(METAL_THREAD const Found& found, METAL_DEVICE const Look& look, float pixelMetres, METAL_THREAD Surface& surface) {
+    const float kMetresPerCell = 0.00005f;
+    if (found.localFacetNormal.z < 0.5f) {
+        surface.matte *= brightnessOfSheetEdges(found.localPosition, pixelMetres);
+        return;
+    }
+    if (!look.tilesOfPaper) return;
+    const float reflected = reflectedByPaper(look.tilesOfPaper, cellsOfPaper(found.localPosition), pixelMetres / kMetresPerCell);
+    const float graphite = graphiteOnPaper(reflected);
+    surface.matte *= reflected / paperReflects();
+    surface.mirror = vec3(mirroredWithGraphite(graphite));
+    surface.roughness = roughnessWithGraphite(surface.roughness, graphite);
+}
+
 inline Surface surfaceOf(METAL_THREAD const Found& found, METAL_DEVICE const Placement& placement,
                          METAL_CONSTANT const Room& room, float3 toEye, bool isSeenSharply, float patternBlurMetres = 0.0f,
                          float pixelOnPrintMetres = 0.0f) {
@@ -350,6 +365,9 @@ inline Surface surfaceOf(METAL_THREAD const Found& found, METAL_DEVICE const Pla
         surface.matte = oakColor(look.color, placeInPattern(found, placement), patternBlurMetres);
     } else if (look.kind == kCable) {
         surface.matte = cableColor(found.localPosition.x);
+    } else if (look.kind == kDrawnPaper) {
+        const float kSeenRoughlyMetres = 0.002f;
+        applyDrawnPaper(found, look, isSeenSharply ? patternBlurMetres : kSeenRoughlyMetres, surface);
     }
     if (look.gridOn != kNoGrid && isSeenSharply) applyGrid(found, placement, surface);
 

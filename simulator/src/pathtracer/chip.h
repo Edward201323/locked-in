@@ -11,6 +11,7 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
+#include "../drawing/pad_picture.h"
 #include "shader_types.h"
 #include "world.h"
 
@@ -39,10 +40,16 @@ public:
         id<MTLCommandBuffer> commands;
         bool simulatesFailure;
     };
+    struct PadOnChip {
+        id<MTLBuffer> tiles, places;
+        std::vector<std::shared_ptr<const drawing::Tile>> shown;
+        int worldsSinceUsed = 0;
+    };
     struct ThingsOnChip {
         id<MTLAccelerationStructure> structure;
         id<MTLBuffer> placements, meshes;
         id<MTLCommandBuffer> buildCommands;
+        std::vector<std::shared_ptr<const PadOnChip>> pads;
     };
 
     static Chip& instance();
@@ -82,17 +89,20 @@ private:
     void keepInMemory(const std::vector<ShapeOnChip*>& shapes);
     void forgetShapesLongUnused(const World& world);
     const ShapeOnChip& shapeOnChip(const Shape& shape);
+    std::shared_ptr<PadOnChip> padOnChip(const drawing::PadPicture& picture);
+    void forgetPadsLongUnused();
 
     id<MTLDevice> device_;
     id<MTLCommandQueue> queue_;
     id<MTLLibrary> library_, bentLibrary_;
     std::once_flag bentLibraryIsMade_;
-    id<MTLResidencySet> shapesInMemory_, photoInMemory_;
+    id<MTLResidencySet> shapesInMemory_, photoInMemory_, padsInMemory_;
     id<MTLBuffer> coatReflectance_, photoTexels_;
     std::string whyUnavailable_, whyBentIsUnavailable_;
     std::atomic<double> samplesPerMs_{100000};
-    std::mutex shapesMutex_, photoMutex_;
+    std::mutex shapesMutex_, photoMutex_, padsMutex_;
     std::map<const Shape*, ShapeOnChip> shapes_;
+    std::vector<std::shared_ptr<PadOnChip>> pads_;
     SimulatedFailures failures_;
 };
 

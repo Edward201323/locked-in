@@ -54,6 +54,7 @@ SUITES = [
     ("cables", [[PYTHON, str(SIM / "test_cables.py")]]),
     ("several arms", [[PYTHON, str(SIM / "test_arms.py")]]),
     ("grab", [[PYTHON, str(SIM / "test_grab.py")]]),
+    ("drawing", [[PYTHON, str(SIM / "test_drawing.py")]]),
     ("letting go", [[PYTHON, str(SIM / "test_letting_go.py")]]),
     ("recordings", [[PYTHON, str(SIM / "test_recordings.py")]]),
     ("map", [[PYTHON, str(ROOT / "tests" / "test_map.py")]]),
@@ -64,8 +65,8 @@ SUITES = [
 ]
 SKIPPED_WITH_NO_MENU = (
     "menu", "layout", "worlds", "default worlds", "traced view", "lens blur", "wrist camera", "play physics", "arm physics",
-    "loose arms", "things that open", "controls", "real arm stop", "touches", "color and mass", "several arms", "grab", "letting go",
-    "recordings", "alone",
+    "loose arms", "things that open", "controls", "real arm stop", "touches", "color and mass", "several arms", "grab", "drawing",
+    "letting go", "recordings", "alone",
 )
 NEED_THE_MAC_ALONE = ("path tracer", "speed of touching", "alone")
 

@@ -257,6 +257,8 @@ uniform vec3 uPatternAlong;
 uniform int uGridOn;
 uniform vec3 uGridCrossing;
 uniform vec2 uGridHalf;
+uniform bool uIsDrawnOn;
+uniform sampler2D uDrawnPaper;
 flat in float vSteady;
 out vec4 fragColor;
 
@@ -399,6 +401,22 @@ vec3 colorOfPatternAndLeanNormal(inout vec3 normal) {
     return color;
 }
 
+Surface withDrawing(Surface surface, vec3 normal) {
+    vec3 stretch = vec3(length(uModel[0].xyz), length(uModel[1].xyz), length(uModel[2].xyz));
+    vec3 onPad = vLocal * stretch;
+    vec2 place = cellsOfPaper(onPad) / vec2(textureSize(uDrawnPaper, 0));
+    float shownGrey = texture(uDrawnPaper, place).r;
+    if (dot(normal, uModel[2].xyz) / stretch.z < 0.5) {
+        surface.matte *= brightnessOfSheetEdges(onPad, length(fwidth(onPad)));
+        return surface;
+    }
+    if (!uIsDrawnOn) return surface;
+    float reflected = reflectedOfShownGrey(shownGrey);
+    float graphite = graphiteOnPaper(reflected);
+    return Surface(surface.matte * reflected / paperReflects(), vec3(mirroredWithGraphite(graphite)),
+                   roughnessWithGraphite(surface.roughness, graphite));
+}
+
 Surface withGrid(Surface surface, vec3 normal) {
     const float kMarginMetres = 0.012;
     vec3 stretch = vec3(length(uModel[0].xyz), length(uModel[1].xyz), length(uModel[2].xyz));
@@ -479,6 +497,7 @@ void main() {
     if (isScrew) unblockedHighlight = 1.0;
     vec3 colorOfObject = colorOfPatternAndLeanNormal(normal);
     Surface surface = surfaceHere(isScrew, extraRoughness, colorOfObject);
+    if (uIsObject && uPattern == kPaperSheets) surface = withDrawing(surface, smoothNormal);
     if (uIsObject && uGridOn != kNoGrid) surface = withGrid(surface, smoothNormal);
     float lightReachingIn = smoothstep(0.02, 0.42, vOpenness);
     light *= mix(kLightInDeepestHoles, 1.0, lightReachingIn);

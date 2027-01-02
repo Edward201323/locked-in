@@ -8,6 +8,7 @@
 #include "../gl_tools.h"
 #include "../lens_pass.h"
 #include "../style.h"
+#include "drawn_paper.h"
 #include "geometry.h"
 #include "light_rig.h"
 #include "materials.h"
@@ -66,6 +67,7 @@ enum TextureUnit {
     kSecondScratchUnit,
     kThirdScratchUnit,
     kPatchUnit,
+    kDrawnPaperUnit,
 };
 
 struct Programs {
@@ -218,6 +220,7 @@ private:
 
     std::map<int, PreparedMesh> prepared_;
     std::map<int, IndexedMesh> tableMeshes_;
+    DrawnPapers drawnPapers_;
 
     Ground ground_;
     std::optional<Ground> groundWhenPaperWasLit_;
@@ -336,6 +339,7 @@ std::string constantsSharedWithShaders() {
            glslConstant("kOak", static_cast<int>(Pattern::Oak)) +
            glslConstant("kPrintLines", static_cast<int>(Pattern::PrintLines)) +
            glslConstant("kLinoleum", static_cast<int>(Pattern::Linoleum)) +
+           glslConstant("kPaperSheets", static_cast<int>(Pattern::Paper)) +
            glslConstant("kCable", static_cast<int>(Pattern::Cable)) +
            glslConstant("kNoGrid", static_cast<int>(GridLines::On::Nothing)) +
            glslConstant("kGridOnTop", static_cast<int>(GridLines::On::Top)) +
@@ -961,6 +965,7 @@ void StudioStyle::drawArm(const Frame& frame, const Camera& camera, const ViewPo
     useTexture(program, "uShapeDepth", kThirdScratchUnit, direct_.depth);
     setPair(program, "uDepthRange", kNearMetres, kFarMetres);
     setVector(program, "uTowardMainLight", towardMainLight());
+    drawnPapers_.update(frame.items);
     std::vector<int> reflectionBoxOfItem;
     if (std::any_of(frame.items.begin(), frame.items.end(), isMetalObject)) {
         reflectionBoxOfItem = setReflectionBoxes(frame);
@@ -981,6 +986,9 @@ void StudioStyle::drawArm(const Frame& frame, const Camera& camera, const ViewPo
         setNumber(program, "uMetallic", material.metallic);
         setInteger(program, "uPattern", static_cast<int>(material.pattern));
         setVector(program, "uPatternAlong", material.patternAlong);
+        const unsigned int drawnPaper = drawnPapers_.textureIfAny(item);
+        setInteger(program, "uIsDrawnOn", drawnPaper != 0);
+        useTexture(program, "uDrawnPaper", kDrawnPaperUnit, drawnPaper ? drawnPaper : textureNeverDrawnInto());
         setInteger(program, "uGridOn", static_cast<int>(material.grid.on));
         setVector(program, "uGridCrossing", material.grid.crossing);
         setPair(program, "uGridHalf", material.grid.half.x, material.grid.half.y);

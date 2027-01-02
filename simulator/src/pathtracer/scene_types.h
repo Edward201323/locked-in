@@ -8,7 +8,7 @@ struct Ray {
     float3 origin, direction;
 };
 
-enum LookKind { kPlain, kPrinted, kServo, kLinoleumOnPlywood, kWood, kBrushedMetal, kOakBoard, kPrintedThing, kCable };
+enum LookKind { kPlain, kPrinted, kServo, kLinoleumOnPlywood, kWood, kBrushedMetal, kOakBoard, kPrintedThing, kCable, kDrawnPaper };
 
 enum GridOn { kNoGrid, kGridOnTop, kGridOnAllFaces };
 
@@ -23,6 +23,7 @@ struct Look {
     int gridOn = kNoGrid;
     float2 halfOfGridMetres = vec2(0.0f, 0.0f);
     float3 gridCrossing = vec3(0.0f);
+    METAL_DEVICE const uchar* METAL_DEVICE const* tilesOfPaper = nullptr;
 };
 
 struct Corner {

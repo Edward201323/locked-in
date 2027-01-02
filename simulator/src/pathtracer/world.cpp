@@ -6,11 +6,20 @@
 #include <tuple>
 #include <unordered_map>
 
+#include "../drawing/pad_picture.h"
+#include "drawn_paper.h"
 #include "reflection.h"
 
 namespace pathtracer {
 
 namespace {
+
+constexpr bool isSameLevel(int level) {
+    const drawing::PicturePlace place = drawing::placeOfLevel(level);
+    return place.firstTile == kFirstTileOfLevel[level] && place.width == kPaperColumns >> level && place.height == kPaperRows >> level;
+}
+static_assert(kLevelsOfPaper == drawing::kLevelsOfPicture && kSideOfTile == drawing::kTileSide);
+static_assert(isSameLevel(0) && isSameLevel(1) && isSameLevel(2) && isSameLevel(3) && isSameLevel(4) && isSameLevel(5) && isSameLevel(6));
 
 int largestAxis(float3 size) {
     if (size.x > size.y) return size.x > size.z ? 0 : 2;
@@ -209,7 +218,7 @@ int World::add(std::shared_ptr<const Shape> shape) {
     return static_cast<int>(shapes_.size()) - 1;
 }
 
-void World::place(int shape, const Mat4& toWorld, const Look& look, int partId) {
+void World::place(int shape, const Mat4& toWorld, const Look& look, int partId, std::shared_ptr<const drawing::PadPicture> drawn) {
     Placement placement;
     const Mat4 toLocal = inverseOf(toWorld);
     for (int row = 0; row < 3; ++row) {
@@ -219,6 +228,14 @@ void World::place(int shape, const Mat4& toWorld, const Look& look, int partId) 
         }
     }
     placement.look = look;
+    std::shared_ptr<Drawn> onThing;
+    if (drawn) {
+        onThing = std::make_shared<Drawn>();
+        for (const std::shared_ptr<const drawing::Tile>& tile : drawn->tiles) onThing->tiles.push_back(tile->data());
+        onThing->picture = std::move(drawn);
+        placement.look.tilesOfPaper = onThing->tiles.data();
+    }
+    drawnOnThing_.push_back(onThing);
     shapeOfThing_.push_back(shape);
     partOfThing_.push_back(partId);
     placements_.push_back(placement);

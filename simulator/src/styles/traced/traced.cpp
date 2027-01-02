@@ -132,7 +132,7 @@ bool isSame(Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
 bool isSame(const Material& a, const Material& b) {
     return isSame(a.color, b.color) && a.roughness == b.roughness && a.metallic == b.metallic &&
            a.pattern == b.pattern && isSame(a.patternAlong, b.patternAlong) && a.grid.on == b.grid.on &&
-           isSame(a.grid.crossing, b.grid.crossing) && isSame(a.grid.half, b.grid.half);
+           isSame(a.grid.crossing, b.grid.crossing) && isSame(a.grid.half, b.grid.half) && a.drawn == b.drawn;
 }
 
 bool isSame(const std::optional<Vec3>& a, const std::optional<Vec3>& b) {

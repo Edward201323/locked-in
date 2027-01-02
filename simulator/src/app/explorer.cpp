@@ -54,6 +54,10 @@ Kind kindOf(PartShape shape) {
             return {"Table", Icon::Table};
         case PartShape::Robot:
             return {"Robot", Icon::Arm};
+        case PartShape::Pad:
+            return {"Pad", Icon::Pad};
+        case PartShape::Pencil:
+            return {"Pencil", Icon::Pencil};
     }
 }
 

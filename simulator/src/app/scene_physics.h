@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "arm_jobs.h"
+#include "drawn_pads.h"
 #include "grab.h"
 #include "led_arm.h"
 #include "part_touches.h"
@@ -41,6 +42,8 @@ struct SceneBodies {
     std::map<int, SceneMovingPiece> movingPieces;
     std::map<int, SceneRobot> robots;
     std::vector<BodyOwner> ownerOfBody;
+    std::map<int, std::vector<int>> handleOfBody;
+    DrawnPads pads;
 };
 SceneBodies bodiesOf(const SceneLayout& placed, const std::vector<double>& armJoints = {});
 
@@ -86,6 +89,8 @@ public:
     SceneLayout asItIsNow(SceneLayout placed) const;
     std::vector<double> motorGoalsOf(const Part& part) const;
     std::vector<PartTouch> touchesSeenFrom(Vec3 eye) const;
+    const drawing::Drawing* drawingOn(int pad) const { return run_ ? run_->pads.drawingOn(pad) : nullptr; }
+    std::shared_ptr<const drawing::PadPicture> pictureOf(int pad) const { return run_ ? run_->pads.pictureOf(pad) : drawing::blankPadOnceReady(); }
 
     std::string grab(const Part& robot, int thing, const Arm& arm, Grab::SelfDepth selfDepth);
     std::string letGo(int robot);
@@ -127,6 +132,8 @@ private:
         std::map<int, SceneMovingPiece> movingPieces;
         std::map<int, SceneRobot> robots;
         std::vector<BodyOwner> ownerOfBody;
+        std::map<int, std::vector<int>> handleOfBody;
+        DrawnPads pads;
         double seconds = 0;
         bool isPlaying = false;
         double shareOfStepShown = 1;

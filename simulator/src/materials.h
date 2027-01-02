@@ -24,6 +24,7 @@ struct PartMaterial {
     double rollingResistance;
     MaterialLook look{};
     bool isOnlyForTables = false;
+    bool isOnlyForPads = false;
 };
 
 inline constexpr PartMaterial kPlastic{"Plastic", 620, 0.4, 0.3, 0.01, {0.45, 0, Pattern::PrintLines, 0, {0.90, 0.90, 0.88}}};
@@ -33,7 +34,8 @@ inline constexpr PartMaterial kRubber{"Rubber", 1100, 0.9, 0.75, 0.02, {0.95, 0,
 inline constexpr PartMaterial kIce{"Ice", 917, 0.03, 0.05, 0.005, {0.08, 0, Pattern::None, 0.55, {0.62, 0.84, 0.96}}};
 inline constexpr PartMaterial kTableTop{"Table top", 700, 0.4, 0, 0, {}, true};
 inline constexpr PartMaterial kOak{"Oak", 720, 0.4, 0, 0, {0.6, 0, Pattern::Oak, 0, {0.72, 0.60, 0.46}}, true};
-inline constexpr PartMaterial kPartMaterials[] = {kPlastic, kWood, kMetal, kRubber, kIce, kTableTop, kOak};
+inline constexpr PartMaterial kPaper{"Paper", 800, 0.4, 0, 0.01, {0.85, 0, Pattern::Paper, 0, {0.95, 0.94, 0.91}}, false, true};
+inline constexpr PartMaterial kPartMaterials[] = {kPlastic, kWood, kMetal, kRubber, kIce, kTableTop, kOak, kPaper};
 
 inline physics::Material physicsOf(const PartMaterial& material) {
     return {material.densityKgPerM3, material.friction, material.bounce, material.rollingResistance};
