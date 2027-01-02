@@ -32,10 +32,16 @@ struct Sliders {
     Pose goal{};
 };
 
+enum class MotorsWentOn { No, Perhaps, Yes };
+
 struct MotorRun {
+    MotorsWentOn wentOn = MotorsWentOn::No;
+    bool areReleased = false;
     bool backAtRest = false;
     std::string status = "Connecting to the arm...";
     std::string problem;
+    std::optional<std::string> problemBeforeTraceback;
+    std::string notReleased;
     std::string voltageLine;
     double supplyVolts = 0;
     double lowestSupplyVolts = 0;

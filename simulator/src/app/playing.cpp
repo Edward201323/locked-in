@@ -5,6 +5,7 @@
 #include <filesystem>
 
 #include "menu_pages.h"
+#include "rehearsal.h"
 
 namespace {
 
@@ -50,15 +51,33 @@ bool somethingPlays(const ArmSession& session, const ScenePhysics& physics) {
     return physics.isOn() || physics.isGoing() || physics.isRecording() || (isPlayedBySession(session) && !session.playback.paused);
 }
 
-void beginJobs(SceneControls& controls, const RecordingList& recordings) {
+void beginJobs(const MenuState& menu, SceneControls& controls, const RecordingList& recordings) {
     if (controls.physics.isOn()) return;
+    std::string trouble;
+    const Rehearse rehearse = [&](const std::string& recording, const std::vector<double>& joints) {
+        if (!std::filesystem::exists(recording)) return std::shared_ptr<const RecordedMoves>();
+        const Rehearsal done = rehearseOnRealArm(controls.streamerDir + "/rehearse.py", recording, joints, controls.arm);
+        if (!done.moves) trouble = done.trouble;
+        return done.moves;
+    };
     const std::vector<std::string> without =
         controls.physics.jobs.beginUnlessOn(controls.editor.layout(), controls.physics.armJointsWithoutPhysics(), controls.arm,
                                             [&](const std::string& name) { return recordings.pathToPlay(name); },
-                                            controls.physics.makerWithoutPhysics());
+                                            controls.physics.makerWithoutPhysics(), rehearse);
+    if (!menu.physicsWanted && controls.physics.jobs.mayHoldAtTheEnd()) {
+        controls.editor.notice = {"With Physics off this arm holds nothing. If the real one still holds something at the end, it first puts it back.", false};
+    }
     if (without.empty()) return;
+    if (!trouble.empty()) {
+        controls.editor.notice = {"The real arm would not play this, so the arm here holds still. " + trouble, true};
+        return;
+    }
     const std::string more = without.size() > 1 ? " and " + std::to_string(without.size() - 1) + " more" : "";
     controls.editor.notice = {"The recording of " + without[0] + more + " is not there, so it holds still.", true};
+}
+
+void sayWhatTheRealArmMeets(SceneControls& controls) {
+    for (const std::string& warning : controls.physics.jobs.takeWarnings()) controls.editor.notice = {"The real arm would do this too. Its program says: " + warning, true};
 }
 
 void pressPlay(MenuState& menu, ArmSession& session, const RecordingList& recordings, SceneControls& controls) {
@@ -77,7 +96,7 @@ void pressPlay(MenuState& menu, ArmSession& session, const RecordingList& record
         editor.notice = {"With physics off only recordings play, and no arm here has one. Tick Physics, or give an arm a recording.", true};
         return;
     }
-    beginJobs(controls, recordings);
+    beginJobs(menu, controls, recordings);
     if (menu.physicsWanted) physics.play(editor.layout());
 }
 
@@ -105,7 +124,7 @@ void recordTheWorld(const MenuState& menu, const RecordingList& recordings, Scen
     controls.editor.letGoOfPartToPlace();
     controls.editor.notice = {};
     if (controls.physics.playsArmsOnly() && !controls.physics.jobs.playSomething()) controls.physics.reset();
-    beginJobs(controls, recordings);
+    beginJobs(menu, controls, recordings);
     controls.player.record(recordings.pathOf(recordings.nextTakeName()), controls.currentView(), menu.physicsWanted);
 }
 
@@ -129,7 +148,7 @@ std::optional<PlayedPart> playedPart(const ArmSession& session, const SceneContr
     const WorldPlayer& player = controls.player;
     if (player.isShown()) {
         const double all = player.shownSeconds();
-        return PlayedPart{std::min(controls.physics.seconds(), all), all, player.how() == WorldPlayer::How::Replay && all > 0};
+        return PlayedPart{std::min(controls.physics.seconds(), all), all, (player.how() == WorldPlayer::How::Replay || player.how() == WorldPlayer::How::RealArmTrial) && all > 0};
     }
     const bool isOnArm = session.source == Source::PlayOnArm;
     if ((isOnArm || isPlayedBySession(session)) && session.playback.totalSeconds > 0) {

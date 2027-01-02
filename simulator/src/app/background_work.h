@@ -16,6 +16,7 @@ public:
     const std::string& whatItDoes() const { return whatItDoes_; }
 
     void start(const std::string& whatItDoes, Work work);
+    void cancel() { cancelled_ = true; }
     std::string finishIfDone();
 
 private:

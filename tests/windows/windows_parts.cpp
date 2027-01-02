@@ -2,6 +2,7 @@
 #include <chrono>
 #include <cstring>
 #include <fstream>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -11,6 +12,7 @@
 #include <timeapi.h>
 
 #include "app/choose_files.h"
+#include "app/file_stamp.h"
 #include "app/refresh_clock.h"
 #include "process.h"
 #include "trash.h"
@@ -261,6 +263,18 @@ struct Child {
     HANDLE process, input, output, stopEvent;
 };
 std::vector<Child> children;
+std::mutex childrenInUse;
+
+int keep(const Child& child) {
+    const std::lock_guard<std::mutex> alone(childrenInUse);
+    children.push_back(child);
+    return static_cast<int>(children.size()) - 1;
+}
+
+Child child(int number) {
+    const std::lock_guard<std::mutex> alone(childrenInUse);
+    return children[number];
+}
 
 std::string quoted(const std::string& argument) {
     std::string out = "\"";
@@ -296,6 +310,18 @@ int exitCodeOf(HANDLE process) {
     return static_cast<int>(code);
 }
 
+}
+
+std::optional<FileStamp> stampOf(const std::string& path) {
+    const DWORD whoeverElseUsesIt = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    const HANDLE file = CreateFileA(path.c_str(), FILE_READ_ATTRIBUTES, whoeverElseUsesIt, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return std::nullopt;
+    FILE_BASIC_INFO times{};
+    BY_HANDLE_FILE_INFORMATION about{};
+    const bool isKnown = GetFileType(file) == FILE_TYPE_DISK && GetFileInformationByHandleEx(file, FileBasicInfo, &times, sizeof times) && GetFileInformationByHandle(file, &about);
+    CloseHandle(file);
+    if (!isKnown) return std::nullopt;
+    return FileStamp{static_cast<std::uint64_t>(about.nFileIndexHigh) << 32 | about.nFileIndexLow, times.ChangeTime.QuadPart};
 }
 
 ChildProcess::~ChildProcess() { stop(); }
@@ -340,24 +366,23 @@ bool ChildProcess::start(const std::vector<std::string>& command, std::string& e
         return false;
     }
     CloseHandle(made.hThread);
-    children.push_back({made.hProcess, inputWrite, outputRead, stopEvent});
-    pid_ = output_ = input_ = static_cast<int>(children.size()) - 1;
+    pid_ = output_ = input_ = keep({made.hProcess, inputWrite, outputRead, stopEvent});
     onStop_ = onStop;
     return true;
 }
 
 void ChildProcess::send(const std::string& text) {
     DWORD written;
-    if (input_ >= 0 && !WriteFile(children[input_].input, text.data(), static_cast<DWORD>(text.size()), &written, nullptr)) closeInput();
+    if (input_ >= 0 && !WriteFile(child(input_).input, text.data(), static_cast<DWORD>(text.size()), &written, nullptr)) closeInput();
 }
 
 void ChildProcess::closeInput() {
-    if (input_ >= 0) CloseHandle(children[input_].input);
+    if (input_ >= 0) CloseHandle(child(input_).input);
     input_ = -1;
 }
 
 void ChildProcess::interrupt() {
-    if (pid_ >= 0) SetEvent(children[pid_].stopEvent);
+    if (pid_ >= 0) SetEvent(child(pid_).stopEvent);
 }
 
 std::vector<std::string> ChildProcess::takeLines() {
@@ -368,7 +393,7 @@ std::vector<std::string> ChildProcess::takeLines() {
 
 void ChildProcess::closePipesAndForget() {
     closeInput();
-    if (output_ >= 0) CloseHandle(children[output_].output);
+    if (output_ >= 0) CloseHandle(child(output_).output);
     output_ = -1;
     pid_ = -1;
     onStop_ = OnStop::Interrupt;
@@ -383,7 +408,7 @@ void ChildProcess::endLine() {
 
 void ChildProcess::readOutput() {
     if (output_ < 0) return;
-    const HANDLE output = children[output_].output;
+    const HANDLE output = child(output_).output;
     char buffer[1024];
     DWORD waiting = 0, size = 0;
     while (PeekNamedPipe(output, nullptr, 0, nullptr, &waiting, nullptr) && waiting &&
@@ -404,7 +429,7 @@ void ChildProcess::finish(int status) {
 
 bool ChildProcess::pollRunning() {
     if (pid_ < 0) return false;
-    const HANDLE process = children[pid_].process;
+    const HANDLE process = child(pid_).process;
     const bool hasEnded = WaitForSingleObject(process, 0) == WAIT_OBJECT_0;
     readOutput();
     if (!hasEnded) return true;
@@ -419,7 +444,7 @@ void ChildProcess::stop() {
         return;
     }
     interrupt();
-    const HANDLE process = children[pid_].process;
+    const HANDLE process = child(pid_).process;
     const DWORD kPatienceMs = 2000;
     if (WaitForSingleObject(process, kPatienceMs) != WAIT_OBJECT_0) {
         const int kKilled = 128 + 9;

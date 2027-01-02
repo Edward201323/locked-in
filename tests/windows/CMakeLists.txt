@@ -19,7 +19,7 @@ get_filename_component(PYTHON_DIR "${SO101_PYTHON}" DIRECTORY)
 
 file(READ "${CODE}/CMakeLists.txt" MAC_LISTS)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CODE}/CMakeLists.txt")
-set(ONLY_ON_A_MAC src/process.cpp src/udp.cpp src/app/refresh_clock.cpp)
+set(ONLY_ON_A_MAC src/process.cpp src/udp.cpp src/app/refresh_clock.cpp src/app/file_stamp.cpp)
 function(sources_on_the_mac target result)
   string(REGEX MATCH "add_executable\\(${target}[ \n][^)]*\\)" listed "${MAC_LISTS}")
   string(REGEX MATCHALL "(src|tests|tools)/[a-z0-9_/]+\\.cpp" found "${listed}")
@@ -88,6 +88,7 @@ set(WHAT_TESTS_READ
   TEST_CALIBRATION="${STREAMER}/reference_calibration.txt"
   TEST_NORMALS="${NORMALS_FILE}"
   TEST_DEFAULT_WORLDS="${SIMULATOR}/default_worlds"
+  TEST_WOULD_STOP="${STREAMER}/would_stop.py"
   TEST_MESHES="${SIMULATOR}/model/assets"
   TEST_ROOM_PHOTO="${SIMULATOR}/assets/small_empty_room_1_white_2k.hdr"
   TEST_DEMO="${STREAMER}/recordings/demo.txt"

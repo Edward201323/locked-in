@@ -24,8 +24,12 @@ SUITES = [
     ("armed recording", [[PYTHON, str(ROOT / "streamer" / "test_record_armed.py")]]),
     ("slider recording", [[PYTHON, str(ROOT / "streamer" / "test_record_sliders.py")]]),
     ("play on the arm", [[PYTHON, str(ROOT / "streamer" / "test_play_on_arm.py")]]),
+    ("rehearse for the arm", [[PYTHON, str(ROOT / "streamer" / "test_rehearse.py")]]),
+    ("would the arm stop", [[PYTHON, str(ROOT / "streamer" / "test_would_stop.py")]]),
     ("tap the table", [[PYTHON, str(ROOT / "streamer" / "test_tap_table.py")]]),
     ("drive the arm", [[PYTHON, str(ROOT / "streamer" / "test_drive_arm.py")]]),
+    ("way home", [[PYTHON, str(ROOT / "streamer" / "test_way_home.py")]]),
+    ("jaw holds", [[PYTHON, str(ROOT / "streamer" / "test_jaw_holds.py")]]),
     ("calibration", [[PYTHON, str(ROOT / "streamer" / "test_calibrate.py")]]),
     ("demonstration", [[PYTHON, str(ROOT / "streamer" / "test_demo.py")]]),
     ("menu", [[PYTHON, str(SIM / "test_menu.py"), "--shared"]]),
@@ -41,6 +45,7 @@ SUITES = [
     ("things that open", [[PYTHON, str(SIM / "test_openables.py")]]),
     ("controls", [[PYTHON, str(SIM / "test_controls.py")]]),
     ("real grip", [[PYTHON, str(SIM / "test_real_grip.py")]]),
+    ("real arm stop", [[PYTHON, str(SIM / "test_real_arm_stop.py")]]),
     ("touches", [[PYTHON, str(SIM / "test_touches.py")]]),
     ("color and mass", [[PYTHON, str(SIM / "test_color_and_mass.py")]]),
     ("placing", [[PYTHON, str(SIM / "test_placing.py")]]),
@@ -59,7 +64,7 @@ SUITES = [
 ]
 SKIPPED_WITH_NO_MENU = (
     "menu", "layout", "worlds", "default worlds", "traced view", "lens blur", "wrist camera", "play physics", "arm physics",
-    "loose arms", "things that open", "controls", "touches", "color and mass", "several arms", "grab", "letting go",
+    "loose arms", "things that open", "controls", "real arm stop", "touches", "color and mass", "several arms", "grab", "letting go",
     "recordings", "alone",
 )
 NEED_THE_MAC_ALONE = ("path tracer", "speed of touching", "alone")

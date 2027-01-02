@@ -22,6 +22,7 @@
 #include "tool_in_hand.h"
 #include "touches_in_view.h"
 #include "user_input.h"
+#include "stop_check.h"
 #include "view_camera.h"
 #include "window.h"
 #include "world_player.h"
@@ -87,6 +88,8 @@ struct CheckedRecording {
     std::string recordingFile;
     SceneLayout surroundings;
     double intoTableMetres = 0;
+    std::string stopInWords;
+    bool isStopKnown = false;
 };
 
 struct WorldsState {
@@ -188,6 +191,8 @@ struct SceneControls {
     ArmInHand& hand;
     Grabber& grabber;
     WorldPlayer& player;
+    StopCheck& stopCheck;
+    const std::string& streamerDir;
 };
 
 struct MenuFrame {
@@ -225,7 +230,7 @@ void stayInScene(MenuState& menu, ArmSession& session);
 void followLeaving(MenuState& menu, const ArmSession& session, SceneControls& sceneControls);
 bool mayQuit(const MenuState& menu);
 void forgetRecordings(MenuState& menu);
-void followArmInMenu(MenuState& menu, ArmSession& session, const RecordingList& recordings, const SceneLayout& layout);
+void followArmInMenu(MenuState& menu, ArmSession& session, const RecordingList& recordings, const SceneLayout& layout, StopCheck& stopCheck);
 
 void drawMenu(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSession& session, RecordingList& recordings,
               SceneControls& sceneControls, const GripperTarget& target, double& wheelNotches);

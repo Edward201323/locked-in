@@ -7,7 +7,8 @@ enum class PlayState { Idle, Waiting, Going, Paused, Recording };
 PlayState playStateOf(const ArmSession& session, const SceneControls& controls);
 bool somethingPlays(const ArmSession& session, const ScenePhysics& physics);
 
-void beginJobs(SceneControls& controls, const RecordingList& recordings);
+void beginJobs(const MenuState& menu, SceneControls& controls, const RecordingList& recordings);
+void sayWhatTheRealArmMeets(SceneControls& controls);
 void pressPlay(MenuState& menu, ArmSession& session, const RecordingList& recordings, SceneControls& controls);
 void pressPause(ArmSession& session, SceneControls& controls);
 void pressStep(SceneControls& controls);

@@ -8,6 +8,7 @@
 #include "../kinematics.h"
 #include "home_page.h"
 #include "playing.h"
+#include "stop_check.h"
 
 namespace {
 
@@ -98,7 +99,7 @@ void drawMovesOf(Column& column, MenuState& menu, SceneEditor& editor, const std
         const bool isNow = moves[i].job == job.recording;
         if (!column.ui.row(rowLeft, top, rowWidth, kRowHeight, "Moves of " + wordsOf(moves[i]), isNow)) return;
         menu.openList = OpenList::None;
-        if (!isNow) giveJob(editor, {ArmJob::Kind::Recording, moves[i].job, job.loops});
+        if (!isNow) giveJob(editor, {ArmJob::Kind::Recording, moves[i].job, job.loops, job.asRealArm});
     });
 }
 
@@ -115,6 +116,30 @@ void drawPlaybackPosition(Column& column, PageContext& context, int arm) {
     column.ui.textInRow(column.left, column.y, kTimeHeight, minutesAndSeconds(at->seconds), theme::smallTextSize, theme::dim);
     column.ui.textEndingAt(column.left + column.width, column.y, kTimeHeight, minutesAndSeconds(at->total), theme::smallTextSize, theme::dim);
     column.y += kTimeHeight + 8;
+}
+
+void drawStopOfRealArm(Column& column, PageContext& context, const std::string& file) {
+    StopCheck& check = context.sceneControls.stopCheck;
+    WorldPlayer& player = context.sceneControls.player;
+    check.ask(file);
+    const RealArmTrial* const trial = check.answerFor(file);
+    if (!trial && (context.session.motorsOn() || player.isShown())) return;
+    if (!trial) {
+        column.note("Looking for a moment where the real arm would stop...");
+    } else if (!trial->trouble.empty()) {
+        column.note("It was not checked whether the real arm would stop. " + trial->trouble);
+    } else if (!trial->stop) {
+        column.note("No stop found in the simulator. " + std::string(kNoRealGripWords));
+    } else {
+        column.y += column.ui.drawParagraph(column.left, column.y, column.width, inWords(*trial->stop), theme::textSize, theme::warning) + kGap;
+        column.note(kNoRealGripWords);
+        column.y += kGap;
+        const std::string whyNot = player.whyNotShow();
+        ButtonLook look{ButtonKind::Plain, whyNot.empty() && !player.isOpening()};
+        if (column.ui.button(column.left, column.y, column.width, kButtonHeight, "Show where it stops", look)) player.showEndOf(file, trial->stop->world);
+        column.y += kButtonHeight;
+    }
+    column.y += kGap;
 }
 
 void drawRecordingToPlay(Column& column, PageContext& context, bool canChange) {
@@ -135,15 +160,26 @@ void drawRecordingToPlay(Column& column, PageContext& context, bool canChange) {
     } else if (const auto& moves = recordings.movesIn(playedNow); moves.size() > 1) {
         drawMovesOf(column, context.menu, editor, moves);
     }
-    bool loops = robot.job.loops;
-    if (column.ui.toggle(column.left, column.y, column.width, "Loop", loops, canChange)) {
+    bool asRealArm = playsAsRealArm(robot.job);
+    bool loops = robot.job.loops && !asRealArm;
+    if (column.ui.toggle(column.left, column.y, column.width, "Loop", loops, canChange && !asRealArm)) {
         editor.loopRecordingOfSelected(loops);
         context.sceneControls.physics.jobs.loop(robot.id, loops);
     }
     column.y += kToggleHeight + kGap;
+    const bool isOfArmOnScreen = !NameOfMoves(robot.job.recording).arm.empty();
+    if (column.ui.toggle(column.left, column.y, column.width, "As the real arm", asRealArm, canChange && !isOfArmOnScreen)) {
+        giveJob(editor, {robot.job.kind, robot.job.recording, asRealArm ? false : robot.job.loops, asRealArm});
+    }
+    column.y += kToggleHeight + kGap;
+    if (playsAsRealArm(robot.job) && context.menu.physicsWanted && !robot.isAnchored) {
+        column.note("The real arm is clamped down. Anchor " + robot.name + ", or a fast move can tip it over.");
+        column.y += kGap;
+    }
+    if (robot.followsArm && !isOfArmOnScreen && std::count(names.begin(), names.end(), playedNow) > 0) drawStopOfRealArm(column, context, recordings.pathToPlay(playedNow));
     drawPlaybackPosition(column, context, robot.id);
     if (clicked && *clicked != playedNow) {
-        giveJob(editor, {ArmJob::Kind::Recording, movesFor(recordings.movesIn(*clicked), robot.name).job, robot.job.loops});
+        giveJob(editor, {ArmJob::Kind::Recording, movesFor(recordings.movesIn(*clicked), robot.name).job, robot.job.loops, robot.job.asRealArm});
     }
 }
 
@@ -242,11 +278,11 @@ void drawMoveSection(Column& column, PageContext& context) {
         const auto& names = context.recordings.names;
         const auto first = std::find_if(names.begin(), names.end(), [&](const std::string& name) { return !context.recordings.movesIn(name).empty(); });
         if (kind != ArmJob::Kind::Recording) {
-            giveJob(editor, {kind, "", robot.job.loops});
+            giveJob(editor, {kind, "", robot.job.loops, robot.job.asRealArm});
         } else if (first == names.end()) {
             editor.notice = {"There is no recording here that an arm can play. Press Record first.", true};
         } else {
-            giveJob(editor, {kind, movesFor(context.recordings.movesIn(*first), robot.name).job, robot.job.loops});
+            giveJob(editor, {kind, movesFor(context.recordings.movesIn(*first), robot.name).job, robot.job.loops, robot.job.asRealArm});
         }
     }
     const bool sessionMovesIt = hand.movedBy() == ArmInHand::MovedBy::Session && context.session.source == Source::DriveArm;

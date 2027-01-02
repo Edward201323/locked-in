@@ -797,10 +797,13 @@ def without_it_nothing_reaches_the_real_arm(check, root, port):
                 + body
             )
         return folder
-    started = lambda folder: (folder / "started").read_text().split() if (folder / "started").exists() else []
+    all_started = lambda folder: (folder / "started").read_text().split() if (folder / "started").exists() else []
+    reaches_no_arm = "would_stop.py"
+    started = lambda folder: [script for script in all_started(folder) if script != reaches_no_arm]
     logs = lambda folder: [log.name for log in (folder / "streamer").glob("*.log") if log.stat().st_size]
     drive = SWITCH_MOTORS_ON[:-2]
-    choose = [*OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("wave")]
+    until_it_is_known = "wait-for looks_for_stop 0 60"
+    choose = [*OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("wave"), "wait 0.1", until_it_is_known]
     try_all = [
         "untick Physics", "click-on Play physics", "wait 0.2", "key space", "wait 0.3", "key enter", "wait 0.2",
         "click-on wave", "key space", "key enter", "wait 0.2", "tick Physics", "click-on Play physics", "wait 0.5",
@@ -836,6 +839,7 @@ def without_it_nothing_reaches_the_real_arm(check, root, port):
             *OPEN_REAL_ARM_SECTION,
             "untick Move the real arm",
             *play_recording("wave"),
+            "wait 0.1", until_it_is_known,
         ], try_all),
         "a recording of the world": ([*OPEN_REAL_ARM_SECTION, "tick Move the real arm"], [
             "click-on Record the world", "wait 0.6", "key space", "wait 0.6", *try_all,
@@ -877,6 +881,9 @@ def without_it_nothing_reaches_the_real_arm(check, root, port):
             controls(tried),
         )
         check.equal(f"{way}: no script was started", started(folder), [])
+        check.equal(f"{way}: ... and without the arm no stop is looked for", tried["looks_for_stop"], "0")
+        was_picked = "recording" in way and way != "a recording of the world"
+        check.equal(f"{way}: ... not even for a moment", all_started(folder), [reaches_no_arm] * was_picked)
         check.equal(f"{way}: ... so no motor heard anything", logs(folder), [])
         check(
             f"{way}: nothing runs, and nothing asks to switch motors on",
@@ -911,8 +918,8 @@ def without_it_nothing_reaches_the_real_arm(check, root, port):
     )
     check(
         "--play: the one script that ever ran was the replay on screen",
-        started(folder) == ["stream_angles.py"] and logs(folder) == [],
-        (started(folder), logs(folder)),
+        started(folder) == ["stream_angles.py"] and all_started(folder).count(reaches_no_arm) == 1 and logs(folder) == [],
+        (all_started(folder), logs(folder)),
     )
 
 
