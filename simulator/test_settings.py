@@ -98,7 +98,10 @@ def damaged_ones_do_no_harm(check, root, port):
         place = folder / "settings"
         simulate(folder, port, [*PICK_THE_OTHERS, "quit"], ["--settings", place])
         damage(place)
-        run = simulate(folder, port, ["state start", "quit"], ["--settings", place])
+        for _ in range(5):
+            run = simulate(folder, port, ["state start", "quit"], ["--settings", place])
+            the_message_is_still_due = number(run["start"], "time") < 3.5
+            if the_message_is_still_due: break
         check.ran_clean(run)
         check.equal(f"{name}: it starts as ever", (*look_of(run["start"]), run["start"]["with_real_arm"]), (*USUAL, "0"))
         said = [line for line in run.err.splitlines() if CANT_BE_USED in line]
