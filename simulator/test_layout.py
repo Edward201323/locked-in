@@ -674,7 +674,7 @@ def first_touch_only_asks(check, root, port):
             f"{name}: it asks",
             (
                 "Switch the motors on" in controls(asked)
-                and asked["status"].startswith("The real arm's motors go on.")
+                and asked["status"].startswith("The real arm's motors go on and it goes stiff.")
             ),
             asked["status"],
         )
@@ -1780,7 +1780,7 @@ def says_which_and_what(check, root, port):
     check.ran_clean(run)
     check(
         "the question names the recording",
-        run["asked"]["page"] == "ConfirmArmPlayback" and "then plays wave." in run["asked"]["status"],
+        run["asked"]["page"] == "ConfirmArmPlayback" and "then it plays wave." in run["asked"]["status"],
         run["asked"]["status"],
     )
     check(
@@ -1804,7 +1804,7 @@ def says_which_and_what(check, root, port):
         "with two arms it is said whose sliders the real one follows",
         (
             (run["other"]["motors_on"], run["other"]["chosen_arm"]) == ("1", TWO)
-            and "The real arm follows the sliders of SO-101." in " ".join(
+            and "The real arm follows the sliders and the ball of SO-101." in " ".join(
                 text.words
                 for text in menu_texts(run["other"])
             )

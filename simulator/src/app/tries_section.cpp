@@ -4,7 +4,7 @@
 
 namespace {
 
-const char* const kNoLeaveWords = "Simulated, no proof for the real arm.";
+const char* const kNoLeaveWords = "Only simulated, no proof for the real arm.";
 
 void drawAnswer(Column& column, WorldTries& tries, const TriesAnswer& answer) {
     const auto say = [&](const std::string& words, Color ink) {

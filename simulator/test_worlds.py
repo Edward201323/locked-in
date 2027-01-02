@@ -745,7 +745,7 @@ def recordings_of_one_not_saved(check, root, port):
     ], STUDIO_STYLE)
     check.ran_clean(run)
     check.equal(
-        "the question says how many there are, and that they are kept",
+        "with recordings the question is the usual one",
         run["asked"]["status"],
         "Save the world before you start a new one?",
     )
@@ -760,7 +760,7 @@ def recordings_of_one_not_saved(check, root, port):
         recordings_in_list(run["other"]),
     )
     check.equal(
-        "without any the question says nothing of them",
+        "... and without any as well",
         run["asked_other"]["status"],
         "Save the world before you start a new one?",
     )
@@ -919,7 +919,7 @@ def those_of_no_world(check, root, port):
     )
     check(
         "... the line and the button are gone",
-        not menu_says(run["added"], "without a world") and button not in controls(run["added"]),
+        not any("without a world" in text.words for text in menu_texts(run["added"])) and button not in controls(run["added"]),
         controls(run["added"]),
     )
     check.equal("... and one can be picked", run["picked"]["chosen"], "wave 2")
@@ -1060,7 +1060,7 @@ def without_the_arm(check, root, port):
             said = (
                 f'SO-101 is in use. Press "{press}" first.'
                 if name == "live"
-                else "The real arm follows the sliders."
+                else "The real arm follows the sliders and the ball."
             )
             check(
                 f"{name}: ... and what to press is there",
@@ -1149,7 +1149,7 @@ def the_one_that_is_checked_is_played(check, root, port):
             (
                 into_table("low")
                 and not into_table("high")
-                and run["asked_high"]["status"].startswith("The real arm's motors go on.")
+                and run["asked_high"]["status"].startswith("The real arm's motors go on and it goes stiff.")
             ),
             (run["asked_low"]["status"], run["asked_high"]["status"]),
         )

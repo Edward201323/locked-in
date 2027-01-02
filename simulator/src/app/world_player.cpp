@@ -176,7 +176,7 @@ std::string WorldPlayer::news() const {
         case How::Replay:
             return "This is " + nameOfShown() + " as it was recorded.";
         case How::RunAgain:
-            return nameOfShown() + " runs again with new physics.";
+            return nameOfShown() + " runs again: the same moves, and physics does the rest.";
         case How::RealArmTrial:
             return "Simulated: here the real arm would stop in " + nameOfShown() + ".";
         case How::Collision:

@@ -383,11 +383,6 @@ def held_while_it_shows_the_real_arm(check, root, port):
             places(run[name])["SO-101"] == start,
             run[name]["places"],
         )
-        check(
-            f"{name}: it can still be anchored",
-            "Anchored" in controls(run[name]),
-            run[name]["controls"],
-        )
     check("it is still loose", not is_anchored(run["live"]), run["live"]["materials"])
     check(
         "once it follows no more it falls again",

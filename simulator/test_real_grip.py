@@ -332,10 +332,10 @@ def as_the_real_arm_with_nothing_in_its_grip(check, root, port):
     check("it goes home the way that was worked out at first", abs(took - worked_out) < 0.2, (took, worked_out))
     check(
         "with physics off it says that the real arm may hold something",
-        "would put it back first" in run["without_physics"]["status"],
+        "puts back what it holds" in run["without_physics"]["status"],
         run["without_physics"]["status"],
     )
-    check("with physics on it does not", "put it back" not in run["plays"]["status"], run["plays"]["status"])
+    check("with physics on it does not", "puts back" not in run["plays"]["status"], run["plays"]["status"])
 
 
 SCENARIOS = [

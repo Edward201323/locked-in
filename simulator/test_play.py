@@ -1109,7 +1109,7 @@ def waits_for_big_files(check, root, port):
         "Play waits, says for what, and its button calls that off",
         (
             waiting["physics"] == "waiting"
-            and says("waiting", "is hollow...")
+            and any(re.fullmatch(r"Working out where file-\d+ is hollow\.\.\.", text.words) for text in menu_texts(waiting))
             and cancels("waiting") == ["Cancel"]
             and not moved_parts(opened, waiting)
         ),
@@ -1163,7 +1163,7 @@ def waits_for_big_files(check, root, port):
     )
     check(
         "a part says how far its hollows are off",
-        says("ready", "Its hollow is up to", waited) and says("ready", "mm off.", waited),
+        says("ready", "mm beside what you see.", waited),
         menu_texts(waited["ready"])[-12:],
     )
     check.equal("the next time it begins at once", waited["again"]["physics"], "playing")

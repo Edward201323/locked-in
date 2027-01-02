@@ -110,9 +110,9 @@ FromTo likelyOutOf100(int count, int tries) {
 std::string inWords(const TriesAnswer& answer) {
     const std::string held = outOfAll(answer.count(Is::AsWanted), static_cast<int>(answer.outcomes.size()));
     if (answer.kind == Kind::Grab) return "Held in " + held;
-    if (answer.kind == Kind::Recording) return "Worked in " + held;
+    if (answer.kind == Kind::Recording) return "Ended as it should in " + held;
     const long beside = std::lround(answer.besideMetres * 100);
-    const std::string spot = beside < 1 ? "there" : std::to_string(beside) + " cm beside";
+    const std::string spot = beside < 1 ? "there" : std::to_string(beside) + " cm from there";
     return "Stood " + spot + " in " + held + " Elsewhere " + std::to_string(answer.count(Is::Elsewhere)) + ", dropped " +
            std::to_string(answer.count(Is::Dropped)) + ", not lifted " + std::to_string(answer.count(Is::Failed)) + ".";
 }

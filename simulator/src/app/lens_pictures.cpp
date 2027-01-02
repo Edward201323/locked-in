@@ -98,6 +98,6 @@ std::string whyPictureStaysSharp(const SceneControls& controls) {
     const Progress* const tracing = controls.renderer.progress();
     if (!tracing) return "Blur needs Traced.";
     if (tracing->state == Progress::State::Failed) return "Blur needs Traced, which does not run here.";
-    if (controls.camera.looksFromWrist()) return "No blur in the wrist view.";
+    if (controls.camera.looksFromWrist()) return "The wrist view uses its own lens.";
     return "";
 }

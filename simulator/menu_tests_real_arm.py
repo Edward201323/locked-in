@@ -292,7 +292,7 @@ def drive_the_arm(check, root, port):
     )
     check(
         "... with a warning in amber that the motors come on",
-        asks["status"].startswith("The real arm's motors go on.") and asks["status_is_warning"] == "1",
+        asks["status"].startswith("The real arm's motors go on and it goes stiff.") and asks["status_is_warning"] == "1",
         asks["status"],
     )
     check.equal("... and two answers", asks["controls"], labels_with_rail("Cancel|Switch the motors on"))
@@ -333,7 +333,7 @@ def drive_the_arm(check, root, port):
     )
     check(
         "it is said that the arm follows them",
-        on["status"] == "The real arm follows the sliders." and on["following"] == "Real arm moves",
+        on["status"] == "The real arm follows the sliders and the ball." and on["following"] == "Real arm moves",
         (on["status"], on["following"]),
     )
     check(
@@ -437,7 +437,7 @@ def close_while_driving(check, root, port):
     check.equal(
         "... saying what it is doing",
         closing["status"],
-        "Going back to rest, then quitting. Close again to quit now.",
+        "Going back to rest, then quitting. Close the window again to quit now.",
     )
     check(
         "the arm got back to rest before the simulator quit",
@@ -470,7 +470,7 @@ def play_on_the_arm(check, root, port):
     )
     check(
         "... with the warning in amber",
-        asks["status"].startswith("The real arm's motors go on.") and asks["status_is_warning"] == "1",
+        asks["status"].startswith("The real arm's motors go on and it goes stiff.") and asks["status_is_warning"] == "1",
         asks["status"],
     )
     check.equal("... and two answers", asks["controls"], labels_with_rail("Cancel|Switch the motors on and play"))
@@ -733,7 +733,7 @@ def build_with_motors(check, root, port):
     check.equal(
         "... which is said",
         run["refused"]["status"],
-        "Tables and robots can't change while the arm is at work.",
+        "The tables and the robot can't change while the arm is at work.",
     )
     check("... while parts can be added", "box-1" in added_parts(run["added"]), run["added"]["parts"])
     check(

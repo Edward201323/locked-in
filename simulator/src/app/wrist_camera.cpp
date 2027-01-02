@@ -180,10 +180,11 @@ bool readNoise(const tinyxml2::XMLElement& root, CameraNoise& noise, std::string
                      {}, error)) {
         return false;
     }
-    if (!isWithin(noise.electronsAtWhite, 100, 1e6) || !isWithin(noise.ownElectrons, 0, 1000) || !isWithin(noise.gain, 1, 1000)) {
-        error = "<noise> needs electrons_at_white from 100 to 1000000, own_electrons from 0 to 1000 and gain from 1 to 1000";
-        return false;
-    }
+    error = !isWithin(noise.electronsAtWhite, 100, 1e6) ? "electrons_at_white of <noise> must be from 100 to 1000000"
+            : !isWithin(noise.ownElectrons, 0, 1000)    ? "own_electrons of <noise> must be from 0 to 1000"
+            : !isWithin(noise.gain, 1, 1000)            ? "gain of <noise> must be from 1 to 1000"
+                                                        : "";
+    if (!error.empty()) return false;
     if (!isWithin(seed, 0, 1e9) || seed != std::floor(seed)) {
         error = "the seed of the noise must be a whole number from 0 to 1000000000";
         return false;

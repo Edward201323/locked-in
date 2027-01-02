@@ -24,7 +24,7 @@ namespace {
 const size_t kMostUndoSteps = 100;
 const size_t kMostTrianglesWithUndoSteps = 2 * kMostTrianglesInScene;
 const size_t kLongestBaseName = 18;
-const char* const kLockedWords = "Tables and robots can't change while the arm is at work.";
+const char* const kLockedWords = "The tables and the robot can't change while the arm is at work.";
 struct Place {
     double x, y;
 };

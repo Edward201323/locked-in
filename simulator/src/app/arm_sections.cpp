@@ -339,8 +339,8 @@ void drawRealArmSection(Column& column, PageContext& context) {
     const WorldPlayer& player = context.sceneControls.player;
     const bool isFollowed = session.source == Source::LiveArm;
     const bool isFree = !mustBeFinishedFirst(currentTask(menu, session)) && !player.isShown() && !context.sceneControls.editor.waitingToSave();
-    if (!session.motorsOn()) {
-        column.note(context.menu.realArmIsPluggedIn ? "Its motors are off." : "Plug in its cable and its power.");
+    if (!session.motorsOn() && !context.menu.realArmIsPluggedIn) {
+        column.note("Plug in its cable and its power.");
         column.y += 10;
     }
     Column fullWidth{column.ui, column.left - kSectionInset, column.width + 2 * kSectionInset, column.y};

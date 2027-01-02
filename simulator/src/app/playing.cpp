@@ -65,7 +65,7 @@ void beginJobs(const MenuState& menu, SceneControls& controls, const RecordingLi
                                             [&](const std::string& name) { return recordings.pathToPlay(name); },
                                             controls.physics.makerWithoutPhysics(), rehearse);
     if (!menu.physicsWanted && controls.physics.jobs.mayHoldAtTheEnd()) {
-        controls.editor.notice = {"Physics is off, so it holds nothing. The real arm would put it back first.", false};
+        controls.editor.notice = {"Physics is off, so it holds nothing. The real one puts back what it holds.", false};
     }
     if (without.empty()) return;
     if (!trouble.empty()) {

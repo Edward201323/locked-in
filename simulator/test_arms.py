@@ -432,7 +432,7 @@ def a_new_name_reaches_the_file(check, root, port):
     check(
         "a file that cannot be written is said, and the world counts as not saved",
         (
-            "the saved world has the old name" in run["renamed"]["status"]
+            "the saved world asks for the old name" in run["renamed"]["status"]
             and (run["renamed"]["status_is_warning"], run["renamed"]["scene_unsaved"]) == ("1", "1")
             and file.read_bytes() == before
         ),

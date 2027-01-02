@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import dataclasses
 import pathlib
 import re
 import sys
@@ -11,59 +12,93 @@ LETTERS_OF_A_VALUE = 6
 FEWEST_NOTES = 20
 NOT_ON_SCREEN = {"printf", "fprintf", "NewComment", "include"}
 NOT_ON_SCREEN_FILES = {"app/command_checks.cpp", "drawing/pencil_numbers.h", "urdf.cpp"}
-MAY_BE_LONGER = {
-    "The real arm's motors go on. It folds to rest, then ",
-    "cannot read the menu font ",
-    "<noise> needs electrons_at_white from 100 to 1000000, own_electrons from 0 to 1000 and gain from 1 to 1000",
-}
+NOT_ON_SCREEN_TEXTS = {"cannot read the menu font ... (make it with simulator/tools/make_font.py)"}
+QUESTION_BEFORE_THE_MOTORS = (
+    "The real arm's motors go on and it goes stiff. If needed it folds to rest, then it .... "
+    "Keep your hands clear. Stop sends it back to rest."
+)
+MAY_BE_LONGER = {QUESTION_BEFORE_THE_MOTORS}
 TOKEN = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\])\'|//[^\n]*|[A-Za-z_]\w*|\S')
 
 
-def texts_in(code: str) -> list[tuple[int, str, int, list[str]]]:
-    found, last = [], ""
-    open_texts = [{"call": "", "words": [], "gaps": 0, "line": 0}]
+@dataclasses.dataclass
+class Text:
+    line: int
+    words: str
+    length: int
+    calls: list[str]
+    name: str
+
+
+@dataclasses.dataclass
+class Level:
+    call: str
+    words: list[str] = dataclasses.field(default_factory=list)
+    values: int = 0
+    line: int = 0
+    name: str = ""
+
+
+def read(code: str) -> tuple[list[Text], set[str]]:
+    texts, names_in_notes, last, levels = [], set(), "", [Level("")]
 
     def finish() -> None:
-        text = open_texts[-1]
-        if text["words"]:
-            length = len("".join(text["words"])) + LETTERS_OF_A_VALUE * text["gaps"]
-            found.append((text["line"], text["words"], length, [each["call"] for each in open_texts]))
-        text["words"], text["gaps"] = [], 0
+        level = levels[-1]
+        if level.words:
+            length = len("".join(level.words)) + LETTERS_OF_A_VALUE * level.values
+            names = [each.name for each in levels if each.name]
+            calls = [each.call for each in levels]
+            texts.append(Text(level.line, "...".join(level.words), length, calls, names[-1] if names else ""))
+        level.words, level.values = [], 0
 
     for token in TOKEN.finditer(code):
-        words, text = token[0], open_texts[-1]
+        words, level = token[0], levels[-1]
         if words.startswith("//"): continue
         if words.startswith('"'):
-            if not text["words"]: text["line"] = code.count("\n", 0, token.start()) + 1
-            text["words"].append(words[1:-1].replace('\\"', '"'))
+            if not level.words: level.line = code.count("\n", 0, token.start()) + 1
+            words = words[1:-1].replace('\\"', '"')
+            if level.words and last.startswith('"'): level.words[-1] += words
+            else: level.words.append(words)
         elif words in "([{":
-            open_texts.append({"call": last, "words": [], "gaps": 0, "line": 0})
+            levels.append(Level(last))
         elif words in ")]}":
             finish()
-            if len(open_texts) > 1: open_texts.pop()
+            if len(levels) > 1: levels.pop()
         elif words in ",;?:":
             finish()
+            if words == ";": level.name = ""
         elif words == "+":
-            text["gaps"] += 1
-        last = words
-    return found
+            level.values += 1
+        elif words == "=":
+            level.name = last
+        elif level.call == "note" and words.isidentifier():
+            names_in_notes.add(words)
+        last = token[0]
+    return texts, names_in_notes
 
 
 def main() -> int:
-    notes, texts, allowed, wrong = 0, 0, set(), []
+    read_files = {}
     for file in sorted(SOURCES.rglob("*")):
         name = file.relative_to(SOURCES).as_posix()
         if file.suffix not in (".cpp", ".h", ".mm") or name in NOT_ON_SCREEN_FILES: continue
-        code = re.sub(r"^\s*#include.*$", "", file.read_text(encoding="utf-8"), flags=re.M)
-        for line, words, length, calls in texts_in(code):
-            if NOT_ON_SCREEN & set(calls): continue
-            is_note = "note" in calls
+        read_files[name] = read(re.sub(r"^\s*#include.*$", "", file.read_text(encoding="utf-8"), flags=re.M))
+    constants_in_notes = {name for _, names in read_files.values() for name in names if name.startswith("k")}
+    notes, texts, named, wrong = 0, 0, set(), []
+    for name, (found, names_in_notes) in read_files.items():
+        for text in found:
+            if NOT_ON_SCREEN & set(text.calls): continue
+            is_note = "note" in text.calls or text.name in names_in_notes | constants_in_notes
             notes, texts = notes + is_note, texts + 1
-            allowed |= MAY_BE_LONGER & set(words)
+            if text.words in MAY_BE_LONGER | NOT_ON_SCREEN_TEXTS:
+                named.add(text.words)
+                continue
             most = MOST_IN_A_NOTE if is_note else MOST_OVER_THE_PICTURE
-            if length > most and not MAY_BE_LONGER & set(words):
-                wrong.append(f"{name}:{line}: {length} letters, and one line has room for {most}: {'...'.join(words)}")
-    wrong += [f"MAY_BE_LONGER names a text that is gone: {words}" for words in sorted(MAY_BE_LONGER - allowed)]
+            if text.length > most:
+                wrong.append(f"{name}:{text.line}: {text.length} letters, and one line has room for {most}: {text.words}")
+            elif is_note and "\\n" in text.words:
+                wrong.append(f"{name}:{text.line}: a note of more than one line: {text.words}")
+    wrong += [f"this text is named here, but it is gone: {words}" for words in sorted((MAY_BE_LONGER | NOT_ON_SCREEN_TEXTS) - named)]
     if notes < FEWEST_NOTES: wrong.append(f"only {notes} notes of the menu were found, so this checks too little")
     for words in wrong: print("FAIL ", words)
     if wrong: return 1

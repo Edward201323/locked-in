@@ -88,10 +88,10 @@ def tries_a_recording(check, root, port):
         "click-on wave", "wait 0.1", "state other_recording", *TRY_RECORDING, *GET_THE_ANSWER, "state wave", "quit",
     ], STUDIO_STYLE, timeout=120)
     check.ran_clean(run)
-    check_the_answer(check, "as the job of the arm", run["as_job"], "Worked in")
-    check_the_answer(check, "among the recordings", run["in_list"], "Worked in")
+    check_the_answer(check, "as the job of the arm", run["as_job"], "Ended as it should in")
+    check_the_answer(check, "among the recordings", run["in_list"], "Ended as it should in")
     check.equal("both ask the same", run["in_list"]["tries_words"], run["as_job"]["tries_words"])
-    check_the_answer(check, "with As the real arm ticked", run["as_real_arm"], "Worked in")
+    check_the_answer(check, "with As the real arm ticked", run["as_real_arm"], "Ended as it should in")
     check.equal("ticked or not, it is played as the real arm would", (run["ticked"]["tries"], run["as_real_arm"]["tries_words"]), ("none", run["as_job"]["tries_words"]))
     for name in ("other_place", "other_recording"):
         check(f"{name}: no answer stands beside what it is not about", not RANGE.search(said_in_menu(run[name])), said_in_menu(run[name]))
@@ -153,7 +153,7 @@ def forgets_a_changed_recording(check, root, port):
         "wait-for tries none 20", "wait 0.1", "state changed", *TRY_RECORDING, *GET_THE_ANSWER, "state again", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
-    check_the_answer(check, "before the file is another one", run["answered"], "Worked in")
+    check_the_answer(check, "before the file is another one", run["answered"], "Ended as it should in")
     check("afterwards the old answer is gone", not RANGE.search(said_in_menu(run["changed"])), said_in_menu(run["changed"]))
     check("... and the new recording is tried", run["again"]["tries"] == "not_tried" and "moves nothing" in run["again"]["tries_words"], run["again"]["tries_words"])
     check_it_promises_nothing(check, run)
@@ -204,7 +204,7 @@ def tries_a_recorded_world(check, root, port):
         "click-on Record the world", "wait 0.3", "click-on Show one that failed", "wait 2", "state recording", "click-on Stop and save the world", "wait 1", "state saved", *save_as("copy"), "wait 0.2", "state copied", "quit",
     ], STUDIO_STYLE, timeout=120)
     check.ran_clean(run)
-    check_the_answer(check, "a recorded world", run["asked"], "Worked in")
+    check_the_answer(check, "a recorded world", run["asked"], "Ended as it should in")
     check("... says that it is about the world it was recorded with", "Tried in the recorded world." in said_in_menu(run["asked"]), said_in_menu(run["asked"]))
     check.equal("... so the world on screen changes nothing", run["block_elsewhere"]["tries_words"], run["asked"]["tries_words"])
     for name in ("recording", "saved"):

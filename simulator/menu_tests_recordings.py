@@ -463,7 +463,7 @@ def record_by_hand(check, root, port):
     check.equal(
         "the message box counts with it, and says the name it takes",
         counting["status"],
-        "Recording take-01 starts in 3. Hold the arm.",
+        "Recording take-01 starts in 3. Take hold of the arm.",
     )
     check.equal("the chip says it is getting ready", counting["following"], "Getting ready: take-01")
     check(
@@ -817,7 +817,7 @@ def build_and_recordings(check, root, port):
     ], STUDIO_STYLE)
     check.ran_clean(run)
     usual_question = re.escape(
-        "The real arm's motors go on. It folds to rest, then plays low. Keep your hands clear. "
+        "The real arm's motors go on and it goes stiff. If needed it folds to rest, then it plays low. Keep your hands clear. "
         "Stop sends it back to rest."
     )
     check(

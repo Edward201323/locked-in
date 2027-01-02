@@ -90,7 +90,7 @@ void drawWristCameraChoice(Column& column, PageContext& context) {
     const bool blurs = chosen.lens && (chosen.lens->blur.apertureRadiusMetres > 0 || chosen.lens->blur.shutterSeconds > 0);
     const bool isInStudio = !controls.renderer.progress();
     const bool hasSensor = chosen.lens && (chosen.lens->exposure.isAutomatic() || chosen.lens->exposure.leastTimes != 1 || chosen.lens->noise.electronsAtWhite > 0);
-    if ((blurs || hasSensor) && isInStudio) column.note("Some of its effects need Traced.");
+    if (isInStudio && (blurs || hasSensor)) column.note(!hasSensor ? "Its blur needs Traced." : blurs ? "Its blur, exposure and noise need Traced." : "Its exposure and noise need Traced.");
     if (!cameras.trouble.empty()) column.note(cameras.trouble);
 }
 

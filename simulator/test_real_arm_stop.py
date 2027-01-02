@@ -205,7 +205,7 @@ def the_question_before_the_motors_tells_the_collisions(check, root, port):
     ], STUDIO_STYLE)
     check.ran_clean(run)
     asked, told = run["asked"], collisions_in(run["asked"])
-    check("the question says how many collisions there are, and the first", told and asked["status"].startswith(f"{len(told)} collisions found. The first: {told[0]} The real arm's motors go on."), asked["status"])
+    check("the question says how many collisions there are, and the first", told and asked["status"].startswith(f"{len(told)} collisions found. The first: {told[0]} The real arm's motors go on and it goes stiff."), asked["status"])
     check_the_real_arm_is_left_alone(check, run)
 
 
@@ -236,8 +236,8 @@ def the_question_before_the_motors_tells_it(check, root, port):
     check.ran_clean(run)
     into_it, past_it = run["asked_into_it"], run["asked_past_it"]
     check.equal("Play asks as ever", (into_it["page"], past_it["page"]), ("ConfirmArmPlayback",) * 2)
-    check("the question begins with the stop", STOPS_AT.fullmatch(into_it["stop_words"]) and into_it["status"].startswith(into_it["stop_words"] + " ") and "The real arm's motors go on." in into_it["status"] and "not checked" not in into_it["status"] + past_it["status"], into_it["status"])
-    check("... and is as ever without one", past_it["status"].startswith("The real arm's motors go on."), past_it["status"])
+    check("the question begins with the stop", STOPS_AT.fullmatch(into_it["stop_words"]) and into_it["status"].startswith(into_it["stop_words"] + " ") and "The real arm's motors go on and it goes stiff." in into_it["status"] and "unknown" not in into_it["status"] + past_it["status"], into_it["status"])
+    check("... and is as ever without one", past_it["status"].startswith("The real arm's motors go on and it goes stiff."), past_it["status"])
     check_the_real_arm_is_left_alone(check, run)
 
 
@@ -266,7 +266,7 @@ def the_question_does_not_wait_for_the_answer(check, root, port):
     ], STUDIO_STYLE)
     check.ran_clean(run)
     asked = run["asked"]
-    check("the question comes at once, and says that a stop is not ruled out yet", asked["page"] == "ConfirmArmPlayback" and "was not checked for stops" in asked["status"], asked["status"])
+    check("the question comes at once, and says that a stop is not ruled out yet", asked["page"] == "ConfirmArmPlayback" and "Stops and collisions are unknown." in asked["status"], asked["status"])
     check_the_real_arm_is_left_alone(check, run)
 
 
@@ -390,7 +390,7 @@ def what_could_not_be_tried_is_no_good_news(check, root, port):
     check.ran_clean(run)
     said = said_in_menu(run["tried"])
     check("it says that it was not checked, and why", "Not checked for the real arm" in said and "Broken on purpose." in said and NONE_FOUND not in said, said)
-    check("... and so does the question before the motors", "was not checked for stops" in run["asked"]["status"], run["asked"]["status"])
+    check("... and so does the question before the motors", "Stops and collisions are unknown." in run["asked"]["status"], run["asked"]["status"])
 
 
 def one_step(moment: tuple, action: str):

@@ -183,7 +183,7 @@ void testWords() {
     CHECK_MSG(contains(put, "Stood there in 40 to 60 of 100") && contains(put, "Elsewhere 30") && contains(put, "dropped 13") && contains(put, "not lifted 7"), put);
     TriesAnswer aside = answerWith(TriedMove::Kind::PutDown, {{100, good}});
     aside.besideMetres = 0.032;
-    CHECK_MSG(contains(inWords(aside), "3 cm beside"), inWords(aside));
+    CHECK_MSG(contains(inWords(aside), "3 cm from there"), inWords(aside));
 
     // The chance that luck alone does it is 2 / 2^n when all n worlds that changed changed the same way.
     const auto compared = [&](int better, int worse) {

@@ -471,7 +471,7 @@ std::string hollowTouchNote(const Part& part) {
     const double millimetres = part.stl->pieces.get().maxDeviationMetres * std::max({stretch.x, stretch.y, stretch.z}) * 1000;
     const double kLeastMillimetresWorthSaying = 0.25;
     if (millimetres < kLeastMillimetresWorthSaying) return "";
-    return "Its hollow is up to " + formatted("%.1f mm", millimetres) + " off.";
+    return "Touches up to " + formatted("%.1f mm", millimetres) + " beside what you see.";
 }
 
 void drawMassField(Column& column, double top, BuildState& build, SceneEditor& editor, const Range& possible, bool canChange) {

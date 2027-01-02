@@ -21,7 +21,7 @@ std::string rateText(const Readings& readings) {
 std::string countdownText(const ArmSession& session, double frameStart) {
     const int secondsLeft = static_cast<int>(std::ceil(session.recording.countdownEndsAt - frameStart));
     const char* const whatNext = session.recording.kind == Source::RecordByHand
-                                     ? " Hold the arm."
+                                     ? " Take hold of the arm."
                                      : "";
     return "Recording " + session.recording.name + " starts in " + std::to_string(secondsLeft) + "." + whatNext;
 }
@@ -30,7 +30,7 @@ std::string handRecordingText(const ArmSession& session, double frameStart) {
     const std::string& name = session.recordingName;
     if (session.recording.phase != RecordingPhase::Recording) return "Recording " + name + ": connecting to the arm...";
     return "Recording " + name + ", " + minutesAndSeconds(frameStart - session.recording.startedAt) +
-           ". Start and end folded at rest.";
+           ". Move it by hand, from rest to rest.";
 }
 
 std::string sliderRecordingText(const ArmSession& session, double frameStart) {
@@ -106,16 +106,16 @@ std::string surroundingsQuestion(const SceneLayout& layout) {
 
 std::string motorQuestion(const MenuState& menu, const SceneEditor& editor) {
     const auto questionUntil = [](const std::string& whatItDoes) {
-        return "The real arm's motors go on. It folds to rest, then " + whatItDoes + ". Keep your hands clear. Stop sends it back to rest.";
+        return "The real arm's motors go on and it goes stiff. If needed it folds to rest, then it " + whatItDoes + ". Keep your hands clear. Stop sends it back to rest.";
     };
     if (menu.page == Page::ConfirmDriveArm) {
-        const std::string question = questionUntil("follows the sliders");
+        const std::string question = questionUntil("follows the sliders and the ball");
         return editor.hasUsualSurroundings() ? question : question + surroundingsQuestion(editor.layout());
     }
     const std::string stop = menu.checkedRecording ? menu.checkedRecording->stopInWords : "";
     const std::string collisions = menu.checkedRecording ? menu.checkedRecording->collisionsInWords : "";
     const std::string questionWithName = (stop.empty() ? "" : stop + " ") + (collisions.empty() || !stop.empty() ? "" : collisions + " ") + questionUntil("plays " + menu.recordingForRealArm) +
-                                         (menu.checkedRecording && !menu.checkedRecording->isStopKnown ? " It was not checked for stops and collisions." : "");
+                                         (menu.checkedRecording && !menu.checkedRecording->isStopKnown ? " Stops and collisions are unknown." : "");
     const double intoTable = menu.checkedRecording ? menu.checkedRecording->intoTableMetres : 0;
     if (!isWorthSaying(intoTable)) return questionWithName;
     return "The arm goes " + centimetres(intoTable, 1) + " cm into the table of this world. " +
@@ -159,11 +159,11 @@ Notice pinnedMessage(const MenuState& menu, const ArmSession& session, const Sce
     }
     if (menu.worlds.asksToDelete) return {deletingWorldQuestion(menu.worlds, editor), true};
     if (session.motorsOn() && session.closeRequested && !session.motors.waitForAHand) {
-        return {"Going back to rest, then quitting. Close again to quit now.", false};
+        return {"Going back to rest, then quitting. Close the window again to quit now.", false};
     }
     const bool followsSliders = session.source == Source::DriveArm && session.sliders.ready && session.returnToRest == ReturnToRest::NotAsked;
     if (followsSliders && session.motors.status == "Motors on. The arm follows the sliders.") {
-        return {"The real arm follows the sliders" + whoseSliders(editor.layout()) + ".", false};
+        return {"The real arm follows the sliders and the ball" + whoseSliders(editor.layout()) + ".", false};
     }
     if (session.motorsOn()) return {session.motors.status, false};
     if (session.countingDown()) return {countdownText(session, frameStart), false};
