@@ -1157,9 +1157,9 @@ void testPuttingDownWideThings() {
         const auto& [beside, wide, high, x, y] = kCans[k];
         return putUnderAShelf(beside, 0.001 * wide, 0.001 * high, 0.001 * x, 0.001 * y);
     });
-    const auto isKept = [](const PutDown& seen) { return !seen.said.empty(); };
     const auto wasNeverHeld = [](const PutDown& seen) { return !seen.wasHeld; };
-    const auto slippedOnTheWay = [&](const PutDown& seen) { return !isKept(seen) && !seen.wasLetGo; };
+    const auto isKept = [](const PutDown& seen) { return seen.wasHeld && !seen.said.empty(); };
+    const auto slippedOnTheWay = [](const PutDown& seen) { return seen.wasHeld && seen.said.empty() && !seen.wasLetGo; };
     const std::vector<PutDown> anywhere = inThreads<PutDown>(120, [&](size_t i) {
         std::mt19937 random(500 + static_cast<unsigned>(i));
         const double wide = between(random, 0.009, 0.023), high = between(random, 0.01, 0.021), away = between(random, 0.13, 0.24), aside = between(random, -1.3, 1.3);
@@ -1170,8 +1170,10 @@ void testPuttingDownWideThings() {
     const auto missed = std::count_if(anywhere.begin(), anywhere.end(), wasNeverHeld), pickedMissed = std::count_if(under.begin(), under.end(), wasNeverHeld);
     CHECK_MSG(missed <= 6 && pickedMissed == 0, std::to_string(missed) + " of 120 and " + std::to_string(pickedMissed) + " of 20 cans are never held");
     CHECK_MSG(keeps <= 20 && slips <= 6, std::to_string(keeps) + " of 120 are kept and " + std::to_string(slips) + " slip on the way");
-    for (const PutDown& seen : anywhere) CHECK_MSG(isKept(seen) || slippedOnTheWay(seen) || isLeftAlone(seen), "a random can is pushed " + number(seen.stillPushedDegrees) + " degrees after the arm let go");
-    const int kLeastLetGo = 15;
+    for (const PutDown& seen : anywhere) CHECK_MSG(wasNeverHeld(seen) || isKept(seen) || slippedOnTheWay(seen) || isLeftAlone(seen), "a random can is pushed " + number(seen.stillPushedDegrees) + " degrees after the arm let go");
+    const int kLeastLetGo = 15, kMostLost = 1;
+    const auto lost = std::count_if(under.begin(), under.end(), slippedOnTheWay);
+    CHECK_MSG(lost <= kMostLost, std::to_string(lost) + " of these 20 cans slip on the way");
     int letGo = 0;
     for (size_t i = 0; i < under.size(); ++i) {
         if (isKept(under[i]) || slippedOnTheWay(under[i])) continue;
@@ -2060,7 +2062,7 @@ SlidWhileItCame grabWhatSlidesOutwards(double awayMetres, double slidesMetres) {
         const Vec3 now = isAt();
         if (doing == Grab::Doing::GoingThere || doing == Grab::Doing::Leaving) lay = now;
         if (doing == Grab::Doing::GoingThere && seen.pushedMetres == 0) seen.slidMetres = now.x - stood.x;
-        if (lay && doing == Grab::Doing::Closing) seen.pushedMetres = std::max(seen.pushedMetres, std::hypot(now.x - lay->x, now.y - lay->y));
+        if (lay && (doing == Grab::Doing::ComingClose || doing == Grab::Doing::Closing)) seen.pushedMetres = std::max(seen.pushedMetres, std::hypot(now.x - lay->x, now.y - lay->y));
         physics.letTimePass(physics::World::kStepSeconds);
     }
     seen.isHeld = grab.doing() == Grab::Doing::Holding;

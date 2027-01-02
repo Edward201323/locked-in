@@ -896,9 +896,8 @@ void Grab::legIsDone(const GrabScene& scene) {
         }
         case Doing::ComingDown: {
             const Line closer = lineFromHere(grasp_.down.across * grasp_.comesCloserBy);
-            const bool canComeCloser = canLiftFrom(scene, wanted_, closer.to, closer.across);
-            if (!canComeCloser && grasp_.comesCloserBy > kPushedMetres.front()) return tryAgainOrGiveUp(scene, "moved away before the gripper got there.");
-            cameCloserBy_ = canComeCloser ? grasp_.comesCloserBy : 0;
+            const double withAPush = std::max(0.0, grasp_.comesCloserBy - kPushedMetres.front());
+            cameCloserBy_ = canLiftFrom(scene, wanted_, closer.to, closer.across) ? grasp_.comesCloserBy : withAPush;
             begin({Doing::ComingClose, wanted_, lineFromHere(grasp_.down.across * cameCloserBy_), grasp_.touches, grasp_.beside / kSlowMetresPerSecond});
             return;
         }
