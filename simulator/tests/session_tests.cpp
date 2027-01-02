@@ -267,7 +267,7 @@ public:
     }
 
     bool says(const std::string& line) {
-        session_.motors.status.clear();
+        if (contains(session_.motors.status, line)) session_.motors.status.clear();
         session_.armScript.send(line + "\n");
         return waitUntil([&] { session_.armScript.pollRunning(); session_.readScriptOutput(0); return contains(session_.motors.status, line); }, 30);
     }
