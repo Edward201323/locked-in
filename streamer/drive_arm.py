@@ -12,7 +12,6 @@ from play_on_arm import (
     SHORTCUT_TICKS,
     TICKS_PER_DEGREE,
     Blocked,
-    MotorLetGo,
     PatientDriver,
     NeverFailingOutput,
     ServosRestarted,
@@ -21,7 +20,6 @@ from play_on_arm import (
     at_rest,
     farthest,
     fold_to_rest,
-    hold_then_go_home,
     in_position_mode,
     limits,
     release,
@@ -110,7 +108,6 @@ def follow_goals(driver: PatientDriver, goals: Goals, home: list[int], stop: Sto
             if wanted is not None:
                 pose = step_toward(pose, to_ticks(wanted, driver.calibration), step_for(EDIT_DEGREES_PER_SECOND))
             update_track(track, pose)
-            driver.way = track, len(track) - 1
             driver.send(pose, may_hold=True)
     except Blocked as error:
         had_trouble = True
@@ -137,33 +134,26 @@ def drive(bus, calibration: dict, goals: Goals, udp_port: int = PORT, log=None) 
         driver.stop = stop
         home = driver.read()
         driver.volts_before_start = driver.read_volts()
-        is_folded = at_rest(home, calibration)
-        driver.way = [home], 0
-        try:
-            if not is_folded:
-                print("The arm is not folded at rest. Folding it there first, slowly...", flush=True)
-                switch_motors_on(bus, home, stop)
-                motors_on = True
-                home = fold_to_rest(driver, home, calibration, stop)
-                if home is None:
-                    return 1
+        if not at_rest(home, calibration):
+            print("The arm is not folded at rest. Folding it there first, slowly...", flush=True)
+            switch_motors_on(bus, home, stop)
+            motors_on = True
+            home = fold_to_rest(driver, home, calibration, stop)
+            if home is None:
+                return 1
 
-            tell_the_sliders(*limits(calibration), to_angles(home, calibration))
-            if not motors_on:
-                switch_motors_on(bus, home, stop)
-                motors_on = True
-            print("Motors on. The arm follows the sliders.", flush=True)
+        tell_the_sliders(*limits(calibration), to_angles(home, calibration))
+        if not motors_on:
+            switch_motors_on(bus, home, stop)
+            motors_on = True
+        print("Motors on. The arm follows the sliders.", flush=True)
 
-            track, had_trouble = follow_goals(driver, goals, home, stop)
-            print("Going back to rest...", flush=True)
-            WayHome(driver, track, len(track) - 1, stop).go()
-            driver.wait_for_arrival(home)
-            print("Back at rest.", flush=True)
-            return 1 if had_trouble else 0
-        except MotorLetGo:
-            hold_then_go_home(driver, lambda: WayHome(driver, *driver.way, stop, straight=True).go())
-            print("Back at rest.", flush=True)
-            return 1
+        track, had_trouble = follow_goals(driver, goals, home, stop)
+        print("Going back to rest...", flush=True)
+        WayHome(driver, track, len(track) - 1, stop).go()
+        driver.wait_for_arrival(home)
+        print("Back at rest.", flush=True)
+        return 1 if had_trouble else 0
     except KeyboardInterrupt:
         print("Letting go of the arm now." if motors_on else "Cancelled; the arm was not moved.", flush=True)
         return 1

@@ -21,9 +21,8 @@ SAGS_DEGREES = {LIFT: 40, ELBOW: -40, FLEX: -30}
 SAGS_DEGREES_PER_SECOND = 60
 MOST_DEGREES_AHEAD = 8
 AT_REST_DEGREES = 2
-CREEPS_DEGREES = 8
+MOST_DEGREES_BACK = 3.5
 ASKS = "Hold the arm with your hand"
-HOLDS_AGAIN = "All motors hold the arm again"
 FOREVER = 1e9
 
 
@@ -46,15 +45,10 @@ def failing(bus_kind, troubles, takes_hold_again):
             self.look_off_once = set()
             self.holds_again_when_seen = None
             self.jaw_goals = []
-            self.misses_a_position = False
+            self.misses_position_of = None
 
         def _advance(self):
             seconds = self.clock.t - self.updated
-            while self.to_come and self.torque_ever and self.to_come[0][0] <= self.clock.t:
-                self.begin(*self.to_come.pop(0))
-            super()._advance()
-            self.places.append((self.clock.t, list(self.position)))
-            self.jaw_goals.append((self.clock.t, self.goal[JAW]))
             for joint, began in self.fell_from.items():
                 if joint in self.stiff or joint not in SAGS_DEGREES or self.let_go_by_program:
                     continue
@@ -62,6 +56,11 @@ def failing(bus_kind, troubles, takes_hold_again):
                 lowest = min(max(began + SAGS_DEGREES[joint] * TICKS_PER_DEGREE, low + 25), high - 25)
                 step = SAGS_DEGREES_PER_SECOND * TICKS_PER_DEGREE * seconds
                 self.position[joint] += max(-step, min(step, lowest - self.position[joint]))
+            while self.to_come and self.torque_ever and self.to_come[0][0] <= self.clock.t:
+                self.begin(*self.to_come.pop(0))
+            super()._advance()
+            self.places.append((self.clock.t, list(self.position)))
+            self.jaw_goals.append((self.clock.t, self.goal[JAW]))
 
         def begin(self, at, what, joints=(), seconds=0.0):
             if what == "presses while it asks":
@@ -69,15 +68,19 @@ def failing(bus_kind, troubles, takes_hold_again):
                 return
             if what == "holds again":
                 self.stiff |= set(joints)
+                self.held_again_at = self.position[joints[0]]
+                return
+            if what == "is pushed":
+                self.position[joints[0]] += seconds
+                return
+            if what == "miss a position":
+                self.misses_position_of = joints[0]
                 return
             if what == "miss":
                 self.misses.append(at)
                 return
             if what == "holds again when seen":
                 self.holds_again_when_seen = joints[0]
-                return
-            if what == "miss a position":
-                self.misses_a_position = True
                 return
             if what == "one by one":
                 self.misses += [at] * 2
@@ -106,11 +109,13 @@ def failing(bus_kind, troubles, takes_hold_again):
             if name == "Torque_Enable" and motors and JOINTS.index(motors) in self.look_off_once:
                 self.look_off_once.remove(JOINTS.index(motors))
                 return {motors: 0}
+            if name == "Present_Position" and motors and JOINTS.index(motors) == self.misses_position_of:
+                self.misses_position_of = None
+                raise ConnectionError("There is no status packet!")
             if motors:
                 return super().sync_read(name, normalize, num_retry, motors)
-            if self.misses or (self.misses_a_position and name == "Present_Position"):
-                self.misses = self.misses[1:]
-                self.misses_a_position = False
+            if self.misses:
+                self.misses.pop()
                 self.clock.sleep(0.05)
                 raise ConnectionError("There is no status packet!")
             self.told_that_all_are_off |= name == "Torque_Enable" and self.torque_ever and not self.stiff
@@ -237,12 +242,9 @@ def hold_the_arm_when_one_motor_lets_go():
 
 def hold_the_arm_while_it_taps():
     for joint, misses in itertools.product((PAN, FLEX, JAW), (0, 1)):
-        bus = let_motors_fail("tap", [(12, "let go", [joint]), *[(12.02, "miss")] * misses], ctrl_c_at=[149, 150])
-        check_it_was_held(bus, 13, 150, [joint], f"tap, {JOINTS[joint]}")
+        bus = let_motors_fail("tap", [(12, "let go", [joint]), *[(12.02, "miss")] * misses], ctrl_c_at=[29, 30])
+        check_it_was_held(bus, 13, 30, [joint], f"tap, {JOINTS[joint]}")
         assert f"Stopped: {JOINTS[joint]} has let go." in bus.said and ASKS in bus.said, bus.said
-    at = let_motors_fail("tap", []).clock.t - 1
-    bus = let_motors_fail("tap", [(at, "let go", [PAN]), (at + 5, "holds again", [PAN])], ctrl_c_at=[150])
-    assert "Going back to rest" in bus.said.split(ASKS)[0] and "Back at rest" in bus.said and bus.code == 1, f"on the way home: {bus.said}"
     print("The same while it taps the table.")
 
 
@@ -255,9 +257,10 @@ def hold_the_arm_when_it_folds_first():
 
 def hold_the_arm_when_one_motor_does_not_answer():
     for script, joint in itertools.product(("play", "slide", "tap"), (PAN, ELBOW)):
-        bus = let_motors_fail(script, [(4, "silent", [joint], FOREVER)], ctrl_c_at=[149, 150], stays_stiff=True)
-        check_it_was_held(bus, 5, 150, [], f"{script}, silent {JOINTS[joint]}")
-        assert f"Stopped: {JOINTS[joint]} doesn't answer. The other motors hold the arm where it is." in bus.said, bus.said
+        asked_at = 30 if script == "tap" else 150
+        bus = let_motors_fail(script, [(4, "silent", [joint], FOREVER)], ctrl_c_at=[20, asked_at], stays_stiff=True)
+        check_it_was_held(bus, 7, asked_at, [], f"{script}, silent {JOINTS[joint]}")
+        assert f"Stopped: {JOINTS[joint]} has stopped answering. The other motors hold the arm where it is." in bus.said, bus.said
     print("When one motor stops answering, the arm is held for as long as it takes.")
 
 
@@ -282,47 +285,55 @@ def name_a_second_motor():
     print("A second motor that lets go is named too, and the others go on holding.")
 
 
-def stay_when_a_motor_takes_hold_again():
-    for script, joint in itertools.product(("play", "slide"), range(6)):
-        for seconds in (0.5, 1, 20):
-            troubles = [(4, "let go", [joint]), (4 + seconds, "holds again", [joint])]
-            what = f"{script}, {JOINTS[joint]} holds again after {seconds} s"
-            bus = let_motors_fail(script, troubles, ctrl_c_at=[60, 61])
-            assert HOLDS_AGAIN in bus.said, f"{what}: {bus.said}"
-            stood, stands = where_it_was(bus, 4 + seconds), where_it_was(bus, 59)
-            jumped = max(abs(a - b) / TICKS_PER_DEGREE for a, b in zip(stood, stands))
-            assert jumped <= CREEPS_DEGREES, f"{what}: the arm moved {jumped:.0f} degrees then"
-            bus = let_motors_fail(script, troubles, ctrl_c_at=[60])
-            check_it_came_home(bus, what)
-            assert "Back at rest" in bus.said and bus.code == 1, f"{what}: {bus.said}"
+def go_on_holding_when_it_works_again():
+    for script, joint, seconds in itertools.product(("play", "slide", "tap"), range(6), (0.5, 12)):
+        if script == "tap" and joint not in (PAN, JAW):
+            continue
+        at = 12 if script == "tap" else 4
+        again, asked_at = at + seconds, at + seconds + 12
+        what = f"{script}, {JOINTS[joint]} holds again after {seconds} s"
+        bus = let_motors_fail(script, [(at, "let go", [joint]), (again, "holds again", [joint])], ctrl_c_at=[at + 1, asked_at])
+        check_it_was_held(bus, again + 0.2, asked_at, [], what)
+        late = bus.let_go_by_program[2] - asked_at
+        assert late < 0.3, f"{what}: let go {late:.1f} s after the second press"
     for script in ("play", "slide", "tap"):
-        bus = let_motors_fail(script, [(4, "silent", [ELBOW], 20)], ctrl_c_at=[60])
-        check_it_came_home(bus, f"{script}, the elbow answers again")
-        assert HOLDS_AGAIN in bus.said and "Back at rest" in bus.said and bus.code == 1, bus.said
-    print("A motor that takes hold again stays where it is, and the arm goes home only when asked.")
+        bus = let_motors_fail(script, [(4, "silent", [ELBOW], 10)], ctrl_c_at=[20, 30])
+        check_it_was_held(bus, 7, 30, [], f"{script}, the elbow answers again")
+    print("When the motor works again, the arm is still held until someone asks twice.")
 
 
-def count_the_presses_from_what_it_said():
-    troubles = [(4, "let go", [ROLL]), (20, "holds again", [ROLL])]
-    for script in ("play", "slide"):
-        bus = let_motors_fail(script, troubles, ctrl_c_at=[10, 30])
-        check_it_came_home(bus, f"{script}, asked once before the motor held again and once after")
-        check_it_stood_still(bus, 20, 30, [], f"{script}, asked only before the motor held again")
-        assert "Back at rest" in bus.said, bus.said
-        bus = let_motors_fail(script, troubles, ctrl_c_at=[30, 31])
-        assert 31 <= bus.let_go_by_program[2] < 31.3, f"{script}: let go {bus.let_go_by_program[2] - 31:.1f} s after the second press"
-        another = [(40, "presses while it asks"), (40, "let go", [PAN])]
-        bus = let_motors_fail(script, troubles + another, ctrl_c_at=[80, 90])
-        check_it_was_held(bus, 41, 90, [PAN], f"{script}, pressed twice before it asked about another motor")
-    print("Once sends it home after all motors hold again, and one more press on the way lets go.")
+def leave_a_joint_where_it_sagged_to():
+    for script, joint, k in itertools.product(("play", "slide"), (LIFT, ELBOW), range(6)):
+        at = 4 + k / 25
+        for again in ((at, "holds again when seen", [joint]), (at + 0.3, "holds again", [joint])):
+            bus = let_motors_fail(script, [(at, "let go", [joint]), again], ctrl_c_at=[at + 3, at + 4])
+            turned = abs(where_it_was(bus, at + 2.9)[joint] - bus.held_again_at) / TICKS_PER_DEGREE
+            assert turned <= MOST_DEGREES_BACK, f"{script}: {JOINTS[joint]} held again and turned {turned:.1f} degrees"
+    print("A joint that holds again stays where it had sagged to.")
 
 
-def go_home_after_a_missed_read():
-    for script in ("play", "slide", "tap"):
-        bus = let_motors_fail(script, [(4, "let go", [ROLL]), (10, "holds again", [ROLL]), (20, "miss a position")], ctrl_c_at=[30])
-        assert "Back at rest" in bus.said, f"{script}: {bus.said}"
-        check_it_came_home(bus, script)
-    print("One missed read as it sets off for home doesn't let go of the arm.")
+def hold_the_arm_on_the_way_home():
+    for script, moments in (("play", (2, 1.5, 0.5)), ("slide", (2, 1.5, 0.5)), ("tap", (1,))):
+        ends_at = let_motors_fail(script, []).clock.t
+        for before in moments:
+            at = ends_at - before
+            bus = let_motors_fail(script, [(at, "let go", [PAN])], ctrl_c_at=[at + 14, at + 15])
+            assert "Going back to rest" in bus.said.split(ASKS)[0], f"{script}: it wasn't on its way home"
+            check_it_was_held(bus, at + 0.5, at + 15, [PAN], f"{script}, on the way home")
+    print("The same on the way home.")
+
+
+def keep_hold_of_what_it_carries():
+    holding = [[*test_way_home.PLACE_A, test_way_home.OPEN], *[[*test_way_home.PLACE_A, test_way_home.SHUT_ON_IT]] * 2]
+    for way, (what, joint) in itertools.product((test_way_home.play, test_way_home.slide), (("silent", PAN), ("silent", JAW), ("let go", PAN))):
+        bus = way(holding, bus_kind=failing(test_way_home.ThingInReach, [(8, what, [joint], 5)], False), ctrl_c_at=[59, 60])
+        most, least = (pick(goal for at, goal in bus.jaw_goals if 20 <= at < 59) for pick in (max, min))
+        assert test_way_home.THING_WIDTH - 90 <= least <= most <= test_way_home.THING_WIDTH - 20, f"{way.__name__}, {what}: the jaw is told {least} to {most}"
+    for script, at, pushed in itertools.product(("play", "slide"), (4, 6.5), (-300, -40, 300)):
+        bus = let_motors_fail(script, [(at, "let go", [JAW]), (at, "is pushed", [JAW], pushed), (15, "holds again", [JAW])], ctrl_c_at=[29, 30])
+        opened = (where_it_was(bus, 25)[JAW] - where_it_was(bus, 14)[JAW]) / TICKS_PER_DEGREE
+        assert abs(opened) <= 0.5, f"{script}: the jaw turned by {opened:.1f} degrees when it held again"
+    print("The jaw keeps pressing lightly on what it holds, and one that let go doesn't turn when it holds again.")
 
 
 def hold_on_when_each_was_off_for_a_moment():
@@ -330,41 +341,6 @@ def hold_on_when_each_was_off_for_a_moment():
         bus = let_motors_fail(script, [(4, "let go", [ROLL]), (10, "one by one")], ctrl_c_at=[59, 60])
         check_it_was_held(bus, 5, 60, [ROLL], f"{script}, asked one by one each motor was off")
     print("Only a look at all six at once tells that they have all let go.")
-
-
-def check_it_sets_off_slowly(bus, what, asked_at=30):
-    check_it_came_home(bus, what)
-    turned = max(abs(a - b) for a, b in zip(where_it_was(bus, asked_at), where_it_was(bus, asked_at + 0.15))) / TICKS_PER_DEGREE
-    assert turned <= 2.5, f"{what}: a joint jumped {turned:.1f} degrees as it set off"
-
-
-def start_slowly_from_where_it_sagged_to():
-    for script, joint, more in itertools.product(("play", "slide", "tap"), (LIFT, ELBOW, FLEX), (0, 0.05, 0.08)):
-        at = 12 if script == "tap" else 4
-        troubles = [(at, "let go", [joint]), (at + 0.01, "miss"), (at + 0.07 + more, "holds again", [joint])]
-        check_it_sets_off_slowly(let_motors_fail(script, troubles, ctrl_c_at=[30]), f"{script}, {JOINTS[joint]} sagged a little")
-    for script, joint, k in itertools.product(("play", "slide", "tap"), (LIFT, ELBOW), range(6)):
-        at = (12 if script == "tap" else 4) + k / 25
-        bus = let_motors_fail(script, [(at, "let go", [joint]), (at, "holds again when seen", [joint])], ctrl_c_at=[60])
-        check_it_sets_off_slowly(bus, f"{script}, {JOINTS[joint]} held again at once", 60)
-        turned = abs(where_it_was(bus, 50)[joint] - bus.held_again_at) / TICKS_PER_DEGREE
-        assert turned <= 1.5, f"{script}: {JOINTS[joint]} held again at once and turned {turned:.1f} degrees"
-    print("The way home begins where a joint sagged to, also when it sagged only a little.")
-
-
-@test_way_home.reading_the_model_once()
-def fold_on_when_asked():
-    points = test_way_home.points_of_the_arm()
-    heights = lambda bus, since: [test_way_home.height_over_table(points, [round(tick) for tick in place]) for at, place in bus.places[::4] if at >= since]
-    for script, start, joint in itertools.product(("play", "slide"), ([2079, 2600, 2700, 2500, 3030, 2221], LYING), (PAN, ROLL, LIFT)):
-        more = dict(start=start, poses=(REST, REST))
-        undisturbed = min(heights(let_motors_fail(script, [], **more), 0))
-        bus = let_motors_fail(script, [(2, "let go", [joint]), (2.4, "holds again", [joint])], ctrl_c_at=[30], **more)
-        check_it_came_home(bus, f"{script}, {JOINTS[joint]} let go while it folded")
-        sagged = min(height for height in heights(bus, 0)[: round(2.9 * 15)])
-        lowest = min(heights(bus, 30))
-        assert lowest >= min(undisturbed, sagged) - 0.005, f"{script}, {JOINTS[joint]}: {lowest * 1000:.0f} mm over the table, {undisturbed * 1000:.0f} mm without a fault"
-    print("After a fold that was cut short it gets to rest on the way it would have taken.")
 
 
 def go_on_after_a_missed_read_while_the_motors_rest():
@@ -375,60 +351,15 @@ def go_on_after_a_missed_read_while_the_motors_rest():
     print("One missed read while the motors rest doesn't let go of the arm.")
 
 
-def hold_it_again_on_the_way_home():
-    for script in ("play", "slide"):
-        troubles = [(4, "let go", [ROLL]), (20, "holds again", [ROLL]), (31, "let go", [PAN])]
-        bus = let_motors_fail(script, troubles, ctrl_c_at=[30, 89, 90])
-        check_it_was_held(bus, 32, 90, [PAN], f"{script}, a second time")
-    print("When another motor lets go on the way home, the arm is held again.")
-
-
 def press_lightly_on_what_was_in_the_way():
     bent_back = [*RAISED[:ELBOW], 2900, *RAISED[ELBOW + 1 :]]
     for script, tenth in itertools.product(("play", "slide"), range(12)):
         at = 3.6 + tenth / 10
         more = dict(poses=(RAISED, bent_back), wall=(ELBOW, 2400), wall_from=3.2) if script == "play" else dict(poses=(RAISED, bent_back), wall=(ELBOW, 2400))
-        bus = let_motors_fail(script, [(at, "let go", [ROLL])], ctrl_c_at=[60, 61], **more)
+        bus = let_motors_fail(script, [(3, "miss a position", [ELBOW]), (at, "let go", [ROLL])], ctrl_c_at=[60, 61], **more)
         ahead = (bus.goal[ELBOW] - bus.position[ELBOW]) / TICKS_PER_DEGREE
         assert ahead <= 7, f"{script}, let go at {at} s: the elbow pushed {ahead:.0f} degrees past what was in the way"
     print("While it holds, no joint pushes on against what was in its way.")
-
-
-def put_back_what_it_carried():
-    holding = [[*test_way_home.PLACE_A, test_way_home.OPEN], [*test_way_home.PLACE_A, test_way_home.SHUT_ON_IT], [*test_way_home.ABOVE_B, test_way_home.SHUT_ON_IT]]
-    for way in (test_way_home.play, test_way_home.slide):
-        bus = way(holding, bus_kind=failing(test_way_home.ThingInReach, [(8, "silent", [PAN], 5)], False), ctrl_c_at=[30])
-        assert HOLDS_AGAIN in bus.output and "Back at rest" in bus.output, bus.output
-        test_way_home.check_the_thing_stays(bus, f"{way.__name__}, held while it carried something")
-        assert play_on_arm.farthest(bus.thing, test_way_home.PLACE_A) <= test_way_home.REACH_TICKS, "it wasn't put back where it was taken"
-        for again in (31, 31.5, 32, 33):
-            twice = failing(test_way_home.ThingInReach, [(8, "silent", [PAN], 5), (again, "silent", [LIFT], 5)], False)
-            bus = way(holding, bus_kind=twice, ctrl_c_at=[30, 60])
-            check_no_goal_was_far(bus, f"{way.__name__}, held again at {again} s")
-            test_way_home.check_the_thing_stays(bus, f"{way.__name__}, held again at {again} s while it put something back")
-        for again in (30.7, 30.9, 31.1):
-            twice = failing(test_way_home.ThingInReach, [(8, "silent", [PAN], 5), (again, "let go", [LIFT]), (again + 1, "holds again", [LIFT])], False)
-            bus = way(holding, bus_kind=twice, ctrl_c_at=[30, 60])
-            how_far = lambda at: abs(where_it_was(bus, at)[PAN] - test_way_home.PLACE_A[PAN]) / TICKS_PER_DEGREE
-            assert 5 < how_far(59), "it was already where it had been taken"
-            farthest = max(how_far(60 + k / 10) for k in range(20))
-            assert farthest <= how_far(59) + 2, f"{way.__name__}: it carried the thing {farthest - how_far(59):.0f} degrees back to where it had come from"
-        far_out = [2700, *test_way_home.ABOVE_B[1:]]
-        for again in (31, 31.3, 31.6, 31.9):
-            twice = failing(test_way_home.ThingInReach, [(11, "silent", [PAN], 5), (again, "let go", [LIFT]), (again + 1, "holds again", [LIFT])], False)
-            bus = way([*holding[:2], [*far_out, test_way_home.SHUT_ON_IT], holding[2]], bus_kind=twice, ctrl_c_at=[30, 60])
-            on_the_way = itertools.takewhile(lambda pan: pan > test_way_home.PLACE_A[PAN] + 20, (place[PAN] for at, place in bus.places if at >= 59))
-            pan = list(on_the_way)
-            turned_back = max(after - min(pan[: k + 1]) for k, after in enumerate(pan)) / TICKS_PER_DEGREE
-            assert turned_back <= 2, f"{way.__name__}, held again at {again} s: it turned {turned_back:.0f} degrees back to where it had come from"
-            test_way_home.check_the_thing_stays(bus, f"{way.__name__}, held again at {again} s after a detour")
-        beside_rest = [*(place + 10 for place in REST[:JAW]), test_way_home.SHUT_ON_IT]
-        bus = way([*holding[:2], beside_rest], bus_kind=failing(test_way_home.ThingInReach, [(11, "silent", [JAW], 5)], False), ctrl_c_at=[30])
-        weakest = max(goal for at, goal in bus.jaw_goals if 20 <= at < 30)
-        assert weakest <= test_way_home.THING_WIDTH - 20, f"{way.__name__}: the jaw presses no longer on what it holds"
-        assert HOLDS_AGAIN in bus.output and "Putting it back" in bus.output, f"{way.__name__}, something held beside the rest position: {bus.output}"
-        test_way_home.check_the_thing_stays(bus, f"{way.__name__}, held beside the rest position")
-    print("What it carried goes back to where it was taken.")
 
 
 def end_when_all_have_let_go():
@@ -447,7 +378,7 @@ def still_give_up_when_something_is_in_the_way():
 
 def try_random_troubles():
     pick = random.Random(184)
-    held = restarted = again = 0
+    held = restarted = 0
     for number in range(200):
         script, at = pick.choice(("play", "slide")), pick.uniform(0.3, 14)
         joints = pick.sample(range(6), pick.choice((1, 1, 1, 2, 3, 5, 6)))
@@ -472,11 +403,10 @@ def try_random_troubles():
         check_no_goal_was_far(bus, what)
         assert bus.goals_after_it_was_told == 0, f"{what}: {bus.goals_after_it_was_told} goals after it was told that all six are off"
         if ASKS in bus.said:
-            assert bus.code == 1, f"{what}: it says that all went well"
+            assert bus.code == 1 and "Back at rest" not in bus.said.split(ASKS)[1], f"{what}: it says that all went well"
         held += ASKS in bus.said
-        again += HOLDS_AGAIN in bus.said
         restarted += "servos restarted" in bus.said
-    assert held > 60 and restarted > 5 and again > 20, (held, restarted, again)
+    assert held > 60 and restarted > 5, (held, restarted)
     print("200 random runs: a raised arm is let go of only when someone asks twice.")
 
 
@@ -487,16 +417,13 @@ def main():
     hold_the_arm_when_one_motor_does_not_answer()
     hold_on_when_asked_once()
     name_a_second_motor()
-    stay_when_a_motor_takes_hold_again()
-    count_the_presses_from_what_it_said()
-    go_home_after_a_missed_read()
+    go_on_holding_when_it_works_again()
+    leave_a_joint_where_it_sagged_to()
+    hold_the_arm_on_the_way_home()
+    keep_hold_of_what_it_carries()
     hold_on_when_each_was_off_for_a_moment()
-    start_slowly_from_where_it_sagged_to()
-    fold_on_when_asked()
     go_on_after_a_missed_read_while_the_motors_rest()
-    hold_it_again_on_the_way_home()
     press_lightly_on_what_was_in_the_way()
-    put_back_what_it_carried()
     end_when_all_have_let_go()
     still_give_up_when_something_is_in_the_way()
     try_random_troubles()

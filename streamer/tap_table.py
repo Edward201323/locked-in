@@ -13,7 +13,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Collection
 
 import numpy as np
 
@@ -25,7 +24,6 @@ from play_on_arm import (
     TICKS_PER_DEGREE,
     WAITING_LAG_TICKS,
     Blocked,
-    MotorLetGo,
     NeverFailingOutput,
     PatientDriver,
     ServosRestarted,
@@ -34,7 +32,6 @@ from play_on_arm import (
     farthest,
     farthest_off,
     glide_path,
-    hold_then_go_home,
     in_position_mode,
     release,
     rest_pose,
@@ -223,12 +220,12 @@ def enter_pressed() -> bool:
     return False
 
 
-def pulled_back(steps: list[tuple], here: list[int], sagged: Collection[str] = ()) -> tuple[str, int] | None:
+def pulled_back(steps: list[tuple], here: list[int]) -> tuple[str, int] | None:
     if not steps:
         return None
     goals, readings = (np.array([step[column] for step in steps]) for column in (1, 2))
     for joint, name in enumerate(JOINTS):
-        if name in sagged or abs(goals[-1, joint] - here[joint]) < BEHIND_TICKS:
+        if abs(goals[-1, joint] - here[joint]) < BEHIND_TICKS:
             continue
         ahead = np.sign(goals[-1, joint] - here[joint])
         goal, reading = ahead * (goals[:, joint] - here[joint]), ahead * (readings[:, joint] - here[joint])
@@ -283,9 +280,9 @@ class Walker:
 
     def rest_then_go_back_through_where_it_was(self) -> None:
         self.steps_until_it_hung = self.steps_until_it_hung or list(self.driver.trace)
-        self.pulled = self.pulled or pulled_back(self.steps_until_it_hung, self.driver.measured, self.driver.sagged)
+        self.pulled = self.pulled or pulled_back(self.steps_until_it_hung, self.driver.measured)
         self.driver.rest_motors()
-        self.pulled = self.pulled or pulled_back(self.steps_until_it_hung, self.driver.measured, self.driver.sagged)
+        self.pulled = self.pulled or pulled_back(self.steps_until_it_hung, self.driver.measured)
         if self.pulled:
             self.hold_still_until_freed(*self.pulled)
         self.steps_until_it_hung = self.pulled = None
@@ -300,8 +297,8 @@ class Walker:
         driver.most_degrees_behind, driver.patient, driver.steps_behind = None, True, 0
         dropouts, times_stuck = int(lost_contact), 0
         is_sure_of_contact = False
-        self.pulled = pulled_back(driver.trace, driver.measured, driver.sagged)
-        is_stuck = bool(driver.sagged) or self.pulled is not None or farthest(driver.measured, self.track[-1]) > WAITING_LAG_TICKS
+        self.pulled = pulled_back(driver.trace, driver.measured)
+        is_stuck = self.pulled is not None or farthest(driver.measured, self.track[-1]) > WAITING_LAG_TICKS
         while True:
             try:
                 if not is_sure_of_contact:
@@ -542,24 +539,20 @@ def run(
         walker = Walker(driver, home, stop)
         lost_contact = False
         try:
-            try:
-                finished = tap_everywhere(walker, zeros, only_one, touches)
-            except StopAsked:
-                print("\nStopping early.")
-            except (TapsFailed, Blocked) as error:
-                print(f"\nStopped: {error}", file=sys.stderr)
-            except ConnectionError:
-                print("\nStopped: the servos stopped answering.", file=sys.stderr)
-                lost_contact = True
-            except (ServosRestarted, MotorLetGo):
-                raise
-            except Exception as error:
-                print(f"\nStopped by a fault in this program: {type(error).__name__}: {error}", file=sys.stderr)
-            print("Going back to rest...")
-            walker.back_to_rest(lost_contact)
-        except MotorLetGo:
-            finished = False
-            hold_then_go_home(driver, lambda: walker.back_to_rest(lost_contact=False))
+            finished = tap_everywhere(walker, zeros, only_one, touches)
+        except StopAsked:
+            print("\nStopping early.")
+        except (TapsFailed, Blocked) as error:
+            print(f"\nStopped: {error}", file=sys.stderr)
+        except ConnectionError:
+            print("\nStopped: the servos stopped answering.", file=sys.stderr)
+            lost_contact = True
+        except ServosRestarted:
+            raise
+        except Exception as error:
+            print(f"\nStopped by a fault in this program: {type(error).__name__}: {error}", file=sys.stderr)
+        print("Going back to rest...")
+        walker.back_to_rest(lost_contact)
         print("Back at rest.")
     except TapsFailed as error:
         print(f"The arm was not moved. {error}", file=sys.stderr)

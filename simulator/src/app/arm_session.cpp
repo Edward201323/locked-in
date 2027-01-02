@@ -58,7 +58,6 @@ const std::vector<std::pair<std::string, MotorMessage>> kMeaningByBeginning = {
     {"Could not confirm that torque is off", MotorMessage::MotorsMayBeOn},
     {"If the arm is stiff", MotorMessage::MotorsMayBeOn},
     {"Hold the arm with your hand", MotorMessage::WaitsForAHand},
-    {"All motors hold the arm again", MotorMessage::WaitsForAHand},
     {"Stopping early", MotorMessage::Stopping},
     {"Recording: ", MotorMessage::Progress},
     {"Fold the arm into its rest position", MotorMessage::Progress},
