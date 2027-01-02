@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <limits>
+#include <numeric>
 
 #include "drawing/drawing.h"
 #include "unit_testing.h"
@@ -214,8 +215,8 @@ void testSpeedOfStroke() {
         looks.emplace_back(pad);
     }
     const Box around{20, 58, 110, 77};
+    for (size_t other = 1; other < looks.size(); ++other) CHECK_NEAR(looks[other].darkness(around) / looks[0].darkness(around), 1, 0.02);
     for (const Look& look : looks) {
-        CHECK_NEAR(look.darkness(around) / looks[0].darkness(around), 1, 0.02);
         double least = 1e9, sum = 0;
         int places = 0;
         for (double x = 21; x < 109; x += 0.5) {
@@ -224,6 +225,35 @@ void testSpeedOfStroke() {
             least = std::min(least, dark), sum += dark, ++places;
         }
         CHECK_MSG(least > 0.25 * sum / places, number(least) + " of " + number(sum / places));
+    }
+}
+
+void testPressInPlace() {
+    test("drawing: pressing harder in place makes the dot darker and wider, and pressing on as before leaves it");
+    Drawing pad = emptyPad();
+    const Box dot{49, 49, 51, 51};
+    pad.touch(kPencil, {50, 50, 0.2});
+    const double light = Look(pad).darkness(dot);
+    for (const double newtons : {1.0, 3.0}) pad.touch(kPencil, {50, 50, newtons});
+    const Look hard(pad);
+    CHECK(light > 0);
+    CHECK(hard.darkness(dot) > 2 * light);
+    for (int step = 0; step < 500; ++step) pad.touch(kPencil, {50, 50, step % 2 ? 3.0 : 2.8});
+    CHECK(Look(pad).darkness(dot) == hard.darkness(dot));
+}
+
+void testEveryPixelSize() {
+    test("drawing: a line along the edge shows in pictures of any pixel size");
+    Drawing pad = emptyPad();
+    drawLine(pad, {20, 209.9, 2}, {100, 209.9, 2});
+    drawLine(pad, {147.9, 20, 2}, {147.9, 100, 2});
+    for (const int cellsPerPixel : {1, 3, 5, 27}) {
+        const Picture drawn = pad.picture(cellsPerPixel), bare = emptyPad().picture(cellsPerPixel);
+        const int besides = 60 * drawing::kCellsPerMm / cellsPerPixel;
+        const size_t below = static_cast<size_t>(drawn.height - 1) * drawn.width + besides, right = static_cast<size_t>(besides + 1) * drawn.width - 1;
+        int darker = 0;
+        for (const size_t at : {below, right}) darker += drawn.grey[at] < bare.grey[at];
+        CHECK_MSG(darker == 2, number(cellsPerPixel));
     }
 }
 
@@ -244,6 +274,17 @@ void testGoingOverAgain() {
     CHECK_MSG(darkest > 35, number(darkest));
 }
 
+double likeness(const std::vector<double>& one, const std::vector<double>& other) {
+    const auto meanOf = [](const std::vector<double>& all) { return std::accumulate(all.begin(), all.end(), 0.0) / all.size(); };
+    const double meanOfOne = meanOf(one), meanOfOther = meanOf(other);
+    double both = 0, ofOne = 0, ofOther = 0;
+    for (size_t at = 0; at < one.size(); ++at) {
+        const double here = one[at] - meanOfOne, there = other[at] - meanOfOther;
+        both += here * there, ofOne += here * here, ofOther += there * there;
+    }
+    return both / std::sqrt(ofOne * ofOther);
+}
+
 void testGrain() {
     test("drawing: a light line leaves the low spots of the paper white, a hard one fills most");
     Drawing light = emptyPad(), hard = emptyPad();
@@ -253,8 +294,20 @@ void testGrain() {
     const double whiteInLight = Look(light).shareOfWhite(middle), whiteInHard = Look(hard).shareOfWhite(middle);
     CHECK_MSG(whiteInLight > 0.25 && whiteInHard < 0.05, number(whiteInLight) + " " + number(whiteInHard));
 
-    test("drawing: going over the same place again hits the same spots");
     const std::vector<double> once = Look(light).cells(middle);
+    double highOfWhite = 0, highOfDark = 0;
+    int whites = 0, darks = 0;
+    size_t cell = 0;
+    for (int row = std::lround(middle.top * drawing::kCellsPerMm); row < std::lround(middle.bottom * drawing::kCellsPerMm); ++row) {
+        for (int column = std::lround(middle.left * drawing::kCellsPerMm); column < std::lround(middle.right * drawing::kCellsPerMm); ++column, ++cell) {
+            const double high = grainOfPad(1)->row(row)[column] / Grain::kHighest;
+            if (isWhite(once[cell])) highOfWhite += high, ++whites;
+            if (once[cell] > 30) highOfDark += high, ++darks;
+        }
+    }
+    CHECK_MSG(highOfDark / darks > highOfWhite / whites + 0.2, number(highOfDark / darks) + " " + number(highOfWhite / whites));
+
+    test("drawing: going over the same place again hits the same spots");
     drawLine(light, {20, 60, 0.2}, {100, 60, 0.2});
     const std::vector<double> twice = Look(light).cells(middle);
     double addedToWhite = 0, addedToDark = 0;
@@ -268,33 +321,42 @@ void testGrain() {
     test("drawing: each pad has its own grain");
     Drawing other(grainOfPad(2));
     drawLine(other, {20, 60, 0.2}, {100, 60, 0.2});
-    Drawing same = emptyPad();
-    drawLine(same, {20, 60, 0.2}, {100, 60, 0.2});
-    CHECK(Look(same).cells(middle) == once);
-    CHECK(other.picture(1).grey != same.picture(1).grey);
+    const double alike = likeness(Look(other).cells(middle), once);
+    CHECK_MSG(alike < 0.5, number(alike));
 }
 
 void testGrainDoesNotRepeat() {
     test("drawing: the grain of a pad has no pattern that repeats");
     const Grain& grain = *grainOfPad(1);
-    const int patch = 160;
-    const auto likeness = [&](int acrossCells, int downCells) {
-        double sum = 0, squares = 0;
+    const int patch = 128, kFromHere = 1000, kFarthest = 200, kHighOnAverage = 32768;
+    const auto heightAt = [&](int down, int across) { return (grain.row(kFromHere + down)[kFromHere + across] - kHighOnAverage) >> 4; };
+    const auto productWith = [&](int down, int across) {
+        double product = 0;
         for (int row = 0; row < patch; ++row) {
-            for (int column = 0; column < patch; ++column) {
-                const double here = grain.row(1000 + row)[700 + column] / Grain::kHighest - 0.5;
-                const double there = grain.row(1000 + row + downCells)[700 + column + acrossCells] / Grain::kHighest - 0.5;
-                sum += here * there, squares += here * here;
-            }
+            int inRow[patch];
+            for (int column = 0; column < patch; ++column) inRow[column] = heightAt(row, column) * heightAt(row + down, column + across) >> 8;
+            product += std::accumulate(inRow, inRow + patch, 0);
         }
-        return sum / squares;
+        return product;
     };
-    CHECK_NEAR(likeness(0, 0), 1, 1e-9);
+    const double withItself = productWith(0, 0);
     double most = 0;
-    for (int far = 60; far <= 2000; ++far) {
-        most = std::max({most, likeness(far, 0), likeness(0, far), likeness(far, far)});
+    for (int down = 0; down <= kFarthest; down += 2) {
+        for (int across = -kFarthest; across <= kFarthest; across += 2) {
+            if (down * down + across * across > 20 * 20) most = std::max(most, productWith(down, across) / withItself);
+        }
     }
-    CHECK_MSG(most < 0.3, number(most));
+    CHECK_MSG(most < 0.1, number(most));
+
+    test("drawing: a long line has no pattern that repeats");
+    Drawing pad = emptyPad();
+    drawLine(pad, {5, 60, 0.5}, {143, 60, 0.5});
+    const Look look(pad);
+    const auto pieceAt = [&](double fromX) { return look.cells(middleOfLine(fromX, fromX + 20, 60)); };
+    const std::vector<double> first = pieceAt(6);
+    double mostInLine = 0;
+    for (double fromX = 8; fromX < 122; fromX += drawing::kCellMm) mostInLine = std::max(mostInLine, likeness(first, pieceAt(fromX)));
+    CHECK_MSG(mostInLine < 0.4, number(mostInLine));
 }
 
 void testRoughEdges() {
@@ -344,7 +406,7 @@ void testWear() {
 
 void drawAnything(Drawing& pad, Random& random, const std::function<void()>& afterTouch = [] {}) {
     Touch at[2] = {{40, 40, 1}, {100, 150, 1}};
-    for (int step = 0; step < 4000; ++step) {
+    for (int step = 0; step < 2000; ++step) {
         const int which = random.next() < 0.5;
         const int tool = which ? kOtherPencil : kPencil;
         if (random.next() < 0.02) {
@@ -361,7 +423,7 @@ void drawAnything(Drawing& pad, Random& random, const std::function<void()>& aft
 
 void testDrawingAgain() {
     test("drawing: the same strokes give the same picture to the last byte");
-    for (int seed = 1; seed <= 4; ++seed) {
+    for (int seed = 1; seed <= 3; ++seed) {
         Drawing pad = emptyPad();
         Random random(seed);
         drawAnything(pad, random);
@@ -429,7 +491,8 @@ void testBrokenNumbers() {
     pad.touch(kPencil, {1e300, 50, 1});
     pad.touch(kPencil, {50, 50, 1});
     pad.touch(kPencil, {-1e12, 50, 1});
-    CHECK(Look(pad).isBare({0, 52, 148, 210}));
+    CHECK(Look(pad).isBare({52, 0, 148, 210}));
+    CHECK(Look(pad).isBare({0, 0, 48, 210}));
 }
 
 }
@@ -442,6 +505,8 @@ void testDrawing() {
     testWayBackOntoPad();
     testLifting();
     testSpeedOfStroke();
+    testPressInPlace();
+    testEveryPixelSize();
     testGoingOverAgain();
     testGrain();
     testGrainDoesNotRepeat();

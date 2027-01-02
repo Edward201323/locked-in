@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "drawing/pencil_numbers.h"
 #include "drawing/scatter.h"
 
 namespace drawing {
@@ -20,7 +21,7 @@ public:
     const uint16_t* row(int row) const { return &heights_[static_cast<size_t>(row) * kPadColumns]; }
     float holdOfSpot(int row, int column) const {
         const float share = scatteredShare(static_cast<uint32_t>(column), static_cast<uint32_t>(row), pad_);
-        return 0.7f + 0.6f * share;
+        return 1 + static_cast<float>(guessed::kSpotsHoldUnevenly) * (2 * share - 1);
     }
 
 private:

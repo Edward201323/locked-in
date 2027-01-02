@@ -63,13 +63,13 @@ void CellArea::add(const CellArea& other) {
 Drawing::Drawing(std::shared_ptr<const Grain> grain)
     : grain_(std::move(grain)), graphite_(static_cast<size_t>(kPadColumns) * kPadRows, 0) {}
 
-void Drawing::touch(int tool, const Touch& touch) {
+void Drawing::touch(int tool, Touch touch) {
     const bool isTouching = touch.newtons > 0 && std::isfinite(touch.newtons) && std::fabs(touch.xMm) < kFarthestMm && std::fabs(touch.yMm) < kFarthestMm;
     if (!isTouching) return lift(tool);
     Pencil& pencil = pencils_[tool];
     if (!pencil.onPad) {
         if (!isOnPad(touch)) return;
-        pencil.onPad = OnPad{strokes_.size(), 0};
+        pencil.onPad = OnPad{strokes_.size()};
         strokes_.push_back({tool, {touch}});
         markBetween(pencil, touch, touch);
         return;
@@ -116,9 +116,16 @@ void Drawing::markBetween(Pencil& pencil, const Touch& from, const Touch& to) {
         const double untilNextMm = std::max(kCellMm, contact.radiusMm() / kMarksInTipRadius);
         mark(pencil.tip, contact, at, smear, untilNextMm);
         pencil.tip.slide(at.newtons, untilNextMm);
+        pencil.onPad->widestMm = contact.radiusMm();
         next += untilNextMm;
     }
     next -= lengthMm;
+    if (!isOnPad(to)) return;
+    const TipContact contact = pencil.tip.contactUnder(to.newtons);
+    const double widerMm = contact.radiusMm() - pencil.onPad->widestMm;
+    if (widerMm < kCellMm / 2) return;
+    mark(pencil.tip, contact, to, smear, widerMm);
+    pencil.onPad->widestMm = contact.radiusMm();
 }
 
 void Drawing::mark(const PencilTip& tip, const TipContact& contact, const Touch& at, const Smear& smear, double untilNextMm) {
@@ -161,14 +168,15 @@ void Drawing::mark(const PencilTip& tip, const TipContact& contact, const Touch&
                                 behind[std::clamp(column - smear.columns, 0, kPadColumns - 1)]) / 3;
             const float onSpot = pressureWithinCell(highestPressureOnGrain(megapascals) - stiffness + perHeight * height);
             const float caught = grain_->holdOfSpot(row, column) * (onSpotShare * onSpot + dustPerSquare * megapascals * megapascals);
-            graphite[column] = static_cast<uint16_t>(std::min(65535, graphite[column] + static_cast<int>(stepsPerMegapascal * caught + 0.5f)));
+            graphite[column] = static_cast<uint16_t>(std::min(65535.0f, graphite[column] + std::floor(stepsPerMegapascal * caught + 0.5f)));
         }
     }
     changed_.add(under);
 }
 
 Picture Drawing::picture(int cellsPerPixel) const {
-    Picture picture{cellsPerPixel, kPadColumns / cellsPerPixel, kPadRows / cellsPerPixel, {}};
+    cellsPerPixel = std::max(1, cellsPerPixel);
+    Picture picture{cellsPerPixel, (kPadColumns - 1) / cellsPerPixel + 1, (kPadRows - 1) / cellsPerPixel + 1, {}};
     picture.grey.resize(static_cast<size_t>(picture.width) * picture.height);
     update(picture, {0, 0, kPadColumns, kPadRows});
     return picture;
@@ -185,13 +193,14 @@ void Drawing::update(Picture& picture, const CellArea& changed) const {
     const float perHeight = static_cast<float>(guessed::kPaperReflects * guessed::kGrainShading) / Grain::kHighest;
     for (int y = changed.top / cells; y < std::min(picture.height, (changed.bottom - 1) / cells + 1); ++y) {
         for (int x = changed.left / cells; x < std::min(picture.width, (changed.right - 1) / cells + 1); ++x) {
+            const int right = std::min(kPadColumns, (x + 1) * cells), bottom = std::min(kPadRows, (y + 1) * cells);
             float sum = 0;
-            for (int row = y * cells; row < (y + 1) * cells; ++row) {
+            for (int row = y * cells; row < bottom; ++row) {
                 const uint16_t* const heights = grain_->row(row);
                 const uint16_t* const graphite = &graphite_[static_cast<size_t>(row) * kPadColumns];
-                for (int column = x * cells; column < (x + 1) * cells; ++column) sum += reflected[graphite[column]] * (lowest + perHeight * heights[column]);
+                for (int column = x * cells; column < right; ++column) sum += reflected[graphite[column]] * (lowest + perHeight * heights[column]);
             }
-            picture.grey[static_cast<size_t>(y) * picture.width + x] = greys[static_cast<int>(sum / (cells * cells) * kGreySteps)];
+            picture.grey[static_cast<size_t>(y) * picture.width + x] = greys[static_cast<int>(sum / ((right - x * cells) * (bottom - y * cells)) * kGreySteps)];
         }
     }
 }

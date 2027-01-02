@@ -40,7 +40,7 @@ class Drawing {
 public:
     explicit Drawing(std::shared_ptr<const Grain> grain);
 
-    void touch(int tool, const Touch& touch);
+    void touch(int tool, Touch touch);
     void lift(int tool);
     void clear();
     void drawAgain(std::vector<Stroke> strokes);
@@ -53,7 +53,7 @@ public:
 private:
     struct OnPad {
         size_t stroke = 0;
-        double toNextMarkMm = 0;
+        double toNextMarkMm = 0, widestMm = 0;
     };
     struct Smear {
         int columns = 0, rows = 0;

@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 
-#include "drawing/pencil_numbers.h"
 #include "drawing/scatter.h"
 
 namespace drawing {
@@ -44,8 +43,10 @@ void addFibres(std::vector<float>& heights, uint32_t seed) {
         const auto share = [&](uint32_t which) { return scatteredShare(fibre, which, seed); };
         float x = share(0) * kPadColumns, y = share(1) * kPadRows;
         float towardX = share(2) - 0.5f, towardY = share(3) - 0.5f;
-        const float bend = (share(4) - 0.5f) * 0.06f, high = static_cast<float>(guessed::kFibreHeight) * (0.3f + 0.7f * share(5));
-        const int cells = 12 + static_cast<int>(share(6) * 40);
+        const float bend = (2 * share(4) - 1) * static_cast<float>(guessed::kFibreBend);
+        constexpr float lowest = static_cast<float>(guessed::kLowestFibreShare);
+        const float high = static_cast<float>(guessed::kFibreHeight) * (lowest + (1 - lowest) * share(5));
+        const int cells = static_cast<int>((guessed::kShortestFibreMm + share(6) * (guessed::kLongestFibreMm - guessed::kShortestFibreMm)) * kCellsPerMm);
         for (int cell = 0; cell < cells; ++cell) {
             const float length = std::sqrt(towardX * towardX + towardY * towardY) + 1e-6f;
             towardX /= length, towardY /= length;

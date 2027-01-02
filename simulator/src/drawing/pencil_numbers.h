@@ -26,6 +26,11 @@ constexpr double kLongestGrainMm = 0.1;
 constexpr double kGrainFollowedByTipMm = 0.2;
 constexpr double kFibresPerMm2 = 5;
 constexpr double kFibreHeight = 0.35;
+constexpr double kLowestFibreShare = 0.3;
+constexpr double kShortestFibreMm = 0.6;
+constexpr double kLongestFibreMm = 2.6;
+constexpr double kFibreBend = 0.03;
+constexpr double kSpotsHoldUnevenly = 0.3;
 
 constexpr double kTipLongerThanWide = 1.5;
 constexpr double kHarderOnOneSide = 0.45;
