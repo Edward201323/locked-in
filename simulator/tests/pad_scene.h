@@ -146,8 +146,14 @@ public:
         const drawing::Drawing* const drawn = physics.drawingOn(kPad);
         return !drawn || drawn->strokes().empty() ? 0 : drawn->strokes().back().touches.back().newtons;
     }
-    bool press(double wantedNewtons) {
-        const size_t before = strokes().size();
+    void openFingers() {
+        const int kJaw = kJointCount - 1;
+        sliders_.goal[kJaw] = sliders_.high[kJaw];
+        physics.stopGrabbing(kArm);
+        physics.jobs.lead(kArm, modelJointsFor(scene().arm, sliders_.goal));
+    }
+    bool press(double wantedNewtons, bool isNewStroke = true) {
+        const size_t before = isNewStroke ? strokes().size() : 0;
         for (int i = 0; i < 400; ++i) {
             if (strokes().size() > before && newtons() >= wantedNewtons) return true;
             ball.position.z -= 0.0001;

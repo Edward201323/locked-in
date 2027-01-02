@@ -415,7 +415,8 @@ Grab::Load Grab::loadOf(const GrabScene& scene) const {
     const int jawBody = scene.arm.bodyOfLink[arm_.robot.joints[jaw_].child];
     physics::Material ofThing, ofJaw;
     for (int piece = 0; piece < world.pieceCount(); ++piece) {
-        if (world.bodyOfPiece(piece) == scene.thing) ofThing = world.materialOf(piece);
+        const bool isGripped = scene.handle.empty() ? world.bodyOfPiece(piece) == scene.thing : piece == scene.handle.front();
+        if (isGripped) ofThing = world.materialOf(piece);
         if (world.bodyOfPiece(piece) == jawBody) ofJaw = world.materialOf(piece);
     }
     load.friction = physics::frictionBetween(ofThing, ofJaw);

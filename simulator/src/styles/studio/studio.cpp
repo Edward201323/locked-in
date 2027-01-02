@@ -971,6 +971,8 @@ void StudioStyle::drawArm(const Frame& frame, const Camera& camera, const ViewPo
         reflectionBoxOfItem = setReflectionBoxes(frame);
     }
 
+    setInteger(program, "uIsDrawnOn", 0);
+    useTexture(program, "uDrawnPaper", kDrawnPaperUnit, textureNeverDrawnInto());
     for (size_t i = 0; i < frame.items.size(); ++i) {
         const DrawItem& item = frame.items[i];
         if (isPlatform(item)) continue;
@@ -987,12 +989,15 @@ void StudioStyle::drawArm(const Frame& frame, const Camera& camera, const ViewPo
         setInteger(program, "uPattern", static_cast<int>(material.pattern));
         setVector(program, "uPatternAlong", material.patternAlong);
         const unsigned int drawnPaper = drawnPapers_.textureIfAny(item);
-        setInteger(program, "uIsDrawnOn", drawnPaper != 0);
-        useTexture(program, "uDrawnPaper", kDrawnPaperUnit, drawnPaper ? drawnPaper : textureNeverDrawnInto());
+        if (drawnPaper) {
+            setInteger(program, "uIsDrawnOn", 1);
+            useTexture(program, "uDrawnPaper", kDrawnPaperUnit, drawnPaper);
+        }
         setInteger(program, "uGridOn", static_cast<int>(material.grid.on));
         setVector(program, "uGridCrossing", material.grid.crossing);
         setPair(program, "uGridHalf", material.grid.half.x, material.grid.half.y);
         drawPart(item);
+        if (drawnPaper) setInteger(program, "uIsDrawnOn", 0);
     }
 }
 

@@ -2003,7 +2003,7 @@ def nothing_is_out_of_reach(check, root, port):
         "the real arm": (["click-on Real arm"], REAL_ARM_LABELS.split("|"), ["click-on Real arm"]),
         "the Toolbox": (["click-on Toolbox"], [
             "Box", "Ball", "Cylinder", "Cup", "Bin", "Box with lid", "Cabinet with door", "Cabinet with drawer",
-            "Push button", "Switch", "Knob", "Table", "SO-101", "STL file",
+            "Push button", "Switch", "Knob", "Pad", "Pencil", "Table", "SO-101", "STL file",
         ], []),
         "World": (["click-on World"], [
             "Save", "New", "Your worlds", "mine", "Open", "Copy", "Rename", "Delete", "Default worlds",

@@ -172,6 +172,11 @@ Part standingAt(const physics::Pose& place, const Part& part, double floorZ) {
     return standingAt(physics::matrixOf(place), part, floorZ, Standing::LevelIfNearly);
 }
 
+std::vector<int> handleIn(const std::map<int, std::vector<int>>& handleOfBody, int body) {
+    const auto handle = handleOfBody.find(body);
+    return handle == handleOfBody.end() ? std::vector<int>{} : handle->second;
+}
+
 SceneBodies bodiesOf(const SceneLayout& placed, const std::vector<double>& armJoints) {
     SceneBodies bodies{physics::World({{0, 0, -placed.gravityMetresPerSecond2}}), {}, {}, {}, {}, {}, {}};
     bodies.world.add(physics::bodyOf(physics::floorBelow(), {{0, 0, placed.floorZ}, {}}, physicsOf(kTableTop),
@@ -395,8 +400,7 @@ std::optional<GrabScene> ScenePhysics::grabScene(int robot, int thing) const {
     const auto arm = run_->robots.find(robot);
     const auto body = run_->bodyOfPart.find(thing);
     if (arm == run_->robots.end() || body == run_->bodyOfPart.end()) return std::nullopt;
-    const auto handle = run_->handleOfBody.find(body->second);
-    return GrabScene{run_->playback.world(), arm->second.arm.inWorld(), body->second, handle == run_->handleOfBody.end() ? std::vector<int>{} : handle->second};
+    return GrabScene{run_->playback.world(), arm->second.arm.inWorld(), body->second, handleIn(run_->handleOfBody, body->second)};
 }
 
 std::string ScenePhysics::grab(const Part& robot, int thing, const Arm& arm, Grab::SelfDepth selfDepth) {

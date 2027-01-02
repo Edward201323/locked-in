@@ -146,7 +146,7 @@ def toolbox_tiles(state: dict) -> list[str]:
     return [
         label
         for label in offered
-        if label not in ("Shapes", "Containers", "Things that open", "Controls", "Things")
+        if label not in ("Shapes", "Containers", "Things that open", "Controls", "Drawing", "Things")
     ]
 
 

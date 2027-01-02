@@ -68,7 +68,11 @@ public:
     }
 
 private:
-    GrabScene scene() const { return {trial_.bodies().world, trial_.bodies().robots.at(asked_.arm).arm.inWorld(), bodyOf(trial_, asked_.thing)}; }
+    GrabScene scene() const {
+        const SceneBodies& bodies = trial_.bodies();
+        const int thing = bodyOf(trial_, asked_.thing);
+        return {bodies.world, bodies.robots.at(asked_.arm).arm.inWorld(), thing, handleIn(bodies.handleOfBody, thing)};
+    }
     std::string nameOfThing() const { return asked_.start.find(asked_.thing)->name; }
 
     void step() {

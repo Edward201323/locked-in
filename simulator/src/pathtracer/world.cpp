@@ -228,14 +228,13 @@ void World::place(int shape, const Mat4& toWorld, const Look& look, int partId, 
         }
     }
     placement.look = look;
-    std::shared_ptr<Drawn> onThing;
     if (drawn) {
-        onThing = std::make_shared<Drawn>();
+        const auto onThing = std::make_shared<Drawn>();
         for (const std::shared_ptr<const drawing::Tile>& tile : drawn->tiles) onThing->tiles.push_back(tile->data());
         onThing->picture = std::move(drawn);
         placement.look.tilesOfPaper = onThing->tiles.data();
+        drawnOnThing_[placements_.size()] = onThing;
     }
-    drawnOnThing_.push_back(onThing);
     shapeOfThing_.push_back(shape);
     partOfThing_.push_back(partId);
     placements_.push_back(placement);

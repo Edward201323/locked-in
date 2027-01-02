@@ -9,6 +9,7 @@ namespace {
 const double kMostlyFromAbove = 0.7;
 // The physics has no soft paper, so there the point chatters by some hundredths of a millimetre, 60 times a second. The sheets of a real pad give way and even that out.
 const double kPaperSettlesSeconds = 0.025;
+const double kPaperGivesMetres = 0.00015;
 const int kLongestHopSteps = 3;
 
 struct Pushed {
@@ -42,7 +43,8 @@ void DrawnPads::noteTouches(const physics::World& world) {
             const bool isTouching = pushed.newtons > 0;
             Press& press = pad.pressOf[pencil];
             press.stepsInAir = isTouching ? 0 : press.stepsInAir + 1;
-            if (press.stepsInAir > kLongestHopSteps) {
+            const bool hasLeftPaper = press.stepsInAir > 0 && point.z - kPadMetres.z / 2 > kPaperGivesMetres;
+            if (press.stepsInAir > kLongestHopSteps || hasLeftPaper) {
                 press = {};
                 if (pad.drawn) pad.drawn->drawing.lift(pencil);
                 continue;

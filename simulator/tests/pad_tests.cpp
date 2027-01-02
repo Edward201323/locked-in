@@ -1,11 +1,14 @@
 #include "pad_tests.h"
 
+#include <atomic>
 #include <future>
 #include <numeric>
 #include <random>
+#include <thread>
 
 #include "drawing/pad_picture.h"
 #include "mesh_list.h"
+#include "app/tried_move.h"
 #include "pad_scene.h"
 #include "part_looks.h"
 #include "part_mesh.h"
@@ -67,11 +70,16 @@ double farthestFrom(const std::vector<MmPoint>& way, const std::vector<MmPoint>&
 
 template <class Result>
 std::vector<Result> sideBySide(int count, const std::function<Result(int)>& work) {
-    PadScene::scene(), drawing::blankPad();
-    std::vector<std::future<Result>> running;
-    for (int i = 0; i < count; ++i) running.push_back(std::async(std::launch::async, work, i));
-    std::vector<Result> results;
-    for (auto& each : running) results.push_back(each.get());
+    PadScene::scene();
+    std::vector<Result> results(count);
+    std::atomic<int> next{0};
+    std::vector<std::future<void>> workers;
+    for (unsigned worker = 0; worker < std::max(1u, std::thread::hardware_concurrency()); ++worker) {
+        workers.push_back(std::async(std::launch::async, [&] {
+            for (int i; (i = next++) < count;) results[i] = work(i);
+        }));
+    }
+    for (auto& worker : workers) worker.get();
     return results;
 }
 
@@ -164,7 +172,7 @@ void testLiftingLeavesNoLine() {
 }
 
 struct Strength {
-    double newtons = 0, widthMm = 0, darkness = 0;
+    double newtons = 0, widthMm = 0, darkness = 0, ballBelowTouchMm = 0, shareMarked = 0;
 };
 
 Strength strengthOfLine(double asked) {
@@ -172,7 +180,10 @@ Strength strengthOfLine(double asked) {
     Strength strength;
     if (!begin(scene).empty()) return strength;
     scene.goOver(45, 105, 8);
-    scene.press(asked);
+    scene.press(0.001);
+    const double touchedAt = scene.ball.position.z;
+    if (scene.newtons() < asked) scene.press(asked, false);
+    strength.ballBelowTouchMm = (touchedAt - scene.ball.position.z) * 1000;
     scene.drawTo(105, 105);
     std::vector<double> newtons;
     for (const drawing::Stroke& stroke : scene.strokes()) for (const drawing::Touch& touch : stroke.touches) newtons.push_back(touch.newtons);
@@ -187,6 +198,7 @@ Strength strengthOfLine(double asked) {
             darker += by, weighted += by * y;
         }
         if (darker <= 0) continue;
+        strength.shareMarked += 1.0 / (kToCell - kFromCell);
         for (int y = weighted / darker - kHalfOfBand; y <= weighted / darker + kHalfOfBand; ++y) strength.darkness += (before->grey(0, x, y) - now->grey(0, x, y)) / (2.0 * kHalfOfBand + 1) / (kToCell - kFromCell);
     }
     return strength;
@@ -197,6 +209,8 @@ void testPressingHarder() {
     const auto results = sideBySide<Strength>(2, [](int i) { return strengthOfLine(i ? 3.0 : 0.3); });
     const std::string both = number(results[0].newtons) + " N: " + number(results[0].widthMm) + " mm, " + number(results[0].darkness) + "; " +
                              number(results[1].newtons) + " N: " + number(results[1].widthMm) + " mm, " + number(results[1].darkness);
+    for (const Strength& each : results) CHECK_MSG(each.shareMarked > 0.9 && each.widthMm > 0.1, both + ", marked " + number(each.shareMarked));
+    CHECK_MSG(results[1].ballBelowTouchMm > results[0].ballBelowTouchMm + 1, number(results[0].ballBelowTouchMm) + " " + number(results[1].ballBelowTouchMm));
     CHECK_MSG(results[0].newtons > 0.1 && results[1].newtons > 2 * results[0].newtons, both);
     CHECK_MSG(results[1].widthMm > 1.15 * results[0].widthMm, both);
     CHECK_MSG(results[1].darkness > 1.15 * results[0].darkness, both);
@@ -220,11 +234,26 @@ void testHoverAndBeside() {
     CHECK(scene.strokes().empty() && isBlank(scene.physics));
 }
 
+const double kMayTouchMm = 0.15;
+
 struct Fall {
-    bool rested = false, touchedWithPoint = false, touchedWithHolder = false;
+    bool leadWasDown = false, touchedWithHolder = false;
     size_t touches = 0;
     double farthestOffMm = 0, highestMm = 0, cellsOffMm = 0;
 };
+
+Vec3 lowestOfLead(const std::function<Vec3(Vec3)>& onPaper) {
+    const PencilForm& form = pencilForm();
+    Vec3 lowest{0, 0, 1e9};
+    for (int i = 0; i < 72; ++i) {
+        const double turn = i * M_PI / 36;
+        for (const auto& [radius, height] : {std::pair{form.flatOfPointMetres, 0.0}, std::pair{form.leadRadiusMetres, form.leadEndsAt() - form.flatAt()}}) {
+            const Vec3 at = onPaper(transformPoint(physics::matrixOf(form.stick), {radius * std::cos(turn), radius * std::sin(turn), height}));
+            if (at.z < lowest.z) lowest = at;
+        }
+    }
+    return lowest;
+}
 
 Fall letFall(Vec3 turnDegrees, double xMm, double yMm, double upMetres, double padTurned) {
     SceneLayout layout = PadScene::layoutWith({0.19, 0, padTurned});
@@ -254,17 +283,17 @@ Fall letFall(Vec3 turnDegrees, double xMm, double yMm, double upMetres, double p
         const auto moved = physics.moved().find(PadScene::kPencil);
         if (moved == physics.moved().end()) continue;
         const auto onPaper = [&](Vec3 ofPencil) { const Vec3 at = transformPoint(moved->second, ofPencil) - middle; return Vec3{dot(at, x) + kPadMetres.x / 2, kPadMetres.y / 2 - dot(at, y), at.z} * 1000; };
-        const Vec3 point = onPaper(form.point());
-        way.push_back({point.x, point.y});
+        const Vec3 lead = lowestOfLead(onPaper);
+        const bool isOverPad = lead.x > 0 && lead.y > 0 && lead.x < 148 && lead.y < 210;
+        if (isOverPad && lead.z < kMayTouchMm) way.push_back({lead.x, lead.y}), fall.leadWasDown = true;
         for (const double sx : {-1, 1}) for (const double sy : {-1, 1}) for (const double sz : {-1, 1}) {
             const Vec3 corner = onPaper(form.holderMiddle + Vec3{form.holder.x * sx, form.holder.y * sy, form.holder.z * sz} * 0.5);
             if (corner.z < 0.3 && corner.x > 0 && corner.y > 0 && corner.x < 148 && corner.y < 210) fall.touchedWithHolder = true;
         }
-        if (point.z < 0.1 && point.x > 0 && point.y > 0 && point.x < 148 && point.y < 210) fall.touchedWithPoint = true;
         if (count() == before) continue;
         const drawing::Touch& last = drawn->strokes().back().touches.back();
-        fall.farthestOffMm = std::max(fall.farthestOffMm, apart({last.xMm, last.yMm}, {point.x, point.y}));
-        fall.highestMm = std::max(fall.highestMm, point.z);
+        fall.farthestOffMm = std::max(fall.farthestOffMm, apart({last.xMm, last.yMm}, {lead.x, lead.y}));
+        fall.highestMm = std::max(fall.highestMm, lead.z);
         fall.touches = count();
     }
     fall.cellsOffMm = farthestFrom(way, markedCells(physics));
@@ -288,42 +317,101 @@ void testFalls() {
     for (int i = 0; i < kFalls; ++i) {
         const Fall& fall = falls[i];
         const std::string which = "fall " + std::to_string(i) + ": " + number(fall.farthestOffMm) + " " + number(fall.highestMm) + " " + number(fall.cellsOffMm);
-        CHECK_MSG(fall.farthestOffMm < 1.2, which);
-        CHECK_MSG(fall.highestMm < 1.2, which);
-        CHECK_MSG(fall.cellsOffMm < 1.5, which);
+        CHECK_MSG(fall.farthestOffMm < kHalfLineAndLeanOfLeadMm, which);
+        CHECK_MSG(fall.highestMm < kMayTouchMm, which);
+        CHECK_MSG(fall.touches > 0 ? fall.cellsOffMm < kHalfLineAndLeanOfLeadMm : fall.cellsOffMm == 0, which);
+        CHECK_MSG(fall.leadWasDown || fall.touches == 0, which);
         withPoint += fall.touches > 0;
-        onlyHolder += fall.touchedWithHolder && !fall.touchedWithPoint && fall.touches == 0;
+        onlyHolder += fall.touchedWithHolder && !fall.leadWasDown;
     }
     CHECK_MSG(withPoint >= 5, number(withPoint));
     CHECK_MSG(onlyHolder >= 3, number(onlyHolder));
 }
 
+bool isSamePicture(const drawing::PadPicture& one, const drawing::PadPicture& other) {
+    bool isSame = one.tiles.size() == other.tiles.size();
+    for (size_t i = 0; isSame && i < one.tiles.size(); ++i) isSame = *one.tiles[i] == *other.tiles[i];
+    return isSame;
+}
+
+bool isFromItsStrokesWithAFreshPoint(const PadScene& scene) {
+    drawing::DrawnPad again;
+    again.drawing.drawAgain(scene.strokes());
+    const auto shown = scene.physics.pictureOf(PadScene::kPad);
+    return shown && !scene.strokes().empty() && isSamePicture(*shown, *again.picture());
+}
+
 void testResetAndAgain() {
-    test("pad: Reset gives the empty pad, and the same moves give the same drawing again");
+    test("pad: Reset gives the empty pad and a fresh point, and the same moves give the same drawing again");
     const auto moves = [](PadScene& scene) {
+        scene.physics.leadArm({modelJointsFor(PadScene::scene().arm, kFoldedPose), false});
         if (const std::string why = begin(scene); !why.empty()) return why;
-        scene.goOver(50, 90, 8);
-        scene.press(1.0);
-        scene.drawTo(90, 110);
+        for (const double y : {80, 95, 110}) {
+            scene.goOver(45, y, 8);
+            scene.press(2.0);
+            scene.drawTo(105, y);
+            scene.liftBy(0.01);
+        }
         return std::string();
     };
     PadScene scene, other;
     std::string why = moves(scene);
     CHECK_MSG(why.empty(), why);
     const auto first = scene.physics.pictureOf(PadScene::kPad);
-    const size_t touches = scene.strokes().empty() ? 0 : scene.strokes().back().touches.size();
-    CHECK(!isBlank(scene.physics) && touches > 0);
+    CHECK(isFromItsStrokesWithAFreshPoint(scene));
     scene.physics.reset();
     CHECK(scene.strokes().empty() && isBlank(scene.physics));
-    scene.physics.play(scene.layout());
-    scene.pass(0.2);
-    CHECK(scene.strokes().empty() && isBlank(scene.physics));
+    why = moves(scene);
+    CHECK_MSG(why.empty(), why);
+    CHECK(isFromItsStrokesWithAFreshPoint(scene));
     why = moves(other);
     CHECK_MSG(why.empty(), why);
-    const auto second = other.physics.pictureOf(PadScene::kPad);
-    bool isSame = first && second && first->tiles.size() == second->tiles.size();
-    for (size_t i = 0; isSame && i < first->tiles.size(); ++i) isSame = *first->tiles[i] == *second->tiles[i];
-    CHECK(isSame);
+    CHECK(isSamePicture(*first, *other.physics.pictureOf(PadScene::kPad)));
+}
+
+void testHeldByTheFingersAlone() {
+    test("pad: the pencil is held by the fingers alone: opened while they hold it over the pad, they let it fall");
+    PadScene scene;
+    const std::string why = begin(scene);
+    CHECK_MSG(why.empty(), why);
+    scene.goOver(74, 105, 30);
+    const double held = scene.pointOnPaperMm().z;
+    scene.openFingers();
+    scene.pass(1);
+    const double fallen = scene.pointOnPaperMm().z;
+    CHECK_MSG(held > 20 && fallen < held - 10, number(held) + " " + number(fallen));
+}
+
+void testGripsPlasticNotGraphite() {
+    test("pad: the fingers touch the holder and not the lead, so a metal pencil on Jupiter is too heavy for Grab and not too slippery");
+    PadScene scene;
+    SceneLayout layout = scene.layout();
+    makeOf(*layout.find(PadScene::kPencil), kMetal);
+    layout.gravityMetresPerSecond2 = 24.8;
+    scene.physics.play(layout);
+    scene.pass(0.3);
+    const std::string why = scene.takePencil();
+    CHECK_MSG(why.find("too heavy") != std::string::npos, why);
+}
+
+void testTriesTakeItAsGrabDoes() {
+    test("pad: the 100 slightly wrong worlds can take the pencil, by its holder as Grab does, and never draw on the pad");
+    PadScene scene;
+    const std::string why = begin(scene);
+    CHECK_MSG(why.empty(), why);
+    scene.goOver(74, 105, 3);
+    scene.press(1.0);
+    scene.drawTo(80, 105);
+    const std::vector<drawing::Stroke> drawn = scene.strokes();
+    const Arm& arm = PadScene::scene().arm;
+    const auto selfDepth = [&](const std::vector<Mat4>& links) { return scene.collision.selfPenetrationWithMarginMetres(links); };
+    const std::atomic<bool> cancelled{false};
+    const PlannedMove plan = planned(arm, GrabToTry{scene.layout(), modelJointsFor(arm, kFoldedPose), PadScene::kArm, PadScene::kPencil, std::nullopt, selfDepth}, cancelled);
+    CHECK_MSG(plan.move.has_value(), plan.whyNot);
+    if (!plan.move) return;
+    const PlayedMove played_ = played(*plan.move, WorldErrors{}, arm, Keep::Ends, cancelled);
+    CHECK(scene.strokes() == drawn && !drawn.empty());
+    CHECK_MSG(played_.isInGripper && played_.liftedMetres > 0.02, played_.trouble + " " + number(played_.liftedMetres));
 }
 
 void testTracedShowsItInPlace() {
@@ -387,12 +475,15 @@ void testChecksNeverDraw() {
     scene.drawTo(80, 105);
     const auto before = scene.physics.pictureOf(PadScene::kPad);
     const std::function<GrabPlace()> tryAgain = scene.physics.checkRightBelow(PadScene::kArm, depth);
+    CHECK(static_cast<bool>(tryAgain));
+    const std::vector<drawing::Stroke> strokesBefore = scene.strokes();
     if (tryAgain) tryAgain();
-    CHECK(scene.physics.pictureOf(PadScene::kPad) == before && !isBlank(scene.physics));
+    CHECK(scene.strokes() == strokesBefore && !strokesBefore.empty());
+    CHECK(isSamePicture(*before, *scene.physics.pictureOf(PadScene::kPad)) && !isBlank(scene.physics));
 }
 
-enum class Action { Draw, PauseOrPlay, LetGo, Reset };
-const char* const kActions[] = {"draw", "pause or play", "let go", "reset"};
+enum class Action { Draw, PauseOrPlay, OpenFingers, Reset };
+const char* const kActions[] = {"draw", "pause or play", "open the fingers", "reset"};
 
 std::string whatGoesWrongAfter(const std::vector<Action>& order) {
     PadScene scene;
@@ -410,7 +501,7 @@ std::string whatGoesWrongAfter(const std::vector<Action>& order) {
         said += std::string(said.empty() ? "" : ", ") + kActions[static_cast<int>(action)];
         const size_t before = touches();
         if (action == Action::PauseOrPlay) scene.physics.isPlaying() ? scene.physics.pause() : scene.physics.play(scene.layout());
-        if (action == Action::LetGo) scene.physics.letGo(PadScene::kArm);
+        if (action == Action::OpenFingers) scene.openFingers();
         if (action == Action::Reset) scene.physics.reset(), wasReset = true;
         const bool goesOn = scene.physics.isPlaying();
         for (int i = 0; i < 30; ++i) {
@@ -427,7 +518,7 @@ std::string whatGoesWrongAfter(const std::vector<Action>& order) {
 }
 
 void testOrdersOfActions() {
-    test("pad: in every order of drawing, pausing, letting go and Reset, only a pencil that moves draws and only Reset clears");
+    test("pad: in every order of three of these, drawing, pausing, opening the fingers and Reset, only a pencil that moves draws and only Reset clears");
     const int kActionCount = 4, kOrders = kActionCount * kActionCount * kActionCount;
     const auto wrong = sideBySide<std::string>(kOrders, [&](int i) {
         return whatGoesWrongAfter({static_cast<Action>(i / 16), static_cast<Action>(i / 4 % 4), static_cast<Action>(i % 4)});
@@ -438,12 +529,16 @@ void testOrdersOfActions() {
 }
 
 void testPads() {
+    while (!drawing::blankPadOnceReady()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
     testLinesAreWhereThePointIs();
     testLiftingLeavesNoLine();
     testPressingHarder();
     testHoverAndBeside();
     testFalls();
     testResetAndAgain();
+    testHeldByTheFingersAlone();
+    testGripsPlasticNotGraphite();
+    testTriesTakeItAsGrabDoes();
     testTracedShowsItInPlace();
     testChecksNeverDraw();
     testOrdersOfActions();

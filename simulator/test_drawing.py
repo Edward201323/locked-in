@@ -3,15 +3,19 @@
 import math
 import sys
 
-from menu_state import numbers, things
+from camera import Eye, dot
+from menu_state import menu_width_points, numbers, things
 from menu_steps import FOCUS_TOOLBOX_SEARCH, WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO, WAIT_FOR_CAMERA
 from pictures import png_pixels
 from scene_files import ARM_XML, TABLE_TOP_METRES, open_and_wait, part_xml, write_scene
 from simulator_run import STUDIO_STYLE, chosen_scenarios, make_folder, run_in_turns, simulate
-from test_grab import PLAY, WAIT_UNTIL_HELD
+from test_grab import PLAY, WAIT_UNTIL_HELD, state_after
 from test_play_arm import ON_SCREEN_ONLY
 
 LARGE_TABLE_XML = part_xml("table", "table", (0.9, 0.9, TABLE_TOP_METRES), (0.2, 0.0, 0.0), material="Wood", anchored=True)
+WINDOW_POINTS = 1280
+PAD_HEIGHT_CM = 1.0
+POINT_IN_PENCIL_CM = (0, -2.195, -8.287)
 WAIT_UNTIL_TRACED = "wait-for traced done 60"
 ADD_BOTH = [
     "click-on Toolbox", "wait 0.1", "click-on Pad", "key enter", "wait 0.1", "state pad",
@@ -32,6 +36,18 @@ def holds(state: dict) -> bool: return state["grab"] == "holding"
 
 def drag_ball(x: float, y: float) -> list[str]:
     return [f"dragball {x} {y}", "wait 0.3", WAIT_UNTIL_BALL_LET_GO, *WAIT_UNTIL_ARM_ARRIVES]
+
+
+def on_table_mm(mark, pad) -> tuple[float, float]:
+    PAD_WIDTH_MM, PAD_DEPTH_MM = 148, 210
+    right, up, turn = mark[0] - PAD_WIDTH_MM / 2, PAD_DEPTH_MM / 2 - mark[1], math.radians(pad.turns[2])
+    return 10 * pad.middle[0] + right * math.cos(turn) - up * math.sin(turn), 10 * pad.middle[1] + right * math.sin(turn) + up * math.cos(turn)
+
+
+def point_cm(state) -> list[float]:
+    place, turn = next(text.split(":")[1:] for text in state["places"].split("|") if text.startswith("pencil-1:"))
+    rows = [float(v) for v in turn.split()]
+    return [float(at) + dot(rows[3 * i:3 * i + 3], POINT_IN_PENCIL_CM) for i, at in enumerate(place.split())]
 
 
 class Marks:
@@ -76,6 +92,7 @@ def draws_with_the_ball(check, root, port):
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
+    state_after(check, run)
     marks = {name: Marks(run[name]) for name in run.states}
     check("Grab takes the pencil", holds(run["held"]), run["held"]["status"])
     for name in ("held", "above"):
@@ -84,26 +101,33 @@ def draws_with_the_ball(check, root, port):
     check("moved with the ball, it draws a line", marks["drawn"].touches > marks["pressed"].touches + 50, marks)
     check("the line goes on in one stroke", marks["drawn"].strokes == marks["pressed"].strokes, marks)
     check("it still holds the pencil", holds(run["drawn"]), run["drawn"]["status"])
-    went = math.dist(marks["pressed"].last, marks["drawn"].last)
-    ball_went = 1000 * math.dist(numbers(run["pressed"], "ik_target")[:2], numbers(run["drawn"], "ik_target")[:2])
-    check("the line is as long as the way of the ball", 20 < ball_went and abs(went - ball_went) < 0.25 * ball_went, (went, ball_went))
+    pad = things(run["both"])["pad-1"]
+    for name in ("pressed", "drawn"):
+        mark, point = on_table_mm(marks[name].last, pad), [10 * v for v in point_cm(run[name])[:2]]
+        check(f"{name}: the mark is where the point is", math.dist(mark, point) < 0.5, (mark, point))
+    went, ball_went = ([b - a for a, b in zip(where(run["pressed"]), where(run["drawn"]))] for where in (
+        lambda state: on_table_mm(Marks(state).last, pad), lambda state: [1000 * v for v in numbers(state, "ik_target")[:2]],
+    ))
+    apart = math.degrees(math.acos(dot(went, ball_went) / math.hypot(*went) / math.hypot(*ball_went)))
+    check("the line goes the way the ball went", math.hypot(*went) > 20 and apart < 25, (went, ball_went))
     check("while physics pauses, nothing is drawn, from wherever it is looked at", vars(marks["paused"]) == vars(marks["still_paused"]), marks)
     check("lifted, it draws nothing more", vars(marks["lifted"]) == vars(marks["moved_above"]), marks)
     check.equal("Reset gives an empty pad", marks["reset"].strokes, 0)
 
 
-def lines_on_paper(picture) -> set:
+def lines_on_paper(picture) -> tuple[int, set]:
     SIDE, DARKER, PAPER, MOST_COLOR = 5, 10, 150, 24
     width, height, rows = png_pixels(picture)
+    beside_menu = menu_width_points() * width // WINDOW_POINTS
     is_paper = lambda x, y: (pixel := rows[y][3 * x:3 * x + 3]) and min(pixel) > PAPER and max(pixel) - min(pixel) < MOST_COLOR
     found = set()
     for y in range(SIDE, height - SIDE):
-        for x in range(SIDE, width - SIDE):
+        for x in range(beside_menu + SIDE, width - SIDE):
             green = rows[y][3 * x + 1]
             for one, other in (((x - SIDE, y), (x + SIDE, y)), ((x, y - SIDE), (x, y + SIDE))):
                 beside = min(rows[one[1]][3 * one[0] + 1], rows[other[1]][3 * other[0] + 1])
                 if green + DARKER < beside and is_paper(*one) and is_paper(*other): found.add((x, y))
-    return found
+    return width, found
 
 
 def near(pixels: set, others: set, within: int) -> float:
@@ -113,21 +137,33 @@ def near(pixels: set, others: set, within: int) -> float:
 
 def seen_in_both_views(check, root, port):
     folder, opened = begin(root, "views")
-    out_of_the_way = ["click-on SO-101", "wait 0.1", "slide Shoulder pan 0.85", *WAIT_UNTIL_ARM_ARRIVES, *FROM_ABOVE]
+    out_of_the_way = ["click-on SO-101", "wait 0.1", "slide Shoulder pan 0.25", *WAIT_UNTIL_ARM_ARRIVES, *FROM_ABOVE]
+    in_traced = ["click-on View", "click-on Traced", WAIT_UNTIL_TRACED]
     run = simulate(folder, port, [
-        *opened, *ADD_BOTH, *GRAB_PENCIL, *FROM_ABOVE, *drag_ball(-55, 150), *FROM_THE_SIDE, *drag_ball(0, 74),
-        *FROM_ABOVE, *drag_ball(-20, 25), *drag_ball(25, 0), *FROM_THE_SIDE, *drag_ball(0, -40), *out_of_the_way,
-        "state drawn", "shot studio", "wait 0.3", "click-on View", "click-on Traced", WAIT_UNTIL_TRACED, "shot traced", "wait 0.3", "state traced",
-        "click-on Reset", "wait 0.3", WAIT_UNTIL_TRACED, "shot empty", "wait 0.3",
+        *opened, *ADD_BOTH, *GRAB_PENCIL, *FROM_ABOVE, *drag_ball(-55, 150), *FROM_THE_SIDE, *drag_ball(0, 74), "state pressed",
+        *FROM_ABOVE, *drag_ball(-20, 25), "state drawn", *FROM_THE_SIDE, *drag_ball(0, -40), *out_of_the_way, "state seen",
+        "shot studio", "wait 0.3", *in_traced, "state traced", "shot traced", "wait 0.3",
+        "click-on Reset", "wait 0.3", WAIT_UNTIL_TRACED, "shot traced_empty", "wait 0.3",
+        "click-on View", "click-on Studio", "wait 0.5", "shot studio_empty", "wait 0.3",
         "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
-    studio, traced, empty = (lines_on_paper(folder / f"{name}.png") for name in ("studio", "traced", "empty"))
-    sizes = {"studio": len(studio), "traced": len(traced), "empty": len(empty)}
-    check("Studio shows the line", len(studio) > 60, sizes)
-    check("the traced view shows it", len(traced) > 60, sizes)
-    check("and in the same place", near(studio, traced, 2) > 0.9 and near(traced, studio, 2) > 0.9, (near(studio, traced, 2), near(traced, studio, 2)))
-    check("after Reset the traced view shows an empty pad", len(empty) < 0.1 * len(traced), sizes)
+    state_after(check, run)
+    pad = things(run["both"])["pad-1"]
+    eye = Eye(run["seen"])
+    begin_, end = (eye.on_screen(point_cm(run[name])[:2] + [pad.middle[2] + PAD_HEIGHT_CM / 2]) for name in ("pressed", "drawn"))
+    for name in ("studio", "traced"):
+        width, lines = lines_on_paper(folder / f"{name}.png")
+        scale = width / WINDOW_POINTS
+        along = [[scale * (a + (b - a) * share / 20) for a, b in zip(begin_, end)] for share in range(21)]
+        marked = sum(near({(round(x), round(y))}, lines, round(3 * scale)) for x, y in along)
+        check(f"{name}: the line is where the point went", math.dist(begin_, end) > 15 and marked >= 19, (marked, begin_, end))
+        beside = [(x, y) for x, y in lines if min(math.dist((x, y), at) for at in along) < 60 * scale]
+        astray = [at for at in beside if min(math.dist(at, other) for other in along) > 8 * scale]
+        check(f"{name}: beside it the paper is bare", len(astray) < 0.1 * len(beside), (len(astray), len(beside)))
+        _, left = lines_on_paper(folder / f"{name}_empty.png")
+        remains = sum(near({(round(x), round(y))}, left, round(3 * scale)) for x, y in along)
+        check(f"{name}: after Reset the pad is empty", remains <= 1, remains)
 
 
 SCENARIOS = [from_the_toolbox, draws_with_the_ball, seen_in_both_views]

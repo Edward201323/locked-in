@@ -45,6 +45,7 @@ struct SceneBodies {
     std::map<int, std::vector<int>> handleOfBody;
     DrawnPads pads;
 };
+std::vector<int> handleIn(const std::map<int, std::vector<int>>& handleOfBody, int body);
 SceneBodies bodiesOf(const SceneLayout& placed, const std::vector<double>& armJoints = {});
 
 struct Grabbing {
