@@ -14,6 +14,7 @@ struct Bumps {
 };
 constexpr Bumps kBumps[] = {
     {guessed::kCloudMm, 7.0 / 25, 24.0 / 25, guessed::kCloudShare},
+    {guessed::kToothMm, 12.0 / 37, 35.0 / 37, guessed::kToothShare},
     {guessed::kLongestGrainMm, 4.0 / 5, 3.0 / 5},
     {guessed::kLongestGrainMm / 2, 5.0 / 13, 12.0 / 13},
     {guessed::kLongestGrainMm / 4, 15.0 / 17, 8.0 / 17},
