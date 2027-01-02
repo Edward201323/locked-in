@@ -44,7 +44,7 @@ Kinds kindsOf(const std::set<Group>& groups) {
     return kinds;
 }
 
-// The first two streams are drawn in the order of the program that gave the 28 % of the grabs. Another order gives other worlds.
+// The first two streams are drawn in the order of the program that gave the first known grab number. Another order gives other worlds.
 std::vector<Draw> draws(unsigned seed, int count) {
     std::mt19937 like(seed), later(seed + 1000), own(seed + 2000), other(seed + 3000);
     std::normal_distribution<double> normal, normalLater, normalOther;

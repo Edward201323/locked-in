@@ -153,7 +153,7 @@ One command measures how often taking, stacking, pushing, opening, pressing, fli
 - `record_moves.py`: records the moves that `arm_opens.py` and `arm_uses.py` work out, and a push. `moves.cpp` plans the grabs and stacks with Grab in the right world and reads the recorded ones.
 - `errors.cpp`: the errors, how far each goes and what that rests on. `trial.cpp` puts them into a world and plays a move there.
 - `what-counts.md`: when a move worked, written before the first run. `judge.cpp` decides by it.
-- `measure.cpp`: every move with every set of errors, in threads. `main.cpp`: the command line. `check.cpp`: shows that each error reaches each move, that each way of failing is seen, that every move works with as many things as it should when nothing is wrong, and that the share of lifted things comes near the earlier grab numbers (28 % and 35 %; it lets 19 to 37 % and 16 to 54 % pass).
+- `measure.cpp`: every move with every set of errors, in threads. `main.cpp`: the command line. `check.cpp`: shows that each error reaches each move, that each way of failing is seen, that every move works with as many things as it should when nothing is wrong, and that the share of lifted things is at most 4 points off the known grab numbers (39 % for both seeds; `what-counts.md` says why).
 - `no_real_arm.cpp`: takes the place of the code that starts scripts and listens to the arm.
 - `stand_ins/GLFW/glfw3.h`, `windows/` and `without_scipy/`: what a computer without a window, macOS or SciPy lacks.
 
