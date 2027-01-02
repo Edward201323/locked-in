@@ -264,8 +264,8 @@ def points_before_the_picture_is_finished(check, root, port):
         folder, before, places = world_with_points(root, "early" + camera.name.replace(" ", ""), port, camera)
         check.ran_clean(before)
         run = simulate(folder, port, [
-            *open_and_wait("points"), "untick Physics", POSE, "key 5", "wait 1.5", "state early", *SAVE_PICTURE,
-            "quit",
+            *open_and_wait("points"), "untick Physics", POSE, "key 5", "wait 0.3",
+            "wait-for traced refining 60", "state early", *SAVE_PICTURE, "quit",
         ], ["--style", "traced", "--size", 1800, 1000, *start_with(camera, folder)], environment=dict(SO101_FAIL_METAL="r1+"))
         check.ran_clean(run)
         state = run["early"]

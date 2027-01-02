@@ -9,13 +9,14 @@
 #include "arm_session.h"
 #include "background_work.h"
 #include "captures.h"
+#include "collisions.h"
 #include "recorded_world.h"
 #include "scene_editor.h"
 #include "scene_physics.h"
 
 class WorldPlayer {
 public:
-    enum class How { Replay, RunAgain, Film, RealArmTrial };
+    enum class How { Replay, RunAgain, Film, RealArmTrial, Collision };
 
     WorldPlayer(const Arm& arm, ArmSession& session, SceneEditor& editor, ScenePhysics& physics, ArmInHand& hand);
 
@@ -28,10 +29,12 @@ public:
     std::string whyNotShow() const;
     void show(const std::filesystem::path& file, How how);
     void showEndOf(const std::filesystem::path& file, const std::shared_ptr<const RecordedWorld>& trial);
+    void showCollision(const std::filesystem::path& file, const std::shared_ptr<const RecordedWorld>& wholeWay, const Collision& collision);
     void close();
     bool isShown() const { return shown_.has_value(); }
     bool isOpening() const { return opening_.isBusy(); }
     bool shows(const std::filesystem::path& file) const { return shown_ && shown_->file == file; }
+    bool showsAnotherWorld() const { return shown_ && shown_->isAnotherWorld; }
     std::string nameOfShown() const { return shown_ ? shown_->file.stem().string() : ""; }
     How how() const { return shown_ ? shown_->how : How::Replay; }
     double shownSeconds() const { return shown_ ? shown_->recorded->seconds() : 0; }
@@ -51,8 +54,18 @@ private:
         How how;
         std::shared_ptr<const RecordedWorld> recorded;
         int armBefore = 0;
+        std::string collisionInWords;
+        double collisionAt = 0;
+        bool isAnotherWorld = false;
+    };
+    struct Moment {
+        How how;
+        double seconds;
+        std::string inWords;
+        int partHit = 0;
     };
 
+    void showMoment(const std::filesystem::path& file, const std::shared_ptr<const RecordedWorld>& world, const Moment& moment);
     void begin(const std::filesystem::path& file, How how, std::shared_ptr<const RecordedWorld> recorded);
     void followSession(const SavedView& view, RecordingList& recordings);
 

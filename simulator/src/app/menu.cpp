@@ -502,6 +502,7 @@ void followArmInMenu(MenuState& menu, ArmSession& session, const RecordingList& 
     stopCheck.ask(menu.checkedRecording->recordingFile);
     const RealArmTrial* const trial = stopCheck.answerFor(menu.checkedRecording->recordingFile);
     menu.checkedRecording->stopInWords = trial && trial->stop ? inWords(*trial->stop) + " " + kNoRealGripWords : "";
+    menu.checkedRecording->collisionsInWords = trial ? inWords(trial->collisions) : "";
     menu.checkedRecording->isStopKnown = trial && trial->trouble.empty();
 }
 

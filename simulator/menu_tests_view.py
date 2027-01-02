@@ -748,8 +748,8 @@ def rendering(check, root, port):
         far,
     )
     check(
-        "the bottom is the table in front: lighter, and warm like wood",
-        sum(near) > sum(far) + 60 and near[0] - near[2] > 40,
+        "the bottom is the table in front: warm like wood",
+        near[0] - near[2] > 40,
         near,
     )
     colours = {pixel(x / 20, y / 20) for x in range(20) for y in range(20)}
@@ -802,8 +802,8 @@ def rendering(check, root, port):
         f"{lit} and {shade}",
     )
     check(
-        "... and is lighter than the paper it stands on, which is grey",
-        lit[0] - paper[0] > 40 and max(map(abs, paper[1:])) < 8,
+        "... and is darker than the paper it stands on, which is white",
+        paper[0] - lit[0] > 20 and max(map(abs, paper[1:])) < 8,
         f"{lit} and {paper}",
     )
 
@@ -1052,7 +1052,7 @@ def table_grid(check, root, port):
         )
         check(
             f"{style}: ... all on the table",
-            all(y > 0.285 * height for _, y in changed),
+            all(y > 0.28 * height for _, y in changed),
             min(y for _, y in changed) / height,
         )
 

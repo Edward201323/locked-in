@@ -18,7 +18,7 @@ void main() {
     vec3 unblocked = unblockedByObjects(unrolled);
     if (!uPatchHoldsAllShadows) unblocked = min(textureLod(uUnblockedByArmAndObjects, at, 2.0).rrr, unblocked);
     vec3 light = textureLod(uPaperLight, at, 0.0).rgb * unblocked;
-    fragColor = vec4(kPaperColor * light / PI, 1.0);
+    fragColor = vec4(uPaperColor * light / PI, 1.0);
 }
 )";
 
