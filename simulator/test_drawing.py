@@ -185,7 +185,7 @@ def seen_in_both_views(check, root, port):
         astray = [at for at in on_pad[name] if min(math.dist(at, other) for other in along) > 8 * scale]
         check(f"{name}: beside it the paper is bare", len(astray) < 0.1 * len(on_pad[name]), (len(astray), len(on_pad[name])))
         left = len(on_pad[f"{name}_empty"])
-        check(f"{name}: after Reset the pad is empty", left < 0.02 * len(on_pad[name]), (left, len(on_pad[name])))
+        check(f"{name}: after Reset the pad is empty", left < 0.02 * len(on_pad[name]) and f"{name}_empty" not in untraced, (left, len(on_pad[name])))
     within = round(1.5 * found["studio"][0] / WINDOW_POINTS)
     both = near(on_pad["studio"], on_pad["traced"], within), near(on_pad["traced"], on_pad["studio"], within)
     check("both views show the line in the same place", min(both) > 0.9, both)
