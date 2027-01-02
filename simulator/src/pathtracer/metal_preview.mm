@@ -11,6 +11,7 @@
 
 #include "automatic_exposure.h"
 #include "film_curve.h"
+#include "enlarging_at_work.h"
 #include "motion_scaler.h"
 #include "picture_memory.h"
 
@@ -849,6 +850,8 @@ Outcome traceThenPrint(const PreviewPasses& passes) {
     const bool kStepsMayOverlap = true;
     std::vector<Chip::Piece> pieces = {
         Chip::instance().start(passes.tracing(), Chip::PieceKind::Preview, kStepsMayOverlap)};
+    std::optional<EnlargingAtWork> enlarging;
+    if (passes.usedScaler()) enlarging.emplace();
     for (const Chip::Piece& piece : passes.startPrinting()) pieces.push_back(piece);
     return finishAll(pieces) ? Outcome::Rendered : Outcome::ChipFailed;
 }

@@ -3,6 +3,7 @@
 #include <mutex>
 
 #include "chip.h"
+#include "enlarging_at_work.h"
 
 namespace pathtracer {
 
@@ -64,6 +65,7 @@ bool MotionScaler::canEnlarge(int fromWidth, int fromHeight, int toWidth, int to
 
 void MotionScaler::startMakingInBackground(int width, int height) {
     if (making_ && making_->width == width && making_->height == height) return;
+    EnlargingAtWork::holdUpEndingSignals();
     const std::shared_ptr<Making> making(new Making{width, height, {}, nil});
     making_ = making;
     const id<MTLDevice> device = Chip::instance().device();
