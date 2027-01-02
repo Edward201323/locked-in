@@ -3,6 +3,7 @@
 #include <set>
 
 #include "engine_tests.h"
+#include "ending_tests.h"
 #include "job_tests.h"
 #include "camera_lens_tests.h"
 #include "lens_tests.h"
@@ -1569,6 +1570,7 @@ void testExposure() {
 }
 
 int main(int argc, char** argv) {
+    if (argc > 1 && std::strcmp(argv[1], "--enlarge-until-ended") == 0) return enlargePicturesUntilEnded();
     const bool broken = argc > 1 && std::strcmp(argv[1], "--broken") == 0;
     if (argc > 1 + broken) g_only = argv[1 + broken];
 #ifdef TEST_MESHES
@@ -1593,7 +1595,10 @@ int main(int argc, char** argv) {
         testPhotoRoom();
     }
     testEngines(meshes, broken);
-    if (!broken) testJob();
+    if (!broken) {
+        testJob();
+        testEnding();
+    }
     std::printf("\n%d tests, %d checks, %d failed, in %.1f s.\n", g_tests, g_checks, g_failures, seconds() - started);
     if (!g_tests) {
         std::printf("No test has that in its name.\n");
