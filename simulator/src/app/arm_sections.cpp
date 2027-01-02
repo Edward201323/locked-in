@@ -118,6 +118,31 @@ void drawPlaybackPosition(Column& column, PageContext& context, int arm) {
     column.y += kTimeHeight + 8;
 }
 
+void drawCollisions(Column& column, PageContext& context, const std::string& file, const RealArmTrial& trial) {
+    const size_t kFirstOnes = 4;
+    const double kEdge = 8;
+    WorldPlayer& player = context.sceneControls.player;
+    bool& showsAll = context.menu.showsAllCollisions;
+    const std::vector<Collision>& all = trial.collisions;
+    if (all.empty()) return column.note(trial.stop ? "No collision found until then." : "No collision found either, from rest to the start, through the recording and home.");
+    const std::string howMany = all.size() == 1 ? "1 collision" : std::to_string(all.size()) + " collisions";
+    column.y += column.ui.drawParagraph(column.left, column.y, column.width, howMany + " found from rest to the start, through the recording" + (trial.stop ? " until it stops" : " and home") + ". Click one to look at it:", theme::textSize, theme::warning) + kGap;
+    const bool canShow = player.whyNotShow().empty() && !player.isOpening();
+    const size_t shown = showsAll ? all.size() : std::min(all.size(), kFirstOnes);
+    for (size_t i = 0; i < shown; ++i) {
+        const std::string words = inWords(all[i]);
+        const double height = column.ui.paragraphHeight(column.width - 2 * kEdge, words, theme::textSize) + 2 * kEdge;
+        ButtonLook look{ButtonKind::Plain, canShow};
+        look.shownInsteadOfLabel = "";
+        if (column.ui.button(column.left, column.y, column.width, height, words, look)) player.showCollision(file, trial.wholeWay, all[i].step * physics::World::kStepSeconds, words);
+        column.ui.drawParagraph(column.left + kEdge, column.y + kEdge, column.width - 2 * kEdge, words, theme::textSize, canShow ? theme::ink : theme::faint);
+        column.y += height + kGap;
+    }
+    if (all.size() <= kFirstOnes) return;
+    if (column.ui.button(column.left, column.y, column.width, kButtonHeight, showsAll ? "Show only the first " + std::to_string(kFirstOnes) : "Show all " + std::to_string(all.size()))) showsAll = !showsAll;
+    column.y += kButtonHeight;
+}
+
 void drawStopOfRealArm(Column& column, PageContext& context, const std::string& file) {
     StopCheck& check = context.sceneControls.stopCheck;
     WorldPlayer& player = context.sceneControls.player;
@@ -125,9 +150,9 @@ void drawStopOfRealArm(Column& column, PageContext& context, const std::string& 
     const RealArmTrial* const trial = check.answerFor(file);
     if (!trial && (context.session.motorsOn() || player.isShown())) return;
     if (!trial) {
-        column.note("Looking for a moment where the real arm would stop...");
+        column.note("Looking for a moment where the real arm would stop or hit something...");
     } else if (!trial->trouble.empty()) {
-        column.note("It was not checked whether the real arm would stop. " + trial->trouble);
+        column.note("It was not checked whether the real arm would stop or hit something. " + trial->trouble);
     } else if (!trial->stop) {
         column.note("No stop found in the simulator. " + std::string(kNoRealGripWords));
     } else {
@@ -138,6 +163,10 @@ void drawStopOfRealArm(Column& column, PageContext& context, const std::string& 
         ButtonLook look{ButtonKind::Plain, whyNot.empty() && !player.isOpening()};
         if (column.ui.button(column.left, column.y, column.width, kButtonHeight, "Show where it stops", look)) player.showEndOf(file, trial->stop->world);
         column.y += kButtonHeight;
+    }
+    if (trial && trial->trouble.empty()) {
+        column.y += kGap;
+        drawCollisions(column, context, file, *trial);
     }
     column.y += kGap;
 }

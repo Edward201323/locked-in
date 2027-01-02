@@ -98,6 +98,58 @@ std::optional<Surroundings> surroundingsOf(const RecordingToTry& recording, std:
     return found;
 }
 
+class WholeWay {
+public:
+    WholeWay(const WorldTrial& trial, const SceneLayout& start) : watch(start, trial.bodies()), world_(trial.emptyNotes()) { trial.noteIn(*world_, 0); }
+
+    void goesOn(const WorldTrial& trial, long stepNow, double secondsOfRecording) {
+        trial.noteIn(*world_, stepNow);
+        goals_.push_back({stepNow, secondsOfRecording});
+    }
+    void setsOffHome(long stepNow) { homeBegins_ = stepNow; }
+
+    RealArmTrial answer(std::optional<StopOfRealArm> stop) const {
+        const bool stops = stop.has_value();
+        RealArmTrial trial{std::move(stop), "", watch.foundOn(*world_, stops), world_};
+        std::vector<Collision>& all = trial.collisions;
+        for (Collision& collision : all) tellWhen(collision);
+        std::vector<Collision> each;
+        for (const Collision& one : all) {
+            const bool isTriedAgain = one.during != Collision::During::Recording && std::any_of(each.begin(), each.end(), [&](const Collision& before) {
+                return before.during == one.during && before.what == one.what && before.who == one.who && before.kind >= one.kind;
+            });
+            if (!isTriedAgain) each.push_back(one);
+        }
+        all = std::move(each);
+        return trial;
+    }
+
+    CollisionWatch watch;
+
+private:
+    struct AtGoal {
+        long until = 0;
+        double secondsOfRecording = 0;
+    };
+
+    void tellWhen(Collision& collision) const {
+        const auto goal = std::upper_bound(goals_.begin(), goals_.end(), collision.step, [](long step, const AtGoal& at) { return step < at.until; });
+        collision.seconds = collision.step * physics::World::kStepSeconds;
+        collision.during = Collision::During::WayToStart;
+        if (homeBegins_ && collision.step >= *homeBegins_) {
+            collision.during = Collision::During::WayHome;
+            collision.seconds -= *homeBegins_ * physics::World::kStepSeconds;
+        } else if (goal != goals_.end() && goal->secondsOfRecording > 0) {
+            collision.during = Collision::During::Recording;
+            collision.seconds = goal->secondsOfRecording;
+        }
+    }
+
+    std::shared_ptr<RecordedWorld> world_;
+    std::vector<AtGoal> goals_;
+    std::optional<long> homeBegins_;
+};
+
 RealArmTrial findStop(WouldStopScript& program, const RecordingToTry& recording, const Arm& arm, const std::atomic<bool>& cancelled) {
     std::string error;
     const std::optional<Surroundings> around = surroundingsOf(recording, error);
@@ -109,29 +161,35 @@ RealArmTrial findStop(WouldStopScript& program, const RecordingToTry& recording,
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     std::optional<WorldTrial> trial;
+    std::optional<WholeWay> wholeWay;
     long stepsDone = 0;
     while (const std::optional<std::string> line = cancelled ? std::nullopt : program.nextLine(cancelled)) {
         std::istringstream words(*line);
         std::string kind;
         words >> kind;
-        if (kind == "plays_to_the_end") return {};
+        if (kind == "way_home" && wholeWay) wholeWay->setsOffHome(stepsDone);
+        if (kind == "plays_to_the_end") return wholeWay ? wholeWay->answer(std::nullopt) : RealArmTrial{};
         if (kind == "stops") {
             StopOfRealArm stop;
             words >> stop.seconds >> std::ws;
             std::getline(words, stop.why);
             std::replace(stop.why.begin(), stop.why.end(), '_', ' ');
             if (trial) stop.world = trial->takeWhatHappened();
-            return {stop, ""};
+            return wholeWay ? wholeWay->answer(stop) : RealArmTrial{stop, ""};
         }
         const std::optional<Goal> goal = kind == "until" ? goalIn(words) : std::nullopt;
         if (!goal) continue;
         const std::vector<double> joints = modelJointsFor(arm, goal->pose);
-        if (!trial) trial.emplace(around->start, around->recorded, joints);
+        if (!trial) {
+            trial.emplace(around->start, around->recorded, joints);
+            wholeWay.emplace(*trial, around->start);
+        }
         const long stepsUntilThen = std::lround(goal->untilSeconds * physics::World::kStepsPerSecond);
         const long stepOfRecording = std::lround(goal->secondsOfRecording * physics::World::kStepsPerSecond);
-        trial->goOn(static_cast<int>(stepsUntilThen - stepsDone), joints, around->recordingBegins + stepOfRecording);
+        trial->goOn(static_cast<int>(stepsUntilThen - stepsDone), joints, around->recordingBegins + stepOfRecording, &wholeWay->watch);
         trial->noteAt(stepOfRecording);
         stepsDone = stepsUntilThen;
+        wholeWay->goesOn(*trial, stepsDone, goal->secondsOfRecording);
         program.answer(armWith(arm, trial->armJoints()).pose);
     }
     return {std::nullopt, program.lastLine().empty() ? "The trial ended without an answer." : program.lastLine()};

@@ -148,7 +148,7 @@ std::optional<PlayedPart> playedPart(const ArmSession& session, const SceneContr
     const WorldPlayer& player = controls.player;
     if (player.isShown()) {
         const double all = player.shownSeconds();
-        return PlayedPart{std::min(controls.physics.seconds(), all), all, (player.how() == WorldPlayer::How::Replay || player.how() == WorldPlayer::How::RealArmTrial) && all > 0};
+        return PlayedPart{std::min(controls.physics.seconds(), all), all, player.how() != WorldPlayer::How::RunAgain && player.how() != WorldPlayer::How::Film && all > 0};
     }
     const bool isOnArm = session.source == Source::PlayOnArm;
     if ((isOnArm || isPlayedBySession(session)) && session.playback.totalSeconds > 0) {

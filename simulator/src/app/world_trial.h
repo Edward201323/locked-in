@@ -3,6 +3,7 @@
 #include <memory>
 #include <vector>
 
+#include "collisions.h"
 #include "recorded_world.h"
 #include "scene_physics.h"
 
@@ -13,10 +14,13 @@ public:
     WorldTrial(const WorldTrial&) = delete;
     WorldTrial& operator=(const WorldTrial&) = delete;
 
-    void goOn(int steps, const std::vector<double>& armGoal, long stepOfOthers);
+    void goOn(int steps, const std::vector<double>& armGoal, long stepOfOthers, CollisionWatch* watch = nullptr);
     std::vector<double> armJoints() const;
 
-    void noteAt(long step);
+    void noteAt(long step) { noteIn(*seen_, step); }
+    void noteIn(RecordedWorld& notes, long step) const;
+    const SceneBodies& bodies() const { return bodies_; }
+    std::shared_ptr<RecordedWorld> emptyNotes() const;
     std::shared_ptr<const RecordedWorld> takeWhatHappened() { return std::move(seen_); }
 
 private:

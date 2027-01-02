@@ -28,6 +28,11 @@ class PretendArm:
     def __init__(self, wall=None, wall_from_second=0.0, always_at=None):
         self.ticks, self.now, self.seen = None, 0.0, []
         self.wall, self.wall_from_second, self.always_at = wall, wall_from_second, always_at
+        self.ways_home, self.wall_on_the_way_home = [], None
+
+    def sets_off_home(self) -> None:
+        self.ways_home.append(len(self.seen))
+        if self.wall_on_the_way_home: self.wall, self.wall_from_second = self.wall_on_the_way_home, 0.0
 
     def answer(self, until: float, second: float, goal: list[float]) -> list[float]:
         if self.ticks is None: self.ticks = [float(tick) for tick in T.play_on_arm.to_ticks(goal, T.CAL)]
@@ -53,6 +58,9 @@ def would_stop(path, arm, command=(str(HERE / "would_stop.py"),), calibration=No
         said = ""
         for line in program.stdout:
             kind, *words = line.split()
+            if kind == "way_home":
+                arm.sets_off_home()
+                continue
             if kind != "until":
                 said = line.strip()
                 continue
@@ -151,14 +159,37 @@ def check_an_arm_beyond_its_end(folder):
     assert abs(int(re.search(r"wrist_roll is (\d+) ", said)[1]) - behind[ROLL]) <= 1, (said, behind)
 
 
-def check_the_way_home_is_left_out(folder):
+def check_it_goes_home_too(folder):
+    path, recorded = folder / "ends far away.txt", T.recording(T.REST)
+    test_rehearse.write(path, recorded)
+    free = PretendArm()
+    code, said, trouble = would_stop(path, free)
+    assert (code, said, len(free.ways_home)) == (0, "plays_to_the_end", 1), (code, said, free.ways_home, trouble)
+    assert test_rehearse.farthest(free.seen[0][3], test_rehearse.REST_DEGREES) < 2, "the real arm begins folded at rest"
+    *_, (_, last_second, _, last_goal) = free.seen[:free.ways_home[0]]
+    assert abs(last_second - 8) < 0.1 and test_rehearse.farthest(last_goal, test_rehearse.in_degrees(recorded[-1][1])) < 1, (last_second, last_goal)
+    way = free.seen[free.ways_home[0]:]
+    assert len(way) > 30 and {second for _, second, _, _ in way} == {last_second}, (len(way), last_second)
+    assert test_rehearse.farthest(way[-1][3], test_rehearse.REST_DEGREES) < 2, way[-1][3]
+
+
+def check_what_blocks_only_the_way_home_is_no_stop(folder):
     path = folder / "ends far away.txt"
     test_rehearse.write(path, T.recording(T.REST))
-    arm = PretendArm((ELBOW, T.REST[ELBOW] - 900), wall_from_second=5)
+    arm = PretendArm()
+    arm.wall_on_the_way_home = (ELBOW, T.REST[ELBOW] - 900)
     code, said, trouble = would_stop(path, arm)
-    assert (code, said) == (0, "plays_to_the_end"), (code, said, trouble)
-    assert test_rehearse.farthest(arm.seen[0][3], test_rehearse.REST_DEGREES) < 2, "the real arm begins folded at rest"
-    assert abs(arm.seen[-1][1] - 8) < 0.1, arm.seen[-1][1]
+    assert (code, said, len(arm.ways_home)) == (0, "plays_to_the_end", 1), (code, said, arm.ways_home, trouble)
+    behind = max(behind[ELBOW] for _, _, behind, _ in arm.seen[arm.ways_home[0]:])
+    assert behind > TOO_FAR_BEHIND_DEGREES, f"the wall must hold the arm up, or this checks nothing: {behind}"
+
+
+def check_a_stop_ends_it_before_the_way_home(folder):
+    path = folder / "stops.txt"
+    test_rehearse.write(path, T.recording(T.REST))
+    arm = PretendArm((LIFT, T.REST[LIFT] + 100))
+    _, said, _ = would_stop(path, arm)
+    assert said.startswith("stops ") and not arm.ways_home, (said, arm.ways_home)
 
 
 def check_a_stop_on_the_way_to_the_start(folder):
@@ -203,7 +234,9 @@ def main():
         check_moving_fast_is_no_stop(folder)
         check_a_fast_end_does_not_move_the_stop(folder)
         check_an_arm_beyond_its_end(folder)
-        check_the_way_home_is_left_out(folder)
+        check_it_goes_home_too(folder)
+        check_what_blocks_only_the_way_home_is_no_stop(folder)
+        check_a_stop_ends_it_before_the_way_home(folder)
         check_a_stop_on_the_way_to_the_start(folder)
         check_what_the_real_program_refuses(folder)
         check_it_never_opens_the_real_arm(folder)

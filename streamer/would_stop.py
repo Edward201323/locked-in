@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import contextlib
 import sys
 
 import play_on_arm
@@ -7,6 +8,7 @@ from rehearse import (
     ArmThatObeysAtOnce,
     ClockThatNeverWaits,
     DoesNotPlay,
+    TheWayHome,
     calibration_of_the_real_arm,
     obedient_jaw,
     play_without_the_real_arm,
@@ -26,6 +28,11 @@ class ArmInPhysics(ArmThatObeysAtOnce):
         self.position = dict(self.goal)
         self.seconds_of_recording = 0.0
         self.goals_to_the_start = self.goals_played = 0
+        self.is_on_its_way_home = False
+
+    def sets_off_home(self) -> None:
+        self.is_on_its_way_home = True
+        print("way_home", file=sys.__stdout__, flush=True)
 
     def sync_read(self, register: str, **_) -> dict[str, int]:
         if register != "Present_Position":
@@ -52,20 +59,21 @@ class WatchedDriver(play_on_arm.PatientDriver):
         try:
             super().send(*args, **kwargs)
         except play_on_arm.Blocked as why:
+            if self.bus.is_on_its_way_home:
+                raise
             raise StopsHere(f"{self.bus.seconds_of_recording:.6f} {why}") from None
 
 
-class NoWayHome:
-    def __init__(self, *_, **__) -> None:
-        pass
-
+class WatchedWayHome(TheWayHome):
     def go(self) -> None:
-        pass
+        self.driver.bus.sets_off_home()
+        with contextlib.suppress(play_on_arm.Blocked):
+            super().go()
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Let play_on_arm.py play a recording on an arm in physics, and say when it would stop. It prints each goal and the time until which it holds, and reads back where the arm is then."
+        description="Let play_on_arm.py play a recording on an arm in physics, and say when it would stop. It prints each goal and the time until which it holds, and reads back where the arm is then. The goals after the line way_home bring the arm back to rest."
     )
     parser.add_argument("recording")
     recording = parser.parse_args().recording
@@ -75,12 +83,13 @@ def main() -> None:
 
     def glide_path(*args) -> list[list[int]]:
         path = the_real_one(*args)
-        arm.goals_to_the_start = len(path)
+        if not arm.is_on_its_way_home:
+            arm.goals_to_the_start = len(path)
         return path
 
     try:
         play_without_the_real_arm(
-            recording, arm, calibration, PatientDriver=WatchedDriver, WayHome=NoWayHome, glide_path=glide_path
+            recording, arm, calibration, PatientDriver=WatchedDriver, WayHome=WatchedWayHome, glide_path=glide_path
         )
     except DoesNotPlay as why:
         sys.exit(str(why))

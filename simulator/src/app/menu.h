@@ -89,6 +89,7 @@ struct CheckedRecording {
     SceneLayout surroundings;
     double intoTableMetres = 0;
     std::string stopInWords;
+    std::string collisionsInWords;
     bool isStopKnown = false;
 };
 
@@ -123,6 +124,7 @@ struct MenuState {
     double motorQuestionPressY = 0;
     double motorQuestionTop = 0;
     ListScroll recordingScroll;
+    bool showsAllCollisions = false;
     BuildState build;
     ToolInHand inHand;
     std::optional<CheckedRecording> checkedRecording;

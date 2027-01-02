@@ -72,15 +72,25 @@ void WorldPlayer::show(const fs::path& file, How how) {
 }
 
 void WorldPlayer::showEndOf(const fs::path& file, const std::shared_ptr<const RecordedWorld>& trial) {
+    showMoment(file, trial, {How::RealArmTrial, trial->seconds(), ""});
+}
+
+void WorldPlayer::showCollision(const fs::path& file, const std::shared_ptr<const RecordedWorld>& wholeWay, double seconds, const std::string& inWords) {
+    showMoment(file, wholeWay, {How::Collision, seconds, inWords});
+}
+
+void WorldPlayer::showMoment(const fs::path& file, const std::shared_ptr<const RecordedWorld>& world, const Moment& moment) {
     if (isOpening() || !whyNotShow().empty()) return;
     session_.notice = {};
     editor_.notice = {};
-    opening_.start("Opening " + file.stem().string() + "...", [this, file, trial](const std::atomic<bool>&) -> BackgroundWork::Finish {
-        return [this, file, trial] {
+    opening_.start("Opening " + file.stem().string() + "...", [this, file, world, moment](const std::atomic<bool>&) -> BackgroundWork::Finish {
+        return [this, file, world, moment] {
             if (!whyNotShow().empty()) return;
             close();
-            begin(file, How::RealArmTrial, trial);
-            physics_.goTo(shownSeconds());
+            begin(file, moment.how, world);
+            shown_->collisionInWords = moment.inWords;
+            physics_.goTo(moment.seconds);
+            physics_.pause();
         };
     });
 }
@@ -89,7 +99,7 @@ void WorldPlayer::begin(const fs::path& file, How how, std::shared_ptr<const Rec
     if (session_.source != Source::None) session_.stop();
     physics_.reset();
     const int armBefore = hand_.chosen() ? hand_.chosen()->id : 0;
-    shown_ = Shown{file, how, recorded, armBefore};
+    shown_ = Shown{file, how, recorded, armBefore, ""};
     editor_.borrow(how == How::RunAgain ? ScenePhysics::startOf(*recorded) : recorded->scene.layout);
     if (how == How::RunAgain) {
         physics_.runAgain(recorded, editor_.layout());
@@ -152,6 +162,8 @@ std::string WorldPlayer::news() const {
             return nameOfShown() + " runs again: the same start and the same moves, and physics does the rest." + back;
         case How::RealArmTrial:
             return "This is where the real arm would stop while it plays " + nameOfShown() + ", as the simulator works it out." + back;
+        case How::Collision:
+            return shown_->collisionInWords + " This is that moment in " + nameOfShown() + ", as the simulator works it out." + back;
         case How::Film:
             return "Saving " + nameOfShown() + " as a video, " + clock() + ".";
     }
@@ -166,6 +178,7 @@ std::string WorldPlayer::label() const {
         case How::RunAgain:
             return nameOfShown() + " runs again";
         case How::RealArmTrial:
+        case How::Collision:
             return nameOfShown() + " on the real arm, worked out";
         case How::Film:
             return "Saving " + nameOfShown();

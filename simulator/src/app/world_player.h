@@ -15,7 +15,7 @@
 
 class WorldPlayer {
 public:
-    enum class How { Replay, RunAgain, Film, RealArmTrial };
+    enum class How { Replay, RunAgain, Film, RealArmTrial, Collision };
 
     WorldPlayer(const Arm& arm, ArmSession& session, SceneEditor& editor, ScenePhysics& physics, ArmInHand& hand);
 
@@ -28,6 +28,7 @@ public:
     std::string whyNotShow() const;
     void show(const std::filesystem::path& file, How how);
     void showEndOf(const std::filesystem::path& file, const std::shared_ptr<const RecordedWorld>& trial);
+    void showCollision(const std::filesystem::path& file, const std::shared_ptr<const RecordedWorld>& wholeWay, double seconds, const std::string& inWords);
     void close();
     bool isShown() const { return shown_.has_value(); }
     bool isOpening() const { return opening_.isBusy(); }
@@ -51,8 +52,15 @@ private:
         How how;
         std::shared_ptr<const RecordedWorld> recorded;
         int armBefore = 0;
+        std::string collisionInWords;
+    };
+    struct Moment {
+        How how;
+        double seconds;
+        std::string inWords;
     };
 
+    void showMoment(const std::filesystem::path& file, const std::shared_ptr<const RecordedWorld>& world, const Moment& moment);
     void begin(const std::filesystem::path& file, How how, std::shared_ptr<const RecordedWorld> recorded);
     void followSession(const SavedView& view, RecordingList& recordings);
 
