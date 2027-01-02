@@ -11,7 +11,10 @@ SIM = ROOT / "simulator"
 BUILD = SIM / "build"
 PYTHON = sys.executable
 SUITES = [
-    ("build", [["cmake", "-S", str(SIM), "-B", str(BUILD)], ["cmake", "--build", str(BUILD)]]),
+    ("build", [
+        ["cmake", "-S", str(SIM), "-B", str(BUILD)], ["cmake", "--build", str(BUILD)],
+        [str(BUILD / "pathtracer_tests"), "shaders compile"],
+    ]),
     ("unit tests", [[str(BUILD / "simulator_tests")]]),
     ("path tracer", [[str(BUILD / "pathtracer_tests")]]),
     ("physics", [[str(BUILD / "physics_tests")]]),

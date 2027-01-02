@@ -150,8 +150,8 @@ def seen_in_both_views(check, root, port):
         *opened, *ADD_BOTH, *GRAB_PENCIL, *FROM_ABOVE, *drag_ball(-55, 150), *FROM_THE_SIDE, *drag_ball(0, 74), "state pressed",
         *FROM_ABOVE, *drag_ball(-20, 25), "state drawn", *FROM_THE_SIDE, *drag_ball(0, -40), *out_of_the_way, "state seen",
         "shot studio", "wait 0.3", *in_traced, "state traced", "shot traced", "wait 0.3",
-        "click-on Reset", "wait 0.3", WAIT_UNTIL_TRACED, "shot traced_empty", "wait 0.3",
-        "click-on View", "click-on Studio", "wait 0.5", "shot studio_empty", "wait 0.3",
+        "click-on Reset", "wait 0.3", WAIT_UNTIL_TRACED, "state traced_empty", "shot traced_empty", "wait 0.3",
+        "click-on Studio", "wait 0.5", "shot studio_empty", "wait 0.3",
         "quit",
     ], STUDIO_STYLE, timeout=240)
     check.ran_clean(run)
@@ -170,8 +170,10 @@ def seen_in_both_views(check, root, port):
         ])
         for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))
     ]
+    untraced = {name: run[name]["traced_trouble"] for name in ("traced", "traced_empty") if run[name]["traced"] != "done"}
+    check("the traced pictures are traced, and not Studio with an error over it", not untraced, untraced)
     on_pad = {
-        name: {(x, y) for x, y in lines if is_inside((x * WINDOW_POINTS / width, y * WINDOW_POINTS / width), corners)}
+        name: set() if name in untraced else {(x, y) for x, y in lines if is_inside((x * WINDOW_POINTS / width, y * WINDOW_POINTS / width), corners)}
         for name, (width, lines) in found.items()
     }
     for name in ("studio", "traced"):

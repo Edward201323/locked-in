@@ -343,9 +343,9 @@ std::shared_ptr<Chip::PadOnChip> Chip::padOnChip(const drawing::PadPicture& pict
         nearest = std::make_shared<PadOnChip>();
         nearest->shown.resize(count);
         nearest->tiles = newBuffer(count * sizeof(drawing::Tile));
-        nearest->places = newBuffer(count * sizeof(uint64_t));
-        auto* const places = static_cast<uint64_t*>(nearest->places.contents);
-        for (size_t i = 0; i < count; ++i) places[i] = nearest->tiles.gpuAddress + i * sizeof(drawing::Tile);
+        nearest->places = newBuffer(count * sizeof(TileOfPaper));
+        auto* const places = static_cast<TileOfPaper*>(nearest->places.contents);
+        for (size_t i = 0; i < count; ++i) places[i].greys = reinterpret_cast<const uchar*>(nearest->tiles.gpuAddress + i * sizeof(drawing::Tile));
         [padsInMemory_ addAllocation:nearest->tiles];
         [padsInMemory_ addAllocation:nearest->places];
         [padsInMemory_ commit];
@@ -379,7 +379,7 @@ Chip::ThingsOnChip Chip::arrange(const World& world) {
         placements[i] = world.placement(i);
         if (const World::Drawn* const drawn = world.drawnOn(i)) {
             things.pads.push_back(padOnChip(*drawn->picture));
-            placements[i].look.tilesOfPaper = reinterpret_cast<const uchar* const*>(things.pads.back()->places.gpuAddress);
+            placements[i].look.tilesOfPaper = reinterpret_cast<const TileOfPaper*>(things.pads.back()->places.gpuAddress);
         }
         meshes[i] = {onChip.corners.gpuAddress, onChip.indices.gpuAddress, onChip.triangles.gpuResourceID};
         instance[i] = instanceOf(world.placement(i), world.shapeOf(i));

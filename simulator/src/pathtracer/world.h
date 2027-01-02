@@ -75,7 +75,7 @@ public:
     int shapeOf(size_t thing) const { return shapeOfThing_[thing]; }
     struct Drawn {
         std::shared_ptr<const drawing::PadPicture> picture;
-        std::vector<const uchar*> tiles;
+        std::vector<TileOfPaper> tiles;
     };
     const Drawn* drawnOn(size_t thing) const {
         const auto found = drawnOnThing_.find(thing);

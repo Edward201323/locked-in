@@ -1579,6 +1579,7 @@ int main(int argc, char** argv) {
     useRoomPhoto(TEST_ROOM_PHOTO);
     const double started = seconds();
     if (!broken) {
+        testShadersCompile();
         testTrees(meshes);
         testPinholes(meshes);
         testSurfaces();
