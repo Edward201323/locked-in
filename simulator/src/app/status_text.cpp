@@ -117,7 +117,7 @@ std::string motorQuestion(const MenuState& menu, const SceneEditor& editor) {
     }
     const std::string stop = menu.checkedRecording ? menu.checkedRecording->stopInWords : "";
     const std::string collisions = menu.checkedRecording ? menu.checkedRecording->collisionsInWords : "";
-    const std::string questionWithName = (stop.empty() ? "" : stop + " ") + (collisions.empty() ? "" : collisions + " ") + question + " Then it plays " + menu.recordingForRealArm + "." +
+    const std::string questionWithName = (stop.empty() ? "" : stop + " ") + (collisions.empty() || !stop.empty() ? "" : collisions + " ") + question + " Then it plays " + menu.recordingForRealArm + "." +
                                          (menu.checkedRecording && !menu.checkedRecording->isStopKnown ? " Whether it would stop or hit something on the way is not known." : "");
     const double intoTable = menu.checkedRecording ? menu.checkedRecording->intoTableMetres : 0;
     if (!isWorthSaying(intoTable)) return questionWithName;

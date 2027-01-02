@@ -151,12 +151,13 @@ bool CollisionWatch::isMoving(const RecordedWorld& way, int thing, long step) co
     return length(is.position - was.position) > 0.001 || std::fabs(tiltOf(is) - tiltOf(was)) > M_PI / 180;
 }
 
-CollisionWatch::Found CollisionWatch::foundOf(int byBody, int thing, Collision::Kind kind, long step) const {
+CollisionWatch::Found CollisionWatch::foundOf(int byBody, int thing, Collision::Kind kind, const Span& touching) const {
     Found found;
     found.who = bodies_[byBody].name;
     found.what = bodies_[thing].name;
     found.kind = kind;
-    found.step = step;
+    found.step = touching.first;
+    found.until = touching.last;
     found.partHit = bodies_[thing].partId;
     found.byBody = byBody;
     return found;
@@ -176,23 +177,25 @@ Collision::Kind CollisionWatch::whatItDid(const RecordedWorld& way, int thing, l
                                                      : Collision::Kind::Hits;
 }
 
-bool CollisionWatch::isMoreThanABrush(const Touching& touching, int byBody, bool endsInAStop) const {
-    const bool isWhatStopsIt = endsInAStop && touching.last >= steps_ - stepsIn(0.1);
-    return !isFinger(byBody) || touching.mostNewtons >= kPressesNewtons || isWhatStopsIt;
+bool CollisionWatch::reachesTheEnd(long last) const { return last >= steps_ - stepsIn(0.1); }
+
+bool CollisionWatch::isMoreThanABrush(const Touching& touching, int byBody, bool lightTouchStopsIt) const {
+    return !isFinger(byBody) || touching.mostNewtons >= kPressesNewtons || (lightTouchStopsIt && reachesTheEnd(touching.last));
 }
 
-void CollisionWatch::addHits(bool endsInAStop, std::vector<Found>& found) const {
+void CollisionWatch::addHits(bool lightTouchStopsIt, std::vector<Found>& found) const {
     for (const auto& [pair, touchings] : touchings_) {
         for (const auto& [own, other] : {std::pair(pair.first, pair.second), std::pair(pair.second, pair.first)}) {
             const Is what = bodies_[other].is;
             const bool isItself = what == Is::OwnArm;
             const bool isFolded = std::minmax(own, other) == std::minmax(shoulder_, lowerArm_);
-            const bool isForAnotherRule = what == Is::Loose || (what == Is::MovingPiece && isFinger(own));
+            const bool mayOpenIt = what == Is::MovingPiece && isFinger(own);
             const bool isArm = isItself || what == Is::OtherArm || what == Is::FingerOfOtherArm;
-            if (!isOwn(own) || (isItself && own < other) || isFolded || isForAnotherRule || (own == base_ && !isArm)) continue;
+            if (!isOwn(own) || (isItself && own < other) || isFolded || what == Is::Loose || (own == base_ && !isArm)) continue;
             for (const Touching& touching : touchings) {
-                if (what == Is::StandsStill && !isMoreThanABrush(touching, own, endsInAStop)) continue;
-                found.push_back(foundOf(own, other, Collision::Kind::Hits, touching.first));
+                if (what == Is::StandsStill && !isMoreThanABrush(touching, own, lightTouchStopsIt)) continue;
+                if (mayOpenIt && !(lightTouchStopsIt && reachesTheEnd(touching.last))) continue;
+                found.push_back(foundOf(own, other, Collision::Kind::Hits, touching));
             }
         }
     }
@@ -213,7 +216,7 @@ size_t CollisionWatch::whichMovedIt(const RecordedWorld& way, int thing, const s
     return which;
 }
 
-void CollisionWatch::addMeetings(const RecordedWorld& way, int thing, bool endsInAStop, std::vector<Found>& found) const {
+void CollisionWatch::addMeetings(const RecordedWorld& way, int thing, bool lightTouchStopsIt, std::vector<Found>& found) const {
     const std::vector<Span> holds = holdsOf(thing, ownArm_);
     std::vector<Meeting> touchings;
     for (const auto& [pair, those] : touchings_) {
@@ -225,7 +228,8 @@ void CollisionWatch::addMeetings(const RecordedWorld& way, int thing, bool endsI
     std::sort(touchings.begin(), touchings.end(), [](const Meeting& a, const Meeting& b) { return a.first < b.first; });
     const auto isPartOfAHold = [&](const Meeting& touching) {
         return std::any_of(holds.begin(), holds.end(), [&](const Span& hold) {
-            return touching.last >= hold.first - stepsIn(2) && touching.first <= hold.last + stepsIn(1);
+            const long before = isHand(touching.one) ? stepsIn(2) : 0, after = isHand(touching.one) ? stepsIn(1) : 0;
+            return touching.last >= hold.first - before && touching.first <= hold.last + after;
         });
     };
     Vec3 movedSoFar;
@@ -240,7 +244,7 @@ void CollisionWatch::addMeetings(const RecordedWorld& way, int thing, bool endsI
         size_t hit = touchings.size();
         for (; i < touchings.size() && touchings[i].first - last < stepsIn(0.5) && !isPartOfAHold(touchings[i]); ++i) {
             last = std::max(last, touchings[i].last);
-            if (hit == touchings.size() && isMoreThanABrush(touchings[i], touchings[i].one, endsInAStop)) hit = i;
+            if (hit == touchings.size() && isMoreThanABrush(touchings[i], touchings[i].one, lightTouchStopsIt)) hit = i;
         }
         const long nextTouch = i < touchings.size() ? touchings[i].first : steps_;
         long until = std::min(last + stepsIn(1), nextTouch);
@@ -251,9 +255,9 @@ void CollisionWatch::addMeetings(const RecordedWorld& way, int thing, bool endsI
             hit = whichMovedIt(way, thing, touchings, first, i, until);
         }
         if (hit == touchings.size()) continue;
-        found.push_back(foundOf(touchings[hit].one, thing, did, touchings[hit].first));
+        found.push_back(foundOf(touchings[hit].one, thing, did, touchings[hit]));
         for (size_t also = first; also < i; ++also) {
-            if (also != hit && !isHand(touchings[also].one)) found.push_back(foundOf(touchings[also].one, thing, Collision::Kind::Hits, touchings[also].first));
+            if (also != hit && !isHand(touchings[also].one)) found.push_back(foundOf(touchings[also].one, thing, Collision::Kind::Hits, touchings[also]));
         }
     }
 }
@@ -261,7 +265,8 @@ void CollisionWatch::addMeetings(const RecordedWorld& way, int thing, bool endsI
 void CollisionWatch::addHitsOfHeld(const RecordedWorld& way, int thing, std::vector<Found>& found) const {
     const auto placeAt = [&](int body, long step) { return placeOf(way, body, step).position; };
     for (const Span& hold : holdsOf(thing, ownArm_)) {
-        const bool isPutDown = hold.last < steps_ - stepsIn(0.1);
+        const double falls = placeAt(thing, hold.last).z - placeAt(thing, std::min(hold.last + stepsIn(1), steps_)).z;
+        const bool isPutDown = !reachesTheEnd(hold.last) && falls < 0.01;
         const Vec3 taken = placeAt(thing, hold.first), putDown = placeAt(thing, hold.last);
         for (const auto& [pair, touchings] : touchings_) {
             if (pair.first != thing && pair.second != thing) continue;
@@ -283,30 +288,36 @@ void CollisionWatch::addHitsOfHeld(const RecordedWorld& way, int thing, std::vec
                 if (length(at - taken) < kBesideItsPlaceMetres || (isPutDown && length(at - putDown) < kBesideItsPlaceMetres)) continue;
                 Vec3 moved;
                 const Collision::Kind did = isLoose ? whatItDid(way, other, hit.first, std::min(hit.last + stepsIn(1), steps_), moved) : Collision::Kind::Hits;
-                found.push_back(foundOf(thing, other, did, hit.first));
+                found.push_back(foundOf(thing, other, did, hit));
                 found.back().who = "the held " + bodies_[thing].name;
             }
         }
     }
 }
 
-std::vector<Collision> CollisionWatch::foundOn(const RecordedWorld& way, bool endsInAStop) const {
+std::vector<CollisionWatch::Found> CollisionWatch::eachOn(const RecordedWorld& way, bool lightTouchStopsIt) const {
     std::vector<Found> found;
-    addHits(endsInAStop, found);
+    addHits(lightTouchStopsIt, found);
     for (int body = 0; body < static_cast<int>(bodies_.size()); ++body) {
         if (bodies_[body].is != Is::Loose) continue;
-        addMeetings(way, body, endsInAStop, found);
+        addMeetings(way, body, lightTouchStopsIt, found);
         addHitsOfHeld(way, body, found);
     }
+    return found;
+}
+
+std::vector<Collision> CollisionWatch::foundOn(const RecordedWorld& way, bool endsInAStop) const {
+    std::vector<Found> found = eachOn(way, false);
+    const bool isExplained = std::any_of(found.begin(), found.end(), [&](const Found& one) { return reachesTheEnd(one.until); });
+    if (endsInAStop && !isExplained) found = eachOn(way, true);
     std::stable_sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.step < b.step; });
     std::vector<Collision> each;
     std::map<std::pair<int, int>, std::pair<size_t, long>> latestWith;
     for (const Found& one : found) {
         const int by = isHand(one.byBody) || !isOwn(one.byBody) ? palm_ : one.byBody;
         const auto latest = latestWith.find({by, one.partHit});
-        const bool isTheSame = latest != latestWith.end() && one.step - latest->second.second <= stepsIn(1);
+        const bool isTheSame = latest != latestWith.end() && one.step - latest->second.second <= stepsIn(1) && one.kind <= each[latest->second.first].kind;
         if (isTheSame) {
-            each[latest->second.first].kind = std::max(each[latest->second.first].kind, one.kind);
             latest->second.second = one.step;
             continue;
         }

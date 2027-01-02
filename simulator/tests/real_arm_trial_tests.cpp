@@ -515,6 +515,7 @@ public:
         }
         note();
     }
+    std::vector<Collision> found() const { return watch_.foundOn(way_, false); }
     std::string told(bool endsInAStop = false) const {
         std::string all;
         for (const Collision& one : watch_.foundOn(way_, endsInAStop)) {
@@ -577,6 +578,9 @@ void testTheLimits() {
         way.goOn(2);
         CHECK_MSG(way.told() == one.told, number(one.metres) + " m, " + number(one.degrees) + " degrees: " + way.told());
     }
+    MadeUpWay beside(layout);
+    beside.goOn(1, {beside.touch(beside.link(kMoving), beside.thing(table), 1), beside.touch(beside.link("lower_arm_link"), beside.thing("post"), 30)});
+    CHECK_MSG(beside.told(true) == "the lower arm hits post", "the light finger doesn't stop it: " + beside.told(true));
     MadeUpWay slow(layout);
     for (int i = 0; i < 4; ++i) {
         slow.goOn(0.2, {slow.touch(slow.link(kMoving), slow.thing("can"), 1)}, "can", {0.004, 0, 0});
@@ -682,6 +686,18 @@ void testHolding() {
         way.goOn(1, pressed(way, -1), "block", {0.1, 0, 0});
         CHECK_MSG(way.told() == (isCarried ? "" : "the held block hits rider"), std::string(isCarried ? "what lies on it" : "what it meets") + ": " + way.told());
     }
+    MadeUpWay knockedOut(layout);
+    const physics::Touch onPost = knockedOut.touch(knockedOut.thing("block"), knockedOut.thing("post"), 8);
+    knockedOut.goOn(1, pressed(knockedOut, -1), "block", {0.1, 0, 0.1});
+    knockedOut.goOn(0.2, andAlso(pressed(knockedOut, -1), onPost));
+    knockedOut.goOn(0.3, {onPost}, "block", {0, 0, -0.1});
+    knockedOut.goOn(2);
+    CHECK_MSG(knockedOut.told() == "the held block hits post", "it is knocked out of the gripper: " + knockedOut.told());
+    MadeUpWay struckFirst(layout);
+    struckFirst.goOn(0.1, {struckFirst.touch(struckFirst.link("wrist_link"), struckFirst.thing("block"), 2)});
+    struckFirst.goOn(1.5);
+    struckFirst.goOn(1, pressed(struckFirst, -1), "block", {0, 0, 0.1});
+    CHECK_MSG(struckFirst.told() == "the wrist hits block", "the wrist hits it before the fingers take it: " + struckFirst.told());
     MadeUpWay handed(layout);
     const int block = handed.thing("block"), otherFinger = handed.link(kMoving, otherArm);
     handed.goOn(1, pressed(handed, -1), "block", {0, 0, 0.1});
@@ -694,11 +710,14 @@ void testHolding() {
 }
 
 void testPiecesThatMove() {
-    test("collisions: a finger may open what stands fast, and a push on the lid of a loose box is a push on the box");
+    test("collisions: a finger may open what stands fast, but not get stuck on it, and a push on the lid of a loose box is a push on the box");
     Part box = thingAt(0.3, 0, {0.12, 0.12, 0.08}, "box"), cabinet = thingAt(0.3, 0.3, {0.12, 0.12, 0.1}, "cabinet", true);
     box.shape = PartShape::BoxWithLid;
     cabinet.shape = PartShape::CabinetWithDoor;
     const SceneLayout layout = with({box, cabinet});
+    MadeUpWay stuck(layout);
+    stuck.goOn(1, {stuck.touch(stuck.link(kMoving), stuck.movingPieceOf("cabinet"), 15)});
+    CHECK_MSG(stuck.told(true) == "the moving finger hits cabinet", "a door that holds the arm up: " + stuck.told(true));
     const auto toldWhen = [&](const std::string& link, const std::string& what, Vec3 moves) {
         MadeUpWay way(layout);
         way.goOn(1);
@@ -727,6 +746,14 @@ void testTheSameAgain() {
     way.goOn(3);
     way.goOn(0.2, hits);
     CHECK_MSG(way.told() == one + ", " + one, way.told());
+    MadeUpWay twice(with({thingAt(0.3, 0, {0.03, 0.03, 0.1}, "can")}));
+    twice.goOn(1);
+    twice.goOn(0.1, {twice.touch(twice.link(kMoving), twice.thing("can"), 12)});
+    twice.goOn(0.7);
+    twice.goOn(0.3, {twice.touch(twice.link(kMoving), twice.thing("can"), 2)}, "can", {0.05, 0, 0}, 90);
+    twice.goOn(2);
+    CHECK_MSG(twice.told() == "the moving finger hits can, the moving finger knocks over can", "first it holds, then it falls: " + twice.told());
+    CHECK_NEAR(twice.found().back().step, 1.8 * physics::World::kStepsPerSecond, 3);
     MadeUpWay hand(layout);
     hand.goOn(0.2, {hand.touch(hand.link(kStill), hand.thing(table), 15), hand.touch(hand.link(kMoving), hand.thing(table), 15)});
     hand.goOn(1);

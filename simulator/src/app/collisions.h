@@ -52,19 +52,22 @@ private:
     };
     struct Found : Collision {
         int byBody = 0;
+        long until = 0;
     };
 
     bool isFinger(int body) const { return body == stillFinger_ || body == movingFinger_; }
     bool isOwn(int body) const { return bodies_[body].is == Is::OwnArm; }
     bool isHand(int body) const { return isFinger(body) || body == palm_; }
-    Found foundOf(int byBody, int thing, Collision::Kind kind, long step) const;
+    Found foundOf(int byBody, int thing, Collision::Kind kind, const Span& touching) const;
     int bodyTouched(const physics::World& world, int body, Vec3 at) const;
     std::vector<Span> holdsOf(int thing, int byArm) const;
     bool isHeldByOther(int thing, int arm, const Span& touching) const;
     size_t whichMovedIt(const RecordedWorld& way, int thing, const std::vector<Meeting>& touchings, size_t first, size_t end, long until) const;
-    bool isMoreThanABrush(const Touching& touching, int byBody, bool endsInAStop) const;
-    void addHits(bool endsInAStop, std::vector<Found>& found) const;
-    void addMeetings(const RecordedWorld& way, int thing, bool endsInAStop, std::vector<Found>& found) const;
+    bool reachesTheEnd(long last) const;
+    std::vector<Found> eachOn(const RecordedWorld& way, bool lightTouchStopsIt) const;
+    bool isMoreThanABrush(const Touching& touching, int byBody, bool lightTouchStopsIt) const;
+    void addHits(bool lightTouchStopsIt, std::vector<Found>& found) const;
+    void addMeetings(const RecordedWorld& way, int thing, bool lightTouchStopsIt, std::vector<Found>& found) const;
     void addHitsOfHeld(const RecordedWorld& way, int thing, std::vector<Found>& found) const;
     physics::Pose placeOf(const RecordedWorld& way, int thing, long step) const;
     bool isMoving(const RecordedWorld& way, int thing, long step) const;

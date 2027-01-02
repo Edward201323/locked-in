@@ -189,6 +189,22 @@ def the_question_before_the_motors_tells_the_collisions(check, root, port):
     check_the_real_arm_is_left_alone(check, run)
 
 
+def the_question_fits_a_small_window(check, root, port):
+    things = [POST_XML, *cans_xml()]
+    folder = make_world(root, "small", things, {"into it": INTO_IT, "from afar": FROM_AFAR})
+    button = "Switch the motors on and play"
+    for name in ("into it", "from afar"):
+        run = simulate(folder, port, [
+            *open_and_wait("small"), *OPEN_REAL_ARM_SECTION, "tick Move the real arm",
+            *play_recording(name), *GET_THE_ANSWER, "click-on Play physics", "wait 0.1", "state asked", "click-on Cancel", "quit",
+        ], [*STUDIO_STYLE, "--size", 700, 300])
+        check.ran_clean(run)
+        where = [(text.top, text.bottom) for text in menu_texts(run["asked"]) if text.words == button]
+        check(f"{name}: the arm would hit something, or this checks nothing", collisions_in(run["asked"]), run["asked"]["status"])
+        check("... and the button is in the window", len(where) == 1 and where[0][0] >= 0 and where[0][1] <= 300, (where, run["asked"]["status"]))
+        check_the_real_arm_is_left_alone(check, run)
+
+
 def the_question_before_the_motors_tells_it(check, root, port):
     folder = make_world(root, "asked", [POST_XML], {"into it": INTO_IT, "past it": PAST_IT})
     run = simulate(folder, port, [
@@ -281,12 +297,17 @@ def a_replayed_world_does_not_borrow_the_answer(check, root, port):
         *open_and_wait("borrowed"), *PICK_ARM, *play_recording("past it"), "click-on Record the world",
         "wait-for physics playing 20", "wait 1", "key space", "wait 0.6", "click-on Reset", "wait 0.1",
         *PICK_ARM, *play_recording("into it"), *GET_THE_ANSWER, "state warns", *replay, "state replayed", *CLOSE_IT,
+        "click-on post", "click-on Delete", *PICK_ARM, *play_recording("into it"), "click-on Record the world", "wait-for physics playing 20", "wait 1", "key space", "wait 0.6",
+        "click-on Reset", "wait 0.1", "click-on Undo", "wait 0.1", *PICK_ARM, *GET_THE_ANSWER, "state warns_again",
+        *(step.replace("take-01", "take-02") for step in replay), "state replayed_without_post", *CLOSE_IT,
         *PICK_ARM, *play_recording("past it"), *GET_THE_ANSWER, *replay, "state plays", "wait-for stop_check none 20", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
     shows_past_it = "past it" in said_in_menu(run["replayed"])
     check("the warning is there for the picked recording", "would stop here" in said_in_menu(run["warns"]), said_in_menu(run["warns"]))
     check("... and not in a replay where the arm plays another one", shows_past_it and "would stop here" not in said_in_menu(run["replayed"]), said_in_menu(run["replayed"]))
+    its_words = [said_in_menu(run[state]) for state in ("warns_again", "replayed_without_post")]
+    check("nor in a replay of a world where the same recording meets nothing", "into it" in its_words[1] and ["would stop here" in words or "collision" in words for words in its_words] == [True, False], its_words)
     check.equal("... until the file is another one", run["plays"]["stop_check"], "plays")
 
 
@@ -429,6 +450,7 @@ SCENARIOS = [
     warns_and_shows_the_moment,
     each_collision_on_the_way_is_told_and_shown,
     the_question_before_the_motors_tells_the_collisions,
+    the_question_fits_a_small_window,
     the_question_before_the_motors_tells_it,
     the_question_does_not_wait_for_the_answer,
     sliders_drag_the_arm_into_a_post,
