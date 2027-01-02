@@ -120,7 +120,7 @@ def tries_to_put_it_down(check, root, port):
 def says_where_the_real_arm_would_stop(check, root, port):
     folder = make_world(root, "stops", [POST_XML], {"into it": INTO_IT})
     run = simulate(folder, port, [
-        *open_and_wait("stops"), *PICK_ARM, *play_recording("into it"), *TRY_RECORDING, *GET_THE_ANSWER, "state as_job",
+        *open_and_wait("stops"), *PICK_ARM, *play_recording("into it"), "wait-for looks_for_stop 0 60", "wait 0.1", *TRY_RECORDING, *GET_THE_ANSWER, "state as_job",
         "click-on Workspace", "click-on into it", "wait 0.1", *TRY_RECORDING, *GET_THE_ANSWER, "state in_list", "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)

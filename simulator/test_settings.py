@@ -314,8 +314,8 @@ def says_where_the_switch_is(check, root, port):
     ], [*STUDIO_STYLE, "--size", 900, 600])
     check.ran_clean(run)
     for state, word in (("off", "off"), ("on", "on")):
-        check(f"{state}: the arm's own section says so, and where the switch is", f'"Move the real arm" is {word}.' in words(run[state])
-              and "in Settings" in words(run[state]), words(run[state]))
+        check(f"{state}: the arm's own section says so, and where the switch is", f'"Move the real arm" is {word} in Settings.' in words(run[state]),
+              words(run[state]))
     check("the switch is in one place only", "Move the real arm" not in controls(run["on"]), controls(run["on"]))
     check("without the arm it says why there is nothing to switch on", "No SO-101 here" in words(run["no_arm"]), words(run["no_arm"]))
     driven = run["driven"]
