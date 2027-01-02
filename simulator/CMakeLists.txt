@@ -235,6 +235,14 @@ add_custom_command(TARGET simulator POST_BUILD
 
 add_custom_target(app COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_app.sh" DEPENDS simulator VERBATIM)
 
+set(DRAWING_PARTS
+  src/drawing/drawing.cpp
+  src/drawing/grain.cpp
+  src/drawing/pencil_tip.cpp
+)
+# The same strokes have to give the same picture in every build.
+set_source_files_properties(${DRAWING_PARTS} PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+
 add_executable(simulator_tests
   tests/unit_tests.cpp
   tests/scene_tests.cpp
@@ -257,6 +265,7 @@ add_executable(simulator_tests
   tests/world_tests.cpp
   tests/table_tests.cpp
   tests/default_world_tests.cpp
+  tests/drawing_tests.cpp
   src/app/arm_collision.cpp
   src/app/arm_jobs.cpp
   src/app/recorded_world.cpp
@@ -296,6 +305,9 @@ add_executable(simulator_tests
   src/normalstore.cpp
   src/control_mesh.cpp
   src/control_part.cpp
+  src/drawing/drawing.cpp
+  src/drawing/grain.cpp
+  src/drawing/pencil_tip.cpp
   src/moving_piece.cpp
   src/openable_mesh.cpp
   src/openable_part.cpp
@@ -418,6 +430,14 @@ target_compile_definitions(physics_tests PRIVATE
   TEST_DRAWER_TIPPING="${CMAKE_CURRENT_SOURCE_DIR}/tests/drawer_tipping.py"
   TEST_PYTHON="${SO101_PYTHON}"
 )
+
+add_executable(pencil_picture EXCLUDE_FROM_ALL
+  tools/pencil_picture.cpp
+  ${DRAWING_PARTS}
+  src/png.cpp
+)
+target_include_directories(pencil_picture PRIVATE src)
+target_compile_options(pencil_picture PRIVATE -Wall -Wextra)
 
 add_executable(physics_film EXCLUDE_FROM_ALL
   tools/physics_film.cpp
