@@ -370,7 +370,7 @@ void testPuttingDown() {
     const Vec3 stood = seen.world->placeAt(seen.world->indexOf(kBlock), seen.world->steps).position;
     const double stoodBeside = std::hypot(stood.x - x, stood.y - y);
     CHECK_MSG(std::fabs(stoodBeside - beside.besideMetres) < 0.01, number(stoodBeside) + " " + number(beside.besideMetres));
-    CHECK_MSG(beside.besideMetres > 0.02 && contains(inWords(beside), std::to_string(std::lround(beside.besideMetres * 100)) + " cm beside"), beside.whyNot + number(beside.besideMetres));
+    CHECK_MSG(beside.besideMetres > 0.02 && contains(inWords(beside), std::to_string(std::lround(beside.besideMetres * 100)) + " cm from there"), beside.whyNot + number(beside.besideMetres));
 }
 
 std::shared_ptr<RecordedWorld> ended(const SceneLayout& layout, const std::vector<physics::Pose>& places) {

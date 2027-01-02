@@ -20,6 +20,13 @@ const char* const kAddArmFirstWords = "No SO-101 here follows the real arm. Add 
 
 namespace {
 
+std::string lowestVoltage(const std::string& voltageLine) {
+    const std::string before = "before starting, ";
+    const size_t from = voltageLine.find(before), to = voltageLine.find(" V at its lowest");
+    if (from == std::string::npos || to == std::string::npos || to < from + before.size()) return "";
+    return " Lowest voltage: " + voltageLine.substr(from + before.size(), to - from - before.size()) + " V.";
+}
+
 const double kCountdownSeconds = 3;
 const double kIgnorePositionAfterCommandSeconds = 0.15;
 
@@ -518,7 +525,7 @@ bool ArmSession::endRunIfScriptExited(double frameStart, RecordingList& recordin
 Notice ArmSession::motorRunNotice(bool failed) const {
     const bool areOff = motors.areReleased && motors.notReleased.empty();
     const std::string mayBeStiff = motors.notReleased.empty() ? "" : " " + motors.notReleased;
-    const std::string atRest = areOff ? "The arm is back at rest and its motors are off. " + motors.voltageLine
+    const std::string atRest = areOff ? "The arm is back at rest and its motors are off." + lowestVoltage(motors.voltageLine)
                                       : "The arm is back at rest." + (mayBeStiff.empty() ? " It is not known whether its motors are off." : mayBeStiff);
     if (!failed && source == Source::DriveArm) return {atRest, !areOff};
     if (!failed) return {"Played " + recordingName + ". " + atRest, !areOff};

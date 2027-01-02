@@ -397,8 +397,7 @@ def drive_the_arm(check, root, port):
         (
             done["source"] == "None"
             and done["status"].startswith(
-                "The arm is back at rest and its motors are off. Supply voltage: 4.9 V before starting, 4.6 V at "
-                "its lowest"
+                "The arm is back at rest and its motors are off. Lowest voltage: 4.6 V."
             )
         ),
         done["status"],
@@ -542,8 +541,7 @@ def play_on_the_arm(check, root, port):
         (
             stopped["source"] == "None"
             and stopped["status"].startswith(
-                "Stopped early. The arm is back at rest and its motors are off. Supply voltage: 4.9 V before "
-                "starting, 4.1 V"
+                "Stopped early. The arm is back at rest and its motors are off. Lowest voltage: 4.1 V."
             )
         ),
         stopped["status"],
@@ -577,7 +575,7 @@ def play_on_the_arm_to_the_end(check, root, port):
         (
             played["source"] == "None"
             and played["status"].startswith(
-                "Played wave. The arm is back at rest and its motors are off. Supply voltage:"
+                "Played wave. The arm is back at rest and its motors are off. Lowest voltage:"
             )
         ),
         played["status"],
