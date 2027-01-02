@@ -49,6 +49,7 @@ MAX_LAG_TICKS = round(15 * TICKS_PER_DEGREE)
 MAX_LAG_STEPS = CONTROL_HZ // 4
 CONTACT_SECONDS = 2
 RELEASE_SECONDS = 3
+HOLD_CHECK_SECONDS, ASK_AGAIN_SECONDS = 0.05, 10
 CUTOFF_VOLTS = 4.0
 POSITION_MODE = 0
 PACKET_RETRIES = 3
@@ -169,6 +170,10 @@ class NeverFailingOutput:
             pass
 
 
+class MotorLetGo(Exception):
+    pass
+
+
 class StopRequests:
     presses = 0
 
@@ -265,6 +270,7 @@ class Driver:
         self.bus = bus
         self.calibration = calibration
         self.steps_behind = 0
+        self.stop = None
         self.next_step = time.perf_counter()
         self.volts_before_start = self.lowest_volts = None
         self.simulator_address = (HOST, udp_port)
@@ -301,20 +307,40 @@ class Driver:
         self.lowest_volts = volts if self.lowest_volts is None else min(self.lowest_volts, volts)
         return volts
 
+    def let_go_if_asked_twice(self) -> None:
+        if self.stop and self.stop.presses >= 2:
+            raise KeyboardInterrupt
+
     def wait_for_contact(self) -> None:
         # Send no goal here: a servo that has just restarted would jump to it.
         deadline = time.perf_counter() + CONTACT_SECONDS
         while True:
+            self.let_go_if_asked_twice()
             try:
                 torque = self.bus.sync_read("Torque_Enable", normalize=False, num_retry=PACKET_RETRIES)
                 break
             except ConnectionError:
                 if time.perf_counter() >= deadline:
-                    raise
+                    torque = self.torque_of_each()
+                    if all(on is None for on in torque.values()):
+                        raise
+                    break
                 time.sleep(0.1)
-        if not all(torque.values()):
-            raise ServosRestarted
+        self.check_all_hold(torque)
         self.next_step = time.perf_counter()
+
+    def torque_of_each(self) -> dict[str, int | None]:
+        torque = dict.fromkeys(JOINTS)
+        for joint in JOINTS:
+            with contextlib.suppress(OSError):
+                torque[joint] = self.bus.read("Torque_Enable", joint, normalize=False, num_retry=PACKET_RETRIES)
+        return torque
+
+    def check_all_hold(self, torque: dict[str, int | None]) -> None:
+        if all(on == 0 for on in torque.values()):
+            raise ServosRestarted
+        if not all(torque.values()):
+            raise MotorLetGo
 
     def send(self, pose: list[int], due: list[int] | None = None) -> None:
         self.bus.sync_write("Goal_Position", dict(zip(JOINTS, pose)), normalize=False, num_retry=PACKET_RETRIES)
@@ -428,9 +454,9 @@ class PatientDriver(Driver):
         self.log = log
         self.patient = patient
         self.steps_sent = self.steps_waited = 0
-        self.measured = self.goal = self.volts = None
+        self.measured = self.goal = self.told = self.volts = None
+        self.way = None
         self.playback_place = None
-        self.stop = None
         self.zeros = zeros_now()
         self.grip = Grip()
         self.stuck_opening = None
@@ -455,19 +481,56 @@ class PatientDriver(Driver):
         jaw = self.measured[JAW]
         self.jaw = self.jaw or JawOnThing(jaw)
         self.jaw.follow(jaw, pose[JAW])
-        self.steps_since_torque_check += 1
-        if self.steps_since_torque_check >= TORQUE_CHECK_STEPS:
-            self.check_torque()
         told = with_jaw(pose, self.jaw.gentle_goal(pose[JAW]))
         return told, with_jaw(pose, max(pose[JAW], jaw - GENTLE_SQUEEZE_TICKS)) if self.jaw.holds else pose
 
     def check_torque(self) -> None:
         self.steps_since_torque_check = 0
-        torque = self.bus.sync_read("Torque_Enable", normalize=False, num_retry=PACKET_RETRIES)
-        if not any(torque.values()):
-            raise ServosRestarted
-        if not torque[JOINTS[JAW]]:
-            raise Blocked(f"{JOINTS[JAW]} has let go by itself")
+        self.check_all_hold(self.bus.sync_read("Torque_Enable", normalize=False, num_retry=PACKET_RETRIES))
+
+    def hold_until_asked(self) -> None:
+        self.stop_where_it_is()
+        presses_before, said, ask_again_at = self.stop.presses, None, 0
+        while True:
+            torque = self.torque_of_each()
+            if all(on == 0 for on in torque.values()):
+                raise ServosRestarted
+            limp, silent = ([joint for joint in JOINTS if torque[joint] == state] for state in (0, None))
+            self.leave_where_they_are(limp)
+            if (limp, silent) != said or time.perf_counter() >= ask_again_at:
+                if not limp and not silent and (limp, silent) != said:
+                    presses_before = self.stop.presses
+                said, ask_again_at = (limp, silent), time.perf_counter() + ASK_AGAIN_SECONDS
+                ask_for_a_hand(limp, silent, self.warmest())
+            presses = self.stop.presses - presses_before
+            if presses >= 2:
+                raise KeyboardInterrupt
+            if presses and not limp and not silent:
+                self.stop.presses = 1
+                return
+            time.sleep(HOLD_CHECK_SECONDS)
+
+    def warmest(self) -> int | None:
+        degrees = []
+        for joint in JOINTS:
+            with contextlib.suppress(OSError):
+                degrees.append(self.bus.read("Present_Temperature", joint, normalize=False, num_retry=PACKET_RETRIES))
+        return max(degrees, default=None)
+
+    def stop_where_it_is(self) -> None:
+        for joint, told in zip(JOINTS, self.told or []):
+            most = GENTLE_SQUEEZE_TICKS if joint == JOINTS[JAW] else WAITING_LAG_TICKS
+            with contextlib.suppress(OSError):
+                here = self.bus.read("Present_Position", joint, normalize=False, num_retry=PACKET_RETRIES)
+                if abs(told - here) > most:
+                    self.bus.write("Goal_Position", joint, min(max(told, here - most), here + most), normalize=False, num_retry=PACKET_RETRIES)
+
+    def leave_where_they_are(self, limp: list[str]) -> None:
+        # A motor that takes hold again turns to its last goal, so that must be where the joint has sagged to.
+        for joint in limp:
+            with contextlib.suppress(OSError):
+                here = self.bus.read("Present_Position", joint, normalize=False, num_retry=PACKET_RETRIES)
+                self.bus.write("Goal_Position", joint, here, normalize=False, num_retry=PACKET_RETRIES)
 
     def send_in_a_move(self, pose: list[int], may_hold: bool) -> list[int]:
         self.jaw = self.jaw if may_hold else None
@@ -477,10 +540,13 @@ class PatientDriver(Driver):
         return due
 
     def send_once(self, pose: list[int], due: list[int] | None = None) -> None:
-        if self.stop and self.stop.presses >= 2:
-            raise KeyboardInterrupt
+        self.let_go_if_asked_twice()
+        self.told = pose
         super().send(pose, due)
         self.steps_sent += 1
+        self.steps_since_torque_check += 1
+        if self.steps_since_torque_check >= TORQUE_CHECK_STEPS:
+            self.check_torque()
         if self.log and self.steps_sent % CONTROL_HZ == 0:
             write_log_line(self.log, self.describe())
         if REPORT_PROGRESS and self.steps_sent % (CONTROL_HZ // 2) == 0 and self.volts is not None:
@@ -541,6 +607,31 @@ class PatientDriver(Driver):
             if farthest(self.measured, pose) <= SETTLE_TICKS:
                 return
             self.send_once(pose)
+
+
+def named(joints: list[str]) -> str:
+    return " and ".join(filter(None, [", ".join(joints[:-1]), joints[-1]]))
+
+
+def ask_for_a_hand(limp: list[str], silent: list[str], warmest: int | None) -> None:
+    if not limp and not silent:
+        print("All motors hold the arm again. Press Stop (Ctrl-C) once and it goes back to rest, twice and it lets go.", flush=True)
+        return
+    wrong = [f"{named(limp)} {'has' if len(limp) == 1 else 'have'} let go"] if limp else []
+    wrong += [f"{named(silent)} {'does' if len(silent) == 1 else 'do'}n't answer"] if silent else []
+    print(f"Stopped: {' and '.join(wrong)}. The other motors hold the arm where it is.", flush=True)
+    warmth = "" if warmest is None else f" The warmest motor is at {warmest} degrees Celsius."
+    print(f"Hold the arm with your hand, then press Stop (Ctrl-C) twice, and all motors let go.{warmth}", flush=True)
+
+
+def hold_then_go_home(driver: PatientDriver, go_home: Callable[[], None]) -> None:
+    while True:
+        driver.hold_until_asked()
+        print("Going back to rest...", flush=True)
+        try:
+            return go_home()
+        except MotorLetGo:
+            pass
 
 
 def at_rest(pose: list[int], calibration: dict) -> bool:
@@ -1029,6 +1120,7 @@ def play_track(driver: PatientDriver, track: list[list[int]], duration: float, s
             driver.playback_place = (min(recording_seconds, duration), duration)
             driver.send(track[index], may_hold=True)
             sent = index
+            driver.way = track, sent
     except Blocked as error:
         print(f"\nStopped: {error}. Something may be in its way.", file=sys.stderr)
     except ConnectionError:
@@ -1068,37 +1160,44 @@ def play(
         driver.stop = stop
         home = driver.read()
         driver.volts_before_start = driver.read_volts()
-        if not at_rest(home, calibration):
-            if not from_anywhere:
-                print(
-                    "The arm is not in its rest position, so there is nowhere safe to let go of it afterwards.\n"
-                    "Fold it all the way down (shoulder back, elbow closed) and run this again.",
-                    file=sys.stderr,
-                )
-                return 1
-            print("The arm is not folded at rest. Folding it there first, slowly...", flush=True)
-            switch_motors_on(bus, home, stop)
-            motors_on = True
-            home = fold_to_rest(driver, home, calibration, stop)
-            if home is None:
-                return 1
+        is_folded = at_rest(home, calibration)
+        if not is_folded and not from_anywhere:
+            print(
+                "The arm is not in its rest position, so there is nowhere safe to let go of it afterwards.\n"
+                "Fold it all the way down (shoulder back, elbow closed) and run this again.",
+                file=sys.stderr,
+            )
+            return 1
+        driver.way = [home if is_folded else rest_pose(calibration)], 0
+        try:
+            if not is_folded:
+                print("The arm is not folded at rest. Folding it there first, slowly...", flush=True)
+                switch_motors_on(bus, home, stop)
+                motors_on = True
+                home = fold_to_rest(driver, home, calibration, stop)
+                if home is None:
+                    return 1
 
-        started = samples[0][0]
-        offsets = [sample_time - started for sample_time, _ in samples]
-        targets = [to_ticks(values, calibration) for _, values in samples]
-        duration = offsets[-1]
-        track = build_track(home, targets, offsets, speed)
-        confirm_far_start(home, targets[0])
-        print(f"Playing {duration / speed:.1f} s of recording.")
-        if not motors_on:
-            switch_motors_on(bus, home, stop)
-            motors_on = True
+            started = samples[0][0]
+            offsets = [sample_time - started for sample_time, _ in samples]
+            targets = [to_ticks(values, calibration) for _, values in samples]
+            duration = offsets[-1]
+            track = build_track(home, targets, offsets, speed)
+            confirm_far_start(home, targets[0])
+            print(f"Playing {duration / speed:.1f} s of recording.")
+            if not motors_on:
+                switch_motors_on(bus, home, stop)
+                motors_on = True
 
-        sent, asked_to_stop = play_track(driver, track, duration, speed, stop)
-        print("Going back to rest...")
-        WayHome(driver, track, sent, stop, straight=asked_to_stop).go()
-        print("Back at rest.")
-        return 0 if sent == len(track) - 1 else 1
+            sent, asked_to_stop = play_track(driver, track, duration, speed, stop)
+            print("Going back to rest...")
+            WayHome(driver, track, sent, stop, straight=asked_to_stop).go()
+            print("Back at rest.")
+            return 0 if sent == len(track) - 1 else 1
+        except MotorLetGo:
+            hold_then_go_home(driver, lambda: WayHome(driver, *driver.way, stop, straight=True).go())
+            print("Back at rest.")
+            return 1
     except KeyboardInterrupt:
         print("\nLetting go of the arm now." if motors_on else "\nCancelled; the arm was not moved.")
         return 1

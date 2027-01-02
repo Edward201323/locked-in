@@ -17,7 +17,6 @@ import time
 import numpy as np
 
 from play_on_arm import (
-    CONTACT_SECONDS,
     CONTROL_HZ,
     MAX_DROPOUTS,
     RETURN_TRIES,
@@ -25,6 +24,7 @@ from play_on_arm import (
     TICKS_PER_DEGREE,
     WAITING_LAG_TICKS,
     Blocked,
+    MotorLetGo,
     NeverFailingOutput,
     PatientDriver,
     ServosRestarted,
@@ -33,6 +33,7 @@ from play_on_arm import (
     farthest,
     farthest_off,
     glide_path,
+    hold_then_go_home,
     in_position_mode,
     release,
     rest_pose,
@@ -133,27 +134,7 @@ class CarefulDriver(PatientDriver):
     def return_speed(self) -> float:
         return TRAVEL_DEGREES_PER_SECOND
 
-    def let_go_if_asked_twice(self) -> None:
-        if self.stop.presses >= 2:
-            raise KeyboardInterrupt
-
-    def wait_for_contact(self) -> None:
-        deadline = time.perf_counter() + CONTACT_SECONDS
-        while True:
-            self.let_go_if_asked_twice()
-            try:
-                torque = self.bus.sync_read("Torque_Enable", normalize=False)
-                break
-            except ConnectionError:
-                if time.perf_counter() >= deadline:
-                    raise
-                time.sleep(0.1)
-        if not all(torque.values()):
-            raise ServosRestarted
-        self.next_step = time.perf_counter()
-
     def send_once(self, pose: list[int], due: list[int] | None = None) -> None:
-        self.let_go_if_asked_twice()
         super().send_once(pose, due)
         self.trace.append((round(time.perf_counter(), 4), list(pose), list(self.measured), self.volts))
         if self.most_degrees_behind is None:
@@ -560,20 +541,24 @@ def run(
         walker = Walker(driver, home, stop)
         lost_contact = False
         try:
-            finished = tap_everywhere(walker, zeros, only_one, touches)
-        except StopAsked:
-            print("\nStopping early.")
-        except (TapsFailed, Blocked) as error:
-            print(f"\nStopped: {error}", file=sys.stderr)
-        except ConnectionError:
-            print("\nStopped: the servos stopped answering.", file=sys.stderr)
-            lost_contact = True
-        except ServosRestarted:
-            raise
-        except Exception as error:
-            print(f"\nStopped by a fault in this program: {type(error).__name__}: {error}", file=sys.stderr)
-        print("Going back to rest...")
-        walker.back_to_rest(lost_contact)
+            try:
+                finished = tap_everywhere(walker, zeros, only_one, touches)
+            except StopAsked:
+                print("\nStopping early.")
+            except (TapsFailed, Blocked) as error:
+                print(f"\nStopped: {error}", file=sys.stderr)
+            except ConnectionError:
+                print("\nStopped: the servos stopped answering.", file=sys.stderr)
+                lost_contact = True
+            except (ServosRestarted, MotorLetGo):
+                raise
+            except Exception as error:
+                print(f"\nStopped by a fault in this program: {type(error).__name__}: {error}", file=sys.stderr)
+            print("Going back to rest...")
+            walker.back_to_rest(lost_contact)
+        except MotorLetGo:
+            finished = False
+            hold_then_go_home(driver, lambda: walker.back_to_rest(lost_contact=False))
         print("Back at rest.")
     except TapsFailed as error:
         print(f"The arm was not moved. {error}", file=sys.stderr)

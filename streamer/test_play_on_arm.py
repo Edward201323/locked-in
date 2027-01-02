@@ -129,6 +129,11 @@ class FakeBus:
         self.readings.append((self.clock.t, [round(p) for p in self.position]))
         return dict(zip(JOINTS, self.readings[-1][1]))
 
+    def read(self, name, joint, normalize=True, num_retry=0):
+        self._answer()
+        number = JOINTS.index(joint)
+        return {"Torque_Enable": int(number in self.stiff), "Present_Position": round(self.position[number]), "Present_Temperature": 30 + number}[name]
+
     def write(self, name, joint, value, normalize=True, num_retry=0):
         assert name == "Goal_Position"
         self._answer()

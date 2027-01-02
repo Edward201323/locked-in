@@ -250,6 +250,42 @@ void testArmLostWhileDriven(const std::string& folder, const ArmAndScene& with, 
     session.stop();
 }
 
+void testStopWhileTheArmIsHeld(const std::string& folder, const ArmAndScene& with, ArmCollision& collision) {
+    test("session: when a motor let go, each Stop reaches the script that holds the arm, it says what to do until then, and no window closes over it");
+    const std::string wrong = "Stopped: elbow_flex has let go. The other motors hold the arm where it is.";
+    const std::string asks = "Hold the arm with your hand, then press Stop (Ctrl-C) twice, and all motors let go.";
+    for (const Source kind : {Source::DriveArm, Source::PlayOnArm}) {
+        for (const bool wasGoingHome : {false, true}) {
+            const std::string where = folder + "/held-" + std::to_string(static_cast<int>(kind)) + (wasGoingHome ? "-home" : "");
+            std::filesystem::create_directories(where);
+            const std::string script = where + (kind == Source::DriveArm ? "/drive_arm.py" : "/play_on_arm.py");
+            writeFile(script, "#!/usr/bin/env python3\nimport signal, time\npresses = []\nsignal.signal(signal.SIGINT, lambda *_: presses.append(1))\n"
+                              "said = 0\nprint('Motors on. The arm follows the sliders.\\n" + wrong + "\\n" + asks + "', flush=True)\n"
+                              "while len(presses) < 2:\n    time.sleep(0.02)\n    if len(presses) > said:\n        said += 1\n"
+                              "        open('" + where + "/presses', 'a').write('p')\n"
+                              "print('Letting go of the arm now.\\nTorque is off; the arm is free to move by hand.', flush=True)\nraise SystemExit(1)\n");
+            std::filesystem::permissions(script, std::filesystem::perms::owner_all);
+            Options options;
+            options.streamerDir = where;
+            ArmSession session(options, with.arm, collision);
+            session.start(kind, "wave");
+            if (wasGoingHome) session.returnToRest = ReturnToRest::RealArmReturning;
+            const auto presses = [&] { return readFile(where + "/presses").size(); };
+            CHECK(waitUntil([&] { session.armScript.pollRunning(); session.readScriptOutput(0); return contains(session.motors.status, asks); }, 30));
+            CHECK_MSG(session.motors.status == wrong + " " + asks, session.motors.status);
+            CHECK_MSG(session.returnToRest == ReturnToRest::NotAsked, "the Stop button is gone");
+            session.finishThenQuit();
+            CHECK_MSG(waitUntil([&] { return presses() == 1; }, 30), std::to_string(presses()));
+            CHECK_MSG(!session.mayQuitNow(), "the window would close while the arm is held");
+            session.sendRealArmToRest();
+            RecordingList recordings(where);
+            Toast toast;
+            CHECK(waitUntil([&] { return session.endRunIfScriptExited(0, recordings, toast); }, 30));
+            CHECK_MSG(contains(session.notice.text, "Letting go of the arm now."), session.notice.text);
+        }
+    }
+}
+
 class PretendRun {
 public:
     // The script waits before its last lines, so that a Stop comes in between on any computer.
@@ -463,6 +499,7 @@ void testSession(const std::string& folder) {
     testCollisionWithoutArm(with, layout, collision);
     testArmLostWhileDriven(folder, with, layout, collision);
     layout = with.layout;
+    testStopWhileTheArmIsHeld(folder, with, collision);
     testEveryLineOfTheRealArm(folder, with, collision);
     testWhatTheEndOfARunSays(folder, with, collision);
     testClaimsOfRandomRuns(folder, with, collision);

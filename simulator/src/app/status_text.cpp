@@ -179,7 +179,7 @@ Notice pinnedMessage(const MenuState& menu, const ArmSession& session, const Sce
         return {"Delete the recording " + menu.selectedRecording + "? It goes into the Trash, so you can get it back.", true};
     }
     if (menu.worlds.asksToDelete) return {deletingWorldQuestion(menu.worlds, editor), true};
-    if (session.motorsOn() && session.closeRequested) {
+    if (session.motorsOn() && session.closeRequested && !session.motors.waitForAHand) {
         return {"Going back to rest, then quitting. Close the window again to quit now.", false};
     }
     const bool followsSliders = session.source == Source::DriveArm && session.sliders.ready && session.returnToRest == ReturnToRest::NotAsked;
