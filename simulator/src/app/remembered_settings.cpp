@@ -5,6 +5,7 @@
 #include <cerrno>
 #include <fstream>
 #include <iterator>
+#include <sstream>
 #include <system_error>
 
 #include "../styles/style.h"
@@ -18,8 +19,6 @@ struct NameOfSetting {
     const char* inWords;
 };
 const NameOfSetting kNames[] = {{"picture_quality", "picture quality"}, {"blur", "blur of pictures"}, {"wrist_camera", "wrist camera"}};
-
-const std::streamsize kMostBytes = 65536;
 
 const char* const kLensWords[] = {"sharp", "f/8", "f/4"};
 
@@ -43,10 +42,9 @@ std::optional<std::string> RememberedSettings::read(Setting setting) const {
     std::error_code failed;
     const bool isThere = fs::exists(fileOf(setting), failed);
     if (!isThere && !failed) return std::nullopt;
-    std::string value(kMostBytes, '\0');
-    std::ifstream in(fileOf(setting), std::ios::binary);
-    in.read(value.data(), kMostBytes);
-    value.resize(static_cast<size_t>(in.gcount()));
+    std::ostringstream all;
+    all << std::ifstream(fileOf(setting), std::ios::binary).rdbuf();
+    std::string value = all.str();
     if (!value.empty() && value.back() == '\n') value.pop_back();
     return value;
 }

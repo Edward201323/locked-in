@@ -207,7 +207,8 @@ def scripts_leave_mine_alone(check, root, port):
 
     only_steps = subprocess.run([str(SIMULATOR), "--port", str(port), "--do", "click-on Settings; click-on Traced; quit"], stdout=subprocess.DEVNULL,
                                 stderr=subprocess.PIPE, text=True, timeout=60, env={**os.environ, "HOME": str(home)})
-    check("... nor with nothing but its steps", CANT_BE_USED not in only_steps.stderr and what_is_in(home) == before, only_steps.stderr)
+    check("... nor with nothing but its steps", only_steps.returncode == 0 and CANT_BE_USED not in only_steps.stderr and what_is_in(home) == before,
+          (only_steps.returncode, only_steps.stderr))
 
     by_hand = subprocess.Popen([str(SIMULATOR), "--port", str(port)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
                                env={**os.environ, "HOME": str(home)})
@@ -359,7 +360,7 @@ def a_long_name_is_kept(check, root, port):
     folder = make_folder(root, "long", {})
     (folder / "cameras").mkdir()
     for letter in "ab":
-        name = "A camera " * 40 + letter
+        name = "A camera " * 300 + letter
         (folder / "cameras" / f"{letter}.xml").write_text(EXAMPLE_FILE.read_text(encoding="utf8").replace(EXAMPLE, name, 1), encoding="utf8")
     settings = ["--settings", folder / "settings", "--wrist-cameras", folder / "cameras"]
     label = f"click-on {name} (example)"
