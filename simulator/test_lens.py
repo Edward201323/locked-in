@@ -401,8 +401,7 @@ def says_why_it_stays_sharp(check, root, port):
         "key p", "state studio_after", "quit",
     ], ["--size", 900, 600, *FEW_SAMPLES])
     check.ran_clean(run)
-    says = lambda name: " ".join(run[name]["texts"].split("|"))
-    words = lambda name: re.sub(r"[-\d.]+ [-\d.]+ [-\d.]+ [-\d.]+ ", "", says(name))
+    words = lambda name: " ".join(text.words for text in menu_texts(run[name]))
     check("from the wrist it says why", "The wrist view uses its own lens." in words("wrist"), words("wrist")[-300:])
     check("in Studio style it says why", "Blur needs Traced." in words("studio"), words("studio")[-300:])
     check("where it can blur nothing of this is said", "its own lens" not in words("traced") and "Blur needs" not in words("traced"),

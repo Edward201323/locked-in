@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -58,7 +59,9 @@ void drawLensChoice(Column& column, PageContext& context) {
     }
     sayIfNotKept(column, context.menu, Setting::Blur);
     const std::string whySharp = whyPictureStaysSharp(controls);
+    const double belowOneLine = column.y + column.ui.paragraphHeight(column.width, "x", theme::textSize);
     if (captures.lens != Lens::Sharp && !whySharp.empty()) column.note(whySharp);
+    column.y = std::max(column.y, belowOneLine);
 }
 
 std::string wordsOf(const WristCamera& camera) {
