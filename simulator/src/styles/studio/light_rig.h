@@ -33,14 +33,18 @@ struct Softbox {
     bool isRound = false;
 };
 
+const Vec3 kWhitePaper{0.77, 0.77, 0.788};
+const Vec3 kGrayPaper{0.385, 0.385, 0.394};
+
 struct LightRig {
     const char* name;
     std::vector<Softbox> softboxes;
     Vec3 skyColor;
     double skyAtHorizon, skyAddedOverhead;
-    Vec3 wallLight;
     bool lampCanBeMoved = false;
     bool isPhotoOfRoom = false;
+    Vec3 paperColor = kWhitePaper;
+    Vec3 wallLight{};
 };
 
 const std::vector<LightRig>& lightRigs();

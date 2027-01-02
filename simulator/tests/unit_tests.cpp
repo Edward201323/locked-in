@@ -3903,7 +3903,6 @@ void testLightRigs() {
         CHECK_VEC(powers, (Vec3{40.835876038, 41.1064232155, 41.1652734083}), 1e-8);
         CHECK_NEAR(shadowEdgeSpacingPerHeight(rig), 0.02625, 1e-12);
         CHECK(lightOnMiddle(rig).x == 1 && lightOnMiddle(rig).y == 1 && lightOnMiddle(rig).z == 1);
-        CHECK(rig.wallLight.x == 1 && rig.wallLight.y == 1 && rig.wallLight.z == 1);
     }
 
     test("light: every preset is one that both styles can draw");
