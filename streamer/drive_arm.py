@@ -25,7 +25,6 @@ from play_on_arm import (
     in_position_mode,
     limits,
     release,
-    rest_pose,
     step_for,
     step_toward,
     supply_summary,
@@ -139,7 +138,7 @@ def drive(bus, calibration: dict, goals: Goals, udp_port: int = PORT, log=None) 
         home = driver.read()
         driver.volts_before_start = driver.read_volts()
         is_folded = at_rest(home, calibration)
-        driver.way = [home if is_folded else rest_pose(calibration)], 0
+        driver.way = [home], 0
         try:
             if not is_folded:
                 print("The arm is not folded at rest. Folding it there first, slowly...", flush=True)

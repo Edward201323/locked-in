@@ -301,7 +301,7 @@ HANDLE makeStopEvent() {
     static std::atomic<int> made{0};
     const std::string name = "so101-stop-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(++made);
     _putenv_s("SO101_STOP_EVENT", name.c_str());
-    return CreateEventA(nullptr, TRUE, FALSE, name.c_str());
+    return CreateEventA(nullptr, FALSE, FALSE, name.c_str());
 }
 
 int exitCodeOf(HANDLE process) {

@@ -314,7 +314,7 @@ bool ArmSession::mayQuitNow() const {
 void ArmSession::finishThenQuit() {
     closeRequested = true;
     if (motorsOn()) {
-        sendRealArmToRest();
+        if (!motors.waitForAHand) sendRealArmToRest();
     } else {
         sendScreenArmToRest();
     }
@@ -492,10 +492,7 @@ void ArmSession::readMotorMessage(const std::string& line) {
     if (message == MotorMessage::NotMoved) motors.wentOn = MotorsWentOn::No;
     if (message == MotorMessage::MotorsMayBeOn) addSentence(motors.notReleased, line);
     if (message == MotorMessage::BackAtRest) motors.backAtRest = true;
-    if (message == MotorMessage::GoingToRest) {
-        forgetPlaybackLength();
-        if (std::exchange(motors.waitForAHand, false)) returnToRest = ReturnToRest::RealArmReturning;
-    }
+    if (message == MotorMessage::GoingToRest) forgetPlaybackLength();
     if (!returning || message != MotorMessage::MotorsSwitched) motors.status = line;
     const bool stoppedUnasked = message == MotorMessage::Stopping && !returning;
     const bool isProblem = message == MotorMessage::Problem || message == MotorMessage::Unknown || message == MotorMessage::Traceback ||

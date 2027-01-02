@@ -261,9 +261,9 @@ class AnythingGoesWrong(ThingInReach):
         if is_at_it and not self.taken_from and not self.came_open:
             self.pushed_at = min(self.pushed_at, self.clock.t)
 
-    def sync_read(self, name, normalize=True, num_retry=0):
-        reading = super().sync_read(name, normalize, num_retry)
-        if name == "Present_Position":
+    def sync_read(self, name, normalize=True, num_retry=0, motors=None):
+        reading = super().sync_read(name, normalize, num_retry, motors)
+        if name == "Present_Position" and not motors:
             for at, joint, ticks_off in self.wrong_readings:
                 if at <= self.clock.t < at + 1 / play_on_arm.CONTROL_HZ:
                     reading[joint] += ticks_off

@@ -33,8 +33,9 @@ select.select = select_with_pipes
 
 def stop_when_told(event) -> None:
     import _signal
-    _winapi.WaitForSingleObject(event, _winapi.INFINITE)
-    _signal.raise_signal(_signal.SIGINT)
+    while True:
+        _winapi.WaitForSingleObject(event, _winapi.INFINITE)
+        _signal.raise_signal(_signal.SIGINT)
 
 
 told_by = os.environ.pop("SO101_STOP_EVENT", None)

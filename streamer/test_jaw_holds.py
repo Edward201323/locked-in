@@ -2,6 +2,7 @@
 import itertools
 import math
 import random
+import re
 import sys
 
 import play_on_arm
@@ -46,7 +47,7 @@ class Box(ThingInReach):
             self.longest_pressed_hard = max(self.longest_pressed_hard, self.seconds_pressed_hard)
         super()._advance()
         self.width = firm_width
-        if self.stopped_at is None and "Going back to rest..." in sys.stdout.getvalue():
+        if self.stopped_at is None and re.search("Going back to rest|Stopped: .* let go", sys.stdout.getvalue()):
             self.stopped_at = self.clock.t
         if self.trouble_from <= self.clock.t and self.stopped_at is None:
             self.trouble(was_at)
@@ -54,11 +55,11 @@ class Box(ThingInReach):
     def trouble(self, was_at):
         pass
 
-    def sync_read(self, name, normalize=True, num_retry=0):
-        answer = super().sync_read(name, normalize, num_retry)
-        if name == "Present_Position" and self.torque:
+    def sync_read(self, name, normalize=True, num_retry=0, motors=None):
+        answer = super().sync_read(name, normalize, num_retry, motors)
+        if name == "Present_Position" and self.torque and not motors:
             answer[JOINTS[JAW]] += self.noise_ticks * (-1) ** len(self.readings)
-        if name == "Torque_Enable" and not self.jaw_has_torque:
+        if name == "Torque_Enable" and not self.jaw_has_torque and JOINTS[JAW] in answer:
             answer[JOINTS[JAW]] = 0
         return answer
 
@@ -146,7 +147,7 @@ def stop_when_the_jaw_is_jammed():
         ("without torque while it holds", has_no_torque, CARRIED_FROM + 1, CARRIED_FROM + 2.5),
     ):
         for way in WAYS:
-            bus = way(carry(), bus_kind=box(trouble=trouble, trouble_from=begins))
+            bus = way(carry(), bus_kind=box(trouble=trouble, trouble_from=begins), ctrl_c_at=[60, 61] if trouble == has_no_torque else [])
             check_it_stopped(bus, [JAW], f"{way.__name__}, a jaw {name}", before)
     for way, noise in ((play, 1), (play, 2), (slide, 1)):
         bus = way(carry(), bus_kind=box(trouble=is_forced_open, trouble_from=CARRIED_FROM + 1, noise_ticks=noise, forced_degrees=3.1))
@@ -240,7 +241,7 @@ def notice_a_motor_that_lets_go():
     samples = [(at, test_play_on_arm.angles([*place, jaw])) for at, place, jaw in poses]
     for at in (5.1, 5.15, 5.2, 5.25, 5.3, 5.35):
         with on_pretend_servos(box(trouble=lets_go, trouble_from=at)):
-            bus = test_play_on_arm.run("play", REST, samples)[0]
+            bus = test_play_on_arm.run("play", REST, samples, ctrl_c_at=[60, 61])[0]
         check_it_stopped(bus, [JAW], f"a motor that lets go at {at} s, as the jaw is told to press less", at + 0.3)
     for way in WAYS:
         bus = way(carry(), bus_kind=Box, reboot_at=CARRIED_FROM + 1)
@@ -252,8 +253,9 @@ def notice_a_motor_that_lets_go():
         bus.stiff.discard(JOINTS.index("wrist_roll"))
 
     for way in WAYS:
-        bus = way([raised, raised], bus_kind=box(trouble=wrist_lets_go, trouble_from=4))
-        assert "Back at rest." in bus.output and "servos restarted" not in bus.output, f"the other motors let go as well: {bus.output}"
+        bus = way([raised, raised], bus_kind=box(trouble=wrist_lets_go, trouble_from=4), ctrl_c_at=[60, 61])
+        assert "Stopped: wrist_roll has let go." in bus.output and "servos restarted" not in bus.output, bus.output
+        assert bus.clock.t > 61, f"the other motors let go as well: {bus.output}"
     print("A jaw motor that lets go stops the arm, and servos that restarted get no more goals.")
 
 

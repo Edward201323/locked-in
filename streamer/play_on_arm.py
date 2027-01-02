@@ -329,11 +329,21 @@ class Driver:
         self.check_all_hold(torque)
         self.next_step = time.perf_counter()
 
+    def torque_now(self) -> dict[str, int | None]:
+        try:
+            return self.bus.sync_read("Torque_Enable", normalize=False, num_retry=PACKET_RETRIES)
+        except (OSError, RuntimeError):
+            return self.torque_of_each()
+
+    def read_one(self, name: str, joint: str) -> int:
+        # bus.read fails on a motor that reports an alarm, and that may be the one that let go.
+        return self.bus.sync_read(name, motors=joint, normalize=False, num_retry=PACKET_RETRIES)[joint]
+
     def torque_of_each(self) -> dict[str, int | None]:
         torque = dict.fromkeys(JOINTS)
         for joint in JOINTS:
-            with contextlib.suppress(OSError):
-                torque[joint] = self.bus.read("Torque_Enable", joint, normalize=False, num_retry=PACKET_RETRIES)
+            with contextlib.suppress(OSError, RuntimeError):
+                torque[joint] = self.read_one("Torque_Enable", joint)
         return torque
 
     def check_all_hold(self, torque: dict[str, int | None]) -> None:
@@ -490,46 +500,56 @@ class PatientDriver(Driver):
 
     def hold_until_asked(self) -> None:
         self.stop_where_it_is()
-        presses_before, said, ask_again_at = self.stop.presses, None, 0
+        none_lost = [], []
+        said, ask_again_at, have_moved = None, 0, set()
+        presses_before = heard = self.stop.presses
         while True:
-            torque = self.torque_of_each()
+            torque = self.torque_now()
             if all(on == 0 for on in torque.values()):
                 raise ServosRestarted
-            limp, silent = ([joint for joint in JOINTS if torque[joint] == state] for state in (0, None))
+            limp, silent = lost = tuple([joint for joint in JOINTS if torque[joint] == state] for state in (0, None))
             self.leave_where_they_are(limp)
-            if (limp, silent) != said or time.perf_counter() >= ask_again_at:
-                if not limp and not silent and (limp, silent) != said:
-                    presses_before = self.stop.presses
-                said, ask_again_at = (limp, silent), time.perf_counter() + ASK_AGAIN_SECONDS
+            have_moved.update(limp, silent)
+            pressed_in_vain = lost != none_lost and self.stop.presses == presses_before + 1 > heard
+            if lost != said or pressed_in_vain or time.perf_counter() >= ask_again_at:
                 ask_for_a_hand(limp, silent, self.warmest())
+                heard, ask_again_at = self.stop.presses, time.perf_counter() + ASK_AGAIN_SECONDS
+                if said is None or (lost != said and lost == none_lost):
+                    presses_before = heard
+                said = lost
             presses = self.stop.presses - presses_before
             if presses >= 2:
                 raise KeyboardInterrupt
-            if presses and not limp and not silent:
+            if presses and lost == none_lost:
                 self.stop.presses = 1
-                return
+                return self.go_on_from_here(have_moved)
             time.sleep(HOLD_CHECK_SECONDS)
+
+    def go_on_from_here(self, have_moved: set[str]) -> None:
+        here = self.read()
+        if self.goal:
+            self.goal = [now if joint in have_moved else goal for joint, now, goal in zip(JOINTS, here, self.goal)]
 
     def warmest(self) -> int | None:
         degrees = []
         for joint in JOINTS:
-            with contextlib.suppress(OSError):
-                degrees.append(self.bus.read("Present_Temperature", joint, normalize=False, num_retry=PACKET_RETRIES))
+            with contextlib.suppress(Exception):
+                degrees.append(self.read_one("Present_Temperature", joint))
         return max(degrees, default=None)
 
     def stop_where_it_is(self) -> None:
         for joint, told in zip(JOINTS, self.told or []):
             most = GENTLE_SQUEEZE_TICKS if joint == JOINTS[JAW] else WAITING_LAG_TICKS
-            with contextlib.suppress(OSError):
-                here = self.bus.read("Present_Position", joint, normalize=False, num_retry=PACKET_RETRIES)
+            with contextlib.suppress(OSError, RuntimeError):
+                here = self.read_one("Present_Position", joint)
                 if abs(told - here) > most:
                     self.bus.write("Goal_Position", joint, min(max(told, here - most), here + most), normalize=False, num_retry=PACKET_RETRIES)
 
     def leave_where_they_are(self, limp: list[str]) -> None:
         # A motor that takes hold again turns to its last goal, so that must be where the joint has sagged to.
         for joint in limp:
-            with contextlib.suppress(OSError):
-                here = self.bus.read("Present_Position", joint, normalize=False, num_retry=PACKET_RETRIES)
+            with contextlib.suppress(OSError, RuntimeError):
+                here = self.read_one("Present_Position", joint)
                 self.bus.write("Goal_Position", joint, here, normalize=False, num_retry=PACKET_RETRIES)
 
     def send_in_a_move(self, pose: list[int], may_hold: bool) -> list[int]:
@@ -668,10 +688,15 @@ def on_this_arm(samples: list[tuple[float, list[float]]], before: dict, now: dic
 
 def follow_patiently(driver: PatientDriver, path: list[list[int]], stop: StopRequests, move_name: str) -> tuple[int, Blocked | None]:
     sent = times_stuck = dropouts = 0
+    has_to_rest = False
     while sent < len(path) - 1:
         if stop.presses >= 2:
             raise KeyboardInterrupt
         try:
+            if has_to_rest:
+                rested = driver.rest_motors()
+                path[sent + 1 : sent + 1] = in_steps(rested, [path[sent]], step_for(ARRIVE_DEGREES_PER_SECOND))[1:]
+                has_to_rest = False
             driver.send(path[sent + 1])
             sent += 1
         except ConnectionError:
@@ -684,14 +709,14 @@ def follow_patiently(driver: PatientDriver, path: list[list[int]], stop: StopReq
             if times_stuck >= RETURN_TRIES:
                 return sent, error
             print(f"Slow {move_name}: {error}. Resting the motors, then trying again...", flush=True)
-            rested = driver.rest_motors()
-            path[sent + 1 : sent + 1] = in_steps(rested, [path[sent]], step_for(ARRIVE_DEGREES_PER_SECOND))[1:]
+            has_to_rest = True
     return sent, None
 
 
 def fold_to_rest(driver: PatientDriver, start: list[int], calibration: dict, stop: StopRequests) -> list[int] | None:
     rest = rest_pose(calibration)
     path = [start] + glide_path(start, rest, FOLD_DEGREES_PER_SECOND)
+    driver.way = path[::-1], len(path) - 1
     was_patient, driver.patient = driver.patient, True
     try:
         sent, error = follow_patiently(driver, path, stop, "folding to rest")
@@ -1168,7 +1193,7 @@ def play(
                 file=sys.stderr,
             )
             return 1
-        driver.way = [home if is_folded else rest_pose(calibration)], 0
+        driver.way = [home], 0
         try:
             if not is_folded:
                 print("The arm is not folded at rest. Folding it there first, slowly...", flush=True)
