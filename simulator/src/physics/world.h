@@ -74,6 +74,7 @@ struct PressedPoint {
     Vec3 frictionNewtons;
     double friction = 0;
     Vec3 slidingVelocity;
+    int pieceA = 0, pieceB = 0;
 };
 
 class World {

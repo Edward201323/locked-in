@@ -364,7 +364,7 @@ std::vector<PressedPoint> World::pressedPoints() const {
             const Vec3 separationVelocity = b.velocity + cross(b.spin, push.armB) - a.velocity - cross(a.spin, push.armA);
             found.push_back({contact.bodyA, contact.bodyB, (a.position + push.armA + b.position + push.armB) * 0.5, contact.normal,
                              push.normalImpulse / kSubstepSeconds, push.frictionImpulse * (1 / kSubstepSeconds), contact.friction,
-                             separationVelocity - contact.normal * dot(separationVelocity, contact.normal)});
+                             separationVelocity - contact.normal * dot(separationVelocity, contact.normal), contact.pieceA, contact.pieceB});
         }
     }
     return found;

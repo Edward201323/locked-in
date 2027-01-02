@@ -122,6 +122,8 @@ Chip::Chip() {
     residency.label = @"The photo of the room";
     photoInMemory_ = [device_ newResidencySetWithDescriptor:residency error:&error];
     [queue_ addResidencySet:photoInMemory_];
+    padsInMemory_ = [device_ newResidencySetWithDescriptor:residency error:&error];
+    [queue_ addResidencySet:padsInMemory_];
     coatReflectance_ = newBufferWith(device_, coatReflectanceTable());
 }
 
@@ -309,6 +311,57 @@ void Chip::keepInMemory(const std::vector<ShapeOnChip*>& shapes) {
     [shapesInMemory_ requestResidency];
 }
 
+void Chip::forgetPadsLongUnused() {
+    const int kWorldsUntilForgotten = 200;
+    bool anyForgotten = false;
+    for (auto pad = pads_.begin(); pad != pads_.end();) {
+        if (++(*pad)->worldsSinceUsed <= kWorldsUntilForgotten || pad->use_count() > 1) {
+            ++pad;
+            continue;
+        }
+        [padsInMemory_ removeAllocation:(*pad)->tiles];
+        [padsInMemory_ removeAllocation:(*pad)->places];
+        pad = pads_.erase(pad);
+        anyForgotten = true;
+    }
+    if (anyForgotten) [padsInMemory_ commit];
+}
+
+// A pad that a picture still uses is never written to, or that picture would show marks that came later.
+std::shared_ptr<Chip::PadOnChip> Chip::padOnChip(const drawing::PadPicture& picture) {
+    const size_t count = picture.tiles.size();
+    std::shared_ptr<PadOnChip> nearest;
+    size_t fewestOther = count + 1;
+    for (const std::shared_ptr<PadOnChip>& pad : pads_) {
+        size_t others = 0;
+        for (size_t i = 0; i < count; ++i) others += pad->shown[i] != picture.tiles[i];
+        if ((pad.use_count() > 1 && others > 0) || others >= fewestOther) continue;
+        nearest = pad;
+        fewestOther = others;
+    }
+    if (!nearest) {
+        nearest = std::make_shared<PadOnChip>();
+        nearest->shown.resize(count);
+        nearest->tiles = newBuffer(count * sizeof(drawing::Tile));
+        nearest->places = newBuffer(count * sizeof(TileOfPaper));
+        auto* const places = static_cast<TileOfPaper*>(nearest->places.contents);
+        for (size_t i = 0; i < count; ++i) places[i].greys = reinterpret_cast<const uchar*>(nearest->tiles.gpuAddress + i * sizeof(drawing::Tile));
+        [padsInMemory_ addAllocation:nearest->tiles];
+        [padsInMemory_ addAllocation:nearest->places];
+        [padsInMemory_ commit];
+        [padsInMemory_ requestResidency];
+        pads_.push_back(nearest);
+    }
+    auto* const tiles = static_cast<drawing::Tile*>(nearest->tiles.contents);
+    for (size_t i = 0; i < count; ++i) {
+        if (nearest->shown[i] == picture.tiles[i]) continue;
+        tiles[i] = *picture.tiles[i];
+        nearest->shown[i] = picture.tiles[i];
+    }
+    nearest->worldsSinceUsed = 0;
+    return nearest;
+}
+
 Chip::ThingsOnChip Chip::arrange(const World& world) {
     if (!addNewShapes(world)) return {};
     const size_t count = world.thingCount();
@@ -319,9 +372,15 @@ Chip::ThingsOnChip Chip::arrange(const World& world) {
     auto* placements = static_cast<Placement*>(things.placements.contents);
     auto* meshes = static_cast<MeshOnChip*>(things.meshes.contents);
     auto* instance = static_cast<MTLAccelerationStructureInstanceDescriptor*>(instances.contents);
+    const std::lock_guard<std::mutex> lock(padsMutex_);
+    forgetPadsLongUnused();
     for (size_t i = 0; i < count; ++i) {
         const ShapeOnChip& onChip = shapeOnChip(*world.shapes()[world.shapeOf(i)]);
         placements[i] = world.placement(i);
+        if (const World::Drawn* const drawn = world.drawnOn(i)) {
+            things.pads.push_back(padOnChip(*drawn->picture));
+            placements[i].look.tilesOfPaper = reinterpret_cast<const TileOfPaper*>(things.pads.back()->places.gpuAddress);
+        }
         meshes[i] = {onChip.corners.gpuAddress, onChip.indices.gpuAddress, onChip.triangles.gpuResourceID};
         instance[i] = instanceOf(world.placement(i), world.shapeOf(i));
     }

@@ -17,6 +17,7 @@ struct GrabScene {
     const physics::World& world;
     const ArmInWorld& arm;
     int thing = -1;
+    std::vector<int> handle;
 };
 
 struct PlaceWish {
@@ -141,8 +142,8 @@ private:
     bool canComeClose(const GrabScene& scene, const Reach& reach, const Pieces& others) const;
     bool canLiftFrom(const GrabScene& scene, const std::vector<double>& joints, Vec3 hand, Vec3 across) const;
     Load loadOf(const GrabScene& scene) const;
-    Squeeze squeezeAt(const GrabScene& scene, const Reach& reach, const Pieces& thing) const;
-    std::string whyItWouldSlip(const GrabScene& scene, const Reach& reach, double top, const Load& load, double leanRadians, double& holdDegrees, bool& isTight) const;
+    Squeeze squeezeAt(const GrabScene& scene, const Reach& reach, const Pieces& handle) const;
+    std::string whyItWouldSlip(const GrabScene& scene, const Reach& reach, const Pieces& handle, const Load& load, double leanRadians, double& holdDegrees, bool& isTight) const;
     std::string findGrasp(const GrabScene& scene, const std::vector<double>& joints, Grasp& found) const;
     bool fitJaw(const GrabScene& scene, const std::vector<double>& joints, const Pieces& thing, const Grip& grip, double beside, double& jaw) const;
     std::optional<std::vector<std::vector<double>>> wayTo(const GrabScene& scene, const std::vector<double>& from,
@@ -157,6 +158,8 @@ private:
     int jawLink() const { return arm_.robot.joints[jaw_].child; }
     Pieces piecesOf(const GrabScene& scene, bool ofThing) const;
     Pieces piecesOf(const GrabScene& scene, const std::vector<int>& bodies, bool areWanted) const;
+    Pieces handleOf(const GrabScene& scene) const;
+    Pieces besideHandleOf(const GrabScene& scene) const;
     bool isOfArm(const GrabScene& scene, int body) const;
 
     bool turnTo(const GrabScene& scene, std::vector<double>& joints, Vec3 at, Vec3 across, int rounds) const;

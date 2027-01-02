@@ -7,6 +7,7 @@
 #include "control_part.h"
 #include "openable_mesh.h"
 #include "openable_part.h"
+#include "pencil_mesh.h"
 #include "scene.h"
 #include "shapes.h"
 #include "table_mesh.h"
@@ -32,6 +33,24 @@ double cornerRadiusOf(const PartMeshKey& key) {
             return key.width / 2;
         default:
             return 2 * key.bevel;
+    }
+}
+
+Mesh makeMeshOfPencil(PieceOfPart piece) {
+    const PencilForm& form = pencilForm();
+    switch (piece) {
+        case PieceOfPart::Stick:
+            return makeStick(form);
+        case PieceOfPart::Lacquer:
+            return makeLacquer(form);
+        case PieceOfPart::Dipped:
+            return makeDippedEnd(form);
+        case PieceOfPart::SharpenedWood:
+            return makeSharpenedWood(form);
+        case PieceOfPart::Lead:
+            return makeLead(form);
+        default:
+            return makeHolderOfPencil(form);
     }
 }
 
@@ -86,6 +105,13 @@ PartMeshKey meshKeyOf(const Part& part, PieceOfPart piece) {
             const double width = std::max(size.x, size.y);
             return {part.shape, width, width, size.z, bevelFor({width, size.z}), nullptr};
         }
+        case PartShape::Pad: {
+            const double kBevelMetres = 0.0002;
+            const double high = piece == PieceOfPart::Board ? kBoardOfPadMetres : piece == PieceOfPart::Sheets ? size.z - kBoardOfPadMetres : size.z;
+            return {part.shape, size.x, size.y, high, kBevelMetres, nullptr, 0, piece};
+        }
+        case PartShape::Pencil:
+            return {part.shape, 0, 0, 0, 0, nullptr, 0, piece};
         case PartShape::Ball:
         case PartShape::Robot:
             return {part.shape, 0, 0, 0, 0, nullptr};
@@ -118,6 +144,7 @@ Mesh makeMeshFor(const PartMeshKey& key) {
     if (key.shape == PartShape::Ball) return makeSphere(0.5, 64);
     if (key.shape == PartShape::Cup) return makeCup(size, key.wall);
     if (key.shape == PartShape::Bin) return makeBin(size, key.wall, cornerRadiusOf(key));
+    if (key.shape == PartShape::Pencil) return makeMeshOfPencil(key.piece);
     if (controlKindOf(key.shape)) return makeMeshOfControl(key);
     if (const auto kind = openableKindOf(key.shape)) {
         const physics::OpenableForm form = formOf(*kind, size, key.wall, key.hingeSide);

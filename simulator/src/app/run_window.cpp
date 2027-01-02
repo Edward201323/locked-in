@@ -722,7 +722,9 @@ void RunningWindow::drawPartToPlace(const Frame& frame, const SceneView& scene) 
     const std::optional<ChosenPlace>& chosen = grabber_.choosing().place();
     const Looks looks = !chosen || !chosen->isFree ? Looks::DoesNotFit : chosen->isChecked ? Looks::Fits : Looks::MayFit;
     if (held && held->pointedAt && !camera_.looksFromWrist()) {
-        seeThrough_.show({held->part}, held->fits() ? Looks::Fits : Looks::DoesNotFit, sceneItems_, armOnScreen_.modelJoints, renderer_.meshes());
+        std::vector<Part> shown{held->part};
+        if (held->stand) shown.push_back(*held->stand);
+        seeThrough_.show(shown, held->fits() ? Looks::Fits : Looks::DoesNotFit, sceneItems_, armOnScreen_.modelJoints, renderer_.meshes());
     } else if (chosen && !camera_.looksFromWrist()) {
         seeThrough_.show({chosen->thing}, looks, sceneItems_, armOnScreen_.modelJoints, renderer_.meshes());
     } else if (frame.ballIsInWristView) {

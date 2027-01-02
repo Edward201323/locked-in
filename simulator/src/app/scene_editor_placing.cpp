@@ -10,10 +10,11 @@ namespace {
 
 const double kSharesOfOpening[] = {0, 0.25, 0.5, 0.75, 1};
 
-Part turnedTowards(const SceneLayout& layout, Part part, int quarterTurns) {
+Part turnedTowards(const SceneLayout& layout, Part part, int quarterTurns, bool isStandOfPencil) {
     const Part* const arm = layout.arm();
     const double towardsArm = arm ? std::atan2(part.yMetres - arm->yMetres, part.xMetres - arm->xMetres) / kRadiansPerDegree : 0;
-    const double facing = hasMovingPiece(part) ? std::round(towardsArm) : 0;
+    const bool facesArm = hasMovingPiece(part) || part.shape == PartShape::Pad || isStandOfPencil;
+    const double facing = facesArm ? std::round(towardsArm) : 0;
     part.turnDegrees.z = std::round(std::remainder(facing + quarterTurns * 90, 360)) + 0.0;
     return part;
 }
@@ -27,7 +28,7 @@ void SceneEditor::takeInHand(PartShape shape) {
     if (!part) return;
     notice = {};
     part->id = nextId_;
-    partToPlace_ = PartToPlace{*part, 0, colorBefore, "", std::nullopt, ""};
+    partToPlace_ = PartToPlace{*part, 0, colorBefore, "", std::nullopt, "", standOf(*part)};
 }
 
 void SceneEditor::letGoOfPartToPlace() {
@@ -52,18 +53,31 @@ std::string SceneEditor::whyItCannotStand(const Part& part) {
     return whyArmForbids(with);
 }
 
+std::string SceneEditor::whyItCannotStand(const Part& part, const Part& onStand) {
+    SceneLayout before = layout_;
+    before.parts.push_back(onStand);
+    SceneLayout with = before;
+    with.parts.push_back(part);
+    const std::optional<Placement::Pair> pair = placement_.hindrance(before, with);
+    return pair ? part.name + " does not fit there: " + nameOf(pair->partId == part.id ? pair->otherId : pair->partId) + " is in the way." : whyArmForbids(with);
+}
+
 void SceneEditor::findPlaceForPartToPlace() {
     PartToPlace& held = *partToPlace_;
     if (!held.pointedAt) return;
-    held.part.xMetres = kPartXMetres.nearestTo(held.pointedAt->x);
-    held.part.yMetres = kPartYMetres.nearestTo(held.pointedAt->y);
-    held.part.upMetres = kPartUpMetres.nearestTo(held.pointedAt->z - layout_.floorZ);
-    held.part = turnedTowards(layout_, held.part, held.quarterTurns);
+    Part& stands = held.stand ? *held.stand : held.part;
+    stands.xMetres = kPartXMetres.nearestTo(held.pointedAt->x);
+    stands.yMetres = kPartYMetres.nearestTo(held.pointedAt->y);
+    stands.upMetres = kPartUpMetres.nearestTo(held.pointedAt->z - layout_.floorZ);
+    stands = turnedTowards(layout_, stands, held.quarterTurns, held.stand.has_value());
     placement_.setArmJoints(followerJoints());
-    const Placement::Landing landing = placement_.landingInside(layout_, held.part);
-    held.part = landing.part;
+    const Placement::Landing landing = placement_.landingInside(layout_, stands);
+    stands = landing.part;
     held.whyNot = landing.inTheWay ? held.part.name + " does not fit there: " + nameOf(*landing.inTheWay) + " is in the way."
-                                   : whyItCannotStand(held.part);
+                                   : whyItCannotStand(stands);
+    if (!held.stand) return;
+    held.part = onStand(held.part, *held.stand);
+    if (held.whyNot.empty()) held.whyNot = whyItCannotStand(held.part, *held.stand);
 }
 
 void SceneEditor::pointPartToPlaceAt(const std::optional<Vec3>& inRoom) {
@@ -85,7 +99,7 @@ bool SceneEditor::putPartToPlaceDown() {
         return false;
     }
     const PartToPlace placed = *std::exchange(partToPlace_, std::nullopt);
-    const bool isAdded = addPlaced(placed.part.name, placed.part);
+    const bool isAdded = addPlaced(placed.part.name, placed.part, placed.stand);
     if (isAdded && !placed.remark.empty()) notice = {"Added " + placed.part.name + ". " + placed.remark, false};
     return isAdded;
 }

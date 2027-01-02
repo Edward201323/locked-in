@@ -54,7 +54,7 @@ endforeach()
 
 file(GLOB PATHTRACER_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/*.mm")
 set(SHADER_SOURCE "")
-foreach(name metal_compat.h random.h scene_types.h reflection.h lamps.h paper.h photo_room.h patterns.h surfaces.h plastic.h path.h camera_ray.h
+foreach(name metal_compat.h random.h scene_types.h reflection.h lamps.h paper.h photo_room.h patterns.h drawn_paper.h surfaces.h plastic.h path.h camera_ray.h
     film_curve.h shader_types.h trace.metal denoise.metal sample_plan.metal develop.metal preview.metal blur.metal)
   set(path "${CMAKE_CURRENT_SOURCE_DIR}/src/pathtracer/${name}")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
@@ -82,6 +82,15 @@ set_source_files_properties(src/pathtracer/chip.mm src/pathtracer/picture_memory
   PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 target_compile_options(pathtracer PRIVATE -Wall -Wextra)
 
+set(DRAWING_PARTS
+  src/drawing/drawing.cpp
+  src/drawing/grain.cpp
+  src/drawing/pad_picture.cpp
+  src/drawing/pencil_tip.cpp
+)
+# The same strokes have to give the same picture in every build.
+set_source_files_properties(${DRAWING_PARTS} PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+
 add_executable(simulator
   src/main.cpp
   src/app/arm_cable.cpp
@@ -92,6 +101,7 @@ add_executable(simulator
   src/app/world_player.cpp
   src/app/file_stamp.cpp
   src/app/stop_check.cpp
+  src/app/drawn_pads.cpp
   src/app/grab.cpp
   src/app/grab_placing.cpp
   src/app/grab_shapes.cpp
@@ -165,6 +175,10 @@ add_executable(simulator
   src/arm_body.cpp
   src/arm_cables.cpp
   src/camera.cpp
+  src/drawing/drawing.cpp
+  src/drawing/grain.cpp
+  src/drawing/pad_picture.cpp
+  src/drawing/pencil_tip.cpp
   src/icons.cpp
   src/ik.cpp
   src/jointmap.cpp
@@ -180,7 +194,9 @@ add_executable(simulator
   src/openable_part.cpp
   src/part_file.cpp
   src/part_looks.cpp
+  src/pad_and_pencil.cpp
   src/part_mesh.cpp
+  src/pencil_mesh.cpp
   src/png.cpp
   src/ready_mesh.cpp
   src/robot_model.cpp
@@ -237,14 +253,6 @@ add_custom_command(TARGET simulator POST_BUILD
 
 add_custom_target(app COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_app.sh" DEPENDS simulator VERBATIM)
 
-set(DRAWING_PARTS
-  src/drawing/drawing.cpp
-  src/drawing/grain.cpp
-  src/drawing/pencil_tip.cpp
-)
-# The same strokes have to give the same picture in every build.
-set_source_files_properties(${DRAWING_PARTS} PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
-
 add_executable(simulator_tests
   tests/unit_tests.cpp
   tests/scene_tests.cpp
@@ -268,12 +276,15 @@ add_executable(simulator_tests
   tests/table_tests.cpp
   tests/default_world_tests.cpp
   tests/drawing_tests.cpp
+  tests/pad_tests.cpp
   src/app/arm_collision.cpp
   src/app/arm_jobs.cpp
   src/app/recorded_world.cpp
+  src/app/drawn_pads.cpp
   src/app/grab.cpp
   src/app/grab_placing.cpp
   src/app/grab_shapes.cpp
+  src/app/gripper_target.cpp
   src/app/arm_model.cpp
   src/app/arm_session.cpp
   src/app/arm_session_motion.cpp
@@ -309,13 +320,16 @@ add_executable(simulator_tests
   src/control_part.cpp
   src/drawing/drawing.cpp
   src/drawing/grain.cpp
+  src/drawing/pad_picture.cpp
   src/drawing/pencil_tip.cpp
   src/moving_piece.cpp
   src/openable_mesh.cpp
   src/openable_part.cpp
   src/part_file.cpp
   src/part_looks.cpp
+  src/pad_and_pencil.cpp
   src/part_mesh.cpp
+  src/pencil_mesh.cpp
   src/png.cpp
   src/ready_mesh.cpp
   src/robot_model.cpp
@@ -486,7 +500,9 @@ add_executable(moving_pictures EXCLUDE_FROM_ALL
   src/openable_mesh.cpp
   src/openable_part.cpp
   src/part_looks.cpp
+  src/pad_and_pencil.cpp
   src/part_mesh.cpp
+  src/pencil_mesh.cpp
   src/ready_mesh.cpp
   src/scene_layout.cpp
   src/shapes.cpp

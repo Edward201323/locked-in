@@ -3,7 +3,7 @@
 #include "scene_layout.h"
 #include "stl.h"
 
-enum class PieceOfPart { Main, Moving, Stand, Light, Pointer };
+enum class PieceOfPart { Main, Moving, Stand, Light, Pointer, Sheets, Board, Stick, Lacquer, Dipped, SharpenedWood, Lead };
 
 struct PartMeshKey {
     PartShape shape;

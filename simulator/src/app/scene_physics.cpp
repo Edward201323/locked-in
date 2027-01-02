@@ -7,6 +7,7 @@
 
 #include "control_part.h"
 #include "openable_part.h"
+#include "pad_and_pencil.h"
 #include "physics/control.h"
 #include "physics/hollow.h"
 #include "physics/openable.h"
@@ -81,6 +82,10 @@ physics::BodyPlan bodyOfSinglePiece(const Part& part, double floorZ, SharedStlSh
     switch (part.shape) {
         case PartShape::Box:
             return ofShape(physics::box(part.sizeMetres));
+        case PartShape::Pad:
+            return ofShape(physics::box(part.sizeMetres));
+        case PartShape::Pencil:
+            return placed(bodyOfPencil(physicsOf(part)));
         case PartShape::Ball:
             return ofShape(physics::ball(part.sizeMetres));
         case PartShape::Cylinder:
@@ -167,8 +172,13 @@ Part standingAt(const physics::Pose& place, const Part& part, double floorZ) {
     return standingAt(physics::matrixOf(place), part, floorZ, Standing::LevelIfNearly);
 }
 
+std::vector<int> handleIn(const std::map<int, std::vector<int>>& handleOfBody, int body) {
+    const auto handle = handleOfBody.find(body);
+    return handle == handleOfBody.end() ? std::vector<int>{} : handle->second;
+}
+
 SceneBodies bodiesOf(const SceneLayout& placed, const std::vector<double>& armJoints) {
-    SceneBodies bodies{physics::World({{0, 0, -placed.gravityMetresPerSecond2}}), {}, {}, {}, {}};
+    SceneBodies bodies{physics::World({{0, 0, -placed.gravityMetresPerSecond2}}), {}, {}, {}, {}, {}, {}};
     bodies.world.add(physics::bodyOf(physics::floorBelow(), {{0, 0, placed.floorZ}, {}}, physicsOf(kTableTop),
                                      physics::Motion::Still));
     using Kind = BodyOwner::Kind;
@@ -190,6 +200,12 @@ SceneBodies bodiesOf(const SceneLayout& placed, const std::vector<double>& armJo
         physics::BodyPlan plan = bodyOfSinglePiece(part, placed.floorZ, stlShapes);
         plan.motion = motionOf(part);
         const int body = bodies.world.add(plan);
+        const int firstPiece = bodies.world.pieceCount() - static_cast<int>(plan.pieces.size());
+        if (part.shape == PartShape::Pad) bodies.pads.addPad(part.id, {body, firstPiece});
+        if (part.shape == PartShape::Pencil) {
+            bodies.pads.addPencil(part.id, {body, firstPiece});
+            bodies.handleOfBody[body] = {firstPiece + kHolderOfPencil};
+        }
         if (!part.isAnchored) bodies.bodyOfPart[part.id] = body;
         lastAreOf(part.id, part.isAnchored ? Kind::Still : Kind::Loose);
     }
@@ -384,7 +400,7 @@ std::optional<GrabScene> ScenePhysics::grabScene(int robot, int thing) const {
     const auto arm = run_->robots.find(robot);
     const auto body = run_->bodyOfPart.find(thing);
     if (arm == run_->robots.end() || body == run_->bodyOfPart.end()) return std::nullopt;
-    return GrabScene{run_->playback.world(), arm->second.arm.inWorld(), body->second};
+    return GrabScene{run_->playback.world(), arm->second.arm.inWorld(), body->second, handleIn(run_->handleOfBody, body->second)};
 }
 
 std::string ScenePhysics::grab(const Part& robot, int thing, const Arm& arm, Grab::SelfDepth selfDepth) {
@@ -454,9 +470,9 @@ std::function<GrabPlace()> ScenePhysics::checkWith(int robot, Grab::SelfDepth se
     if (!scene) return {};
     Grabbing own = *grabbing;
     own.grab.measureSelfDepthWith(std::move(selfDepth));
-    return [own = std::move(own), look = std::move(look), world = scene->world, arm = scene->arm, body = scene->thing, owners = run_->ownerOfBody,
+    return [own = std::move(own), look = std::move(look), world = scene->world, arm = scene->arm, body = scene->thing, handle = scene->handle, owners = run_->ownerOfBody,
             joints = leadOf(robot, run_->robots.at(robot)).joints] {
-        GrabPlace place = look(own.grab, {world, arm, body}, joints);
+        GrabPlace place = look(own.grab, {world, arm, body, handle}, joints);
         refuseToStandOnRobots(place, owners);
         return place;
     };
@@ -502,7 +518,7 @@ void ScenePhysics::beginUnlessOn(const SceneLayout& placed) {
     if (recorder_) recorder_->beginsWithPlay();
     SceneBodies bodies = bodiesOf(atWork, followerJoints);
     run_ = Run{physics::Playback(std::move(bodies.world)), std::move(bodies.bodyOfPart), std::move(bodies.movingPieces),
-               std::move(bodies.robots), std::move(bodies.ownerOfBody)};
+               std::move(bodies.robots), std::move(bodies.ownerOfBody), std::move(bodies.handleOfBody), std::move(bodies.pads)};
     for (const Part& part : placed.parts) {
         const auto robot = run_->robots.find(part.id);
         const bool isHeld = robot != run_->robots.end() && !part.motorGoals.empty() && part.motorGoals.size() == part.joints.size();
@@ -540,6 +556,7 @@ int ScenePhysics::stepsIn(double seconds) {
 void ScenePhysics::goOn(double seconds) {
     stepsOfPicture_ = std::max(stepsIn(seconds), 1);
     run_->playback.advance(seconds, [this](physics::World& world) {
+        run_->pads.noteTouches(world);
         jobs.advance(physics::World::kStepSeconds, [&](int part) { return run_->robots.at(part).arm.jointsIn(world); });
         stepGrabs();
         if (recorder_) recordStep(world);
@@ -555,6 +572,8 @@ void ScenePhysics::goOn(double seconds) {
         if (recorder_) recorder_->stepIsDone();
         if (again_) ++again_->step;
     });
+    run_->pads.noteTouches(run_->playback.world());
+    run_->pads.bringPicturesUpToDate();
     run_->seconds += seconds;
     secondsNotPaused_ += seconds;
     for (auto& [part, left] : leftByGrab_) {

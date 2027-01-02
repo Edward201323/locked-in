@@ -136,7 +136,7 @@ void drawRotation(Column& column, SceneEditor& editor) {
 
 void drawTransform(Column& column, SceneEditor& editor, const ArmSession& session) {
     const bool isRobot = editor.selected()->shape == PartShape::Robot;
-    const bool hasOwnSides = !isRobot && !isControl(*editor.selected());
+    const bool hasOwnSides = !isRobot && !isControl(*editor.selected()) && !hasFixedSize(*editor.selected());
     if (hasOwnSides) drawSize(column, editor);
     drawPosition(column, editor);
     drawRotation(column, editor);
