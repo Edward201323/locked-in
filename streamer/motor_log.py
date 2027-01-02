@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import collections
 import contextlib
 import datetime
 import json
@@ -81,8 +82,10 @@ ABOUT_ROWS = {
 }
 TRIES_BEFORE_THE_MOTORS_GO_ON = 5
 MOST_SECONDS_SLOWER = 0.002
-MOST_SECONDS_FOR_THE_READS_OF_A_STEP = 0.014
-SLOW_SECONDS = 0.003
+STEP_SECONDS = 1 / 60
+SECONDS_TO_SPARE = 0.001
+STEPS_TO_JUDGE_BY = 30
+MOST_SECONDS_ADDED = 0.005
 FIRST_PAUSE_SECONDS = 1
 STILL_SECONDS = 1
 STILL_DEGREES = 0.1
@@ -281,8 +284,12 @@ class Opening:
         at_once, position, volts = self.took.values()
         if len(at_once) <= TRIES_BEFORE_THE_MOTORS_GO_ON // 2 or not position or not volts:
             return False
-        fits_in_a_step = median(at_once) + median(volts) <= MOST_SECONDS_FOR_THE_READS_OF_A_STEP
-        return fits_in_a_step and median(at_once) <= median(position) + MOST_SECONDS_SLOWER
+        volts_and_torque = 2 * median(volts)
+        return median(at_once) <= median(position) + MOST_SECONDS_SLOWER and fits_in_a_step(median(position), volts_and_torque)
+
+
+def fits_in_a_step(seconds_for_positions: float, seconds_for_the_rest: float) -> bool:
+    return seconds_for_positions + MOST_SECONDS_SLOWER + seconds_for_the_rest + SECONDS_TO_SPARE <= STEP_SECONDS
 
 
 def in_columns(reports: dict[str, list[int]]) -> list[list[int]]:
@@ -294,14 +301,16 @@ def median(values: list[float]) -> float:
 
 
 class WatchedBus:
-    def __init__(self, bus, log: MotorLog, reads_all_at_once: bool, usual_seconds: float = 0.0) -> None:
+    def __init__(self, bus, log: MotorLog, reads_all_at_once: bool, seconds_for_positions: float = 0.0) -> None:
         self.bus, self.log = bus, log
         self.joints = list(bus.motors)
         self.reads_all_at_once = reads_all_at_once
-        self.usual_seconds = usual_seconds
+        self.seconds_for_positions = seconds_for_positions
+        self.rest_of_steps = collections.deque([0.0], STEPS_TO_JUDGE_BY)
+        self.step_began = self.look_took = None
+        self.seconds_added = 0.0
         self.motors_are_on = False
         self.row_at = self.pause_until = -math.inf
-        self.has_asked_in_this_step = False
         self.pause_seconds = FIRST_PAUSE_SECONDS
         self.last_row = {}
 
@@ -323,7 +332,10 @@ class WatchedBus:
 
     def sync_read(self, register: str, motors: str | None = None, *, normalize: bool = True, num_retry: int = 0) -> dict:
         how = {"normalize": normalize, "num_retry": num_retry} | ({"motors": motors} if motors else {})
-        if register == "Present_Position" and not motors and self.may_ask_for_more():
+        is_first_of_step = self.step_began is None
+        if is_first_of_step:
+            self.step_began = time.perf_counter()
+        if register == "Present_Position" and not motors and is_first_of_step and self.may_ask_for_more():
             values = self.ask_for_more(normalize)
             if values is not None:
                 return values
@@ -333,7 +345,8 @@ class WatchedBus:
         return self.read_as_before(register, how)
 
     def may_ask_for_more(self) -> bool:
-        return self.reads_all_at_once and self.motors_are_on and not self.has_asked_in_this_step and time.perf_counter() >= self.pause_until
+        has_time = fits_in_a_step(self.seconds_for_positions, max(self.rest_of_steps))
+        return self.reads_all_at_once and self.motors_are_on and has_time and time.perf_counter() >= self.pause_until
 
     def read_as_before(self, register: str, how: dict) -> dict:
         begun = time.perf_counter()
@@ -356,18 +369,21 @@ class WatchedBus:
         return True
 
     def ask_for_more(self, normalize: bool) -> dict | None:
-        begun, self.has_asked_in_this_step = time.perf_counter(), True
+        begun = time.perf_counter()
         try:
             answers = ask_once(self.bus, self.joints, FIRST_ADDRESS, BYTES_REPORTED)
         except BaseException as error:
             let_others_ask(self.bus)
+            self.pause()
             self.note_failed(begun, "reading", error)
             raise
-        if answers is None or time.perf_counter() - begun > self.usual_seconds + SLOW_SECONDS:
+        took = time.perf_counter() - begun
+        if answers is None or took > self.seconds_for_positions + MOST_SECONDS_SLOWER:
             self.pause()
         if answers is None:
             self.note_failed(begun, "reading", ConnectionError("no whole answer"), not_heard(self.bus, self.joints, BYTES_REPORTED))
             return None
+        self.look_took = took
         reports = reports_in(answers, FIRST_ADDRESS)
         self.log.note("reading", begun, *in_columns(reports))
         positions = {joint: with_direction(report[POSITION], REPORTED["position"][2]) for joint, report in reports.items()}
@@ -381,21 +397,31 @@ class WatchedBus:
         self.pause_seconds *= 2
 
     def sync_write(self, register: str, values: dict, *, normalize: bool = True, num_retry: int = 0) -> None:
-        if register == "Goal_Position":
-            self.has_asked_in_this_step = False
         with self.noting("goals" if register == "Goal_Position" else f"write {register}", [values.get(joint) for joint in self.joints]):
             self.bus.sync_write(register, values, normalize=normalize, num_retry=num_retry)
+        if register == "Goal_Position":
+            self.end_step()
+
+    def end_step(self) -> None:
+        if self.step_began is not None:
+            took = time.perf_counter() - self.step_began
+            self.rest_of_steps.append(took - (self.look_took or self.seconds_for_positions))
+            if self.look_took and took > STEP_SECONDS:
+                self.seconds_added += max(self.look_took - self.seconds_for_positions, 0)
+                self.reads_all_at_once = self.reads_all_at_once and self.seconds_added < MOST_SECONDS_ADDED
+        self.step_began = self.look_took = None
 
     def write(self, register: str, joint: str, value, *, normalize: bool = True, num_retry: int = 0) -> None:
         with self.noting("write", register, joint, value):
             self.bus.write(register, joint, value, normalize=normalize, num_retry=num_retry)
 
     def enable_torque(self, *args, **more) -> None:
-        self.motors_are_on = True
         with self.noting("torque_on"):
             self.bus.enable_torque(*args, **more)
+        self.motors_are_on, self.step_began = True, None
 
     def disable_torque(self, motors: str | None = None, **more) -> None:
+        self.motors_are_on = False
         with self.noting("torque_off", motors):
             self.bus.disable_torque(motors, **more)
 
@@ -459,7 +485,7 @@ def start_log(bus, calibration: dict) -> WatchedBus:
         log.put("reading", begun, seconds, *in_columns(reports))
     if not reads_all_at_once:
         print("The log of the motors gets only positions and volts: the other values can't be read fast enough here.", flush=True)
-    return WatchedBus(bus, log, reads_all_at_once, median(opening.took["all_at_once"]) if reads_all_at_once else 0.0)
+    return WatchedBus(bus, log, reads_all_at_once, median(opening.took["position"]) if reads_all_at_once else 0.0)
 
 
 def watched(bus, calibration: dict):
@@ -545,7 +571,7 @@ def summary(path: pathlib.Path) -> str:
         late = [late_ms for late_ms in steps["late_ms"][1:] if late_ms > MILLISECONDS_OF_A_STEP]
         waited = sum(reason is not None for reason in steps["waits_for"])
         lines.append(f"{len(steps['doing'])} steps, {len(late)} a whole step late, at most {max(late, default=0):.1f} ms; {waited} waited for a joint or the supply")
-    lines.append(f"{header['answers_lost_at_the_start']} answers were lost at the start")
+    lines.append(f"{header.get('answers_lost_at_the_start', 'an unknown number of')} answers were lost at the start")
     plain = sum(row[0] == "read" and row[3].startswith("Present_Position") for row in rows)
     if plain:
         lines.append(f"{plain} rows have only positions, which are not in this table:")

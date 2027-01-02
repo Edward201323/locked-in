@@ -168,6 +168,9 @@ def opened(motors, handshake=True):
 def next_step(bus):
     bus.sync_write("Goal_Position", dict.fromkeys(JOINTS, 2000), normalize=False)
     bus.pause_until = 0
+    bus.rest_of_steps.append(0)
+    while max(bus.rest_of_steps):
+        bus.rest_of_steps.popleft()
 
 
 def log_what_lies_in_the_motors():
