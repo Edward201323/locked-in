@@ -356,7 +356,7 @@ void writePhysics(std::ostream& out, const StateSources& from) {
     const ScenePhysics& physics = from.controls.physics;
     out << "physics=" << (physics.isWaiting() ? "waiting" : physics.isPlaying() ? "playing" : physics.isOn() ? "paused" : "off") << "\n";
     const WorldPlayer& player = from.controls.player;
-    const char* const kHow[] = {"replay", "run_again", "film", "real_arm_trial", "collision"};
+    const char* const kHow[] = {"replay", "run_again", "film", "real_arm_trial", "collision", "slightly_wrong"};
     out << "recorded_world=" << (player.isOpening() ? "opening" : player.isShown() ? kHow[static_cast<int>(player.how())] : "none") << "\n";
     out << "recorded_world_name=" << player.nameOfShown() << "\nrecorded_world_seconds=" << player.shownSeconds() << "\n";
     const StopCheck& check = from.controls.stopCheck;
@@ -366,6 +366,10 @@ void writePhysics(std::ostream& out, const StateSources& from) {
     out << "collisions=";
     for (const Collision& collision : trial ? trial->collisions : std::vector<Collision>{}) out << inWords(collision) << "|";
     out << "\n";
+    const WorldTries& tries = from.controls.tries;
+    const TriesAnswer* const tried = tries.answer();
+    out << "tries=" << (tries.isTrying() ? "trying" : !tried ? "none" : tried->whyNot.empty() ? "answered" : "not_tried") << "\ntries_going=" << tries.isTrying() << "\ntries_at_work=" << tries.isStillAtWork() << "\ntries_done=" << tries.worldsDone() << "\n";
+    out << "tries_good=" << (tried ? tried->count(Outcome::Is::AsWanted) : 0) << "\ntries_words=" << (!tried ? "" : tried->whyNot.empty() ? inWords(*tried) : tried->whyNot) << "\n";
     out << "world_is_recorded=" << (player.isRecording() ? player.nameOfRecording() : "") << "\n";
     out << "world_recorded_seconds=" << physics.recordedSeconds() << "\n";
     out << "physics_seconds=" << physics.seconds() << "\ntime_speed=" << physics.timeSpeed << "\n";

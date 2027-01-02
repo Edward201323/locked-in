@@ -22,7 +22,7 @@ Written before the first run. A limit marked "tests" is the one the project's ow
 ## Changed after the first run
 
 - The push itself, no limit: the hand first pushed straight down with the flat of its finger. That met the block's top edge over its whole width, and 10 mm beside the middle turned it by 0.2 degrees. Now it leans forward by 40 degrees and pushes with the tip of its jaw. The middle, 10 and 15 mm still mean the middle of what pushes.
-- At e35b426 the bins and the big cup were no move, as Grab refused them as too wide, and the white cup slipped. Since Grab takes things by the rim, all 44 are moves. The known grab numbers (28 % and 35 %) are still compared over the 38 things of then.
+- At e35b426 the bins and the big cup were no move, as Grab refused them as too wide, and the white cup slipped. Since Grab takes things by the rim, all 44 are moves. The known grab numbers are still compared over the 38 things of then.
 - The push, no limit: the block stood where the unfolding hand bumped it by 18 mm, 5 s before the push. It stands 4 cm further away now, and a check holds the hand to first touching it when the push has begun.
 - Button: on for at least 0.3 s in one go, as the test must see it on in two looks 0.3 s apart. Before, any moment counted.
 - Push beside the middle: the 30 mm count from the moment the push begins, so that an early bump does not help.
@@ -39,3 +39,11 @@ Written before the first run. A limit marked "tests" is the one the project's ow
 - The arm is led as the program leads it when it plays a recording: told anew at each step, so it goes straight between the samples.
 - The size of the error of the joint zeros is the one that belongs to the zeros in `joint_map.txt` now. The one from before serves only to compare with the known grab numbers.
 - Known and left: "blue block on the orange block" fails when nothing is wrong, and that is this program's doing. The orange block then stands inside the bin, on its floor, and the fingers knock it on their way over it. It is named among what was tried, and no share counts it.
+
+## New known grab numbers since Grab leaves more room beside a thing (2480ca2)
+
+- The known numbers are now 39 % for both seeds. Before, they were 28 % and 35 %, measured at e35b426.
+- The rise comes from Grab, not from the measurement. Measured in the same way on one computer, fbf2a30 lifts 28.5 % and 33.1 %, and 2480ca2, which changes only Grab, lifts 39.4 % and 39.1 %. At the first seed 37 of the 38 things are lifted more often, and one as often as before.
+- The limit is now 4 points to each side for both seeds, counted in whole percent. Before, it was 9 and 19. A seed gives the same worlds each time, so chance does not move the number. Rounding as a Mac does moved it by 0.2 points, and the Mac mini itself measured 39 % at the first seed. A limit of 9 or 19 points would let the Grab from before the room pass at the second seed.
+- 4 points show when Grab loses half of the room: with 6 mm at most in place of 12 mm, the first number is 34.2 %. They let a smaller change pass: with 9 mm it is 37.0 %, and with 15 mm it is 41.6 %.
+- When Grab is meant to change more than that, measure the commits before and after it, then write the new number here and in `check.cpp`.

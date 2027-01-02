@@ -71,13 +71,15 @@ class WatchedWayHome(TheWayHome):
             super().go()
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Let play_on_arm.py play a recording on an arm in physics, and say when it would stop. It prints each goal and the time until which it holds, and reads back where the arm is then. The goals after the line way_home bring the arm back to rest."
-    )
-    parser.add_argument("recording")
-    recording = parser.parse_args().recording
-    calibration = calibration_of_the_real_arm()
+class StaysWhereTheRecordingEnds:
+    def __init__(self, *_, **__) -> None:
+        pass
+
+    def go(self) -> None:
+        pass
+
+
+def verdict_on(recording: str, calibration: dict, way_home: type) -> str:
     arm = ArmInPhysics(ClockThatNeverWaits(), calibration)
     the_real_one = play_on_arm.glide_path
 
@@ -89,14 +91,27 @@ def main() -> None:
 
     try:
         play_without_the_real_arm(
-            recording, arm, calibration, PatientDriver=WatchedDriver, WayHome=WatchedWayHome, glide_path=glide_path
+            recording, arm, calibration, PatientDriver=WatchedDriver, WayHome=way_home, glide_path=glide_path
         )
     except DoesNotPlay as why:
         sys.exit(str(why))
     except StopsHere as stop:
-        print(f"stops {stop}")
-    else:
-        print("plays_to_the_end")
+        return f"stops {stop}"
+    return "plays_to_the_end"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Let play_on_arm.py play a recording on an arm in physics, and say when it would stop. It prints each goal and the time until which it holds, and reads back where the arm is then. The goals after the line way_home bring the arm back to rest."
+    )
+    parser.add_argument("recording")
+    parser.add_argument("--again", action="store_true", help="after the answer, play it again for each line that comes in. The arm then stays where the recording ends")
+    args = parser.parse_args()
+    calibration = calibration_of_the_real_arm()
+    way_home = StaysWhereTheRecordingEnds if args.again else WatchedWayHome
+    print(verdict_on(args.recording, calibration, way_home), flush=True)
+    while args.again and sys.stdin.readline():
+        print(verdict_on(args.recording, calibration, way_home), flush=True)
 
 
 if __name__ == "__main__":

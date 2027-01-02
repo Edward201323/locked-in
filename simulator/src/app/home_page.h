@@ -51,6 +51,8 @@ struct AtRight {
 void drawSection(Column& column, BuildState& build, const std::string& name, const std::function<void(Column&)>& drawLines, const AtRight& atRight = {});
 void drawMoveSection(Column& column, PageContext& context);
 void drawRealArmSection(Column& column, PageContext& context);
+void drawTries(Column& column, PageContext& context, const WorldTries::About& about, const std::string& label, const std::string& whyNot,
+               const std::function<void(WorldTries&)>& ask);
 void drawRecordingsOfWorld(Column& column, PageContext& context);
 void offerArmIfMissing(Column& column, PageContext& context);
 const std::string* drawRecordingRows(Column& column, PageContext& context, const std::vector<std::string>& names, const std::string& chosen,

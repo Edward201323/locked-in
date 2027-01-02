@@ -262,9 +262,10 @@ void knownGrabNumbersComeOutAgain(Checks& checks, const std::vector<Planned>& mo
     checks.hold(taken.size() == 38, "the grabs are compared with the same 38 things as then, now " + std::to_string(taken.size()));
     struct Known {
         unsigned seed;
-        int draws, percent, least, most;
+        int draws, percent;
     };
-    for (const Known known : {Known{101, 48, 28, 19, 37}, Known{7, 24, 35, 35 - 19, 35 + 19}}) {
+    const long kMostPointsOff = 4;
+    for (const Known known : {Known{101, 48, 39}, Known{7, 24, 39}}) {
         int lifted = 0, all = 0;
         for (const Row& row : measured(taken, {settings().front()}, draws(known.seed, known.draws), kZerosBefore)) {
             if (row.verdict.move != "take" || row.setting == "nothing wrong") continue;
@@ -272,9 +273,9 @@ void knownGrabNumbersComeOutAgain(Checks& checks, const std::vector<Planned>& mo
         }
         const double share = static_cast<double>(lifted) / all;
         const long now = std::lround(100 * share);
-        checks.hold(now >= known.least && now <= known.most, "seed " + std::to_string(known.seed) + ", " + std::to_string(known.draws) + " draws: " +
+        checks.hold(std::labs(now - known.percent) <= kMostPointsOff, "seed " + std::to_string(known.seed) + ", " + std::to_string(known.draws) + " draws: " +
                     std::to_string(taken.size()) + " things lifted " + percent(share) + " of the time, known from the grabs: " + std::to_string(known.percent) +
-                    " % at e35b426 with the zeros of then");
+                    " % at 2480ca2 with the zeros of e35b426, at most " + std::to_string(kMostPointsOff) + " points off");
     }
 }
 

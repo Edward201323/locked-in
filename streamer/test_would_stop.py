@@ -213,6 +213,27 @@ def check_what_the_real_program_refuses(folder):
     assert code and not said and trouble, (code, said, trouble)
 
 
+def check_it_plays_again_for_each_line(folder):
+    path = folder / "again.txt"
+    test_rehearse.write(path, T.recording(T.REST))
+    path.with_suffix(".json").write_text(json.dumps(T.CAL))
+    wall = (LIFT, T.REST[LIFT] + 100)
+    alone = {held: would_stop(path, PretendArm(held))[1] for held in (None, wall)}
+    with subprocess.Popen(
+        [sys.executable, str(HERE / "would_stop.py"), str(path), "--again"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        env={**os.environ, "SO101_CALIBRATION": str(path.with_suffix(".json"))},
+    ) as program:
+        for number, held in enumerate((None, wall, None)):
+            if number: print("again", file=program.stdin, flush=True)
+            arm = PretendArm(held)
+            while (said := program.stdout.readline().strip()).startswith("until "):
+                print(" ".join(f"{value:.9f}" for value in arm.answer(*map(float, said.split()[1:3]), [*map(float, said.split()[3:])])), file=program.stdin, flush=True)
+            assert said == alone[held], (number, said, alone[held])
+        program.stdin.close()
+        assert program.wait(20) == 0 and not program.stdout.read()
+    assert alone[None] != alone[wall], alone
+
+
 def check_it_never_opens_the_real_arm(folder):
     packages, path = folder / "packages", folder / "short.txt"
     (packages / "lerobot" / "motors").mkdir(parents=True)
@@ -241,6 +262,7 @@ def main():
         check_a_stop_ends_it_before_the_way_home(folder)
         check_a_stop_on_the_way_to_the_start(folder)
         check_what_the_real_program_refuses(folder)
+        check_it_plays_again_for_each_line(folder)
         check_it_never_opens_the_real_arm(folder)
     print("passed: it says when the real program would stop")
 
