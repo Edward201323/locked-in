@@ -1,5 +1,7 @@
 #include "home_page.h"
 
+#include <utility>
+
 namespace {
 
 const char* const kNoLeaveWords = "The simulator worked this out, and some of its errors are guesses. It is no leave to move the real arm.";
@@ -42,8 +44,13 @@ void drawTries(Column& column, PageContext& context, const WorldTries::About& ab
     look.saysWhyNot = true;
     if (column.ui.button(column.left, column.y, column.width, kButtonHeight, label, look)) {
         if (whyNot.empty()) ask(tries);
+        context.menu.awaitsTries = whyNot.empty();
         if (!whyNot.empty()) context.session.notice = {whyNot, true};
     }
+    const double top = column.y;
     column.y += kButtonHeight + kGap;
-    if (const TriesAnswer* const answer = tries.answer(); answer && isAboutThis) drawAnswer(column, tries, *answer);
+    const TriesAnswer* const answer = tries.answer();
+    if (!answer || !isAboutThis) return;
+    drawAnswer(column, tries, *answer);
+    if (std::exchange(context.menu.awaitsTries, false) && column.ui.roomBelow(column.y) < 0) column.ui.scrollUpTo(top - kGap);
 }

@@ -127,6 +127,7 @@ struct MenuState {
     double motorQuestionTop = 0;
     ListScroll recordingScroll;
     bool showsAllCollisions = false;
+    bool awaitsTries = false;
     BuildState build;
     ToolInHand inHand;
     std::optional<CheckedRecording> checkedRecording;
