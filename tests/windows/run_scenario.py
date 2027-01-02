@@ -1,3 +1,4 @@
+import concurrent.futures
 import importlib
 import json
 import os
@@ -151,7 +152,8 @@ def main() -> int:
     scenario = next(s for s in scenarios_in(importlib.import_module(suite), "SCENARIOS") if s.__name__ == name)
     root = pathlib.Path(tempfile.mkdtemp(prefix=f"so101-{suite}-{name}-"))
     began = time.perf_counter()
-    checks = simulator_run.run_scenario(scenario, root)
+    # As on the Mac, where up to four run at a time. Only the main thread may say what Ctrl-C does.
+    with concurrent.futures.ThreadPoolExecutor(1) as pool: checks = pool.submit(simulator_run.run_scenario, scenario, root).result()
     took = time.perf_counter() - began
     failed = simulator_run.print_results(checks)
     if not failed: shutil.rmtree(root, ignore_errors=True)

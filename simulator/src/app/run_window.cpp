@@ -338,6 +338,7 @@ private:
     ArmInHand hand_;
     Grabber grabber_;
     WorldPlayer worldPlayer_;
+    StopCheck stopCheck_;
     SceneControls sceneControls_;
     FrameStats stats_;
 
@@ -399,8 +400,9 @@ RunningWindow::RunningWindow(const Options& options, const Arm& arm, const MeshF
       hand_(arm, meshFiles, armOnScreen_, session_, collisionOfPlacedArm, editor_, physics_),
       grabber_(arm, session_, editor_, physics_, hand_),
       worldPlayer_(arm, session_, editor_, physics_, hand_),
+      stopCheck_(arm, session_, editor_, options.streamerDir),
       sceneControls_{camera_, wristCameras_, renderer, captures_, lightRigIndex_, toast_, arm, collisionOfPlacedArm, armOnScreen_,
-                     editor_, physics_, touches_, hand_, grabber_, worldPlayer_},
+                     editor_, physics_, touches_, hand_, grabber_, worldPlayer_, stopCheck_, options.streamerDir},
       stats_(startWantedSourceThenClock()),
       linkPoses_(forwardKinematics(arm.robot, armOnScreen_.modelJoints)),
       linkPosesInRoom_(inRoom(linkPoses_)),
@@ -750,6 +752,7 @@ void RunningWindow::updateSceneAndFiles(const Frame& frame) {
     editor_.setJointsOfSliders(armSlidersMoved(session_, arm_));
     editor_.finishBackgroundWork();
     sayWhenSavedByKey(frame);
+    sayWhatTheRealArmMeets(sceneControls_);
     sceneControls_.goToOpenedScene();
     showRecordingsOfWorld(frame.start);
     takeChosenFiles(input_, menu_, session_, editor_);
@@ -768,7 +771,7 @@ void RunningWindow::drawInterface(Frame& frame) {
     input_.clearTextKeys();
     beginUi(ui_, frame.pixels, frame.windowPoints, frame.pointer, pointerHistory_);
     placeArmThatCameBack();
-    followArmInMenu(menu_, session_, recordings_, layout_);
+    followArmInMenu(menu_, session_, recordings_, layout_, stopCheck_);
     menu_.realArmIsPluggedIn = armCable_.isPluggedIn(frame.start);
     keepOnlyTheNewest(editor_.notice, session_, newsBefore_);
     followMessages(menu_, session_, sceneControls_, stats_.readings, collisionOfPlacedArm_.surfacePenetrationMetres(linkPoses_).value_or(0),
@@ -799,6 +802,7 @@ void RunningWindow::drawMarksInView(const Frame& frame, const MenuFrame& menuFra
 void RunningWindow::followWhatMenuAsked(const Frame& frame) {
     const std::string recordedBefore = worldPlayer_.isRecording() ? worldPlayer_.nameOfRecording() : "";
     worldPlayer_.follow(frame.start, sceneControls_.currentView(), recordings_, toast_);
+    stopCheck_.follow(frame.start);
     if (!recordedBefore.empty() && !worldPlayer_.isRecording()) menu_.selectedRecording = recordedBefore;
     placeArmThatCameBack();
     followLeaving(menu_, session_, sceneControls_);

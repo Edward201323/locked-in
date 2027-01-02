@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 
+import ast
 import contextlib
 import io
 import os
+import pathlib
+import re
 import signal
 
 import drive_arm
@@ -257,7 +260,7 @@ def wait_for_a_slow_elbow():
 
     bus, code, clock, text = run("P. Elbow frozen for good on the way back", REST, [(1.0, ELBOW_OUT)], quit_at=6.0,
                                  weak=(ELBOW, 120), frozen=(8.0, 1e9))
-    assert code == 1 and text.count("Slow getting back") == drive_arm.RETURN_TRIES - 1 and "Letting go" in text
+    assert code == 1 and text.count("Slow getting back") == play_on_arm.RETURN_TRIES - 1 and "Letting go" in text
     assert test_play_on_arm.off_rest(bus) > 50, "this case is meant to end away from rest"
 
 
@@ -321,6 +324,57 @@ def write_a_log():
     )
 
 
+PRINTED_BY_THE_ARM = {
+    "play_on_arm.py": None, "drive_arm.py": None, "stream_angles.py": {"find_port", "open_bus", "load_session"},
+}
+
+
+def patterns_of(said, functions):
+    if isinstance(said, ast.Constant):
+        return [re.escape(str(said.value))]
+    if isinstance(said, ast.JoinedStr):
+        return ["".join(re.escape(part.value) if isinstance(part, ast.Constant) else ".+" for part in said.values)]
+    if isinstance(said, ast.IfExp):
+        return patterns_of(said.body, functions) + patterns_of(said.orelse, functions)
+    if isinstance(said, ast.BinOp):
+        return [a + b for a in patterns_of(said.left, functions) for b in patterns_of(said.right, functions)]
+    if isinstance(said, ast.Call) and isinstance(said.func, ast.Name) and said.func.id in functions:
+        ends = [node.value for node in ast.walk(functions[said.func.id]) if isinstance(node, ast.Return)]
+        return [pattern for end in ends for pattern in patterns_of(end, functions)]
+    return [".+"]
+
+
+def functions_in(tree):
+    return {node.name: node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
+
+
+def patterns_printed_by(script, tree, only, functions):
+    for place in [functions_in(tree)[name] for name in sorted(only)] if only else [tree]:
+        for call in ast.walk(place):
+            kind = ast.unparse(call.func) if isinstance(call, ast.Call) else ""
+            ends_with_a_number = kind == "sys.exit" and isinstance(call.args[0], ast.Call)
+            if kind not in ("print", "input", "sys.exit") or ends_with_a_number:
+                continue
+            for pattern in patterns_of(call.args[0], functions):
+                assert pattern.replace(".+", "").strip(), f"{script}:{call.lineno}: this check can't tell what is printed here"
+                yield f"{script}:{call.lineno}", pattern.removeprefix("\\\n") + (".*" if kind == "input" else "")
+
+
+def know_every_line_that_is_printed():
+    cases = (pathlib.Path(__file__).resolve().parent / "lines_of_the_arm.txt").read_text(encoding="utf8").splitlines()
+    lines = {case.split(": ", 1)[1].replace("\\n", "\n") for case in cases}
+    assert all(case.startswith(("fine: ", "problem: ")) for case in cases)
+    trees = {script: ast.parse((pathlib.Path(__file__).resolve().parent / script).read_text(encoding="utf8")) for script in PRINTED_BY_THE_ARM}
+    functions = {name: node for tree in trees.values() for name, node in functions_in(tree).items()}
+    printed = [found for script, only in PRINTED_BY_THE_ARM.items() for found in patterns_printed_by(script, trees[script], only, functions)]
+    fits = lambda pattern, line: re.fullmatch(pattern, line, re.DOTALL)
+    unknown = [f"{where} prints {pattern}" for where, pattern in printed if not any(fits(pattern, line) for line in lines)]
+    assert not unknown, "say in lines_of_the_arm.txt whether the simulator must take it as a problem:\n" + "\n".join(unknown)
+    gone = [line for line in lines if not any(fits(pattern, line) for _, pattern in printed)]
+    assert not gone, f"no script prints these any more, so take them out of lines_of_the_arm.txt: {gone}"
+    print(f"\nN. Each of the {len(printed)} things that the scripts can say while the arm is theirs is in the list that the simulator is tested with.")
+
+
 def main():
     follow_two_moves()
     fold_to_rest_first()
@@ -335,6 +389,7 @@ def main():
     wait_while_the_supply_sags()
     put_the_arm_away_when_the_simulator_is_gone()
     write_a_log()
+    know_every_line_that_is_printed()
     print("\nAll simulated-arm checks passed.")
 
 

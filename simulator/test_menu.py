@@ -14,11 +14,11 @@ from menu_tests_pages import (
 )
 from menu_tests_real_arm import (
     build_with_motors, close_while_driving, drive_the_arm, leaving_with_motors, live_arm, play_on_the_arm,
-    play_on_the_arm_to_the_end, pose_on_screen, real_arm_is_off_at_first,
+    play_on_the_arm_to_the_end, pose_on_screen, real_arm_is_off_at_first, stop_before_play_on_arm_has_loaded,
 )
 from menu_tests_recordings import (
-    build_and_recordings, call_off_before_the_recorder_has_loaded, long_list, playback_on_screen, record_by_hand,
-    record_with_sliders, rename_and_delete,
+    as_the_real_arm, as_the_real_arm_beside_the_motors, build_and_recordings, call_off_before_the_recorder_has_loaded, long_list,
+    playback_on_screen, record_by_hand, record_with_sliders, rename_and_delete,
 )
 from menu_tests_tables_and_arms import (
     arm_on_screen_may_go, build_arm_in_use, build_robots, build_saved_without_arm, build_stop_keys, build_table,
@@ -75,6 +75,8 @@ SCENARIOS = [
     build_scenes,
     build_leaving,
     leaving_with_motors,
+    as_the_real_arm,
+    as_the_real_arm_beside_the_motors,
     build_quit,
     fold_home,
     idle_views_pictures,
@@ -93,6 +95,7 @@ SCENARIOS = [
     close_while_driving,
     play_on_the_arm,
     play_on_the_arm_to_the_end,
+    stop_before_play_on_arm_has_loaded,
     live_arm,
     command_line,
     rendering,

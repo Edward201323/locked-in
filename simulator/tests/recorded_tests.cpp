@@ -386,6 +386,40 @@ void testSize(const std::string& folder) {
     if (world) checkIsClose(farthestOff(recorded, world, 60));
 }
 
+void testAsRealArm(const std::string& folder) {
+    test("recorded: run again loosens the grip as gently as the arm that played as the real one, and only that arm");
+    SceneLayout layout = busyWorld(folder);
+    for (const int id : {kSecond, kLoose}) {
+        ArmJob& job = layout.find(id)->job;
+        job.kind = ArmJob::Kind::Recording;
+        job.recording = "any";
+        job.asRealArm = id == kSecond;
+    }
+    const auto moves = RecordedMoves::of({{0, folded()}, {1, swinging(1, 0)}});
+    for (const bool hasPhysics : {true, false}) {
+        const std::string file = folder + "/as-the-arm.txt";
+        ScenePhysics physics;
+        std::string error;
+        physics.leadArm({folded(), false});
+        physics.jobs.beginUnlessOn(layout, folded(), start().arm, [](const std::string& name) { return name; }, MadeBy::Unknown,
+                                   [&](const std::string&, const std::vector<double>&) { return moves; });
+        CHECK_MSG(physics.record(file, layout, {}, error), error);
+        if (hasPhysics) {
+            physics.play(layout);
+            while (!physics.isOn()) physics.prepare(layout);
+        }
+        for (int picture = 0; picture < 30; ++picture) physics.letTimePass(1.0 / 60);
+        physics.finishRecording();
+        const auto world = opened(file);
+        if (!world) return;
+        const int kSecondOnceOpened = 3, kThirdOnceOpened = 4;
+        for (const int id : {kSecondOnceOpened, kThirdOnceOpened, kFollower}) {
+            const auto lead = world->leadAt(world->indexOf(id), 60);
+            CHECK_MSG((lead && lead->loosensGently) == (id == kSecondOnceOpened), std::to_string(id) + (hasPhysics ? " with physics" : " without physics"));
+        }
+    }
+}
+
 void testWithoutPhysics(const std::string& folder) {
     test("recorded: the moves of an arm without physics, which run again with it");
     const SceneLayout layout = busyWorld(folder);
@@ -1056,6 +1090,7 @@ void testRecordedWorlds(const std::string& scratch) {
     testRangeForTheRealArm(folder);
     testFromTheMiddle(folder);
     testWithoutPhysics(folder);
+    testAsRealArm(folder);
     testSize(folder);
     testWhatMayMoveTheRealArm(folder);
     testMovesForTheRealArm(folder);

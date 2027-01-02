@@ -7,6 +7,7 @@
 
 void BackgroundWork::start(const std::string& whatItDoes, Work work) {
     whatItDoes_ = whatItDoes;
+    cancelled_ = false;
     running_ = std::async(std::launch::async, std::move(work), std::cref(cancelled_));
 }
 

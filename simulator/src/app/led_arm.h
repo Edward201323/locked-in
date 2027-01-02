@@ -13,6 +13,7 @@ struct ArmLead {
     bool isMeasured = false;
     MadeBy madeBy = MadeBy::Sliders;
     std::optional<int> stepsUntilNext;
+    bool loosensGently = false;
 };
 
 class LeadPace {
@@ -54,6 +55,7 @@ public:
 private:
     void setOnPath(physics::World& world, bool isOnPath);
     void putUntouchedJawBackOnPath(physics::World& world);
+    bool loosensItsGrip(const physics::World& world, double newGoal) const;
     bool isJaw(size_t joint) const { return static_cast<int>(joint) == arm_.jawJoint; }
 
     ArmInWorld arm_;

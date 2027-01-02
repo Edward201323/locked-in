@@ -3,7 +3,7 @@ LIGHT_LABELS = "Studio|Daylight|Desk lamp|Room"
 GRID_LABEL = "10 cm grid (G)"
 JOINT_LABELS = "Shoulder pan|Shoulder lift|Elbow|Wrist flex|Wrist roll|Gripper"
 ARM_LABELS = "Hold still|Sliders|Recording|" + JOINT_LABELS + "|Grab a thing|Back to rest|Wrist view (5)"
-ARM_LABELS_WITH_A_RECORDING = "Hold still|Sliders|Recording|RECORDINGS|Loop|Grab a thing|Back to rest|Wrist view (5)"
+ARM_LABELS_WITH_A_RECORDING = "Hold still|Sliders|Recording|RECORDINGS|Loop|As the real arm|Grab a thing|Back to rest|Wrist view (5)"
 REAL_ARM_LABELS = "Follow live arm|Record by hand|Move the real arm"
 RECORDING_LABELS = "Replay|Run again|Save as video|Rename|Delete recording"
 RECORDINGS_SECTION_LABELS = "Recordings of this world|" + RECORDING_LABELS
@@ -44,7 +44,9 @@ ADD_BOX = ["click-on + Box", "key enter"]
 WAIT_FOR_CAMERA = "wait-for gliding 0 3"
 WAIT_UNTIL_ARM_ARRIVES = ["wait 0.3", "wait-for chosen_moving 0 20", "wait 0.2"]
 WAIT_UNTIL_BALL_LET_GO = "wait-for ik_grabbed 0 10"
-WAIT_UNTIL_RECORDING_ENDS = ["wait-for chosen_usable 0 20", "wait-for chosen_usable 1 60", "wait 0.2"]
+WAIT_UNTIL_RECORDING_PLAYS = "wait-for chosen_usable 0 20"
+WAIT_UNTIL_PLAYING_RECORDING_ENDS = ["wait-for chosen_usable 1 60", "wait 0.2"]
+WAIT_UNTIL_RECORDING_ENDS = [WAIT_UNTIL_RECORDING_PLAYS, *WAIT_UNTIL_PLAYING_RECORDING_ENDS]
 
 
 def labels_with_rail(page: str = "") -> str:
