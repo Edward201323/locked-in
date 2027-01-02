@@ -343,7 +343,13 @@ void testEachPartOfTheWay(const std::string& folder) {
         worlds.push_back(with({thingAt(one.x, one.y, kCan, "can")}));
         worlds.push_back(with({thingAt(one.x + 0.4, one.y, kCan, "can")}));
     }
+    worlds.push_back(with({thingAt(stands[0].x, stands[0].y, kCan, "can"), thingAt(0.106, 0.075, kCan, "can")}));
     const std::vector<RealArmTrial> trials = triedAtOnce(file, worlds);
+    std::set<int> hitOnOneWay;
+    for (const Collision& one : trials.back().collisions) {
+        if (one.during == During::WayToStart && one.who == "the moving finger") hitOnOneWay.insert(one.partHit);
+    }
+    CHECK_MSG(hitOnOneWay.size() == 2, "each of two things with one name is told: " + allWordsOf(trials.back()));
     CHECK_MSG(trials[0].collisions.empty() && !trials[0].stop && trials[0].trouble.empty() && trials[0].wholeWay, allWordsOf(trials[0]));
     for (size_t i = 0; i < std::size(stands); ++i) {
         const RealArmTrial &there = trials[1 + 2 * i], &elsewhere = trials[2 + 2 * i];
@@ -680,6 +686,8 @@ void testHolding() {
     const int block = handed.thing("block"), otherFinger = handed.link(kMoving, otherArm);
     handed.goOn(1, pressed(handed, -1), "block", {0, 0, 0.1});
     const physics::Touch one = handed.touch(otherFinger, block, 5, {0, 1, 0}), opposite = handed.touch(handed.link(kStill, otherArm), block, 5, {0, -1, 0});
+    handed.goOn(0.2, andAlso(pressed(handed, -1), one));
+    handed.goOn(0.5, pressed(handed, -1), "block", {0, 0.05, 0});
     handed.goOn(1, andAlso(andAlso(pressed(handed, -1), one), opposite));
     handed.goOn(2, {one, opposite}, "block", {0, 0.3, 0});
     CHECK_MSG(handed.told().empty(), "the other arm takes it: " + handed.told());
