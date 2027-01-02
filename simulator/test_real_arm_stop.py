@@ -326,7 +326,7 @@ def a_replayed_world_does_not_borrow_the_answer(check, root, port):
     its_words = [said_in_menu(run[state]) for state in ("warns_again", "replayed_without_post")]
     check("nor in a replay of a world where the same recording meets nothing", "into it" in its_words[1] and ["would stop here" in words or "collision" in words for words in its_words] == [True, False], its_words)
     its_words = [said_in_menu(run[state]) for state in ("post_still_there", "post_just_deleted")]
-    check("nor in a replay right after the post was deleted", ["would stop here" in words or "collision" in words for words in its_words] == [True, False], its_words)
+    check("nor in a replay right after the post was deleted", all("As the real arm" in words for words in its_words) and ["would stop here" in words or "collision" in words for words in its_words] == [True, False], its_words)
     check.equal("... until the file is another one", run["plays"]["stop_check"], "plays")
 
 
