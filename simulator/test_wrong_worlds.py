@@ -109,9 +109,9 @@ def tries_to_put_it_down(check, root, port):
     ], STUDIO_STYLE)
     check.ran_clean(run)
     answered = run["answered"]
-    counts = [int(number) for number in re.findall(r"(?:elsewhere|dropped|lifted) in (\d+)", answered["tries_words"])]
+    counts = [int(number) for number in re.findall(r"(?:Elsewhere|dropped|not lifted) (\d+)", answered["tries_words"])]
     check.equal("T asks nothing before a place is chosen", run["no_place"]["tries"], "none")
-    check("it keeps apart what stood there, landed elsewhere, was dropped and never lifted", answered["tries_words"].startswith("Stood where you pointed") and len(counts) == 3 and sum(counts) + int(answered["tries_good"]) == 100, answered["tries_words"])
+    check("it keeps apart what stood there, landed elsewhere, was dropped and never lifted", answered["tries_words"].startswith("Stood there in ") and len(counts) == 3 and sum(counts) + int(answered["tries_good"]) == 100, answered["tries_words"])
     check("the arm holds it all the while, and the place stays open", answered["grab"] == "holding" and answered["letting_go"].startswith("free"), (answered["grab"], answered["letting_go"]))
     check.equal("a place that is not free is not tried", run["too_far"]["tries_words"], answered["tries_words"])
     check_it_promises_nothing(check, run)
@@ -205,7 +205,7 @@ def tries_a_recorded_world(check, root, port):
     ], STUDIO_STYLE, timeout=120)
     check.ran_clean(run)
     check_the_answer(check, "a recorded world", run["asked"], "Worked in")
-    check("... says that it is about the world it was recorded with", "the world it was recorded with" in said_in_menu(run["asked"]), said_in_menu(run["asked"]))
+    check("... says that it is about the world it was recorded with", "Tried in the recorded world." in said_in_menu(run["asked"]), said_in_menu(run["asked"]))
     check.equal("... so the world on screen changes nothing", run["block_elsewhere"]["tries_words"], run["asked"]["tries_words"])
     for name in ("recording", "saved"):
         check.equal(f"{name}: no wrong world opens by itself", run[name]["recorded_world"], "none")

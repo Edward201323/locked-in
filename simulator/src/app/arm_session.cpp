@@ -252,7 +252,7 @@ void ArmSession::start(Source kind, const std::string& file) {
     if (refusesWithoutArm() || refusesAsRecordedWorldIsShown()) return;
     if (!file.empty() && refusesAsWorldIsChanging()) return;
     if (kind == Source::PlayOnArm && !RecordedWorld::mayMoveRealArm(file, arm_)) {
-        notice = {nameOf(file) + " stays on the screen: it was not made by hand or with the real arm's sliders.", true};
+        notice = {nameOf(file) + " stays on the screen: not made by hand or the real arm's sliders.", true};
         return;
     }
     notice = {};

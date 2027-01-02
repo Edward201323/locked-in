@@ -1780,7 +1780,7 @@ def says_which_and_what(check, root, port):
     check.ran_clean(run)
     check(
         "the question names the recording",
-        run["asked"]["page"] == "ConfirmArmPlayback" and "Then it plays wave." in run["asked"]["status"],
+        run["asked"]["page"] == "ConfirmArmPlayback" and "then plays wave." in run["asked"]["status"],
         run["asked"]["status"],
     )
     check(
@@ -1788,7 +1788,7 @@ def says_which_and_what(check, root, port):
         (
             (run["gone"]["page"], run["gone"]["source"], run["gone"]["motors_on"]) == ("Main", "None", "0")
             and "Switch the motors on and play" not in controls(run["gone"])
-            and "gone is not there" in run["gone"]["status"]
+            and "gone is missing" in run["gone"]["status"]
         ),
         (run["gone"]["page"], run["gone"]["status"]),
     )

@@ -145,7 +145,7 @@ std::optional<Notice> Grabber::hintWhileChoosing() const {
     if (chooser_.place() && !chooser_.place()->isFree) return Notice{chooser_.place()->whyNot, true};
     if (chooser_.place() && chooser_.place()->isChecked && chooser_.place()->besideMetres >= kBesideMetres)
         return Notice{"Click to put " + thing->name + " down " + inCentimetres(chooser_.place()->besideMetres) + " beside.  Esc keeps it.", false};
-    return Notice{"Click a place for " + thing->name + ".  R turns it.  Enter: right here.  Esc keeps it.", false};
+    return Notice{"Click a place for " + thing->name + ".  R turns it.  Enter: here.  Esc keeps it.", false};
 }
 
 void Grabber::followChoosing(double now) {

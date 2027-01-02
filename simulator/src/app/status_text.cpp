@@ -64,9 +64,9 @@ std::string leavingQuestion(const LeavingScene& leaving) {
 }
 
 std::string deletingWorldQuestion(const WorldsState& worlds, const SceneEditor& editor) {
-    const std::string open = worlds.picked == editor.sceneName() ? "open " : "";
+    const std::string question = worlds.picked == editor.sceneName() ? "Delete the open world " : "Delete the world ";
     const std::string with = worlds.recordingsInWorldToDelete ? " with its " + recordingsInWords(worlds.recordingsInWorldToDelete) : "";
-    return "Delete the " + open + "world " + worlds.picked + "? It goes into the Trash" + with + ".";
+    return question + worlds.picked + "? It goes into the Trash" + with + ".";
 }
 
 std::optional<Notice> scenePageNews(const MenuState& menu, const SceneEditor& editor) {
@@ -101,7 +101,7 @@ std::string surroundingsQuestion(const SceneLayout& layout) {
         return " It keeps off the " + std::to_string(tables.size()) + " tables of this world. Are they really there?";
     }
     const Vec3 size = tables[0]->sizeMetres;
-    return " It keeps off a table of " + centimetres(size.x, 0) + " x " + centimetres(size.y, 0) + " cm. Is that the real one?";
+    return " It keeps off a " + centimetres(size.x, 0) + " x " + centimetres(size.y, 0) + " cm table. Is that the real one?";
 }
 
 std::string motorQuestion(const MenuState& menu, const SceneEditor& editor) {
@@ -118,7 +118,7 @@ std::string motorQuestion(const MenuState& menu, const SceneEditor& editor) {
                                          (menu.checkedRecording && !menu.checkedRecording->isStopKnown ? " It was not checked for stops and collisions." : "");
     const double intoTable = menu.checkedRecording ? menu.checkedRecording->intoTableMetres : 0;
     if (!isWorthSaying(intoTable)) return questionWithName;
-    return "It goes " + centimetres(intoTable, 1) + " cm into the table of this world. " +
+    return "The arm goes " + centimetres(intoTable, 1) + " cm into the table of this world. " +
            questionWithName;
 }
 

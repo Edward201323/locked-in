@@ -81,7 +81,7 @@ std::string problemWith(const CameraLens& lens) {
     const bool hasMiddleInside = lens.middleX > 0 && lens.middleY > 0 && lens.middleX < lens.width && lens.middleY < lens.height;
     if (!hasMiddleInside) return "the middle of the lens, cx and cy, must lie in the picture";
     const double widest = radiusAtAngle(lens, angleWhereItStopsGrowing(lens));
-    if (!(widest > cornerRadius(lens))) return "with these numbers no light reaches the corners of the picture from less than 80 degrees off the middle";
+    if (!(widest > cornerRadius(lens))) return "with these numbers the corners of the picture stay dark";
     const double kMostStretch = 3, corner = slopeAt(lens, cornerRadius(lens)), before = 0.999 * corner;
     if (cornerRadius(lens) - radiusAt(lens, before) > kMostStretch * (corner - before)) return "with these numbers the corners are stretched more than a lens does";
     return "";

@@ -44,7 +44,7 @@ bool renameSelectedRecording(const std::string& name, MenuState& menu, ArmSessio
     } else {
         const bool isInFile = editor.recordingWasRenamed(menu.selectedRecording, name, error);
         const std::string renamed = "Renamed " + menu.selectedRecording + " to " + name;
-        const std::string oldNameInFile = ", but the saved world still asks for " + menu.selectedRecording + ": " + error + ". Save the world.";
+        const std::string oldNameInFile = ", but the saved world has the old name: " + error + ". Save the world.";
         session.notice = isInFile ? Notice{renamed + ".", false} : Notice{renamed + oldNameInFile, true};
         menu.selectedRecording = name;
     }

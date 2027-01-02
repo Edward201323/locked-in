@@ -182,7 +182,7 @@ def build_files(check, root, port):
     (stls / "letter.stl").write_text("Dear reader, this is not a mesh. " * 9)
     write_stl(stls / "damaged.stl", [((float("nan"), 0, 0), (1, 0, 0), (0, 1, 0))])
     bad = {
-        "huge": "huge.stl is too big: 40,000,000 triangles, at most 1,000,000. Simplify it first.",
+        "huge": "huge.stl is too big: 40,000,000 triangles, at most 1,000,000. Simplify it.",
         "cut-short": "cut-short.stl is cut short: 8 of 9 triangles are there.",
         "empty": "empty.stl is empty.",
         "letter": "letter.stl is not an STL file, or it is damaged.",

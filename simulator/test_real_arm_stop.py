@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 
-from menu_state import ShownText, menu_says, menu_texts
+from menu_state import RAIL_WIDTH_POINTS, ShownText, menu_says, menu_texts, numbers
 from menu_steps import (
     JOINT_NAMES, OPEN_REAL_ARM_SECTION, PICK_ARM, TICK_REAL_ARM, WAIT_FOR_ARM_SCRIPT, WAIT_FOR_FILES,
     WAIT_UNTIL_ARM_ARRIVES, play_recording,
@@ -71,7 +71,8 @@ def make_world(root: pathlib.Path, name: str, parts: list, recordings: dict) -> 
 
 
 def said_in_menu(state: dict) -> str:
-    return " ".join(text.words for text in sorted(menu_texts(state), key=lambda text: (text.top, text.left)))
+    rail = numbers(state, "window")[0] - RAIL_WIDTH_POINTS
+    return " ".join(text.words for text in sorted(menu_texts(state), key=lambda text: (text.top, text.left)) if text.left < rail)
 
 
 def collisions_in(state: dict) -> list[str]:
@@ -124,7 +125,7 @@ def warns_and_shows_the_moment(check, root, port):
     words = STOPS_AT.fullmatch(warns["stop_words"])
     check("it says when the real arm would stop, and why", words and words[2] == "shoulder pan" and 2.5 < float(words[1]) < 4.5, warns["stop_words"])
     check("... beside the recording", warns["stop_words"] in said_in_menu(warns), said_in_menu(warns))
-    check("... and that no real grip was measured", "real gripper" in said_in_menu(warns), said_in_menu(warns))
+    check("... and that no real grip was measured", "The real grip was never measured." in said_in_menu(warns), said_in_menu(warns))
     asked_for = min(INTO_IT, key=lambda sample: abs(sample[0] - 1000 - float(words[1])))[1][0] * 57.29578
     lag = abs(pose_in_degrees(shown)[0] - asked_for)
     check("the click shows the arm as far behind as it says", abs(lag - float(words[3])) < 3, (lag, words[3]))
@@ -176,7 +177,7 @@ def each_collision_on_the_way_is_told_and_shown(check, root, port):
         check("... and says what it is", words in said_in_menu(shown) + shown["status"], said_in_menu(shown))
         check.equal("... and marks what gets hit in the Explorer", beside(shown, "gets hit"), can)
         clock = "{}:{:02}".format(*divmod(int(float(shown["physics_seconds"])), 60))
-        check("... and says what the time bar says", f"so it says {clock}." in said_in_menu(shown) and clock in [text.words for text in everything_written(shown)], (clock, said_in_menu(shown)))
+        check("... and says what the time bar says", f"That is {clock} on the time bar." in said_in_menu(shown) and clock in [text.words for text in everything_written(shown)], (clock, said_in_menu(shown)))
         check.equal("closing it brings the world back", places(run[f"closed_{n}"]), places(run["untouched"]))
         check.equal("from one moment a click leads to the next", (beside(run[f"next_{n}"], "gets hit"), run[f"next_{n}"]["physics_seconds"]), (can, shown["physics_seconds"]))
     check.equal("... and closing the last one brings the world back", places(run["closed_after_all"]), places(run["untouched"]))
@@ -265,7 +266,7 @@ def the_question_does_not_wait_for_the_answer(check, root, port):
     ], STUDIO_STYLE)
     check.ran_clean(run)
     asked = run["asked"]
-    check("the question comes at once, and says that a stop is not ruled out yet", asked["page"] == "ConfirmArmPlayback" and "is not known." in asked["status"], asked["status"])
+    check("the question comes at once, and says that a stop is not ruled out yet", asked["page"] == "ConfirmArmPlayback" and "was not checked for stops" in asked["status"], asked["status"])
     check_the_real_arm_is_left_alone(check, run)
 
 
@@ -276,7 +277,7 @@ def sliders_drag_the_arm_into_a_post(check, root, port):
     nowhere = dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(recorded.folder / "no such folder"))
     run = simulate(recorded.folder, port, [*open_and_wait("by sliders"), *PICK_ARM, *play_recording("take-01"), *GET_THE_ANSWER, "state tried", "quit"], STUDIO_STYLE, environment=nowhere)
     check.ran_clean(run)
-    check("without a place for its world it does not look for ever", re.search("was not checked|would stop here", said_in_menu(run["tried"])), said_in_menu(run["tried"]))
+    check("without a place for its world it does not look for ever", re.search("Not checked for|would stop here", said_in_menu(run["tried"])), said_in_menu(run["tried"]))
 
 
 def sliders_drag_the_jaw_shut_on_a_block(check, root, port):
@@ -388,8 +389,8 @@ def what_could_not_be_tried_is_no_good_news(check, root, port):
     ], STUDIO_STYLE)
     check.ran_clean(run)
     said = said_in_menu(run["tried"])
-    check("it says that it was not checked, and why", "was not checked" in said and "Broken on purpose." in said and NONE_FOUND not in said, said)
-    check("... and so does the question before the motors", "is not known." in run["asked"]["status"], run["asked"]["status"])
+    check("it says that it was not checked, and why", "Not checked for the real arm" in said and "Broken on purpose." in said and NONE_FOUND not in said, said)
+    check("... and so does the question before the motors", "was not checked for stops" in run["asked"]["status"], run["asked"]["status"])
 
 
 def one_step(moment: tuple, action: str):

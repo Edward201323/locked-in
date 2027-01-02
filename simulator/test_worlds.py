@@ -381,7 +381,7 @@ def delete(check, root, port):
         check.ran_clean(run)
         check(
             "of the world that is open it says so",
-            "It is the one that is open." in run["asked"]["status"],
+            run["asked"]["status"].startswith("Delete the open world "),
             run["asked"]["status"],
         )
         check(
@@ -1143,7 +1143,7 @@ def the_one_that_is_checked_is_played(check, root, port):
             "quit",
         ], STUDIO_STYLE)
         check.ran_clean(run)
-        into_table = lambda name: run[f"asked_{name}"]["status"].startswith("It goes ")
+        into_table = lambda name: run[f"asked_{name}"]["status"].startswith("The arm goes ")
         check(
             f"{world}: only of the one that goes into the table the question says so",
             (

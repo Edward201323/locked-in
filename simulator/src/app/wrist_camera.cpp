@@ -114,7 +114,7 @@ bool readBlur(const tinyxml2::XMLElement& root, CameraBlur& blur, std::string& e
         const double kWidestMillimetres = 50, kNearestFocusMetres = 0.01, kFarthestFocusMetres = 1000;
         const double acrossMillimetres = focalMillimetres / fNumber;
         if (!(fNumber > 0 && focalMillimetres > 0 && acrossMillimetres <= kWidestMillimetres)) {
-            error = "f_number and focal_length_mm must be above 0, for an opening of at most 50 mm";
+            error = "f_number and focal_length_mm must be above 0, the opening at most 50 mm";
             return false;
         }
         if (!(blur.sharpAtMetres >= kNearestFocusMetres && blur.sharpAtMetres <= kFarthestFocusMetres)) {

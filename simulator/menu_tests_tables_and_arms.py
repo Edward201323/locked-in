@@ -10,7 +10,7 @@ from menu_state import (
 )
 from menu_steps import (
     ADD_BOX, DELETE_ARM, FOCUS_PART_NAME, FOCUS_SEARCH, FOCUS_TOOLBOX_SEARCH, GO_TO_WORLD_PAGE, JOINT_LABELS,
-    LOW_LEGLESS_TABLE, NEW_WORLD, NO_ARM_MESSAGE, OPEN_REAL_ARM_SECTION, PICK_ARM, REAL_ARM_LABELS, SMALL_TABLE,
+    LOW_LEGLESS_TABLE, NEW_WORLD, OPEN_REAL_ARM_SECTION, PICK_ARM, REAL_ARM_LABELS, SMALL_TABLE,
     TICK_REAL_ARM, WAIT_FOR_ARM_SCRIPT, WAIT_FOR_CAMERA, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, WAIT_UNTIL_BALL_LET_GO,
     add_from_toolbox, open_world, play_on_real_arm, play_recording, save_as, set_table, type_in,
 )
@@ -579,7 +579,6 @@ def build_without_arm(check, root, port):
 
 
 def pages_without_arm(check, root, port):
-    says_so = lambda state: any(text.words.startswith(NO_ARM_MESSAGE[:30]) for text in menu_texts(state))
     for size in ((1280, 800), (900, 600)):
         what = f"{size[0]} x {size[1]}"
         (root / f"no-arm-{size[0]}").mkdir()
@@ -601,18 +600,17 @@ def pages_without_arm(check, root, port):
             check.ran_clean(run)
             home = run["home"]
             check(
-                f"{what}: with the arm nothing of this is said",
+                f"{what}: with the arm there is nothing to add",
                 (
-                    not says_so(run["start"])
-                    and "Add SO-101" not in controls(run["start"])
+                    "Add SO-101" not in controls(run["start"])
                     and set(REAL_ARM_LABELS.split("|")) <= set(controls(run["arm_there"]))
                 ),
                 run["start"]["controls"],
             )
             check(
-                f"{what}: Home says that it is not there",
-                says_so(home) and "Add SO-101" in controls(home),
-                home["texts"],
+                f"{what}: Home offers to add one",
+                "Add SO-101" in controls(home),
+                home["controls"],
             )
             check(
                 f"{what}: ... shows no servos, and nothing that needs the real arm",
@@ -632,7 +630,7 @@ def pages_without_arm(check, root, port):
                 (
                     arms_that_follow(run["added"]) == ["SO-101"]
                     and run["added"]["shown"] == "Home"
-                    and not says_so(run["added"])
+                    and "Add SO-101" not in controls(run["added"])
                     and "Shoulder pan" in controls(run["added"])
                 ),
                 run["added"]["controls"],
@@ -653,7 +651,7 @@ def pages_without_arm(check, root, port):
             )
             check(
                 f"{what}: a recording can be looked at",
-                run["wave"]["chosen"] == "wave" and says_so(run["wave"]) and menu_says(run["wave"], "1 arm    0:07"),
+                run["wave"]["chosen"] == "wave" and menu_says(run["wave"], "1 arm    0:07"),
                 run["wave"]["texts"],
             )
             check(

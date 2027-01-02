@@ -828,7 +828,7 @@ def build_and_recordings(check, root, port):
     check(
         "with a wide table the question says that the arm goes into it, and then where the table would stop the real arm",
         re.fullmatch(
-            r"It goes \d+\.\d cm into the table of this world\. "
+            r"The arm goes \d+\.\d cm into the table of this world\. "
             r"The real arm would stop on its way to the start: [a-z ]+ is \d+ degrees behind its goal\. "
             r"The real grip was never measured\. " + usual_question,
             run["asked_wide"]["status"],
@@ -890,7 +890,7 @@ def as_the_real_arm(check, root, port):
     )
     check.equal(
         "with physics a loose arm is said to need its clamp, and an anchored one or none with physics off is not",
-        [any(text.words.startswith("The real arm is") for text in menu_texts(run[name])) for name in ("undone", "before_the_flick", "loose", "anchored")],
+        [any(text.words.startswith("Anchor SO-101, or") for text in menu_texts(run[name])) for name in ("undone", "before_the_flick", "loose", "anchored")],
         [False, False, True, False],
     )
     check.equal("the moves of an arm on screen still loop", run["loops_helper"]["loops"], "SO-101")

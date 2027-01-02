@@ -60,6 +60,7 @@ SUITES = [
     ("letting go", [[PYTHON, str(SIM / "test_letting_go.py")]]),
     ("recordings", [[PYTHON, str(SIM / "test_recordings.py")]]),
     ("map", [[PYTHON, str(ROOT / "tests" / "test_map.py")]]),
+    ("short texts", [[PYTHON, str(ROOT / "tests" / "test_short_texts.py")]]),
     ("waits", [[PYTHON, str(ROOT / "tests" / "test_waits.py")]]),
     ("turns", [[PYTHON, str(ROOT / "tests" / "test_turn.py")]]),
     ("speed of touching", [[str(BUILD / "simulator_tests"), "--speed"]]),

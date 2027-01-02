@@ -23,7 +23,7 @@ std::string withThousandsApart(size_t number) {
 }
 
 std::string tooManyTriangles(size_t triangles) {
-    return "is too big: " + withThousandsApart(triangles) + " triangles, at most " + withThousandsApart(kMostTrianglesInPart) + ". Simplify it first.";
+    return "is too big: " + withThousandsApart(triangles) + " triangles, at most " + withThousandsApart(kMostTrianglesInPart) + ". Simplify it.";
 }
 
 std::string troubleBeforeReading(const std::filesystem::path& path, size_t& size) {
@@ -50,7 +50,7 @@ std::string troubleOfSize(const std::string& beginning, size_t size) {
         }
     }
     if (size > kMostBytesEvenAsText) {
-        return "is too big: " + withThousandsApart(size / 1000000) + " MB, at most " + withThousandsApart(kMostBytesEvenAsText / 1000000) + " MB. Simplify it first.";
+        return "is too big: " + withThousandsApart(size / 1000000) + " MB, at most " + withThousandsApart(kMostBytesEvenAsText / 1000000) + " MB. Simplify it.";
     }
     return "";
 }
