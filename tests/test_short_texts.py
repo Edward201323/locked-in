@@ -17,8 +17,9 @@ QUESTION_BEFORE_THE_MOTORS = (
     "The real arm goes stiff, folds to rest if needed, then .... "
     "Keep your hands clear. Stop sends it back to rest."
 )
-MAY_BE_LONGER = {QUESTION_BEFORE_THE_MOTORS}
-TOKEN = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\])\'|//[^\n]*|[A-Za-z_]\w*|\S')
+FOUR_COUNTS_OF_A_TRY = "Stood ... in ... Elsewhere ..., dropped ..., not lifted ...."
+MAY_BE_LONGER = {QUESTION_BEFORE_THE_MOTORS, FOUR_COUNTS_OF_A_TRY}
+TOKEN = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\])\'|//[^\n]*|[A-Za-z_]\w*|::|\S')
 
 
 @dataclasses.dataclass
@@ -88,7 +89,7 @@ def main() -> int:
     for name, (found, names_in_notes) in read_files.items():
         for text in found:
             if NOT_ON_SCREEN & set(text.calls): continue
-            is_note = "note" in text.calls or text.name in names_in_notes | constants_in_notes
+            is_note = bool({"note", *names_in_notes, *constants_in_notes} & {*text.calls, text.name})
             notes, texts = notes + is_note, texts + 1
             if text.words in MAY_BE_LONGER | NOT_ON_SCREEN_TEXTS:
                 named.add(text.words)

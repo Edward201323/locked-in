@@ -226,6 +226,16 @@ def the_question_fits_a_small_window(check, root, port):
             where = [(text.top, text.bottom) for text in everything_written(run[state]) if text.words == button]
             check(f"... and the button is in the window {width} wide, {state}", len(where) == 1 and where[0][0] >= 0 and where[0][1] <= 300, (where, run[state]["status"]))
         check_the_real_arm_is_left_alone(check, run)
+    long_name = "Moving between shelves"
+    folder = make_world(root, "long", things, {long_name: INTO_IT})
+    run = simulate(folder, port, [
+        *open_and_wait("long"), *OPEN_REAL_ARM_SECTION, *TICK_REAL_ARM, *play_recording(long_name), *GET_THE_ANSWER,
+        "click-on Play physics", "wait 0.1", "key tab", "wait 0.3", "state cut_off", "click 164 294", "wait 0.5", "state pressed", "quit",
+    ], [*STUDIO_STYLE, "--size", 400, 300])
+    check.ran_clean(run)
+    bottoms = [text.bottom for text in everything_written(run["cut_off"]) if text.words == button]
+    check("the words on the button are cut off, or this checks nothing", bottoms and bottoms[0] > 300, bottoms)
+    check_no_motor_starts(check, run)
 
 
 def the_question_before_the_motors_tells_it(check, root, port):

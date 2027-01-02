@@ -55,7 +55,8 @@ void drawMotorQuestion(Column& column, PageContext& context) {
     const double lowestTop = context.frame.view.height - kButtonHeight - kSectionGap;
     column.y = topAwayFromPress(column.y - kGap + kUsualGap, column.y, lowestTop, menu.motorQuestionPressY);
     const char* const action = driving ? "Switch the motors on" : "Switch the motors on and play";
-    if (!column.wideButton(action, ButtonKind::Plain, !editor.waitingToSave()) || !menu.moveRealArm) return;
+    const bool canBeRead = column.y + kButtonHeight <= context.frame.view.height;
+    if (!column.wideButton(action, ButtonKind::Plain, canBeRead && !editor.waitingToSave()) || !menu.moveRealArm) return;
     menu.page = Page::Main;
     if (const Part* const arm = editor.layout().arm()) editor.select(arm->id);
     if (driving) {
