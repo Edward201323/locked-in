@@ -1,0 +1,357 @@
+#!/usr/bin/env python3
+
+import collections
+import math
+import os
+import pathlib
+import re
+import sys
+import threading
+import time
+
+from menu_state import menu_says, menu_texts
+from menu_steps import (
+    JOINT_NAMES, OPEN_REAL_ARM_SECTION, PICK_ARM, WAIT_FOR_ARM_SCRIPT, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, play_recording,
+)
+from scene_files import ARM_XML, open_and_wait, part_xml, places, write_scene
+from simulator_run import (
+    STREAMER, STUDIO_STYLE, Run, chosen_scenarios, make_folder, move_recordings_to_world, run_in_turns, simulate,
+)
+from test_openables import WIDE_TABLE_XML
+from test_play_arm import (
+    ARM_BASE_METRES, OPEN_GRIPPER, REST_DEGREES, SHUT_GRIPPER, box_xml, pose_in_degrees, samples_through_poses,
+    set_sliders, with_gripper,
+)
+
+ANCHORED_ARM_XML = ARM_XML.replace("/>", ' anchored="true"/>')
+USUAL = (ANCHORED_ARM_XML, WIDE_TABLE_XML)
+POST_XML = part_xml("post", "box", (0.04, 0.04, 0.3), (0.2, 0.12, ARM_BASE_METRES), anchored=True)
+BLOCK_XML = box_xml("block", (0.03,) * 3, (0.24, 0))
+AHEAD, BEHIND_THE_POST, AWAY_FROM_THE_POST = ([pan, 0, 20, 75, 0, SHUT_GRIPPER] for pan in (0, -70, 70))
+ABOVE_THE_BLOCK = [-0.0893, -3.0054, 23.3584, 79.2474, -13, OPEN_GRIPPER]
+AROUND_THE_BLOCK = [-0.0893, 16.8679, 27.8563, 64.8762, -13, OPEN_GRIPPER]
+INTO_IT = samples_through_poses((2.0, AHEAD), (2.0, BEHIND_THE_POST), (1.0, BEHIND_THE_POST))
+PAST_IT = samples_through_poses((2.0, AHEAD), (2.0, AWAY_FROM_THE_POST), (1.0, AWAY_FROM_THE_POST))
+MOVES_THE_REAL_ARM = ("play_on_arm.py", "drive_arm.py")
+NEVER_ANSWERS_FOR_PAST_IT = """#!{python}
+import runpy, sys
+if "past it" in sys.argv[1]: sys.stdin.read()
+sys.path[0] = {streamer!r}
+runpy.run_path({streamer!r} + "/would_stop.py", run_name="__main__")
+"""
+TELLS_WHEN_IT_BEGINS = """#!{python}
+import os, pathlib, runpy, sys
+(pathlib.Path(__file__).parent / f"tried {{os.getpid()}}").touch()
+sys.path[0] = {streamer!r}
+runpy.run_path({streamer!r} + "/would_stop.py", run_name="__main__")
+"""
+GET_THE_ANSWER = ["wait 0.1", "wait-for looks_for_stop 0 60", "wait 0.1"]
+SHOW_IT = ["click-on Show where it stops", "wait-for recorded_world real_arm_trial 10", "wait 0.1"]
+PARTS_OF_THE_WALK = 4
+CLOSE_IT = ["click-on Reset", "wait 0.1"]
+NONE_FOUND = "No stop found in the simulator."
+STOPS_AT = re.compile(r"The real arm would stop here after (\d+\.\d) s: (.+) is (\d+) degrees behind its goal\.")
+
+
+def make_world(root: pathlib.Path, name: str, parts: list, recordings: dict) -> pathlib.Path:
+    folder = make_folder(root, name, recordings)
+    write_scene(folder, name, parts, usual=USUAL)
+    move_recordings_to_world(folder, name)
+    for script in MOVES_THE_REAL_ARM:
+        file = folder / "streamer" / script
+        interpreter, program = file.read_text().split("\n", 1)
+        file.write_text(f"{interpreter}\nopen(__file__ + '.begun', 'w').close()\n{program}")
+    return folder
+
+
+def said_in_menu(state: dict) -> str:
+    return " ".join(text.words for text in sorted(menu_texts(state), key=lambda text: (text.top, text.left)))
+
+
+def check_the_real_arm_is_left_alone(check, run) -> None:
+    begun = [file.name for file in (run.folder / "streamer").glob("*.begun")]
+    check("no motor is switched on, and no program for the real arm starts", not begun and all(state["motors_on"] == "0" for state in run.states.values()), begun)
+    told = " ".join(said_in_menu(state) + state["status"] for state in run.states.values()).lower()
+    check("nowhere it says that anything is safe", not re.search(r"\bsafe", told))
+
+
+def warns_and_shows_the_moment(check, root, port):
+    folder = make_world(root, "post", [POST_XML], {"into it": INTO_IT, "past it": PAST_IT})
+    files = lambda: {file: file.read_bytes() for place in ("scenes/post", "streamer") for file in (folder / place).rglob("*.*")}
+    before = files()
+    run = simulate(folder, port, [
+        *open_and_wait("post"), *PICK_ARM, "state untouched", *play_recording("into it"), *GET_THE_ANSWER, "state warns",
+        *SHOW_IT, "state shown", "wait 0.5", "state shown_later", *CLOSE_IT, "state closed",
+        "click-on past it", *GET_THE_ANSWER, "state past_it",
+        "click-on into it", *GET_THE_ANSWER, "click-on post", "click-on Delete", *PICK_ARM, *GET_THE_ANSWER, "state without_post",
+        "click-on Undo", *PICK_ARM, *GET_THE_ANSWER, "state post_is_back",
+        "click-on Workspace", "click-on into it", "click-on Replay", "wait-for recorded_world replay 10",
+        "click-on SO-101", "wait 0.1", *SHOW_IT, *CLOSE_IT, *PICK_ARM, *GET_THE_ANSWER, "click-on Delete", "wait 0.1", "state without_arm",
+        "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    warns, shown = run["warns"], run["shown"]
+    words = STOPS_AT.fullmatch(warns["stop_words"])
+    check("it says when the real arm would stop, and why", words and words[2] == "shoulder pan" and 2.5 < float(words[1]) < 4.5, warns["stop_words"])
+    check("... beside the recording", warns["stop_words"] in said_in_menu(warns), said_in_menu(warns))
+    check("... and that no real grip was measured", "real gripper" in said_in_menu(warns), said_in_menu(warns))
+    asked_for = min(INTO_IT, key=lambda sample: abs(sample[0] - 1000 - float(words[1])))[1][0] * 57.29578
+    lag = abs(pose_in_degrees(shown)[0] - asked_for)
+    check("the click shows the arm as far behind as it says", abs(lag - float(words[3])) < 3, (lag, words[3]))
+    check("... and nothing moves on", shown["physics"] == "paused" and pose_in_degrees(shown) == pose_in_degrees(run["shown_later"]), shown["physics"])
+    check.equal("closing it brings the world back", places(run["closed"]), places(run["untouched"]))
+    check.equal(
+        "only the recording that goes into the post stops, and only while the post is there",
+        [run[name]["stop_check"] for name in ("warns", "past_it", "without_post", "post_is_back")],
+        ["stops", "plays", "plays", "stops"],
+    )
+    check.equal("without an arm nothing is tried", (run["without_arm"]["stop_check"], run["without_arm"]["looks_for_stop"]), ("none", "0"))
+    nothing_found = said_in_menu(run["past_it"])
+    check("without a stop it says no more than that none was found", NONE_FOUND in nothing_found, nothing_found)
+    check.equal("the files of the world are as before", files() == before, True)
+    check_the_real_arm_is_left_alone(check, run)
+
+
+def the_question_before_the_motors_tells_it(check, root, port):
+    folder = make_world(root, "asked", [POST_XML], {"into it": INTO_IT, "past it": PAST_IT})
+    run = simulate(folder, port, [
+        *open_and_wait("asked"), *OPEN_REAL_ARM_SECTION, "tick Move the real arm",
+        *play_recording("into it"), *GET_THE_ANSWER, "click-on Play physics", "wait 0.1", "state asked_into_it", "click-on Cancel",
+        *play_recording("past it"), *GET_THE_ANSWER, "click-on Play physics", "wait 0.1", "state asked_past_it", "click-on Cancel",
+        "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    into_it, past_it = run["asked_into_it"], run["asked_past_it"]
+    check.equal("Play asks as ever", (into_it["page"], past_it["page"]), ("ConfirmArmPlayback",) * 2)
+    check("the question begins with the stop", STOPS_AT.fullmatch(into_it["stop_words"]) and into_it["status"].startswith(into_it["stop_words"] + " ") and "switches the real arm's motors on" in into_it["status"] and "not known" not in into_it["status"] + past_it["status"], into_it["status"])
+    check("... and is as ever without one", past_it["status"].startswith("This switches the real arm's motors on"), past_it["status"])
+    check_the_real_arm_is_left_alone(check, run)
+
+
+def recorded_with_sliders(check, root, port, name: str, thing: str, part: str, *poses) -> Run:
+    folder = make_world(root, name, [part], {"past it": PAST_IT})
+    begin = [*open_and_wait(name), *PICK_ARM, "click-on Sliders", "wait 0.1"]
+    ready = simulate(folder, port, [*begin, "state ready", "quit"], STUDIO_STYLE)["ready"]
+    unfolded = [poses[0][0], REST_DEGREES[1], *poses[0][2:]]
+    moves = [step for before, pose in zip((REST_DEGREES, unfolded, *poses), (unfolded, *poses)) for step in set_sliders(ready, before, pose)]
+    run = simulate(folder, port, [
+        *begin, "click-on Record the world", "wait-for physics playing 20", "wait 0.3", *moves, "wait 1", "key space", "wait 0.6", "state saved",
+        "click-on Reset", "wait 0.1", f"click-on {thing}", "click-on Delete", *PICK_ARM,
+        *play_recording("take-01"), *GET_THE_ANSWER, "state answered", "quit",
+    ], STUDIO_STYLE, timeout=150)
+    check.ran_clean(run)
+    check_the_real_arm_is_left_alone(check, run)
+    return run
+
+
+def the_question_does_not_wait_for_the_answer(check, root, port):
+    folder = make_world(root, "asked early", [POST_XML], {"past it": PAST_IT})
+    (folder / "streamer" / "would_stop.py").write_text(NEVER_ANSWERS_FOR_PAST_IT.format(python=sys.executable, streamer=str(STREAMER)))
+    run = simulate(folder, port, [
+        *open_and_wait("asked early"), *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("past it"),
+        "click-on Play physics", "wait 0.1", "state asked", "click-on Cancel", "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    asked = run["asked"]
+    check("the question comes at once, and says that a stop is not ruled out yet", asked["page"] == "ConfirmArmPlayback" and "is not known." in asked["status"], asked["status"])
+    check_the_real_arm_is_left_alone(check, run)
+
+
+def sliders_drag_the_arm_into_a_post(check, root, port):
+    recorded = recorded_with_sliders(check, root, port, "by sliders", "post", POST_XML, AHEAD, BEHIND_THE_POST)
+    answered = recorded["answered"]
+    check("a recording made with the sliders warns too", answered["stop_check"] == "stops" and "shoulder pan" in answered["stop_words"], answered["stop_words"])
+    nowhere = dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(recorded.folder / "no such folder"))
+    run = simulate(recorded.folder, port, [*open_and_wait("by sliders"), *PICK_ARM, *play_recording("take-01"), *GET_THE_ANSWER, "state tried", "quit"], STUDIO_STYLE, environment=nowhere)
+    check.ran_clean(run)
+    check("without a place for its world it does not look for ever", re.search("was not checked|would stop here", said_in_menu(run["tried"])), said_in_menu(run["tried"]))
+
+
+def sliders_drag_the_jaw_shut_on_a_block(check, root, port):
+    recorded = recorded_with_sliders(check, root, port, "by jaw", "block", BLOCK_XML, ABOVE_THE_BLOCK, AROUND_THE_BLOCK, with_gripper(AROUND_THE_BLOCK, SHUT_GRIPPER))
+    held_open = pose_in_degrees(recorded["saved"])[-1] - SHUT_GRIPPER
+    check("the block held the jaw open", held_open > 0.1, held_open)
+    check("a jaw that holds something is no stop", recorded["answered"]["stop_check"] == "plays", recorded["answered"]["stop_words"])
+
+
+def nobody_waits_for_an_old_trial(check, root, port):
+    folder = make_world(root, "hurry", [POST_XML], {"into it": INTO_IT, "past it": PAST_IT})
+    (folder / "streamer" / "would_stop.py").write_text(NEVER_ANSWERS_FOR_PAST_IT.format(python=sys.executable, streamer=str(STREAMER)))
+    held = [*play_recording("past it"), "wait-for tries_recording 1 20", "wait 1"]
+    looks = range(6)
+    run = simulate(folder, port, [
+        *open_and_wait("hurry"), *PICK_ARM, *held, "state waits",
+        "click-on into it", *(step for n in looks for step in (f"state look_{n}", "wait 0.05")), "wait-for stop_check stops 20", "state answered",
+        *held, "state last", "quit",
+    ], STUDIO_STYLE)
+    ended_after = time.time() - (folder / "states" / "last.txt").stat().st_mtime
+    check.ran_clean(run)
+    check.equal("the trial of the recording picked before had not ended", (run["waits"]["tries_recording"], run["last"]["tries_recording"]), ("1", "1"))
+    wrong = [run[f"look_{n}"]["stop_check"] for n in looks if run[f"look_{n}"]["stop_check"] not in ("none", "stops")]
+    check("the recording picked next never gets its answer", not wrong, wrong)
+    check.equal("... and gets its own", run["answered"]["stop_check"], "stops")
+    check("quitting does not wait for a trial", ended_after < 15, f"{ended_after:.1f} s")
+
+
+def a_replayed_world_does_not_borrow_the_answer(check, root, port):
+    folder = make_world(root, "borrowed", [POST_XML], {"into it": INTO_IT, "past it": PAST_IT})
+    recordings = folder / "scenes" / "borrowed" / "recordings"
+    once_there_is(folder / "states" / "plays.txt", lambda: os.replace(recordings / "into it.txt", recordings / "past it.txt"))
+    replay = [
+        "click-on Workspace", "click-on take-01", "click-on Replay", "wait-for recorded_world replay 10", "click-on SO-101", "wait 0.1",
+    ]
+    run = simulate(folder, port, [
+        *open_and_wait("borrowed"), *PICK_ARM, *play_recording("past it"), "click-on Record the world",
+        "wait-for physics playing 20", "wait 1", "key space", "wait 0.6", "click-on Reset", "wait 0.1",
+        *PICK_ARM, *play_recording("into it"), *GET_THE_ANSWER, "state warns", *replay, "state replayed", *CLOSE_IT,
+        *PICK_ARM, *play_recording("past it"), *GET_THE_ANSWER, *replay, "state plays", "wait-for stop_check none 20", "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    shows_past_it = "past it" in said_in_menu(run["replayed"])
+    check("the warning is there for the picked recording", "would stop here" in said_in_menu(run["warns"]), said_in_menu(run["warns"]))
+    check("... and not in a replay where the arm plays another one", shows_past_it and "would stop here" not in said_in_menu(run["replayed"]), said_in_menu(run["replayed"]))
+    check.equal("... until the file is another one", run["plays"]["stop_check"], "plays")
+
+
+def once_there_is(state: pathlib.Path, do) -> None:
+    def watch():
+        while not state.exists(): time.sleep(0.05)
+        do()
+
+    threading.Thread(target=watch, daemon=True).start()
+
+
+def a_changed_file_is_tried_again(check, root, port):
+    folder = make_world(root, "changed", [POST_XML], {"into it": INTO_IT, "past it": PAST_IT})
+    recordings = folder / "scenes" / "changed" / "recordings"
+
+    def overwrite_it_unseen():
+        old, other = recordings / "into it.txt", recordings / "past it.txt"
+        before = old.stat()
+        old.write_bytes(other.read_bytes().ljust(before.st_size, b"\n")[:before.st_size])
+        os.utime(old, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    once_there_is(folder / "states" / "before.txt", overwrite_it_unseen)
+    run = simulate(folder, port, [
+        *open_and_wait("changed"), *PICK_ARM, *play_recording("into it"), *GET_THE_ANSWER, "state before",
+        "wait-for stop_check plays 60", "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    check.equal("it stopped before the file was another one", run["before"]["stop_check"], "stops")
+
+
+def nothing_is_tried_while_the_motors_are_on(check, root, port):
+    folder = make_world(root, "motors on", [POST_XML], {"into it": INTO_IT, "past it": PAST_IT})
+    (folder / "streamer" / "would_stop.py").write_text(TELLS_WHEN_IT_BEGINS.format(python=sys.executable, streamer=str(STREAMER)))
+    recordings = folder / "scenes" / "motors on" / "recordings"
+    once_there_is(folder / "states" / "on.txt", lambda: os.replace(recordings / "into it.txt", recordings / "past it.txt"))
+    run = simulate(folder, port, [
+        *open_and_wait("motors on"), *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("past it"), *GET_THE_ANSWER,
+        "click-on Play physics", "click-on Switch the motors on and play", "wait-for motors_on 1 20", "state on",
+        WAIT_FOR_ARM_SCRIPT, "wait 2", "click-on Stop: back to rest", *(step for n in range(20) for step in (f"state back_{n}", "wait 0.1")), "wait-for motors_on 0 60", "wait-for stop_check stops 60", "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    begun = sorted(file.stat().st_mtime for file in (folder / "streamer").glob("tried *"))
+    still_on = [(folder / "states" / f"back_{n}.txt").stat().st_mtime for n in range(20) if run[f"back_{n}"]["motors_on"] == "1"]
+    check("the motors were on for a while", run["on"]["motors_on"] == "1" and len(still_on) > 1, len(still_on))
+    check("the changed recording is tried only once they are off", len(begun) == 2 and begun[1] > max(still_on, default=0), (begun, still_on))
+
+
+def what_could_not_be_tried_is_no_good_news(check, root, port):
+    folder = make_world(root, "broken", [POST_XML], {"into it": INTO_IT})
+    (folder / "streamer" / "would_stop.py").write_text(f"#!{sys.executable}\nimport sys\nsys.exit('Broken on purpose.')\n")
+    run = simulate(folder, port, [
+        *open_and_wait("broken"), *OPEN_REAL_ARM_SECTION, "tick Move the real arm", *play_recording("into it"), *GET_THE_ANSWER, "state tried",
+        "click-on Play physics", "wait 0.1", "state asked", "click-on Cancel", "quit",
+    ], STUDIO_STYLE)
+    check.ran_clean(run)
+    said = said_in_menu(run["tried"])
+    check("it says that it was not checked, and why", "was not checked" in said and "Broken on purpose." in said and NONE_FOUND not in said, said)
+    check("... and so does the question before the motors", "is not known." in run["asked"]["status"], run["asked"]["status"])
+
+
+def one_step(moment: tuple, action: str):
+    picked, is_shown, is_on = moment
+    if action in ("into it", "past it"): return None if is_shown or is_on else (action, False, False)
+    if action == "play": return (picked, is_shown, True)
+    if action == "back": return (picked, False, False) if is_shown or is_on else None
+    return None if picked == "past it" or is_shown else (picked, True, False)
+
+
+def walk_through_every_order(first: tuple) -> list[tuple]:
+    actions = ("into it", "past it", "play", "show", "back")
+    seen, walk, moment = set(), [], first
+    while True:
+        ways = collections.deque([([], moment)])
+        reached = set()
+        while ways:
+            way, at = ways.popleft()
+            if way and tuple((walk + way)[-3:]) not in seen and len(walk + way) > 2: break
+            for action in actions:
+                after = one_step(at, action)
+                key = (tuple((walk + way + [action])[-3:]), after)
+                if after and key not in reached:
+                    reached.add(key)
+                    ways.append((way + [action], after))
+        else:
+            return walk
+        for action in way:
+            walk.append(action)
+            moment = one_step(moment, action)
+            if len(walk) > 2: seen.add(tuple(walk[-3:]))
+
+
+def in_every_order(check, root, port, part: int):
+    name = f"orders {part}"
+    folder = make_world(root, name, [POST_XML], {"into it": INTO_IT, "past it": PAST_IT})
+    moment = ("into it", False, False)
+    walk = walk_through_every_order(moment)
+    each = math.ceil(len(walk) / PARTS_OF_THE_WALK)
+    for action in walk[:part * each]: moment = one_step(moment, action)
+    picked, is_shown, is_on = moment
+    steps, wanted = [*open_and_wait(name), *PICK_ARM, *play_recording(picked)], {}
+    if is_shown: steps += [*GET_THE_ANSWER, *SHOW_IT]
+    elif is_on: steps += ["key space", "wait 0.1"]
+    for number, action in enumerate(walk[part * each:(part + 1) * each + 2]):
+        was_shown, moment = moment[1], one_step(moment, action)
+        picked, is_shown, _ = moment
+        if action == "play": steps += ["key space", "wait 0.1"]
+        elif action == "back": steps += CLOSE_IT if was_shown else ["click-on Reset", "wait 0.1"]
+        elif action == "show": steps += [*GET_THE_ANSWER, *SHOW_IT]
+        else: steps += [f"click-on {action}", "wait 0.1"]
+        state = f"{number:03} {action}"
+        steps += [f"state {state}", *GET_THE_ANSWER, f"state {state} answered"]
+        wanted[state] = ("stops" if picked == "into it" else "plays", "real_arm_trial" if is_shown else "none")
+    run = simulate(folder, port, [*steps, "quit"], STUDIO_STYLE, timeout=150)
+    check.ran_clean(run)
+    wrong = [
+        (name, answer, run[f"{name} answered"]["stop_check"], run[name]["recorded_world"])
+        for name, (answer, shown) in wanted.items()
+        if run[f"{name} answered"]["stop_check"] != answer or run[name]["recorded_world"] != shown or run[name]["stop_check"] not in (answer, "none")
+    ]
+    check("in every order the answer is that of the picked recording, and never an older one", not wrong, wrong)
+    check_the_real_arm_is_left_alone(check, run)
+
+
+def in_every_order_1(check, root, port): in_every_order(check, root, port, 0)
+def in_every_order_2(check, root, port): in_every_order(check, root, port, 1)
+def in_every_order_3(check, root, port): in_every_order(check, root, port, 2)
+def in_every_order_4(check, root, port): in_every_order(check, root, port, 3)
+
+
+SCENARIOS = [
+    warns_and_shows_the_moment,
+    the_question_before_the_motors_tells_it,
+    the_question_does_not_wait_for_the_answer,
+    sliders_drag_the_arm_into_a_post,
+    sliders_drag_the_jaw_shut_on_a_block,
+    nobody_waits_for_an_old_trial,
+    a_replayed_world_does_not_borrow_the_answer,
+    a_changed_file_is_tried_again,
+    nothing_is_tried_while_the_motors_are_on,
+    what_could_not_be_tried_is_no_good_news,
+    in_every_order_1, in_every_order_2, in_every_order_3, in_every_order_4,
+]
+
+if __name__ == "__main__":
+    sys.exit(run_in_turns([chosen_scenarios(SCENARIOS)], "real arm stop"))

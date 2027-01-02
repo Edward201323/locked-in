@@ -7,8 +7,7 @@ import time
 
 import play_on_arm
 from play_on_arm import (
-    MAX_DROPOUTS,
-    RETURN_TRIES,
+    JAW,
     SETTLE_TICKS,
     SHORTCUT_TICKS,
     TICKS_PER_DEGREE,
@@ -17,13 +16,13 @@ from play_on_arm import (
     NeverFailingOutput,
     ServosRestarted,
     StopRequests,
+    WayHome,
     at_rest,
     farthest,
     fold_to_rest,
     in_position_mode,
     limits,
     release,
-    retrace_home,
     step_for,
     step_toward,
     supply_summary,
@@ -83,13 +82,18 @@ class SliderDriver(PatientDriver):
 
 
 def update_track(track: list[list[int]], pose: list[int]) -> None:
-    if farthest(pose, track[-1]) < TRACK_SPACING_TICKS:
+    if farthest(pose, track[-1]) < TRACK_SPACING_TICKS and abs(pose[JAW] - track[-1][JAW]) <= SETTLE_TICKS:
         return
-    for index, earlier in enumerate(track[:-1]):
-        if farthest(pose, earlier) <= SHORTCUT_TICKS:
-            del track[index + 1 :]
-            return
-    track.append(pose)
+    shortcut = None
+    for index in range(len(track) - 2, -1, -1):
+        if abs(track[index + 1][JAW] - pose[JAW]) > SETTLE_TICKS:
+            break
+        if farthest(pose, track[index]) <= SHORTCUT_TICKS:
+            shortcut = index
+    if shortcut is None:
+        track.append(pose)
+    else:
+        del track[shortcut + 1 :]
 
 
 def follow_goals(driver: PatientDriver, goals: Goals, home: list[int], stop: StopRequests) -> tuple[list[list[int]], bool]:
@@ -104,7 +108,7 @@ def follow_goals(driver: PatientDriver, goals: Goals, home: list[int], stop: Sto
             if wanted is not None:
                 pose = step_toward(pose, to_ticks(wanted, driver.calibration), step_for(EDIT_DEGREES_PER_SECOND))
             update_track(track, pose)
-            driver.send(pose)
+            driver.send(pose, may_hold=True)
     except Blocked as error:
         had_trouble = True
         print(f"Stopped: {error}. Something may be in its way.", file=sys.stderr, flush=True)
@@ -118,25 +122,6 @@ def follow_goals(driver: PatientDriver, goals: Goals, home: list[int], stop: Sto
     return track, had_trouble
 
 
-def retrace_home_patiently(driver: PatientDriver, track: list[list[int]], stop: StopRequests) -> None:
-    dropouts = times_stuck = 0
-    while True:
-        try:
-            retrace_home(driver, track, len(track) - 1, stop)
-            return
-        except ConnectionError:
-            dropouts += 1
-            if dropouts > MAX_DROPOUTS:
-                raise
-            driver.wait_for_contact()
-        except Blocked as error:
-            times_stuck += 1
-            if times_stuck >= RETURN_TRIES:
-                raise
-            print(f"Slow getting back: {error}. Resting the motors, then trying again...", flush=True)
-            driver.rest_motors()
-
-
 def drive(bus, calibration: dict, goals: Goals, udp_port: int = PORT, log=None) -> int:
     stop = StopRequests()
     old_handler = signal.getsignal(signal.SIGINT)
@@ -146,6 +131,7 @@ def drive(bus, calibration: dict, goals: Goals, udp_port: int = PORT, log=None) 
         if not in_position_mode(bus):
             return 1
         driver = SliderDriver(bus, calibration, udp_port, log)
+        driver.stop = stop
         home = driver.read()
         driver.volts_before_start = driver.read_volts()
         if not at_rest(home, calibration):
@@ -164,7 +150,7 @@ def drive(bus, calibration: dict, goals: Goals, udp_port: int = PORT, log=None) 
 
         track, had_trouble = follow_goals(driver, goals, home, stop)
         print("Going back to rest...", flush=True)
-        retrace_home_patiently(driver, track, stop)
+        WayHome(driver, track, len(track) - 1, stop).go()
         driver.wait_for_arrival(home)
         print("Back at rest.", flush=True)
         return 1 if had_trouble else 0

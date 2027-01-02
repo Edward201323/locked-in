@@ -15,7 +15,7 @@
 
 class WorldPlayer {
 public:
-    enum class How { Replay, RunAgain, Film };
+    enum class How { Replay, RunAgain, Film, RealArmTrial };
 
     WorldPlayer(const Arm& arm, ArmSession& session, SceneEditor& editor, ScenePhysics& physics, ArmInHand& hand);
 
@@ -27,6 +27,7 @@ public:
 
     std::string whyNotShow() const;
     void show(const std::filesystem::path& file, How how);
+    void showEndOf(const std::filesystem::path& file, const std::shared_ptr<const RecordedWorld>& trial);
     void close();
     bool isShown() const { return shown_.has_value(); }
     bool isOpening() const { return opening_.isBusy(); }

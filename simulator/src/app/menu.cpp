@@ -490,7 +490,7 @@ void forgetRecordings(MenuState& menu) {
     menu.selectedRecording.clear();
 }
 
-void followArmInMenu(MenuState& menu, ArmSession& session, const RecordingList& recordings, const SceneLayout& layout) {
+void followArmInMenu(MenuState& menu, ArmSession& session, const RecordingList& recordings, const SceneLayout& layout, StopCheck& stopCheck) {
     if (!session.hasArm()) {
         if (menu.page == Page::ConfirmDriveArm || menu.page == Page::ConfirmPlayOnArm) menu.page = Page::Main;
         menu.moveRealArm = false;
@@ -498,6 +498,11 @@ void followArmInMenu(MenuState& menu, ArmSession& session, const RecordingList& 
         session.notice = {};
     }
     followRecordingForRealArm(menu, session, recordings, layout);
+    if (!menu.checkedRecording) return;
+    stopCheck.ask(menu.checkedRecording->recordingFile);
+    const RealArmTrial* const trial = stopCheck.answerFor(menu.checkedRecording->recordingFile);
+    menu.checkedRecording->stopInWords = trial && trial->stop ? inWords(*trial->stop) + " " + kNoRealGripWords : "";
+    menu.checkedRecording->isStopKnown = trial && trial->trouble.empty();
 }
 
 void drawMenu(Ui& ui, const MenuFrame& frame, MenuState& menu, ArmSession& session, RecordingList& recordings,

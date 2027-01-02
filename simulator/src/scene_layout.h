@@ -30,6 +30,7 @@ struct ArmJob {
     Kind kind = Kind::HoldStill;
     std::string recording;
     bool loops = false;
+    bool asRealArm = false;
 };
 
 enum class MadeBy { Nothing, Hand, Sliders, Grab, Recording, Unknown };

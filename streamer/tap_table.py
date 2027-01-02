@@ -152,13 +152,13 @@ class CarefulDriver(PatientDriver):
             raise ServosRestarted
         self.next_step = time.perf_counter()
 
-    def send_once(self, pose: list[int]) -> None:
+    def send_once(self, pose: list[int], due: list[int] | None = None) -> None:
         self.let_go_if_asked_twice()
-        super().send_once(pose)
+        super().send_once(pose, due)
         self.trace.append((round(time.perf_counter(), 4), list(pose), list(self.measured), self.volts))
         if self.most_degrees_behind is None:
             return
-        lag, joint = farthest_off(self.measured, pose)
+        lag, joint = farthest_off(self.measured, due or pose)
         if lag > self.most_degrees_behind * TICKS_PER_DEGREE:
             raise Blocked(f"{joint} is {lag / TICKS_PER_DEGREE:.0f} degrees behind its goal")
         self.steps_of_low_volts = self.steps_of_low_volts + 1 if self.volts < LOWEST_VOLTS else 0

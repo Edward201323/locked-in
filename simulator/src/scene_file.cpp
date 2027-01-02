@@ -144,6 +144,7 @@ void addPart(tinyxml2::XMLElement* scene, const Part& part, const MeshFileNames&
         if (part.job.kind != ArmJob::Kind::HoldStill) element->SetAttribute("job", kJobNames[static_cast<int>(part.job.kind)]);
         if (part.job.kind == ArmJob::Kind::Recording) element->SetAttribute("recording", part.job.recording.c_str());
         if (part.job.loops) element->SetAttribute("loop", true);
+        if (part.job.asRealArm) element->SetAttribute("as_real_arm", true);
         if (part.hasCables) element->SetAttribute("cables", true);
         addColor(element, part);
         return;
@@ -377,6 +378,7 @@ void readRobot(const tinyxml2::XMLElement& element, Attributes& attributes, cons
     if (!isFromBeforeColoredRobots) part.color = colorFrom(attributes);
     if (element.Attribute("job")) part.job = jobFrom(attributes);
     if (element.Attribute("loop")) part.job.loops = attributes.flag("loop");
+    if (element.Attribute("as_real_arm")) part.job.asRealArm = attributes.flag("as_real_arm");
     if (element.Attribute("cables")) part.hasCables = attributes.flag("cables");
 }
 

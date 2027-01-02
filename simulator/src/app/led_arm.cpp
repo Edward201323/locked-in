@@ -100,6 +100,13 @@ void LedArm::beginAiming(const std::vector<double>& motorGoals) {
     for (size_t joint = 0; joint < goals_.size(); ++joint) goals_[joint] = {motorGoals[joint], 0};
 }
 
+bool LedArm::loosensItsGrip(const physics::World& world, double newGoal) const {
+    const int hinge = arm_.hingeOfJoint[arm_.jawJoint];
+    if (hinge < 0) return false;
+    const double goal = goals_[arm_.jawJoint].angle;
+    return goal < newGoal && newGoal < world.angle(hinge);
+}
+
 void LedArm::beforeStep(physics::World& world, const ArmLead& lead) {
     const double kReadableLoadSeconds = 0.1;
     if (lead.isMeasured != isOnPath_) setOnPath(world, lead.isMeasured);
@@ -110,7 +117,7 @@ void LedArm::beforeStep(physics::World& world, const ArmLead& lead) {
     wentStraight_ = goesStraight;
     bool leadJumped = false;
     for (size_t joint = 0; joint < jointsAtStart_.size(); ++joint) {
-        const bool mayMoveThatFast = isOnPath_ && isJaw(joint);
+        const bool mayMoveThatFast = isJaw(joint) && (isOnPath_ || (lead.loosensGently && loosensItsGrip(world, lead.joints[joint])));
         if (mayMoveThatFast) continue;
         leadJumped |= std::fabs(lead.joints[joint] - goals_[joint].angle) > kJumpRadians;
     }
@@ -124,7 +131,8 @@ void LedArm::beforeStep(physics::World& world, const ArmLead& lead) {
         }
         if (beginsToGoStraight || leadJumped) ways_[joint] = StraightWay(goal.angle);
         goal = goesStraight && !isJaw(joint) ? ways_[joint].goalOnTheWayTo(lead.joints[joint], pace_.stepsLeft()) : followedSmoothly(goal, lead.joints[joint]);
-        world.setGoal(hinge, goal);
+        const bool wouldPushTheJawOpen = lead.loosensGently && isJaw(joint) && !isOnPath_ && loosensItsGrip(world, goal.angle + goal.speed * kStep);
+        world.setGoal(hinge, wouldPushTheJawOpen ? physics::Goal{goal.angle, 0} : goal);
         goal.angle += goal.speed * kStep;
         if (!isOnPath_) motorLoadShares_[joint] += (std::fabs(world.drive(hinge)) - motorLoadShares_[joint]) * kStep / kReadableLoadSeconds;
     }
