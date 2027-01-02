@@ -43,7 +43,7 @@ Written before the first run. A limit marked "tests" is the one the project's ow
 ## New known grab numbers since Grab leaves more room beside a thing (2480ca2)
 
 - The known numbers are now 39 % for both seeds. Before, they were 28 % and 35 %, measured at e35b426.
-- The rise comes from Grab, not from the measurement. Measured in the same way on one computer, fbf2a30 lifts 28.5 % and 33.1 %, and 2480ca2, which adds only the room, lifts 39.4 % and 39.1 %. 37 of the 38 things are lifted more often, and one as often as before.
-- The limit is now 4 points to each side for both seeds. Before, it was 9 and 19. The worlds are the same each time, so only a change of the program or of the computer's rounding moves the number. Rounding as a Mac does moved it by 0.3 points at most. A limit of 9 or 19 points would let the Grab from before the room pass at the second seed.
+- The rise comes from Grab, not from the measurement. Measured in the same way on one computer, fbf2a30 lifts 28.5 % and 33.1 %, and 2480ca2, which changes only Grab, lifts 39.4 % and 39.1 %. At the first seed 37 of the 38 things are lifted more often, and one as often as before.
+- The limit is now 4 points to each side for both seeds, counted in whole percent. Before, it was 9 and 19. A seed gives the same worlds each time, so chance does not move the number. Rounding as a Mac does moved it by 0.2 points, and the Mac mini itself measured 39 % at the first seed. A limit of 9 or 19 points would let the Grab from before the room pass at the second seed.
 - 4 points show when Grab loses half of the room: with 6 mm at most in place of 12 mm, the first number is 34.2 %. They let a smaller change pass: with 9 mm it is 37.0 %, and with 15 mm it is 41.6 %.
 - When Grab is meant to change more than that, measure the commits before and after it, then write the new number here and in `check.cpp`.
