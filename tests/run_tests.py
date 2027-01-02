@@ -28,6 +28,7 @@ SUITES = [
     ("would the arm stop", [[PYTHON, str(ROOT / "streamer" / "test_would_stop.py")]]),
     ("tap the table", [[PYTHON, str(ROOT / "streamer" / "test_tap_table.py")]]),
     ("drive the arm", [[PYTHON, str(ROOT / "streamer" / "test_drive_arm.py")]]),
+    ("a motor lets go", [[PYTHON, str(ROOT / "streamer" / "test_motors_let_go.py")]]),
     ("way home", [[PYTHON, str(ROOT / "streamer" / "test_way_home.py")]]),
     ("jaw holds", [[PYTHON, str(ROOT / "streamer" / "test_jaw_holds.py")]]),
     ("calibration", [[PYTHON, str(ROOT / "streamer" / "test_calibrate.py")]]),

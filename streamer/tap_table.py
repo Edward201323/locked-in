@@ -17,7 +17,6 @@ import time
 import numpy as np
 
 from play_on_arm import (
-    CONTACT_SECONDS,
     CONTROL_HZ,
     MAX_DROPOUTS,
     RETURN_TRIES,
@@ -133,27 +132,7 @@ class CarefulDriver(PatientDriver):
     def return_speed(self) -> float:
         return TRAVEL_DEGREES_PER_SECOND
 
-    def let_go_if_asked_twice(self) -> None:
-        if self.stop.presses >= 2:
-            raise KeyboardInterrupt
-
-    def wait_for_contact(self) -> None:
-        deadline = time.perf_counter() + CONTACT_SECONDS
-        while True:
-            self.let_go_if_asked_twice()
-            try:
-                torque = self.bus.sync_read("Torque_Enable", normalize=False)
-                break
-            except ConnectionError:
-                if time.perf_counter() >= deadline:
-                    raise
-                time.sleep(0.1)
-        if not all(torque.values()):
-            raise ServosRestarted
-        self.next_step = time.perf_counter()
-
     def send_once(self, pose: list[int], due: list[int] | None = None) -> None:
-        self.let_go_if_asked_twice()
         super().send_once(pose, due)
         self.trace.append((round(time.perf_counter(), 4), list(pose), list(self.measured), self.volts))
         if self.most_degrees_behind is None:

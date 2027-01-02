@@ -33,6 +33,7 @@ enum class MotorMessage {
     MotorsGoOn,
     MotorsReleased,
     MotorsMayBeOn,
+    WaitsForAHand,
     Stopping,
     Progress,
     NotMoved,
@@ -56,6 +57,7 @@ const std::vector<std::pair<std::string, MotorMessage>> kMeaningByBeginning = {
     {"Torque is off", MotorMessage::MotorsReleased},
     {"Could not confirm that torque is off", MotorMessage::MotorsMayBeOn},
     {"If the arm is stiff", MotorMessage::MotorsMayBeOn},
+    {"Hold the arm with your hand", MotorMessage::WaitsForAHand},
     {"Stopping early", MotorMessage::Stopping},
     {"Recording: ", MotorMessage::Progress},
     {"Fold the arm into its rest position", MotorMessage::Progress},
@@ -305,13 +307,13 @@ void ArmSession::stop() {
 
 bool ArmSession::mayQuitNow() const {
     const bool mustReturnToRestFirst = motorsOn() || source == Source::RecordWithSliders;
-    return !mustReturnToRestFirst || closeRequested;
+    return !mustReturnToRestFirst || (closeRequested && !motors.waitForAHand);
 }
 
 void ArmSession::finishThenQuit() {
     closeRequested = true;
     if (motorsOn()) {
-        sendRealArmToRest();
+        if (!motors.waitForAHand) sendRealArmToRest();
     } else {
         sendScreenArmToRest();
     }
@@ -319,6 +321,10 @@ void ArmSession::finishThenQuit() {
 
 void ArmSession::sendRealArmToRest() {
     if (!motorsOn() || returnToRest != ReturnToRest::NotAsked) return;
+    if (motors.waitForAHand) {
+        armScript.interrupt();
+        return;
+    }
     if (source == Source::DriveArm) {
         armScript.send("q\n");
     } else {
@@ -466,6 +472,13 @@ void ArmSession::readMotorMessage(const std::string& line) {
     if (message == MotorMessage::MoveToStartPrompt) {
         answerEnterPrompt();
         motors.status = "Moving slowly to where the recording starts...";
+        return;
+    }
+    if (message == MotorMessage::WaitsForAHand) {
+        const bool saidWhatIsWrong = motors.status == motors.problem;
+        motors.status = saidWhatIsWrong ? motors.problem + " " + line : line;
+        motors.waitForAHand = true;
+        returnToRest = ReturnToRest::NotAsked;
         return;
     }
     if (message == MotorMessage::ProblemGoesOn) {

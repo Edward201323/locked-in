@@ -117,8 +117,12 @@ class FakeBus:
             self.clock.sleep(0.05)
             raise ConnectionError("There is no status packet!")
 
-    def sync_read(self, name, normalize=True, num_retry=0):
+    def sync_read(self, name, normalize=True, num_retry=0, motors=None):
         self._answer()
+        if motors:
+            number = JOINTS.index(motors)
+            values = {"Torque_Enable": int(number in self.stiff), "Present_Position": round(self.position[number]), "Present_Temperature": 30 + number}
+            return {motors: values[name]}
         if name == "Operating_Mode":
             return dict.fromkeys(JOINTS, 0)
         if name == "Present_Voltage":

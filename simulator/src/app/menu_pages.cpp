@@ -98,6 +98,10 @@ void drawTaskButtons(Column& column, PageContext& context) {
             return drawLeavingQuestion(column, context);
         case Task::MotorsOn:
             if (session.returnToRest != ReturnToRest::NotAsked) return;
+            if (session.motors.waitForAHand) {
+                if (column.tallButton("Stop", {ButtonKind::Stop, true, theme::bigTextSize, "Stop (Esc)"})) session.sendRealArmToRest();
+                return;
+            }
             if (column.tallButton("Stop: back to rest", {ButtonKind::Stop, true, theme::bigTextSize, "Stop: back to rest (Esc)"})) session.sendRealArmToRest();
             return;
         case Task::ConfirmMotors:
