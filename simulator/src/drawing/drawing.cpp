@@ -9,6 +9,7 @@ namespace drawing {
 
 namespace {
 
+constexpr double kMarkEveryMm = kCellMm;
 constexpr double kPressThatCounts = 1.03;
 constexpr double kGraphiteStepsPerLayer = 8000;
 constexpr int kGreySteps = 4096;
@@ -115,12 +116,12 @@ void Drawing::markBetween(Pencil& pencil, const Touch& from, const Touch& to) {
         if (!isOnPad(at)) return;
         if (onPad.hardestNewtons > 0) {
             pressHarder(pencil, at.newtons);
-            pencil.tip.slide(at.newtons, pencil.tip.betweenMarksMm());
+            pencil.tip.slide(at.newtons, kMarkEveryMm);
         }
         onPad.marked = {at.xMm, at.yMm, cellsOver(acrossMm), cellsOver(downMm)};
         onPad.hardestNewtons = 0;
         pressHarder(pencil, at.newtons);
-        onPad.toNextMarkMm += pencil.tip.betweenMarksMm();
+        onPad.toNextMarkMm += kMarkEveryMm;
     }
     onPad.toNextMarkMm -= lengthMm;
     if (isOnPad(to)) pressHarder(pencil, to.newtons);
@@ -169,7 +170,7 @@ void Drawing::addGraphite(const PencilTip& tip, const TipContact& contact, const
     const float carryingAll = uneven > 0 ? even / uneven : 0;
     const float* pressed = pressed_.data();
     const float stepsPerMegapascal = static_cast<float>(kGraphiteStepsPerLayer * guessed::kDarkeningPerCoverage * measured::kCoveredPerTouchedArea /
-                                                        measured::kHardnessMPa * tip.betweenMarksMm() / (2 * contact.radiusMm()));
+                                                        measured::kHardnessMPa * kMarkEveryMm / (2 * contact.radiusMm()));
     constexpr float stiffness = static_cast<float>(guessed::kGrainStiffnessMPa), perHeight = stiffness / Grain::kHighest;
     constexpr float onSpotShare = static_cast<float>(1 - guessed::kDustShare);
     constexpr float dustPerSquare = static_cast<float>(guessed::kDustShare / guessed::kDustLikeContactAtMPa);

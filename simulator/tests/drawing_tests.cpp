@@ -283,6 +283,17 @@ void testPressInPlace() {
         CHECK_MSG(Look(risen).darkness(dot) < Look(hardFromStart).darkness(dot), number(first));
     }
 
+    test("drawing: also strokes shorter than the tip is wide are darker when pressed harder");
+    for (const double lengthMm : {0.02, 0.05, 0.096, 0.112, 0.15, 0.3}) {
+        const auto darkAt = [&](double newtons) {
+            Drawing pad = emptyPad();
+            pad.touch(kPencil, {50, 50, newtons});
+            pad.touch(kPencil, {50 + lengthMm, 50, newtons});
+            return Look(pad).darkness(dot);
+        };
+        for (const double newtons : {0.3, 1.0, 3.0}) CHECK_MSG(darkAt(1.1 * newtons) > darkAt(newtons), number(lengthMm) + " " + number(newtons));
+    }
+
     test("drawing: a press no pencil carries leaves a mark no wider than a pencil's");
     Drawing pad = emptyPad();
     for (const double newtons : {1e6, 1e300}) pad.touch(kPencil, {74, 105, newtons});
