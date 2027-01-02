@@ -29,6 +29,7 @@
 #include "camera.h"
 #include "default_world_tests.h"
 #include "drawing_tests.h"
+#include "pad_tests.h"
 #include "grab_tests.h"
 #include "ik.h"
 #include "jointmap.h"
@@ -4270,6 +4271,7 @@ int main(int argc, char** argv) {
         {"control part", [&] { testControlParts(scratch); }},
         {"session", [&] { testSession(scratch); }},
         {"drawing", [&] { testDrawing(); }},
+        {"pad", [&] { testPads(); }},
     };
     const std::vector<std::string> askedNames(argv + 1, argv + argc);
     if (askedNames == std::vector<std::string>{"--speed"}) testSpeedOfTouching();

@@ -27,6 +27,8 @@ enum class Icon {
     Switch,
     Knob,
     Table,
+    Pad,
+    Pencil,
     Mesh,
     Joint,
     Lamp,
@@ -46,7 +48,7 @@ constexpr double kIconStrokeUnits = 1.6;
 
 const std::vector<IconStroke>& strokesOf(Icon icon);
 
-enum class Picture { Box, Ball, Cylinder, Cup, Bin, BoxWithLid, CabinetWithDoor, CabinetWithDrawer, Button, Switch, Knob, Table, Robot, File };
+enum class Picture { Box, Ball, Cylinder, Cup, Bin, BoxWithLid, CabinetWithDoor, CabinetWithDrawer, Button, Switch, Knob, Table, Robot, File, Pad, Pencil };
 
 struct PaintedShape {
     unsigned int rgb;

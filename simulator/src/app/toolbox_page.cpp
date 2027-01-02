@@ -33,6 +33,7 @@ const ThingGroup kGroups[] = {
      {{"Push button", Picture::Button, PartShape::Button},
       {"Switch", Picture::Switch, PartShape::Switch},
       {"Knob", Picture::Knob, PartShape::Knob}}},
+    {"Drawing", {{"Pad", Picture::Pad, PartShape::Pad}, {"Pencil", Picture::Pencil, PartShape::Pencil}}},
     {"Things",
      {{"Table", Picture::Table, PartShape::Table},
       {"SO-101", Picture::Robot, PartShape::Robot},

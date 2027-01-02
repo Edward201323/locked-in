@@ -4,6 +4,7 @@
 
 #include "../moving_piece.h"
 #include "../openable_part.h"
+#include "../pad_and_pencil.h"
 #include "../styles/studio/geometry.h"
 
 namespace {
@@ -65,6 +66,7 @@ Body PartBodies::makeBody(const Part& part) {
         const bool hasStand = part.shape == PartShape::Table && tableFormOf(part.sizeMetres).isOpenBelow();
         body.add(PlacedSolid(solidOf(part), place * translation(middleOfMesh(part))));
         if (hasStand) body.add(PlacedSolid(solidOf(part, PieceOfPart::Stand), place));
+        if (part.shape == PartShape::Pencil) body.add(PlacedSolid(solidOf(part, PieceOfPart::Stick), place * physics::matrixOf(pencilForm().stick)));
         return body;
     }
     const RobotModel& robot = *part.robot;

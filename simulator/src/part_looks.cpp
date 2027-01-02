@@ -6,6 +6,7 @@
 #include "control_part.h"
 #include "moving_piece.h"
 #include "openable_part.h"
+#include "pad_and_pencil.h"
 
 namespace {
 Vec3 asOnScreen(Vec3 linear) {
@@ -79,6 +80,25 @@ std::vector<PartLook> looksOfControl(const Part& part) {
     return looks;
 }
 
+const Material kGreyBoard{{0.60, 0.55, 0.48}, 0.9, 0};
+const Material kYellowLacquer{{0.93, 0.66, 0.10}, 0.22, 0}, kBlackLacquer{{0.10, 0.10, 0.11}, 0.25, 0}, kGraphite{{0.27, 0.27, 0.28}, 0.38, 0};
+const Material kCedar{{0.83, 0.66, 0.49}, 0.7, 0, Pattern::SharpenedWood, {0, 0, 1}};
+
+std::vector<PartLook> looksOfPad(const Part& pad) {
+    return {{meshKeyOf(pad, PieceOfPart::Sheets), translation({0, 0, kBoardOfPadMetres / 2}), drawn(pad, pad.color, pad.sizeMetres)},
+            {meshKeyOf(pad, PieceOfPart::Board), translation({0, 0, (kBoardOfPadMetres - pad.sizeMetres.z) / 2}), kGreyBoard}};
+}
+
+std::vector<PartLook> looksOfPencil(const Part& pencil) {
+    const PencilForm& form = pencilForm();
+    const Mat4 stick = physics::matrixOf(form.stick);
+    return {{meshKeyOf(pencil), {}, drawn(pencil, pencil.color, form.holder)},
+            {meshKeyOf(pencil, PieceOfPart::Lacquer), stick, kYellowLacquer},
+            {meshKeyOf(pencil, PieceOfPart::Dipped), stick, kBlackLacquer},
+            {meshKeyOf(pencil, PieceOfPart::SharpenedWood), stick, kCedar},
+            {meshKeyOf(pencil, PieceOfPart::Lead), stick, kGraphite}};
+}
+
 }
 
 std::optional<Vec3> paintOfPrintedPieces(const Part& robot) {
@@ -107,6 +127,8 @@ Material materialOfLight(const Part& part, int light, double share) {
 
 std::vector<PartLook> looksOf(const Part& part) {
     if (isControl(part)) return looksOfControl(part);
+    if (part.shape == PartShape::Pad) return looksOfPad(part);
+    if (part.shape == PartShape::Pencil) return looksOfPencil(part);
     if (part.shape == PartShape::Table && tableFormOf(part.sizeMetres).isOpenBelow()) {
         Material top = materialOfGround(part);
         if (top.pattern == Pattern::Linoleum) top.pattern = Pattern::None;

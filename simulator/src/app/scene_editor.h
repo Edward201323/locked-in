@@ -40,6 +40,7 @@ struct PartToPlace {
     std::string remark;
     std::optional<Vec3> pointedAt;
     std::string whyNot;
+    std::optional<Part> stand = std::nullopt;
 
     bool fits() const { return pointedAt && whyNot.empty(); }
 };
@@ -220,9 +221,13 @@ private:
     std::optional<Part> newPartOf(PartShape shape);
     bool addWhereItIsUseful(const Part& part);
     std::string whyItCannotStand(const Part& part);
+    std::string whyItCannotStand(const Part& part, const Part& onStand);
     void findPlaceForPartToPlace();
     bool addPart(Part part, double nearX, double nearY);
-    bool addPlaced(const std::string& name, const std::optional<Part>& placed);
+    bool addPlaced(const std::string& name, const std::optional<Part>& placed, const std::optional<Part>& stand = std::nullopt);
+    std::optional<Part> standOf(const Part& part) const;
+    std::optional<Part> placedForDrawing(const Part& arm, Part padOrStand);
+    bool addForDrawing(const Part& part);
     Part partOf(const ReadFile& read);
     void addReadFiles(const std::vector<ReadFile>& files, std::vector<std::string> troubles);
     bool hasRoomFor(size_t partCount);

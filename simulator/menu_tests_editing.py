@@ -983,6 +983,7 @@ def toolbox(check, root, port):
     shapes, containers, others = ["Box", "Ball", "Cylinder"], ["Cup", "Bin"], ["Table", "SO-101", "STL file"]
     openables = ["Box with lid", "Cabinet with door", "Cabinet with drawer"]
     settable = ["Push button", "Switch", "Knob"]
+    for_drawing = ["Pad", "Pencil"]
     added = {
         "Box": "box-1",
         "Ball": "ball-1",
@@ -995,9 +996,12 @@ def toolbox(check, root, port):
         "Push button": "button-1",
         "Switch": "switch-1",
         "Knob": "knob-1",
+        "Pad": "pad-1",
+        "Pencil": "pencil-1",
         "Table": "table-2",
         "SO-101": "SO-101-2",
     }
+    comes_with = {"pencil-1": ["pencil-stand-1"]}
     look = lambda words, name: [FOCUS_TOOLBOX_SEARCH, "wait 0.1", f"type ^{words}", f"state {name}"]
     for size, wheel in (((1280, 800), "wheel 1000"), ((900, 600), "wheel 640")):
         run = simulate(folder, port, [
@@ -1009,6 +1013,7 @@ def toolbox(check, root, port):
             "click-on Home", "state home",
             f"{wheel} 330 40", "wait 0.2", "state home_top",
             f"{wheel} 330 -5", "wait 0.2", "state home_middle",
+            f"{wheel} 330 -4", "wait 0.2", "state home_lower",
             "click-on Toolbox", *look(" bA ", "ball"), "click-on Ball", "key enter", "wait 0.1", "state another_ball",
             *look("l", "l"), *look("so-1", "robot"), *look("no such thing", "none"), "click-on Home",
             "click-on Toolbox", "wait 0.1", "state none_later",
@@ -1019,12 +1024,12 @@ def toolbox(check, root, port):
         what = f"{size[0]} x {size[1]}"
         start = run["start"]
         check(
-            f"{what}: shapes come first, then containers, then what opens, then what can be set, then things",
+            f"{what}: shapes come first, then containers, then what opens, then what can be set, then what draws, then things",
             (
-                toolbox_tiles(start) == shapes + containers + openables + settable + others
+                toolbox_tiles(start) == shapes + containers + openables + settable + for_drawing + others
                 and all(
                     menu_says(start, heading) or menu_says(run["start_end"], heading)
-                    for heading in ("Shapes", "Containers", "Things that open", "Controls", "Things")
+                    for heading in ("Shapes", "Containers", "Things that open", "Controls", "Drawing", "Things")
                 )
             ),
             start["controls"],
@@ -1040,7 +1045,7 @@ def toolbox(check, root, port):
             check(
                 f"{what}: the tile adds {name}, and picks it",
                 (
-                    set(things(now)) - set(things(run[before] if before else start)) == {name}
+                    set(things(now)) - set(things(run[before] if before else start)) == {name, *comes_with.get(name, [])}
                     and now["picked"] == name
                     and now["shown"] == "Toolbox"
                 ),
@@ -1066,9 +1071,9 @@ def toolbox(check, root, port):
                 "cup-1",
                 "bin-1",
                 "table-2",
-                *(added[name] for name in openables + settable),
-            } <= {row for state in ("home", "home_top", "home_middle") for row in explorer_rows(run[state])},
-            [explorer_rows(run[state]) for state in ("home", "home_top", "home_middle")],
+                *(added[name] for name in openables + settable + for_drawing),
+            } <= {row for state in ("home", "home_top", "home_middle", "home_lower") for row in explorer_rows(run[state])},
+            [explorer_rows(run[state]) for state in ("home", "home_top", "home_middle", "home_lower")],
         )
         check(
             f"{what}: the search finds a part of the name, in capitals or not and with spaces around it",
@@ -1087,7 +1092,7 @@ def toolbox(check, root, port):
         )
         check(
             f"{what}: it finds in several groups",
-            toolbox_tiles(run["l"]) == ["Ball", "Cylinder", "Box with lid", "Table", "STL file"],
+            toolbox_tiles(run["l"]) == ["Ball", "Cylinder", "Box with lid", "Pencil", "Table", "STL file"],
             run["l"]["controls"],
         )
         check(
@@ -1109,7 +1114,7 @@ def toolbox(check, root, port):
             check(
                 f"{what}, {name}: all of them are back",
                 (
-                    toolbox_tiles(run[name]) == shapes + containers + openables + settable + others
+                    toolbox_tiles(run[name]) == shapes + containers + openables + settable + for_drawing + others
                     and menu_says(run[name], "Search the Toolbox")
                 ),
                 run[name]["controls"],

@@ -25,6 +25,7 @@ namespace pathtracer {
 
 #ifndef __METAL_VERSION__
 using uint = uint32_t;
+using uchar = uint8_t;
 using simd::float2;
 using simd::float3;
 using simd::float4;

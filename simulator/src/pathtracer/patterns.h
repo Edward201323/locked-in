@@ -99,6 +99,17 @@ inline float3 woodColor(float3 color, float3 at, float pixelMetres) {
            (0.96f + 0.04f * fibres * visibleShareOfDetail(pixelMetres, kFibreMetres));
 }
 
+inline float3 sharpenedWoodColor(float3 color, float3 at, float pixelMetres) {
+    const float kFibreMetres = 0.00011f, kBundleMetres = 0.0005f, kRingMetres = 0.0016f;
+    const float kPoreMetres = 0.00016f, kPoreLengthMetres = 0.0021f;
+    const float fibres = signedValueNoise(at / vec3(kFibreMetres, kFibreMetres, 30.0f * kFibreMetres)) * visibleShareOfDetail(pixelMetres, 2.0f * kFibreMetres);
+    const float bundles = signedValueNoise(at / vec3(kBundleMetres, kBundleMetres, 14.0f * kBundleMetres)) * visibleShareOfDetail(pixelMetres, 2.0f * kBundleMetres);
+    const float rings = sin(6.2832f * (at.x + 0.25f * at.y) / kRingMetres + 1.3f * bundles) * visibleShareOfDetail(pixelMetres, kRingMetres);
+    const float pores = smoothstep(0.45f, 0.75f, signedValueNoise(at / vec3(kPoreMetres, kPoreMetres, kPoreLengthMetres) + vec3(31.0f, 17.0f, 5.0f))) * visibleShareOfDetail(pixelMetres, 2.0f * kPoreMetres);
+    const float3 kDarkTint = vec3(0.80f, 0.70f, 0.60f);
+    return color * mix(vec3(1.0f), kDarkTint, clamp(0.30f + 0.22f * rings + 0.22f * bundles + 0.8f * pores, 0.0f, 1.0f)) * (1.03f + 0.10f * fibres);
+}
+
 inline float3 oakColor(float3 color, float3 at, float pixelMetres) {
     const float kStaveMetres = 0.10f;
     const float kRingMetres = 0.0034f;
@@ -140,6 +151,37 @@ inline float3 cableColor(float acrossMetres) {
     const float kHalfOfMiddleWireMetres = 0.00065f;
     if (acrossMetres < -kHalfOfMiddleWireMetres) return vec3(0.42f, 0.018f, 0.014f);
     return acrossMetres < kHalfOfMiddleWireMetres ? vec3(0.62f, 0.61f, 0.58f) : vec3(0.012f, 0.012f, 0.013f);
+}
+
+inline float paperReflects() { return 0.88f; }
+
+inline float reflectedOfShownGrey(float grey) {
+    return grey <= 0.04045f ? grey / 12.92f : pow((grey + 0.055f) / 1.055f, 2.4f);
+}
+
+inline float2 cellsOfPaper(float3 onPad) {
+    const float kCellsPerMetre = 20000.0f;
+    return vec2((onPad.x + 0.074f) * kCellsPerMetre, (0.105f - onPad.y) * kCellsPerMetre);
+}
+
+inline float graphiteOnPaper(float reflected) {
+    return smoothstep(0.10f, 0.75f, 1.0f - reflected / paperReflects());
+}
+inline float roughnessWithGraphite(float roughness, float graphite) { return mix(roughness, 0.55f, graphite); }
+inline float mirroredWithGraphite(float graphite) { return mix(0.04f, 0.06f, graphite); }
+
+inline float brightnessOfSheetEdges(float3 onPad, float pixelMetres) {
+    const float kSheetMetres = 0.00011f, kBundleMetres = 0.0009f, kLengthMetres = 0.03f, kWavesMetres = 0.022f, kGapMetres = 0.005f, kFibreMetres = 0.00007f;
+    const float kAverageOfGaps = 0.022f;
+    const float around = onPad.x + onPad.y;
+    const float sheets = onPad.z / kSheetMetres + 0.7f * signedValueNoise(vec3(around / kWavesMetres, 5.0f, onPad.z / (1.5f * kBundleMetres)));
+    const float sheet = floor(sheets);
+    const float tone = randomFromPoint(vec3(sheet, 3.0f, 1.0f)) - 0.5f;
+    const float gap = smoothstep(0.26f, 0.48f, abs(sheets - sheet - 0.5f)) * smoothstep(-0.1f, 0.5f, signedValueNoise(vec3(around / kGapMetres, 1.7f * sheet, 4.0f)));
+    const float fibres = signedValueNoise(vec3(around / kFibreMetres, 2.0f, onPad.z / kFibreMetres));
+    return 0.90f - kAverageOfGaps + (0.11f * tone - 0.20f * gap + kAverageOfGaps) * visibleShareOfDetail(pixelMetres, 2.0f * kSheetMetres) +
+           0.03f * fibres * visibleShareOfDetail(pixelMetres, 2.0f * kFibreMetres) +
+           0.035f * signedValueNoise(vec3(around / kLengthMetres, 9.0f, onPad.z / kBundleMetres)) * visibleShareOfDetail(pixelMetres, 2.0f * kBundleMetres);
 }
 
 inline float leanOfScratches(float3 at, float pixelMetres) {
