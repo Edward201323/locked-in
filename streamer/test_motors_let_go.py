@@ -32,7 +32,8 @@ def failing(bus_kind, troubles, takes_hold_again):
             self.silent_until = {}
             self.fell_from = {}
             self.let_go_by_program = None
-            self.most_ahead = self.goals_without_torque = self.far_goals_without_torque = 0
+            self.most_ahead = self.goals_without_torque = self.far_goals_without_torque = self.goals_after_it_was_told = 0
+            self.told_that_all_are_off = False
             self.misses = []
 
         def _advance(self):
@@ -73,10 +74,12 @@ def failing(bus_kind, troubles, takes_hold_again):
                 self.misses.pop()
                 self.clock.sleep(0.05)
                 raise ConnectionError("There is no status packet!")
+            self.told_that_all_are_off |= name == "Torque_Enable" and self.torque_ever and not self.stiff
             return super().sync_read(name, normalize, num_retry)
 
         def sync_write(self, name, values, normalize=True, num_retry=0):
             self._advance()
+            self.goals_after_it_was_told += self.told_that_all_are_off
             if not self.stiff:
                 self.goals_without_torque += 1
                 farthest = max(abs(values[JOINTS[joint]] - self.position[joint]) for joint in range(6))
@@ -311,7 +314,8 @@ def try_random_troubles():
         bus = let_motors_fail(script, troubles, pick.random() < 0.5, pick.choice((REST, REST, LYING)), poses, **more)
         what = f"{number}: {script}, {troubles}, {poses}, {more}"
         check_it_came_home(bus, what)
-        assert bus.far_goals_without_torque <= 1, f"{what}: {bus.far_goals_without_torque} goals far from an arm that had let go"
+        assert bus.goals_after_it_was_told == 0, f"{what}: {bus.goals_after_it_was_told} goals after it was told that all six are off"
+        assert bus.far_goals_without_torque == 0, f"{what}: {bus.far_goals_without_torque} goals far from an arm that had let go"
         came_home += 0 < len(bus.fell_from) < 6
         restarted += "servos restarted" in bus.said
     assert came_home > 60 and restarted > 5, (came_home, restarted)
