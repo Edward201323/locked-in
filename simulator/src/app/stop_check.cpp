@@ -16,32 +16,8 @@ std::string inWords(const StopOfRealArm& stop) {
     return std::string("The real arm would stop here after ") + after + " s: " + stop.why + ".";
 }
 
-namespace {
-
-bool haveTheSameThings(SceneLayout one, SceneLayout other) {
-    for (SceneLayout* const layout : {&one, &other}) {
-        for (Part& part : layout->parts) {
-            part.id = 0;
-            if (!part.followsArm) continue;
-            part.joints.clear();
-            part.motorGoals.clear();
-            part.jointsMadeBy = MadeBy::Sliders;
-            part.job = {};
-        }
-    }
-    return wouldBeSavedAlike(one, other);
-}
-
-}
-
 StopCheck::StopCheck(const Arm& arm, const ArmSession& session, SceneEditor& editor, const std::string& streamerDir)
     : arm_(arm), session_(session), editor_(editor), script_(streamerDir + "/would_stop.py") {}
-
-const RealArmTrial* StopCheck::answerFor(const std::string& file) const {
-    if (!question_ || question_->file != file) return nullptr;
-    const bool isForAnotherWorld = editor_.isBorrowed() && !question_->hasItsOwnWorld && !haveTheSameThings(question_->around, editor_.layout());
-    return isForAnotherWorld ? nullptr : answer();
-}
 
 void StopCheck::forget() {
     question_.reset();

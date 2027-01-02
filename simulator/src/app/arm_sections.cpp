@@ -134,7 +134,7 @@ void drawCollisions(Column& column, PageContext& context, const std::string& fil
         const double height = column.ui.paragraphHeight(column.width - 2 * kEdge, words, theme::textSize) + 2 * kEdge;
         ButtonLook look{ButtonKind::Plain, canShow};
         look.shownInsteadOfLabel = "";
-        if (column.ui.button(column.left, column.y, column.width, height, words, look)) player.showCollision(file, trial.wholeWay, all[i].step * physics::World::kStepSeconds, words);
+        if (column.ui.button(column.left, column.y, column.width, height, words, look)) player.showCollision(file, trial.wholeWay, all[i]);
         column.ui.drawParagraph(column.left + kEdge, column.y + kEdge, column.width - 2 * kEdge, words, theme::textSize, canShow ? theme::ink : theme::faint);
         column.y += height + kGap;
     }
@@ -147,6 +147,7 @@ void drawStopOfRealArm(Column& column, PageContext& context, const std::string& 
     StopCheck& check = context.sceneControls.stopCheck;
     WorldPlayer& player = context.sceneControls.player;
     check.ask(file);
+    if (player.showsAnotherWorld() && !player.shows(file)) return;
     const RealArmTrial* const trial = check.answerFor(file);
     if (!trial && (context.session.motorsOn() || player.isShown())) return;
     if (!trial) {

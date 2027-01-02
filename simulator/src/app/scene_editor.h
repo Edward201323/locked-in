@@ -52,6 +52,9 @@ public:
     const SceneLayout& layout() const { return layout_; }
     const SceneLayout& ownLayout() const { return own_ ? own_->layout : layout_; }
     void borrow(const SceneLayout& shown);
+    void markAsHit(int partId) { hitPart_ = partId; }
+    std::optional<int> partMarkedAsHit() const { return hitPart_; }
+    bool isMarkedAsHit(int partId) const { return hitPart_ && *hitPart_ == partId; }
     void giveBack();
     bool isBorrowed() const { return own_.has_value(); }
     int takeIdsForWorld();
@@ -236,6 +239,7 @@ private:
     ScenePhysics& physics_;
     SceneLayout& layout_;
     std::optional<Own> own_;
+    std::optional<int> hitPart_;
     const SceneLayout emptyScene_;
     const std::shared_ptr<const RobotModel> robot_;
     Placement placement_;

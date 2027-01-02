@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 
-from menu_state import menu_says, menu_texts
+from menu_state import ShownText, menu_says, menu_texts
 from menu_steps import (
     JOINT_NAMES, OPEN_REAL_ARM_SECTION, PICK_ARM, WAIT_FOR_ARM_SCRIPT, WAIT_FOR_FILES, WAIT_UNTIL_ARM_ARRIVES, play_recording,
 )
@@ -22,7 +22,6 @@ from test_play_arm import (
     ARM_BASE_METRES, OPEN_GRIPPER, REST_DEGREES, SHUT_GRIPPER, box_xml, pose_in_degrees, samples_through_poses,
     set_sliders, with_gripper,
 )
-from test_play_loose import FOLDED_JOINTS, robot_xml
 
 ANCHORED_ARM_XML = ARM_XML.replace("/>", ' anchored="true"/>')
 USUAL = (ANCHORED_ARM_XML, WIDE_TABLE_XML)
@@ -53,7 +52,7 @@ runpy.run_path({streamer!r} + "/would_stop.py", run_name="__main__")
 """
 GET_THE_ANSWER = ["wait 0.1", "wait-for looks_for_stop 0 60", "wait 0.1"]
 SHOW_IT = ["click-on Show where it stops", "wait-for recorded_world real_arm_trial 10", "wait 0.1"]
-PARTS_OF_THE_WALK = 4
+PARTS_OF_THE_WALK = 6
 CLOSE_IT = ["click-on Reset", "wait 0.1"]
 NONE_FOUND = "No stop found in the simulator."
 STOPS_AT = re.compile(r"The real arm would stop here after (\d+\.\d) s: (.+) is (\d+) degrees behind its goal\.")
@@ -84,6 +83,14 @@ def cans_xml(names=tuple(CANS)) -> list[str]:
 
 def show_collision(words: str) -> list[str]:
     return [f"click-on {words}", "wait-for recorded_world collision 10", "wait 0.1"]
+
+
+def everything_written(state: dict) -> list: return [ShownText(words) for words in state["texts"].split("|") if words]
+
+
+def beside(state: dict, words: str) -> str:
+    rows = [text.top for text in menu_texts(state) if text.words == words]
+    return " ".join(text.words for text in menu_texts(state) if text.words != words and any(abs(text.top - top) < 5 for top in rows))
 
 
 def check_the_real_arm_is_left_alone(check, run) -> None:
@@ -149,6 +156,7 @@ def each_collision_on_the_way_is_told_and_shown(check, root, port):
     run = simulate(folder, port, [
         *begin,
         *(step for n, words in enumerate(told) for step in (*show_collision(words), f"state shown_{n}", "wait 0.3", f"state later_{n}", *CLOSE_IT, f"state closed_{n}", *PICK_ARM)),
+        *(step for n, words in enumerate(told) for step in (*show_collision(words), f"state next_{n}")), *CLOSE_IT, "state closed_after_all", *PICK_ARM,
         *show_collision(told[1]), "key space", "wait 0.1", "wait-for physics paused 30", "state plays_on", *CLOSE_IT, *PICK_ARM,
         "click-on second can", "click-on Delete", *PICK_ARM, *(step for n in looks for step in (f"state look_{n}", "wait 0.05")), *GET_THE_ANSWER, "state without_second",
         "click-on first can", "click-on Delete", "click-on third can", "click-on Delete", *PICK_ARM, *GET_THE_ANSWER, "state without_any", "quit",
@@ -161,7 +169,12 @@ def each_collision_on_the_way_is_told_and_shown(check, root, port):
         check("... with the arm there", pose_in_degrees(shown) != pose_in_degrees(run["untouched"]), pose_in_degrees(shown))
         check("... and nothing moves on", shown["physics"] == "paused" and shown["physics_seconds"] == later["physics_seconds"], (shown["physics"], shown["physics_seconds"], later["physics_seconds"]))
         check("... and says what it is", words in said_in_menu(shown) + shown["status"], said_in_menu(shown))
+        check.equal("... and marks what gets hit in the Explorer", beside(shown, "gets hit"), can)
+        clock = "{}:{:02}".format(*divmod(int(float(shown["physics_seconds"])), 60))
+        check("... and says what the time bar says", f"so it says {clock}." in said_in_menu(shown) and clock in [text.words for text in everything_written(shown)], (clock, said_in_menu(shown)))
         check.equal("closing it brings the world back", places(run[f"closed_{n}"]), places(run["untouched"]))
+        check.equal("from one moment a click leads to the next", (beside(run[f"next_{n}"], "gets hit"), run[f"next_{n}"]["physics_seconds"]), (can, shown["physics_seconds"]))
+    check.equal("... and closing the last one brings the world back", places(run["closed_after_all"]), places(run["untouched"]))
     said = [float(re.search(r"after (\d+\.\d) s", words, re.IGNORECASE)[1]) for words in told]
     at = [float(run[f"shown_{n}"]["physics_seconds"]) for n in looks[:3]]
     begins, ends = ((FROM_AFAR[n][0] - 1000) for n in (0, -1))
@@ -312,20 +325,6 @@ def a_replayed_world_does_not_borrow_the_answer(check, root, port):
     check.equal("... until the file is another one", run["plays"]["stop_check"], "plays")
 
 
-def another_arm_that_stood_elsewhere_makes_it_another_world(check, root, port):
-    folder = make_world(root, "two arms", [POST_XML, robot_xml("other arm", 0.5, 0.5, joints=FOLDED_JOINTS, anchored=True)], {"into it": INTO_IT})
-    replay = ["click-on Workspace", "click-on take-01", "click-on Replay", "wait-for recorded_world replay 10", "click-on SO-101", "wait 0.1"]
-    run = simulate(folder, port, [
-        *open_and_wait("two arms"), "click-on other arm", "click-on Sliders", "wait 0.1", *PICK_ARM, *play_recording("into it"), "click-on Record the world", "wait-for physics playing 20", "wait 1", "key space", "wait 0.6",
-        "click-on Reset", "wait 0.1", *PICK_ARM, *GET_THE_ANSWER, *replay, "state the_same", *CLOSE_IT,
-        "click-on other arm", "wait 0.1", "slide Shoulder pan 0.8", *WAIT_UNTIL_ARM_ARRIVES, *PICK_ARM, *GET_THE_ANSWER, "state turned", *replay, "state as_it_stood", "quit",
-    ], STUDIO_STYLE)
-    check.ran_clean(run)
-    shown = [("into it" in words, "would stop here" in words) for words in (said_in_menu(run[state]) for state in ("the_same", "turned", "as_it_stood"))]
-    check.equal("the answer is shown in the replay only while both arms stand as they did", shown, [(True, True), (True, True), (True, False)])
-    check_the_real_arm_is_left_alone(check, run)
-
-
 def once_there_is(state: pathlib.Path, do) -> None:
     def watch():
         while not state.exists(): time.sleep(0.05)
@@ -389,7 +388,7 @@ def one_step(moment: tuple, action: str):
     if action == "play": return (picked, is_shown, True)
     if action == "back": return (picked, False, False) if is_shown or is_on else None
     assert action in ("show", "look")
-    return None if picked == "past it" or is_shown else (picked, True, False)
+    return None if picked == "past it" else (picked, True, False)
 
 
 def walk_through_every_order(first: tuple) -> list[tuple]:
@@ -459,6 +458,8 @@ def in_every_order_1(check, root, port): in_every_order(check, root, port, 0)
 def in_every_order_2(check, root, port): in_every_order(check, root, port, 1)
 def in_every_order_3(check, root, port): in_every_order(check, root, port, 2)
 def in_every_order_4(check, root, port): in_every_order(check, root, port, 3)
+def in_every_order_5(check, root, port): in_every_order(check, root, port, 4)
+def in_every_order_6(check, root, port): in_every_order(check, root, port, 5)
 
 
 SCENARIOS = [
@@ -472,11 +473,10 @@ SCENARIOS = [
     sliders_drag_the_jaw_shut_on_a_block,
     nobody_waits_for_an_old_trial,
     a_replayed_world_does_not_borrow_the_answer,
-    another_arm_that_stood_elsewhere_makes_it_another_world,
     a_changed_file_is_tried_again,
     nothing_is_tried_while_the_motors_are_on,
     what_could_not_be_tried_is_no_good_news,
-    in_every_order_1, in_every_order_2, in_every_order_3, in_every_order_4,
+    in_every_order_1, in_every_order_2, in_every_order_3, in_every_order_4, in_every_order_5, in_every_order_6,
 ]
 
 if __name__ == "__main__":

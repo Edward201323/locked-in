@@ -19,7 +19,7 @@ public:
 
     void ask(const std::string& file);
     const RealArmTrial* answer() const { return answer_ ? &*answer_ : nullptr; }
-    const RealArmTrial* answerFor(const std::string& file) const;
+    const RealArmTrial* answerFor(const std::string& file) const { return question_ && question_->file == file ? answer() : nullptr; }
     void follow(double now);
     bool isLooking() const { return question_ && !answer_; }
     bool isTrying() const { return isBegun_ && !answer_; }

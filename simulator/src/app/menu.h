@@ -57,6 +57,7 @@ struct BuildState {
     std::string partNameField;
     std::string partNameBefore;
     int shownSelection = 0;
+    std::optional<int> shownHit;
     bool scrollsToPicked = false;
     std::string numberProblem;
     std::optional<RefusedMass> refusedMass;
