@@ -10,8 +10,8 @@ import arm_opens
 import test_openables
 from menu_state import number, numbers
 from menu_steps import (
-    OPEN_REAL_ARM_SECTION, PICK_ARM, WAIT_FOR_ARM_SCRIPT, WAIT_UNTIL_ARM_SCRIPT_ENDS, WAIT_UNTIL_RECORDING_ENDS, play_on_real_arm,
-    play_recording,
+    OPEN_REAL_ARM_SECTION, PICK_ARM, WAIT_FOR_ARM_SCRIPT, WAIT_UNTIL_ARM_SCRIPT_ENDS, WAIT_UNTIL_PLAYING_RECORDING_ENDS,
+    WAIT_UNTIL_RECORDING_PLAYS, play_on_real_arm, play_recording,
 )
 from scene_files import ARM_XML, open_and_wait, places, write_scene
 from simulator_run import (
@@ -301,9 +301,9 @@ def plays_as_the_real_arm(check, root, port, name: str, parts: list, more: list[
     move_recordings_to_world(folder, name)
     run = simulate(folder, port, [
         *open_and_wait(name), "state start", *PICK_ARM, *play_recording("carry"), "click-on As the real arm", "wait 0.1",
-        "click-on Play physics", "wait-for physics playing 20", "state plays",
+        "click-on Play physics", "wait-for physics playing 20", "state plays", WAIT_UNTIL_RECORDING_PLAYS,
         *(step for n in range(20) for step in ("wait 0.4", f"state at_{n}")),
-        *WAIT_UNTIL_RECORDING_ENDS, "wait 0.5", "state ended", *more, "quit",
+        *WAIT_UNTIL_PLAYING_RECORDING_ENDS, "wait 0.5", "state ended", *more, "quit",
     ], STUDIO_STYLE)
     check.ran_clean(run)
     at_rest = [abs(a - b) for a, b in zip(pose_in_degrees(run["ended"])[:5], REST_DEGREES)]
